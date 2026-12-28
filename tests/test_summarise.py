@@ -6,8 +6,10 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
+import time
 
 import pytest
 
@@ -237,3 +239,49 @@ def test_parse_summarizer_keeps_tools_equals_as_one_word():
 )
 def test_is_claude(exe, expected):
     assert is_claude(exe) is expected
+
+
+def _alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+        return str(pid) in out
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def test_summariser_timeout_kills_the_whole_tree(tmp_path):
+    """A summarizer that hangs (as `claude` behind an npm .cmd shim can) is
+    killed with every process it started, not only the top one."""
+    from erudition.summarise import summarise
+
+    pidfile = tmp_path / "child.pid"
+    child = tmp_path / "child.py"
+    child.write_text(f"import os, time\nopen(r'{pidfile}', 'w').write(str(os.getpid()))\ntime.sleep(120)\n")
+    parent = tmp_path / "parent.py"
+    parent.write_text(
+        "import subprocess, sys, time\n"
+        f"subprocess.Popen([sys.executable, r'{child}'])\n"
+        "time.sleep(120)\n"
+    )
+    started = time.monotonic()
+    result = summarise("record", "A", f'"{sys.executable}" "{parent}"', title="t", first_prompt="p", timeout=3)
+    assert result.reason == "summarizer timed out"
+    # A leftover child holding the output pipe used to stall this call until
+    # the child exited on its own (here: 120 s).
+    assert time.monotonic() - started < 30
+    for _ in range(50):
+        if pidfile.exists() and pidfile.read_text():
+            break
+        time.sleep(0.1)
+    pid = int(pidfile.read_text())
+    for _ in range(30):
+        if not _alive(pid):
+            break
+        time.sleep(0.1)
+    alive = _alive(pid)
+    if alive:
+        os.kill(pid, 9)
+    assert not alive

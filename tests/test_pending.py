@@ -10,7 +10,7 @@ from erudition import pending, state
 from erudition.interface import load_interface
 from erudition.dailynote import drop_empty_pending, find_heading, insert_pending
 from erudition.logline import Draft
-from erudition.manifest import Manifest
+from erudition.manifest import Manifest, load_manifest
 
 INTERFACE = """[folders]
 daily = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"
@@ -396,3 +396,81 @@ def test_a_failed_write_names_its_ids(vault, interface, monkeypatch):
     report = pending.resolve_pending(vault, interface, ["a1"], ["b2"], today=TODAY, expected=seen)
     assert report.failed.keys() == {"a1", "b2"} and "can't be written" in report.failed["a1"]
     assert report.approved == report.discarded == []
+
+
+INTERFACE_OF_ANY_AUTO = """\
+[folders]
+daily = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"
+daily_template = "Templates/Daily.md"
+
+[log]
+sources = ["manual", "auto:*"]
+"""
+
+
+def test_resolve_pending_keeps_what_it_wrote_when_a_later_file_fails(vault_path, monkeypatch):
+    _write(vault_path, "System/machines.toml", '[notes]\ninterface = "System/note-interface.toml"\n')
+    _write(vault_path, "System/note-interface.toml", INTERFACE_OF_ANY_AUTO)
+    _write(vault_path, "01-Projects/Alpha/Alpha.md", "---\ntype: project\n---\n")
+    interface = load_interface(vault_path, load_manifest(vault_path))
+    pending.add_pending(vault_path, interface, Draft("Alpha", "first", source="auto:x", id="a1", date="2026-12-04"))
+    pending.add_pending(vault_path, interface, Draft("Alpha", "second", source="auto:x", id="b2", date="2026-12-05"))
+    import datetime as dt
+
+    real_write = pending._write
+
+    def fail_on_second(vault, target, text, newline):
+        if target.name == "2026-12-05.md":
+            raise PermissionError(13, "held open by another program")
+        real_write(vault, target, text, newline)
+
+    monkeypatch.setattr(pending, "_write", fail_on_second)
+    report = pending.resolve_pending(vault_path, interface, discard=["all"], today=dt.date(2026, 12, 6))
+
+    assert report.discarded == ["a1"]
+    assert any("2026-12-05" in u for u in report.unreadable), report.unreadable
+    assert state.load(vault_path)["sessions"]["a1"]["status"] == "discarded"
+
+
+def test_list_pending_reports_non_utf8_daily(vault, interface):
+    (vault / "Daily/2026-12").mkdir(parents=True)
+    (vault / "Daily/2026-12/2026-12-05.md").write_bytes(b"## Log (pending)\n- caf\xe9\n")
+    items, errors = pending.list_pending(vault, interface, today=dt.date(2026, 12, 5))
+    assert items == [] and len(errors) == 1 and "2026-12-05.md" in errors[0]
+
+
+def test_resolve_skips_unreadable_daily(vault, interface, monkeypatch):
+    pending.add_pending(vault, interface, Draft("A", "did", "", "auto:session@win", "a1", "2026-12-05"))
+    target = vault / "Daily/2026-12/2026-12-05.md"
+    broken = target.read_bytes().replace(b"did", b"d\xe9d")  # Latin-1 byte: not UTF-8
+    target.write_bytes(broken)
+    report = pending.resolve_pending(vault, interface, approve=["a1"], today=dt.date(2026, 12, 5))
+    assert report.approved == [] and report.unknown == ["a1"]
+    assert target.read_bytes() == broken
+
+    pending.add_pending(vault, interface, Draft("A", "did", "", "auto:session@win", "b2", "2026-12-06"))
+    later = vault / "Daily/2026-12/2026-12-06.md"
+    listed = pending.list_pending
+
+    def then_broken(*args, **kwargs):  # the Daily turns unreadable between the listing and the lock
+        found = listed(*args, **kwargs)
+        later.write_bytes(later.read_bytes().replace(b"did", b"d\xe9d"))
+        return found
+
+    monkeypatch.setattr(pending, "list_pending", then_broken)
+    report = pending.resolve_pending(vault, interface, approve=["b2"], today=dt.date(2026, 12, 6))
+    assert report.approved == [] and report.unreadable == ["Daily/2026-12/2026-12-06.md (UnicodeDecodeError)"]
+
+
+def test_edit_is_neutralised(vault, interface):
+    pending.add_pending(vault, interface, Draft("A", "did", "", "auto:session@win", "a1", "2026-12-05"))
+    pending.resolve_pending(
+        vault, interface, edits={"a1": "[[B|alias]] used [[X]] and ^ref → done → twice"}, today=dt.date(2026, 12, 5)
+    )
+    text = (vault / "Daily/2026-12/2026-12-05.md").read_text(encoding="utf-8")
+    assert "- [[B]] used [X] and ref → done -> twice (auto:session@win) ^a1" in text
+
+
+def test_pending_list_bad_days_is_usage(capsys):
+    assert pending.run(["list", "abc"]) == 2
+    assert pending.run(["list", "²"]) == 2  # a digit int() rejects

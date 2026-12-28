@@ -2,12 +2,16 @@
 and CLI dispatcher.
 """
 
+import datetime as dt
 import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
-from erudition import hook_start, hook_stop, hooks
+import pytest
+
+from erudition import hook_digest, hook_start, hook_stop, hooks
 
 
 # ---------------------------------------------------------------------------
@@ -265,3 +269,58 @@ def test_a_command_with_a_curly_quote_is_judged_whatever_the_pipes_encoding(tmp_
 
     assert result.returncode == 2
     assert "echo “é” &&" in result.stderr.decode("utf-8")
+
+
+INTERFACE = """\
+[folders]
+daily = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"
+daily_template = "Templates/Daily.md"
+
+[log]
+sources = ["manual", "auto:session@*", "auto:git"]
+"""
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def vault(tmp_path):
+    write(tmp_path / "System/note-interface.toml", INTERFACE)
+    write(tmp_path / "Templates/Daily.md", "---\ntype: daily\n---\n\n## Log\n-\n\n## Notes\n")
+    return tmp_path
+
+
+def test_session_start_keeps_context_with_a_broken_daily(vault, monkeypatch, capsys):
+    for name in ("ERUDITION_VAULT_PATH", "ERUDITION_CONFIG", "ERU_AUTOMATION"):
+        monkeypatch.delenv(name, raising=False)
+    write(vault / "System/machines.toml", '[notes]\ninterface = "System/note-interface.toml"\n[automation]\nenabled = true\n')
+    write(vault / "Memory/threads.md", "- a thread\n")
+    today = dt.date.today()
+    rel = f"Daily/{today:%Y-%m}/{today:%Y-%m-%d}.md"
+    (vault / rel).parent.mkdir(parents=True, exist_ok=True)
+    (vault / rel).write_bytes(b"## Log (pending)\n- caf\xe9\n")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
+    monkeypatch.setattr(hook_digest, "_launch", lambda argv, v: None)
+    hooks.run_hook_cli(["hook", "session-start"], stdin_text="")
+    payload = json.loads(capsys.readouterr().out)
+    context = payload["hookSpecificOutput"]["additionalContext"]
+    assert f"⚠️ {rel}" in context
+
+
+@pytest.mark.parametrize("sub", ["session-start", "stop", "session-end"])
+def test_session_hooks_do_nothing_in_automation(monkeypatch, capsys, sub):
+    monkeypatch.setenv("ERU_AUTOMATION", "1")
+    monkeypatch.setattr("erudition.config.load_config", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("config loaded")))
+    assert hooks.run_hook_cli(["hook", sub], stdin_text="{}") == 0
+    out = capsys.readouterr()
+    assert json.loads(out.out) == {} and out.err == ""
+
+
+def test_guards_stay_on_in_automation(monkeypatch, capsys):
+    monkeypatch.setenv("ERU_AUTOMATION", "1")
+    stdin = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push --force"}})
+    assert hooks.run_hook_cli(["hook", "git-guard"], stdin_text=stdin) == 2

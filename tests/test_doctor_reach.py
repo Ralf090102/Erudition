@@ -9,6 +9,7 @@ import datetime as dt
 import json
 
 import pytest
+from repo_world import build
 
 from erudition import access, doctor, home
 from erudition.config import load_config
@@ -133,3 +134,17 @@ def test_a_failure_reaches_the_other_machines_home_screen(synced, capsys, monkey
     assert [(i["title"], i["account"], i["command"]) for i in page["needs_you"]["items"] if i["kind"] == "check"] == [
         ("Reach failed on thisbox", ACCOUNT, f"erudition doctor --scope {ACCOUNT}")]
     assert access.PERSONAL not in published["accounts"]
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    return build(tmp_path, monkeypatch)
+
+
+def test_doctor_warns_when_the_lock_has_no_projects_root_for_this_host(world, monkeypatch, capsys):
+    from erudition import doctor
+
+    monkeypatch.setenv("ERUDITION_HOST", "newbox")
+    doctor.check_scope_deny(doctor.Report(world.home, False), {"permissions": {"deny": []}}, world.vault, "tundra",
+                            "fix")
+    assert "no projects_root for newbox" in capsys.readouterr().out

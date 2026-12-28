@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -464,3 +465,64 @@ def test_each_failure_is_reported_and_the_run_carries_on(world, monkeypatch):
         "(manual, auto:session@*). Nothing written.",
         "git: counted commits not stored (PermissionError)",
     ]
+
+
+@pytest.fixture
+def vault(tmp_path):
+    write(tmp_path / "System/note-interface.toml", INTERFACE)
+    write(tmp_path / "Templates/Daily.md", "---\ntype: daily\n---\n\n## Log\n-\n\n## Notes\n")
+    return tmp_path
+
+
+@pytest.fixture
+def interface(vault):
+    return load_interface(vault, Manifest(notes_interface="System/note-interface.toml"))
+
+
+def test_resumed_session_keeps_its_first_day(tmp_path, vault, interface):
+    root = tmp_path.parent / f"{tmp_path.name}-code"  # outside the vault
+    (root / "Widget").mkdir(parents=True)
+    script = write(tmp_path / "fake.py", "import sys; r=sys.stdin.read(); print('{\"what\": \"Did %d things\"}' % r.count('- p'))")
+    spec = AutomationSpec(enabled=True, projects={"Widget": "Widget"}, summarizer=f'"{sys.executable}" "{script}"')
+    tdir = tmp_path / "t"
+
+    def transcript(ended, n):
+        recs = [{"type": "user", "cwd": str(root / "Widget"), "timestamp": "2026-12-05T10:00:00Z",
+                 "message": {"content": f"p{i}"}} for i in range(n)]
+        recs.append({"type": "assistant", "cwd": str(root / "Widget"), "timestamp": ended,
+                     "message": {"content": [{"type": "text", "text": "ok"}]}})
+        write(tdir / "s" / "abcdefab-1111-2222-3333-444444444444.jsonl", "\n".join(json.dumps(r) for r in recs))
+
+    ctx = digest.Context(vault=vault, interface=interface, spec=spec, projects_root=root, transcripts_dir=tdir)
+    first_end = dt.datetime(2026, 12, 5, 12, 0).astimezone()
+    transcript(first_end.isoformat(), 1)
+    digest.run_digest(ctx, session_id="abcdefab-1111-2222-3333-444444444444")
+    next_day = first_end + dt.timedelta(days=1)
+    transcript(next_day.isoformat(), 2)
+    report = digest.run_digest(ctx, session_id="abcdefab-1111-2222-3333-444444444444")
+    assert report.updated == ["abcdefab1111"]
+    first = vault / f"Daily/{first_end:%Y-%m}/{first_end:%Y-%m-%d}.md"
+    assert "Did 2 things" in first.read_text(encoding="utf-8")
+    assert not (vault / f"Daily/{next_day:%Y-%m}/{next_day:%Y-%m-%d}.md").exists()
+
+
+def test_run_lock_never_removes_another_runs_lock(tmp_path):
+    lock = tmp_path / ".erudition" / digest.LOCK_NAME
+    with digest._run_lock(tmp_path) as held:
+        assert held
+        lock.write_text("someone-else", encoding="utf-8")  # a takeover happened
+    assert lock.read_text(encoding="utf-8") == "someone-else"
+    lock.unlink()
+    with digest._run_lock(tmp_path) as held:
+        assert held
+    assert not lock.exists()
+
+
+def test_heartbeat_touches_lock(tmp_path):
+    lock = write(tmp_path / "l", "x")
+    old = time.time() - 1000
+    os.utime(lock, (old, old))
+    ctx = digest.Context(vault=tmp_path, interface=None, spec=AutomationSpec(), projects_root=tmp_path,
+                         transcripts_dir=tmp_path, lock_path=lock)
+    ctx.heartbeat()
+    assert time.time() - lock.stat().st_mtime < 60

@@ -8,10 +8,11 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
-from erudition import hook_digest, hooks, pending, state
+from erudition import hook_digest, hooks, launch, pending, state
 from erudition.interface import load_interface
 from erudition.logline import Draft
 from erudition.manifest import Manifest
@@ -466,3 +467,90 @@ def test_stop_holds_the_commit_when_git_status_really_fails(repo_vault, capsys, 
     (repo_vault / ".git" / "index").unlink()
     git(repo_vault, "reset", "-q")
     assert _head(repo_vault) == before
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("## Log\n### Morning\n- [[A]] did (manual)\n## Notes\n", True),
+        ("## Log\n#tag line\n## Notes\n", True),
+        ("## Log\n-\n\n## Notes\n- note\n", False),
+        ("## Log\n### Morning\n\n## Notes\n", False),
+        ("## Logbook\n- x\n", False),
+    ],
+)
+def test_has_log_lines(tmp_path, body, expected):
+    assert hook_digest._has_log_lines(write(tmp_path / "d.md", body)) is expected
+
+
+def test_has_log_lines_reads_a_missing_daily_as_empty_and_raises_on_an_unreadable_one(tmp_path):
+    """Only a Daily that isn't there is an empty Log."""
+    assert hook_digest._has_log_lines(tmp_path / "absent.md") is False
+    folder = tmp_path / "d.md"
+    folder.mkdir()
+    with pytest.raises(OSError):
+        hook_digest._has_log_lines(folder)
+
+
+def test_launch_passes_the_vault(tmp_path):
+    out = tmp_path / "seen.txt"
+    vault = tmp_path / "v"
+    vault.mkdir()
+    code = f"import os; open(r'{out}', 'w').write(os.environ.get('ERUDITION_VAULT_PATH', ''))"
+    log = write(vault / ".erudition" / launch.LOG_NAME, "".join(f"{i}\n" for i in range(300)))
+    launch.launch_detached([sys.executable, "-c", code], vault)
+    for _ in range(100):
+        if out.exists() and out.read_text():
+            break
+        time.sleep(0.1)
+    assert out.read_text() == str(vault)
+    assert (vault / ".erudition" / launch.LOG_NAME).exists()
+    assert len(log.read_text().splitlines()) == 200
+
+
+def test_trim_keeps_last_lines(tmp_path):
+    log = write(tmp_path / "digest.log", "".join(f"{i}\n" for i in range(500)))
+    launch._trim(log)
+    lines = log.read_text().splitlines()
+    assert len(lines) == 200 and lines[-1] == "499"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows console behaviour")
+def test_launch_has_a_hidden_console(tmp_path):
+    """A console-less process (DETACHED_PROCESS) makes Windows open a visible
+    window for each console program it starts; the digest must instead own a
+    console that is hidden, which its claude and git children share."""
+    out = tmp_path / "console.txt"
+    vault = tmp_path / "v"
+    vault.mkdir()
+    code = (
+        # GetConsoleCP is 0 with no console attached; a hidden console has no
+        # visible window (GetConsoleWindow may even be NULL for it).
+        "import ctypes; k=ctypes.windll.kernel32; u=ctypes.windll.user32; h=k.GetConsoleWindow(); "
+        "import sys; open(sys.argv[1], 'w').write(f'{k.GetConsoleCP() != 0} {bool(h and u.IsWindowVisible(h))}')"
+    )
+    launch.launch_detached([sys.executable, "-c", code, str(out)], vault)
+    for _ in range(100):
+        if out.exists() and out.read_text():
+            break
+        time.sleep(0.1)
+    assert out.read_text() == "True False"
+
+
+def test_launch_starts_inside_the_job_when_it_forbids_breakaway(tmp_path, monkeypatch):
+    """A fake Popen stands in for a Windows job that refuses breakaway: green
+    proves the retry's flags, not that Windows accepts them."""
+    flags = {"CREATE_NEW_PROCESS_GROUP": 0x200, "CREATE_NO_WINDOW": 0x8000000, "CREATE_BREAKAWAY_FROM_JOB": 0x1000000}
+    for name, value in flags.items():
+        monkeypatch.setattr(launch.subprocess, name, value, raising=False)
+    monkeypatch.setattr(launch.sys, "platform", "win32")
+    seen = []
+
+    def popen(argv, creationflags, **kwargs):
+        seen.append(creationflags)
+        if creationflags & 0x1000000:
+            raise PermissionError("Access is denied")
+
+    monkeypatch.setattr(launch.subprocess, "Popen", popen)
+    launch.launch_detached(["x"], tmp_path)
+    assert seen == [0x9000200, 0x8000200]

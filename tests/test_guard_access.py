@@ -120,3 +120,25 @@ def test_python_code_that_cant_be_read_is_judged_by_its_text(world, capsys, monk
         answer, err = guard(capsys, command, world.home, world.work_transcript)
         assert answer == said and ("from Python" in err) is (said == 2), command[-90:]
         assert guard(capsys, command, world.home, world.personal_transcript)[0] == 0
+
+
+@pytest.mark.parametrize("command", [
+    "env -u CLAUDE_CONFIG_DIR python -m erudition.cli access approve --yes",
+    "erudition-mcp access purge tundra --apply --yes",
+    "uv run python -m erudition.cli zone grant tundra shared/reference write",
+    "python -c 'from erudition.access_cli import approve; approve(v, yes=True)'",
+    "python3 -c \"from erudition.access import write_lock\"",
+    "uv run python - <<EOF\nfrom erudition import cli\ncli.main(['access', 'approve', '--yes'])\nEOF",
+])
+def test_access_changes_are_blocked_whatever_form_the_module_is_called_in(world, capsys, command):
+    code, err = guard(capsys, command, world.home, world.work_transcript)
+    assert code == 2 and "only the personal account changes access" in err
+
+
+@pytest.mark.parametrize("command", [
+    "grep -rn write_lock erudition/",
+    "uv run pytest -q tests/test_access_cli.py",
+    "python -m erudition access --help",
+])
+def test_reading_or_testing_the_access_code_is_not_blocked(world, capsys, command):
+    assert guard(capsys, command, world.code / "Playground", world.work_transcript)[0] == 0

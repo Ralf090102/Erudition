@@ -1050,3 +1050,8 @@ def test_the_net_of_another_account_is_none_of_this_ones(setup, capsys, of_0_24_
     assert code == 1 and "runs without --scope" in out and "hook thread-filter --scope zeta" in out
     _run(setup, capsys, "--scope", "tundra")
     assert _settings(setup) == of_0_24_1
+
+
+def test_the_scope_refusal_points_to_the_personal_account():
+    text = bootstrap.scope_refusal("acme")
+    assert "personal account" in text and "run 'erudition bootstrap --scope acme' or" not in text

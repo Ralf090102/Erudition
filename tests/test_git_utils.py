@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from erudition.git_utils import commit_write, git_output
+from erudition.interface import load_interface
+from erudition.manifest import Manifest
 
 
 def _init_repo(path):
@@ -370,3 +372,80 @@ def test_without_quoting_a_warning_holds_none_of_gits_words(tmp_path, monkeypatc
     monkeypatch.setattr("erudition.git_utils.run_git", refused)
     assert "b.md" in (commit_write(tmp_path, "Notes/a.md", "edit") or "")
     assert commit_write(tmp_path, "Notes/a.md", "edit", quoting=False) == "auto-commit skipped: git could not run"
+
+
+INTERFACE = """\
+[folders]
+daily = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"
+daily_template = "Templates/Daily.md"
+
+[log]
+sources = ["manual", "auto:session@*", "auto:git"]
+"""
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def vault(tmp_path):
+    write(tmp_path / "System/note-interface.toml", INTERFACE)
+    write(tmp_path / "Templates/Daily.md", "---\ntype: daily\n---\n\n## Log\n-\n\n## Notes\n")
+    return tmp_path
+
+
+@pytest.fixture
+def vault_interface(vault):
+    return load_interface(vault, Manifest(notes_interface="System/note-interface.toml"))
+
+
+def git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True)
+
+
+def test_unsafe_daily_lines_reads_emoji(vault, vault_interface):
+    from erudition.git_utils import unsafe_daily_lines
+
+    git(vault, "init", "-q", "-b", "main")
+    git(vault, "config", "user.email", "t@example.com")
+    git(vault, "config", "user.name", "T")
+    git(vault, "config", "commit.gpgsign", "false")
+    daily = write(vault / "Daily/2026-12/2026-12-05.md", "## Log\n- [[A]] ⚠️ 📝 old (manual)\n")
+    git(vault, "add", "-A")
+    git(vault, "commit", "-q", "-m", "seed")
+    daily.write_text(
+        daily.read_text(encoding="utf-8") + "- [[A]] 📝 mailed me@example.com ⚠️ (auto:session@win) ^a1\n",
+        encoding="utf-8",
+    )
+    assert unsafe_daily_lines(vault, vault_interface) == ["Daily/2026-12/2026-12-05.md: line(s) match email"]
+
+
+def test_unsafe_daily_lines_sees_an_untracked_daily_in_a_new_folder(vault, vault_interface):
+    from erudition.git_utils import unsafe_daily_lines
+
+    git(vault, "init", "-q", "-b", "main")
+    git(vault, "config", "user.email", "t@example.com")
+    git(vault, "config", "user.name", "T")
+    git(vault, "config", "commit.gpgsign", "false")
+    write(vault / "seed.md", "seed\n")
+    git(vault, "add", "-A")
+    git(vault, "commit", "-q", "-m", "seed")
+    write(vault / "Daily/2026-12/2026-12-05.md", "## Log\n- [[A]] mailed me@example.com (auto:session@win) ^a1\n")
+    assert unsafe_daily_lines(vault, vault_interface) == ["Daily/2026-12/2026-12-05.md: line(s) match email"]
+
+
+def test_unsafe_daily_lines_ignores_lines_already_committed(vault, vault_interface):
+    from erudition.git_utils import unsafe_daily_lines
+
+    git(vault, "init", "-q", "-b", "main")
+    git(vault, "config", "user.email", "t@example.com")
+    git(vault, "config", "user.name", "T")
+    git(vault, "config", "commit.gpgsign", "false")
+    daily = write(vault / "Daily/2026-12/2026-12-05.md", "## Log\n- [[A]] mailed me@example.com (auto:session@win) ^a1\n")
+    git(vault, "add", "-A")
+    git(vault, "commit", "-q", "-m", "seed")
+    daily.write_text(daily.read_text(encoding="utf-8") + "- [[A]] clean line (auto:session@win) ^b2\n", encoding="utf-8")
+    assert unsafe_daily_lines(vault, vault_interface) == []

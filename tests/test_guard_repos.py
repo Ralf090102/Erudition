@@ -4,11 +4,12 @@ changes, no remote rewrites. The account comes from `transcript_path`."""
 
 from __future__ import annotations
 
+import dataclasses
 import sys
 from pathlib import Path
 
 import pytest
-from repo_world import build, git, guard, with_grant
+from repo_world import build, clone, git, guard, with_grant
 
 from erudition import access
 from erudition import guard as git_guard
@@ -460,3 +461,42 @@ def test_a_guard_failure_with_no_vault_says_the_error_was_recorded_nowhere(world
     assert code == 2
     assert "erudition hook: RuntimeError; no vault to record it in (LookupError)" in err.splitlines()
     assert "private name" not in err
+
+
+@pytest.mark.parametrize("command", [
+    "GIT_DIR={jat}/.git git -C {play} commit -m x",
+    "git --git-dir={jat}/.git -C {play} commit -m x",
+    "git --work-tree={jat} -C {play} commit -m x",
+])
+def test_an_absolute_dash_c_does_not_undo_a_redirected_git_dir(world, capsys, command):
+    command = command.format(jat=(world.code / "JAT").as_posix(), play=(world.code / "Playground").as_posix())
+    code, err = guard(capsys, command, world.home, world.work_transcript)
+    assert code == 2 and "can't tell which repo" in err
+
+
+def test_a_host_the_lock_has_no_projects_root_for_refuses_commits(world, capsys, monkeypatch):
+    monkeypatch.setenv("ERUDITION_HOST", "newbox")
+    code, err = guard(capsys, "git commit -m x", world.code / "JAT", world.work_transcript)
+    assert code == 2 and "newbox" in err
+    assert guard(capsys, "git status", world.code / "JAT", world.work_transcript)[0] == 0
+    assert guard(capsys, "git commit -m x", world.code / "JAT", world.personal_transcript)[0] == 0
+
+
+@pytest.mark.parametrize("origin", ["/srv/git/notes-tool.git", "file:///srv/git/notes-tool.git", "../bare/notes.git"])
+def test_a_repo_with_a_local_origin_is_personal(world, capsys, origin):
+    clone(world.code, "notes-tool", origin)
+    table = access.load_lock(world.vault)
+    assert isinstance(table, access.AccessTable)
+    assert access.repo_zone(table, world.code / "notes-tool", origin, world.code) == access.PERSONAL
+    assert guard(capsys, "git commit -m x", world.code / "notes-tool", world.work_transcript)[0] == 2
+
+
+def test_a_zone_can_still_claim_a_local_origin_repo_by_name(world):
+    table = access.load_lock(world.vault)
+    assert isinstance(table, access.AccessTable)
+    zones = dict(table.zones)
+    work = zones["professional/tundra"]
+    zones["professional/tundra"] = dataclasses.replace(work, repos=(*work.repos, "notes-tool"))
+    claimed = dataclasses.replace(table, zones=zones)
+    assert access.repo_zone(claimed, world.code / "notes-tool", "/srv/git/notes-tool.git", world.code) \
+        == "professional/tundra"
