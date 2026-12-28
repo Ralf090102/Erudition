@@ -3364,6 +3364,40 @@ def check_a_form_never_moves_to_a_line_that_stood_beside_its_own(site: Callable[
     expected_trouble(s, "ERR_FAILED")
 
 
+def check_reword_opens_from_a_menu_that_is_older_than_the_list(site: Callable[..., Site]) -> None:
+    """While a person types nothing is drawn, so the menu still stands on the
+    line that an agent ticks meanwhile."""
+    s, page = working(site)
+    page.get_by_role("button", name="Change: Second").click()
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("half a line")
+    with page.expect_response(POLLED):
+        write_objectives(s.vault, "- [ ] Second\n", "- [x] Second \u2705 2026-03-10\n")
+    page.wait_for_timeout(300)
+    page.get_by_role("button", name="Reword").click()
+    form = page.locator(".objective.done").locator("form.edit input")
+    form.fill("Mine")
+    page.locator("h1").first.click()
+    write_objectives(s.vault, "- [x] Second \u2705 2026-03-10\n", "- [ ] Second\n")
+    page.locator(".objective:not(.done)", has=page.locator("form.edit")).get_by_text("Second").wait_for()
+    assert page.locator(".objective form.edit input").first.input_value() == "Mine"
+
+
+def check_an_objective_that_is_reworded_here_is_no_other_forms(site: Callable[..., Site]) -> None:
+    """The form's own line is gone, and the one beside it gets its old words."""
+    s, page = working(site, at=f"#/note/{BAKERY}")
+    reword(page, "Second", "Mine")
+    page.locator("h1").first.click()
+    write_objectives(s.vault, "- [ ] Second\n", "")
+    adds = page.get_by_role("button", name="Add as a new objective")
+    adds.wait_for()
+    reword(page, "Third", "Second")
+    objective(page, "Third").get_by_role("button", name="Save").click()
+    objective(page, "Second").wait_for()
+    page.wait_for_timeout(1_500)
+    assert adds.count() == 1 and objective(page, "Second").locator("form.edit").count() == 0
+
+
 def check_an_objective_added_unheard_from_a_loose_form_stays_typed(site: Callable[..., Site]) -> None:
     s, page = working(site)
     reword(page, "Second", "In my words")

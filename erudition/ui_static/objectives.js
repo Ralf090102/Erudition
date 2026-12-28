@@ -55,8 +55,8 @@ const rewords = path => [...edits.values()].filter(edit => edit.kind === "reword
    meanwhile, or that says what was sent, while nobody knows what came of
    that. Never a guess, and never one that stood `beside` its own. */
 function itemOf(edit, all) {
-  const own = all.filter(item => item.line === edit.line), texts = [edit.from.text, isOpen(edit) ? edit.sent.text.trim() : null];
-  const found = own.length ? own : all.filter(item => texts.includes(item.text) && !edit.beside.has(item.line));
+  const free = all.filter(item => !edit.beside.has(item.line)), own = free.filter(item => item.line === edit.line);
+  const texts = [edit.from.text, isOpen(edit) ? edit.sent.text.trim() : null], found = own.length ? own : free.filter(item => texts.includes(item.text));
   return found.length === 1 ? found[0] : null;
 }
 const beside = (item, all) => new Set(all.filter(({id}) => id !== item.id).map(({line}) => line));
@@ -89,7 +89,11 @@ async function change(path, request, {edit = null, id = null, text = request.tex
   if (made) {
     O.told = null;
     if (edit) saved(edit);
-    for (const other of rewords(path)) if (other.line === request.line) other.line = said.line;
+    for (const other of rewords(path)) {
+      const stood = other.beside.delete(request.line);
+      if (!stood && other.line === request.line) other.line = said.line;
+      else if (other !== edit) other.beside.add(said.line);
+    }
   }
   if (isNews || made && !items(path).some(({line}) => line === said.line)) take(path, said);
   if (made) {
@@ -195,8 +199,11 @@ function itemRow(path, item, list, edit) {
     edit ? editForm(edit, {save: () => reword(path, item, edit), back: `menu ${id}`}, field(edit, "text", "Objective")) : null,
     O.told?.id === id ? told() : null);
 }
+/* While a person types, the list may be newer than the menu that they press:
+   what stood beside the item is what was drawn with it. */
 function menu(path, item, list) {
   const {id} = item, names = list.sections.map(section => section.name), isLater = LATER.test(item.section ?? "");
+  const drawnBeside = beside(item, items(path));
   const target = names.find(name => (isLater ? NOW : LATER).test(name ?? "")) ?? (isLater ? null : "Later"), word = isLater ? "Now" : "Later";
   const close = () => { O.menu = null; S.focus = `menu ${id}`; draw(); };
   const edit = () => {
@@ -205,7 +212,7 @@ function menu(path, item, list) {
       return close();
     }
     O.menu = null;
-    open(`reword ${++O.rewords}`, {text: item.text}, {kind: "reword", path, line: item.line, beside: beside(item, items(path))});
+    open(`reword ${++O.rewords}`, {text: item.text}, {kind: "reword", path, line: item.line, beside: drawnBeside});
   };
   return h("div", {class: "acts", onkeydown: event => { if (event.key === "Escape") close(); }},
     btn("Reword", edit, `do reword ${id}`), btn(`Move to ${word}`, () => move(path, item, target, word), `do move ${id}`));
