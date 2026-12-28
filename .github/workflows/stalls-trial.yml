@@ -1,0 +1,56 @@
+name: Stalls trial
+# Throwaway (v23/17, checks 1 and 6). Never merged itself.
+on:
+  push:
+    branches: [try/v23-17-five]
+permissions:
+  contents: read
+jobs:
+  row3:
+    name: the walk of row 3, ${{ matrix.path }}, ${{ matrix.seeds }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        path: [group-of-a-thread-that-the-account-took-over, group-that-the-server-knew-as-the-account-took-the-thread-over]
+        seeds: [1-50, 51-100]
+    env:
+      TEST: tests/test_walks.py::test_a_saved_path_of_the_server_holds[${{ matrix.path }}]
+      SEEDS: ${{ matrix.seeds }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv pip install --system -e . --group dev
+      - run: python scripts/known_trial.py "$TEST" "$SEEDS" 4
+  five:
+    name: seed ${{ matrix.seed }}, shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        seed: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3]
+    env:
+      SEED: ${{ matrix.seed }}
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv pip install --system -e . --group dev
+      - run: >-
+          pytest -p stalls --stalls="$SEED" --numprocesses=auto --dist=loadgroup --max-worker-restart=0 --timeout=300
+          --splits=3 --group="$SHARD" --splitting-algorithm=least_duration --report-log=shard.jsonl
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: seed-${{ matrix.seed }}-${{ matrix.shard }}
+          path: shard.jsonl
