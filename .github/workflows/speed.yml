@@ -1,0 +1,75 @@
+name: Speed
+
+# How fast Erudition is, one test at a time on a machine that does nothing else (the tests marked `speed`). Tests runs the
+# others and doesn't wait for this. A push to main and a release PR are measured; any other PR only says so.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Every job runs the PR's code, so none of them gets a token that can write.
+permissions:
+  contents: read
+
+# As in Tests: a new push to a PR ends that PR's older run, and one on main is never ended.
+concurrency:
+  group: speed-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# `Speed` is a required check of main, so it has to report on every PR, and no job is skipped by an `if` of its own: a
+# skipped check isn't success to the merge gate, and GitHub takes it for one. So an ordinary PR gets one cell whose steps
+# are left out, and the sum.
+jobs:
+  measure:
+    name: measure (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON((github.event_name == 'push' || startsWith(github.head_ref, 'release/')) && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
+    env:
+      IS_MEASURED: ${{ github.event_name == 'push' || startsWith(github.head_ref, 'release/') }}
+    steps:
+      - name: Speed is measured on main and before a release
+        if: env.IS_MEASURED != 'true'
+        run: echo "Not on this pull request. main's next run of Speed measures what it changes." | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.IS_MEASURED == 'true'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: env.IS_MEASURED == 'true'
+        with:
+          python-version: ${{ matrix.os == 'windows-latest' && '3.11' || '3.15' }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: env.IS_MEASURED == 'true'
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - run: uv pip install --system -e . --group dev
+        if: env.IS_MEASURED == 'true'
+        env:
+          UV_HTTP_RETRIES: "7"
+      - name: Temp files on D (Windows), as in Tests
+        if: env.IS_MEASURED == 'true' && runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p /d/t
+          printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
+      # A time over its limit is measured twice more, alone, and counts when all three miss. Whatever else fails is red at once.
+      - name: Each speed test, one at a time
+        if: env.IS_MEASURED == 'true'
+        run: python scripts/speed_run.py -q --numprocesses=0 --timeout=300 --durations=25
+
+  speed:
+    # Red when any system missed: the check that main requires.
+    name: Speed
+    needs: [measure]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every system was within its limits
+        env:
+          RESULT: ${{ needs.measure.result }}
+        run: test "$RESULT" = "success"

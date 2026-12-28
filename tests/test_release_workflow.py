@@ -177,6 +177,7 @@ RIGHTS = {
     "mutation": {"mutmut": READ},
     "release": {"decide": {"contents": "read", "pull-requests": "read", "actions": "read"}, "build": READ,
                 "publish": {"id-token": "write"}, "tag": {"contents": "write"}},
+    "speed": dict.fromkeys(["measure", "speed"], READ),
     "tests": dict.fromkeys(["release-check", "test", "tests-summary", "smoke", "lint", "bootstrap-smoke", "locked", "upgrade", "walks"], READ),
 }
 
@@ -356,16 +357,45 @@ def test_the_job_from_the_lock_runs_on_the_oldest_python_and_the_summary_needs_i
     assert passed["run"] == 'test "$RESULTS" = "success success success success success"'
 
 
-def test_the_names_that_main_requires_are_jobs_of_the_tests_workflow():
+def test_the_names_that_main_requires_are_jobs_of_tests_and_speed():
     spec = importlib.util.spec_from_file_location("dependency_check", GITHUB.parent / "scripts" / "dependency_check.py")
     check = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(check)
-    workflow = _yaml(_read("tests"))
+    workflow, speed = _yaml(_read("tests")), _yaml(_read("speed"))
     assert (workflow["name"], _yaml(_read("release"))["name"]) == ("Tests", "Release")
-    jobs = {job.get("name", name): job for name, job in workflow["jobs"].items()}
+    jobs = {job.get("name", name): job for name, job in {**workflow["jobs"], **speed["jobs"]}.items()}
+    assert "Speed" in check.REQUIRED_CHECKS
     for name in check.REQUIRED_CHECKS:
         job, _, cell = name.partition(" (")
         assert name in jobs or cell.removesuffix(")") in jobs[job]["strategy"]["matrix"]["os"]
+
+
+def test_speed_reports_on_every_pull_request_and_is_green_only_when_each_system_is():
+    """A job that an `if` of its own leaves out is no success to the merge gate, and GitHub lets it pass as one."""
+    tests, speed = _yaml(_read("tests")), _yaml(_read("speed"))
+    on = "on" if "on" in speed else True
+    assert speed[on] == tests[on]
+    measure, summed_up = speed["jobs"]["measure"], speed["jobs"]["speed"]
+    assert (summed_up["name"], summed_up["needs"], summed_up["if"], "if" in measure) == ("Speed", ["measure"], "${{ !cancelled() }}", False)
+    [step] = _steps(summed_up)
+    assert (step["env"], step["run"]) == ({"RESULT": "${{ needs.measure.result }}"}, 'test "$RESULT" = "success"')
+
+
+def test_release_waits_for_tests_alone():
+    release = _yaml(_read("release"))
+    assert release["on" if "on" in release else True]["workflow_run"] == {"workflows": ["Tests"], "types": ["completed"], "branches": ["main"]}
+
+
+def test_speed_is_measured_on_main_and_for_a_release_one_test_at_a_time():
+    measure = _yaml(_read("speed"))["jobs"]["measure"]
+    is_measured = "github.event_name == 'push' || startsWith(github.head_ref, 'release/')"
+    assert measure["env"] == {"IS_MEASURED": f"${{{{ {is_measured} }}}}"}
+    assert measure["strategy"]["matrix"] == {
+        "os": f"""${{{{ fromJSON(({is_measured}) && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}}}"""}
+    says_so, *measures = _steps(measure)
+    assert says_so["if"] == "env.IS_MEASURED != 'true'"
+    assert all(step["if"].startswith("env.IS_MEASURED == 'true'") for step in measures)
+    assert measures[-1]["run"].startswith("python scripts/speed_run.py -q --numprocesses=0 ")
 
 
 def test_the_walks_job_plays_the_saved_paths_with_the_playwright_that_the_walker_names():
