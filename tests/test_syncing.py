@@ -576,12 +576,21 @@ def test_a_running_sync_is_no_news(world, session, monkeypatch):
 
 
 def test_a_turn_with_nothing_to_send_never_asks_the_network(world, session, monkeypatch):
-    real, ran = git_utils.run_git, []
-    monkeypatch.setattr(git_utils, "run_git", lambda repo, *args, **more: ran.append(args[0]) or real(repo, *args, **more))
+    """And waits for nothing beside git's own answers."""
+    real, ran, in_git = git_utils.run_git, [], []
 
+    def git(repo, *args, **more):
+        ran.append(args[0])
+        asked = time.monotonic()
+        try:
+            return real(repo, *args, **more)
+        finally:
+            in_git.append(time.monotonic() - asked)
+
+    monkeypatch.setattr(git_utils, "run_git", git)
     started = time.monotonic()
     assert session("repo-stop") == {}
-    took = time.monotonic() - started
+    took = time.monotonic() - started - sum(in_git)
 
     assert ran and not {"fetch", "push", "pull"} & set(ran)
     assert took < 1

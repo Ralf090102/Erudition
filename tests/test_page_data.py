@@ -611,15 +611,27 @@ def test_a_thread_that_may_change_without_writing_is_asked_about_each_round(vaul
     assert round_of(watch, told) == round_of(watch, told) == ["thread-garden"]
 
 
-def test_a_done_threads_word_holds_until_it_writes_and_only_while_the_watch_looks(vault):
-    """`t3_stale` is over at once here: what holds the word is that the round
+@pytest.fixture
+def later(monkeypatch) -> Callable[[float], None]:
+    """Moves on by so many seconds the clock that Erudition tells an age by."""
+    real, ahead = time.monotonic, [0.0]
+
+    def moves(seconds: float) -> None:
+        ahead[0] += seconds
+
+    monkeypatch.setattr(time, "monotonic", lambda: real() + ahead[0])
+    return moves
+
+
+def test_a_done_threads_word_holds_until_it_writes_and_only_while_the_watch_looks(vault, later):
+    """The word itself is too old each time: what holds it is that the round
     found the transcript as it was. A watch that has rested knows nothing of
     what was written since."""
     ui_world.let_the_clock_tick()
-    watch, told = watching({}, t3_stale=0.3)
+    watch, told = watching({})
     watch.refresh()
     for _ in range(2):
-        time.sleep(0.4)
+        later(ui.Limits.t3_stale + 1)
         assert watch.said("thread-garden") is None, "no round has looked since"
         assert round_of(watch, told) == [] and watch.said("thread-garden") is not None
     append(vault, "thread-garden", ASKED)
@@ -628,11 +640,11 @@ def test_a_done_threads_word_holds_until_it_writes_and_only_while_the_watch_look
     assert watch.said("thread-garden") is None and watch.said("thread-bakery") is not None
 
 
-def test_a_done_threads_word_is_asked_for_again_after_an_hour_and_holds_meanwhile(vault):
+def test_a_done_threads_word_is_asked_for_again_after_an_hour_and_holds_meanwhile(vault, later):
     ui_world.let_the_clock_tick()
-    watch, told = watching({}, t3_stale=0.3, t3_quiet=0.5)
+    watch, told = watching({})
     watch.refresh()
-    time.sleep(0.6)
+    later(ui.Limits.t3_quiet + 1)
     kept_meanwhile = []
     answer, watch.ask = watch.ask, lambda thread: kept_meanwhile.append(watch.said(thread)) or answer(thread)
     assert round_of(watch, told) == ["thread-bakery", "thread-garden"]

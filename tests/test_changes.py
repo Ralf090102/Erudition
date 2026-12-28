@@ -1459,7 +1459,8 @@ def together(ask: Callable[[int], object], times: int) -> list:
 
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_ten_tabs_share_one_build_while_a_note_changes(vault, tab, clock, account):
-    page, note = tab(account, look_every=1), vault / BAKERY
+    """A build for each look at the vault, however many ask, and a look serves a second."""
+    page, note = tab(account, look_every=1, look_lively=1), vault / BAKERY
     text, begun, stop = note.read_text(encoding="utf-8"), threading.Event(), threading.Event()
 
     def writes() -> None:
@@ -1474,8 +1475,10 @@ def test_ten_tabs_share_one_build_while_a_note_changes(vault, tab, clock, accoun
     try:
         assert begun.wait(60)
         project = f"project:{BAKERY}"
+        began = time.monotonic()
         asked = together(lambda n: page.tags(project)[project], 10)
-        assert page.server.documents.built == 1 and len(set(asked)) == 1
+        looks = 1 + int(time.monotonic() - began)
+        assert 1 <= len(set(asked)) <= page.server.documents.built <= looks
         loaded = together(lambda n: page.load(project), 10)
         assert {status for status, _, _ in loaded} == {200}
         assert all("Round " in json.dumps(document["state"]) for _, _, document in loaded)

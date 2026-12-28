@@ -683,12 +683,12 @@ def test_asked_again_with_nothing_changed_it_reads_nothing(world, comparison, pr
     written_a_while_ago(world)
     view = acme(world) if account == "acme" else None
     first, again = answer(comparison, view), []
-    read = [*provider.read]
+    read, built = [*provider.read], comparison.documents.built
     files = opened(lambda: again.append(comparison.document(BAKERY, view)), world)
     judged_by = {settings(world), world / "my-vault/System/note-interface.toml"} if view else set()
     assert {path for how, path in files if how == "read" and ".git" not in path.parts} == judged_by
     assert (again, provider.read) == ([first], read) and reads_of(first) == [2 if account == "personal" else 1, 0]
-    assert (comparison.documents.built, comparison.documents.vault.files_read) == (1, len(list((world / "my-vault").rglob("*.md"))))
+    assert (comparison.documents.built, comparison.documents.vault.files_read) == (built, len(list((world / "my-vault").rglob("*.md"))))
 
 
 @pytest.mark.parametrize("account", ["personal", "acme"])

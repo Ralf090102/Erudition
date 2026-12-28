@@ -15,7 +15,8 @@ gives it that one; here each such place gets one now and then:
 
 A place is a kind, a file and a line. The seed, the test and the place say whether it gets a pause (one in `ONE_IN`), at
 which of its passes and how long, so none hangs on how many others came before it. A process has `MOST` seconds of them
-for one test, by the clock as it was before a test moved it; a slow program's starts don't count.
+for one test, by the clock as it was before a test moved it; a slow program's starts don't count there, and are no longer
+late once they took `MOST_SLOW` together.
 
 Besides, no file counts as freshly written: the two ticks of `vaultscan` are 0 in every test.
 
@@ -46,7 +47,7 @@ from typing import Any, NamedTuple
 
 import pytest
 
-ONE_IN, LAST_PASS, SHORTEST, LONGEST, MOST = 10, 20, 0.05, 1.5, 5.0
+ONE_IN, LAST_PASS, SHORTEST, LONGEST, MOST, MOST_SLOW = 10, 20, 0.05, 1.5, 5.0, 60.0
 LEFT_OUT = ("own_clock", "speed", "wheels", "smoke")
 KNOWN = "falls_when_stalled"
 INSIDE = "STALLS_INSIDE"
@@ -84,7 +85,7 @@ class _Now:
 
     def begins(self, test: str | None) -> None:
         with self.lock:
-            self.test, self.left, self.passes, self.plans = test, MOST, dict[tuple[str, str], int](), dict[tuple[str, str], tuple[int, float] | None]()
+            self.test, self.left, self.slow_left, self.passes, self.plans = test, MOST, MOST_SLOW, dict[tuple[str, str], int](), dict[tuple[str, str], tuple[int, float] | None]()
             self.had, self.beside = list[Pause](), list[Path]()
 
     def draw(self, kind: str, place: str) -> float:
@@ -102,9 +103,10 @@ class _Now:
             nth = self.passes[at] = self.passes.get(at, 0) + 1
             is_slow = kind == "slow program"
             seconds = plan[1] if is_slow else min(plan[1], self.left)
-            if not is_slow and nth != plan[0] or seconds <= 0:
+            if (self.slow_left <= 0 if is_slow else nth != plan[0] or seconds <= 0):
                 return 0.0
             self.left -= 0 if is_slow else seconds
+            self.slow_left -= seconds if is_slow else 0
             if not is_slow or nth == 1:
                 self.had.append(Pause(kind, place, nth, seconds))
                 if self.notes:
