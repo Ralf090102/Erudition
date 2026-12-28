@@ -2931,7 +2931,7 @@ def _can_be_compared(judge: Judge, look: Look) -> bool:
         return False
     if look.door and look.door["turning"]:
         return False
-    keeps_its_thread = judge.place(look) == "home" and any(value for key, value, _ in look.fields if (key or "").startswith("compact text "))
+    keeps_its_thread = judge.place(look) == "home" and any(value for key, value, _ in look.fields if (key or "").startswith(("compact text ", "text compact ")))
     return not keeps_its_thread and "access back" not in look.keys()
 
 

@@ -229,11 +229,14 @@ def summed_up_as(summary: str, reads: int) -> bytes:
     return log.data()
 
 
+def finds_what_it_names_at_its_end(record: sessions.Record, tmp_path: Path) -> bool:
+    return [f"{CODE}/7/plan7.md" in told for told in map(paths, lists(record, tmp_path / "my-notes"))] == [False]
+
+
 @HOSTILE
 def test_no_summary_makes_the_reader_slow(tmp_path, hostile):
     """And what it names at its end is found. The time is the next test's."""
-    record = read(summed_up_as(in_short(hostile), 20), tmp_path)
-    assert [f"{CODE}/7/plan7.md" in told for told in map(paths, lists(record, tmp_path / "my-notes"))] == [False]
+    assert finds_what_it_names_at_its_end(read(summed_up_as(in_short(hostile), 20), tmp_path), tmp_path)
 
 
 @pytest.mark.speed
@@ -243,8 +246,9 @@ def test_no_long_summary_makes_the_reader_slow(tmp_path, within, hostile):
     what trying every spelling, or every place of a name, would."""
     data = summed_up_as(hostile, 200)
     began = time.process_time()
-    read(data, tmp_path)
+    record = read(data, tmp_path)
     within(time.process_time() - began, 3)
+    assert finds_what_it_names_at_its_end(record, tmp_path)
 
 
 @pytest.mark.parametrize("said, unnamed", [

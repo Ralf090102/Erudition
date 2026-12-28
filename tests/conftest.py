@@ -248,6 +248,13 @@ def _no_real_thread(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_options_of_this_run(monkeypatch):
+    """A test may start a pytest of its own. CI's Windows jobs name this run's
+    temp folder here, which that one refuses, or empties."""
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_tailscale(monkeypatch):
     """A page's server under test may be told to open its door, and the machine
     may have the real one. `ui_world.Tailnet` stands in where a test needs it;

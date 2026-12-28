@@ -63,7 +63,7 @@ def is_a_test_file(rel: str) -> bool:
 
 def functions(text: str) -> dict[str, str]:
     """Each test function of a file, by its name with its class's, and all that counts as its source."""
-    module, lines = ast.parse(text), text.splitlines()
+    module, lines = ast.parse(text), text.split("\n")
     tables = {target.id: node for node in module.body if isinstance(node, (ast.Assign, ast.AnnAssign))
               for target in (node.targets if isinstance(node, ast.Assign) else [node.target]) if isinstance(target, ast.Name)}
 
@@ -167,9 +167,14 @@ def said_last(report: dict) -> str:
     told = report.get("longrepr")
     crash = told.get("reprcrash") if isinstance(told, dict) else None
     message = crash["message"] if crash else str(told.get("longrepr", told) if isinstance(told, dict) else told)
-    lines = [line for line in message.splitlines() if line.strip()]
     if crash:
-        return lines[0] if lines else ""
+        return next((line for line in message.splitlines() if line.strip()), "")
+    return last_error(message)
+
+
+def last_error(text: str) -> str:
+    """In what pytest prints: the last of the lines it marks as an error, or the last one."""
+    lines = [line for line in text.splitlines() if line.strip()]
     errors = [line[1:].strip() for line in lines if line.startswith("E ")]
     return errors[-1] if errors else lines[-1] if lines else ""
 
@@ -198,11 +203,17 @@ def end(run: subprocess.Popen, until: float) -> None:
         run.wait(30)
 
 
+COLLECTED = (0, 2, 5)
+"""What pytest ends with when it could look: at all files, at all but some, and when it found no test."""
+
+
 def collected(root: Path, tests: list[str], mark: str | None = None) -> list[str]:
     """The cases of these functions that pytest finds here, with one mark or as an ordinary run takes them."""
     wanted, files = set(tests), sorted({test.partition("::")[0] for test in tests})
     done = subprocess.run([sys.executable, "-P", "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *(["-m", mark] if mark else []), *files],
                           cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120, check=False)
+    if done.returncode not in COLLECTED:
+        raise Fault(f"pytest: {last_error(done.stdout + done.stderr) or done.returncode}")
     return [line for line in done.stdout.splitlines() if line.partition("[")[0] in wanted]
 
 
@@ -216,6 +227,7 @@ def plain(text: str) -> str:
 
 
 def code(text: str) -> str:
+    """In it GitHub makes no `@name` a link to an account."""
     return f"<code>{plain(text)}</code>"
 
 
@@ -264,13 +276,13 @@ class Results(NamedTuple):
                f"Tests +{tests} lines, Erudition +{erudition}."]
         for title, cases in (("Failed", self.failed), ("Failed under load", self.under_load)):
             if cases:
-                out += ["", f"**{title}: {len(cases)}**", "", *(f"- {code(without_folder(one.name))}{one.times}: {plain(one.said)}" for one in cases)]
+                out += ["", f"**{title}: {len(cases)}**", "", *(f"- {code(without_folder(one.name))}{one.times}: {code(one.said)}" for one in cases)]
         if self.not_in_time:
             out += ["", f"**Not run in time: {len(self.not_in_time)}**", "", *(f"- {code(without_folder(name))}" for name in self.not_in_time)]
         if self.in_fewer_copies:
             out += ["", f"The time was over before {counted(self.in_fewer_copies, 'case')} had run in every copy."]
         if self.unread:
-            out += ["", f"**Files that couldn't be read: {len(self.unread)}**", "", *(f"- {code(without_folder(one.name))}: {plain(one.said)}" for one in self.unread)]
+            out += ["", f"**Files that couldn't be read: {len(self.unread)}**", "", *(f"- {code(without_folder(one.name))}: {code(one.said)}" for one in self.unread)]
         if self.slowest:
             out += ["", "**Slowest**", "", "| Case | Seconds |", "|---|---|", *(f"| {code(without_folder(name))} | {took:.2f} |" for name, took in self.slowest)]
         if self.not_here:
@@ -307,7 +319,7 @@ def results(root: Path, found: Changed, copies: int, workers: str, until: float,
         said = [one.failed[case] for one in beside if case in one.failed]
         if said and case not in first.failed:
             under_load.append(Case(case, said[0], f", {len(said)} of {sum(case in one.took for one in beside)} copies"))
-    not_here = [f"{count} skipped ({plain(why)})" for why, count in Counter(first.skipped.values()).most_common()]
+    not_here = [f"{count} skipped ({code(why)})" for why, count in Counter(first.skipped.values()).most_common()]
     not_here += [f"{len(cases)} marked {mark}" for mark, cases in marked.items() if cases]
     not_collected = [test for test in lost if test.partition("::")[0] not in {one.name for one in unread}]
     not_here += [f"{counted(len(not_collected), 'function')} that pytest doesn't collect"] if not_collected else []
@@ -340,7 +352,7 @@ def main(argv: list[str]) -> int:
         text, warnings = report(Path.cwd(), args.base, args.copies, args.workers, args.minutes)
     except Exception as error:  # noqa: BLE001
         why = str(error) if isinstance(error, Fault) else f"{type(error).__name__}: {error}"
-        text, warnings = f"**The report couldn't be made**: {plain(why)}\n", [warning("New tests", f"The report couldn't be made: {why}")]
+        text, warnings = f"**The report couldn't be made**: {code(why)}\n", [warning("New tests", f"The report couldn't be made: {why}")]
     if place := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(place, "a", encoding="utf-8", newline="\n") as file:
             file.write(text)

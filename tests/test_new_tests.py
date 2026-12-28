@@ -7,6 +7,7 @@ from __future__ import annotations
 import html
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import time
@@ -149,6 +150,14 @@ def test_a_file_that_does_not_parse_is_named(script, repo):
     assert (found.tests, found.unread) == (["tests/test_all.py::test_changed"], ["tests/test_broken.py"])
 
 
+def test_a_change_below_a_page_break_is_seen(script, repo):
+    """Python counts a form feed as no new line."""
+    repo.write("tests/test_all.py", "A = 1\n\f\n\f\ndef test_x():\n    a = 1\n    assert a\n")
+    repo.commit()
+    repo.edit("assert a", "assert a + 1")
+    assert script.changed(repo.root, "HEAD").tests == ["tests/test_all.py::test_x"]
+
+
 def test_what_main_got_since_is_not_the_branchs(script, repo):
     git(repo.root, "switch", "-q", "main")
     repo.edit("def helper", "def test_of_main():\n    assert True\n\n\ndef helper")
@@ -264,6 +273,16 @@ def test_a_test_that_hangs_ends_with_the_time_and_never_counts_as_passed(repo, r
     assert f"2 functions, {how}" in said.seen.splitlines()[0]
 
 
+def test_without_what_every_test_needs_there_is_no_report(repo, report):
+    """pytest collects nothing then, which isn't the new tests' doing."""
+    repo.write("tests/conftest.py", "import nothing_of_this_name\n")
+    repo.write("tests/test_mine.py", "def test_mine():\n    pass\n")
+    said = report()
+    why = "The report couldn't be made: pytest: ModuleNotFoundError: No module named 'nothing_of_this_name'"
+    assert said.code == 0 and said.seen == why.replace("made:", "made**:").replace("The", "**The") + "\n"
+    assert f"::warning title=New tests::{why}" in said.log
+
+
 @pytest.mark.parametrize("fault", ["no base", "a file that can't be imported", "a test file that doesn't parse"])
 def test_a_fault_is_told_and_blocks_nothing(repo, report, fault):
     repo.write("tests/test_mine.py", {"no base": "def test_mine():\n    pass\n", "a file that can't be imported": "import nothing_of_this_name\n\n\ndef test_mine():\n    pass\n",
@@ -285,7 +304,9 @@ def test_a_tests_name_and_message_are_plain_text_and_no_command(repo, report):
     """GitHub obeys a line that begins with `::`, and one with `##[` in it anywhere."""
     repo.write("tests/test_mine.py", f'import pytest\n\n\n@pytest.mark.parametrize("x", [{HOSTILE!r}])\ndef test_mine(x):\n    raise ValueError(x + "\\n::error::z")\n')
     said = report()
-    told = said.summary.partition("**Failed: 1**")[2].partition("**Slowest**")[0].replace("<code>", "").replace("</code>", "")
+    told = said.summary.partition("**Failed: 1**")[2].partition("**Slowest**")[0]
+    assert "someone" not in re.sub("<code>.*?</code>", "", told), "else GitHub makes a link to that account"
+    told = told.replace("<code>", "").replace("</code>", "")
     assert "ValueError" in told and [sign for sign in "`[]<>@:*|" if sign in told.replace(": ", " ")] == []
     commands = [line for line in said.log.splitlines() if line.lstrip().startswith("::") or "##[" in line]
     assert len(commands) == 1 and commands[0].startswith("::warning ") and "##[" not in commands[0]

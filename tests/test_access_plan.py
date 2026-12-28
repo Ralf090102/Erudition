@@ -271,12 +271,13 @@ def test_the_scan_of_one_long_word_takes_no_longer(world, within, times):
     """A picture pasted into a note is one word of nearly a megabyte, the most
     that is scanned. A pattern that takes more than ten minutes over that takes
     half a minute over the shorter one, so its failure is seen."""
-    took = []
+    took, found = [], []
     for words in ("abcd efgh ", "abcdefghij"):
         begun = time.perf_counter()
-        hits_after(world, words * times, "x" * 100 + " someone@example.com")
+        found.append(hits_after(world, words * times, "x" * 100 + " someone@example.com"))
         took.append(time.perf_counter() - begun)
     within(took[1], 3 * took[0] + 1)
+    assert ["Shared/Alpha/long.md:2: email: someone@example.com" in hits for hits in found] == [True, True]
 
 
 SIGNS = [" 1.", "(1.", " 1a", "1 ", "+1(", "-1_", "+1", "1-", "a1 "]
@@ -292,7 +293,8 @@ def test_a_row_made_to_look_like_a_phone_number_is_scanned_at_once(world, sign):
 @pytest.mark.parametrize("sign", SIGNS)
 def test_the_scan_of_a_row_like_a_phone_number_takes_no_time(world, within, sign):
     """Each digit was tried as the beginning of a number up to the row's end: a note of 1 MB took a quarter of an hour."""
-    within.passes(lambda: hits_after(world, sign * (60_000 // len(sign)), "Call +63 912 345 6789 now"), pace.SLOW)
+    found = within.passes(lambda: hits_after(world, sign * (60_000 // len(sign)), "Call +63 912 345 6789 now"), pace.SLOW)
+    assert "Shared/Alpha/long.md:2: phone: +63 912 345 6789" in found
 
 
 def test_a_phone_number_is_found_wherever_one_pattern_for_it_would_find_it():

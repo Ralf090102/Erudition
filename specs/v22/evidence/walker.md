@@ -172,6 +172,13 @@ A fourth came from CI, once in some thousand played paths: an answer 500, as a f
 | `round-5-a`, with the cures of what that hour had found | 15, 4 | 3,674 (70) | 407 (54) | 41 | 0 | – |
 | `codes-b`, `--at machines`, once the seventh reader's faults were told | 5, 2 | 584 (58) | – | 9 | 0 | – |
 | `round-6-hour-a`, the state of PR #214, on an idle Mac | 60, 4 | 21,244 (94) | 1,274 | 231 | 3 | 2: `R1-7`, and the open `R4-13` in another place (`R4-41`) |
+| `round-7-hour-a`, the release branch at 2a70c914, on a Mac with other work | 60, 4 | 19,267 (86) | 1,226 | 223 | 1 | 0: the walker's own, below |
+| `release-25-memories`, `--at memories`, the page as released | 10, 2 | 1,845 (92) | – | 22 | 0 | – |
+| `release-25-project`, `--at project`, the page as released | 10, 2 | 1,910 (95) | – | 26 | 0 | – |
+| `release-25-thread`, `--at thread`, the page as released | 10, 2 | 1,541 (77) | – | 15 | 0 | – |
+| `release-25-groups`, `--at groups`, the page as released | 10, 2 | 1,513 (75) | – | 29 | 0 | – |
+| `release-25-machines`, `--at machines`, the page as released | 10, 2 | 1,170 (58) | – | 9 | 0 | – |
+| `release-25-shell`, `--at shell`, the page as released | 10, 2 | 1,700 (85) | – | 20 | 1 | 0: the walker's own, below |
 
 Two more came from the reader of that round, both at the machines:
 
@@ -181,6 +188,14 @@ Two more came from the reader of that round, both at the machines:
 The Mac had other work beside these, so that a minute holds a fifth to a half of the steps that it held before. In its 3,674 steps the hunt over the whole map showed a code of this machine twice, the 633 aimed at the machines six times: codes and pairings need `--at machines`.
 
 The third of `round-6-hour-a` came once and never again: a work account's tab on the other machine's page was said to show that machine's address, which it may, since it stands there. The step before, the browser's Forward, had led nowhere, and the walker had already told the tab what it may not show on the page that it was to come to. The next reload took that over whenever the walk's clock was ahead of the page's, here by a rounding error of 0.00000000004 ms. A reload is told now what the page may not show that it loads, and so is a tab that didn't move. With that step played in its place the old walker finds the leak that isn't one, and the new one doesn't.
+
+The one of `round-7-hour-a`: a project's roadmap "couldn't be loaded" 62 seconds after the walk had laid out six failures in a row for it. The page asks ever more seldom, up to once a minute, and had met the sixth less than a minute before. The walker counts from the last failure now, and the page has the roadmap in that time (`roadmap-that-fails-six-times-in-a-row`). A page that never tries again is still found (`teeth.py`).
+
+The page changed twice after that hour began, each time by two lines: a delete's answer closes its own question and no other, and an answer that comes once its view was left sets no time to ask again. The first two aimed runs under it were for these places, and the other four for what is walked seldom.
+
+The one of `release-25-shell`: Home keeps the thread for which a person typed what a compaction should keep, as "Not running any more", until that text is sent or dropped. The walker knows that, but knew the text by the name of the field beside "Compact" alone. Once T3 Code is gone the text stands in a form of its own (`thread-kept-on-home-by-a-text-once-t3-code-and-its-transcript-are-gone`).
+
+In `round-6-hour-a`, `round-7-hour-a` and the six aimed runs together, 302 of the 309 ways of the page were walked 20 times or more by the two accounts, 22 of them under 20 times by one. The seven others, by both: trying again what couldn't be loaded, since the page mostly has it by itself before a person presses (a project's roadmap 8 and its inputs 10, the memories to tidy 8, the notes a summary doesn't name 2, the routine commands 1), a program that tries codes at the door (10), and what a group folds away (16). Each has a page check that presses it, but for the program at the door, which the door's own tests hold.
 
 A second server takes a sixth of a walk's speed (156 steps a minute beside 188, two walkers side by side for two minutes) and 180 MB for each walker. The map has 291 ways now (171 controls, 14 moves, 106 things around the page).
 
@@ -555,9 +570,8 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 
 ## Left for 09
 
-- **No whole hour without a new find yet.** The last one brought one true fault and two flaws of the oracle.
 - **`R4-20`, not judged** (6 steps, `--seed lambda --page --walks 8 --walkers 1` with the walker as it was first handed in): "How it got here" is open, the thread compacts and asks, and then changes a note. The list stays at 3 items, a new tab shows 4. The page asks for the list again when the thread's tokens, compactions, state or subagents change (`askTree` in `thread.js`), and none did. Whether a real transcript can grow by an edit and keep its number of tokens has to be looked up: if it can't, the built vault has to raise it.
-- **17 of the 272 ways stayed under 20 for one of the two accounts** in the last four walker hours, and five for both together (above).
+- **Seven of the 309 ways stayed under 20** for both accounts together in the last two hours and the aimed runs after them (above). The ticket asked for 20 of each in one hour.
 - **Rare ways take long.** What needs three things in a row (typed, put down, and a new version comes) came up about once in ten minutes for each walker.
 
 ## Bombadil beside it

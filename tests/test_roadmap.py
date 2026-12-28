@@ -296,11 +296,15 @@ LARGE = pytest.mark.parametrize("text", [
 ], ids=["brackets", "links", "versions", "waves", "spaces"])
 
 
+def title_in(text: str) -> str:
+    return "x" if text.endswith(" x\n") else "a"
+
+
 @LARGE
 def test_a_board_of_a_few_hundred_kilobytes_never_holds_the_page_server(repo, text):
     """And its version is told. The time is the next test's."""
     write(repo, "board.md", in_short(text, 5_000))
-    assert by_name(repo)["v7"]["title"] == ("x" if text.endswith(" x\n") else "a")
+    assert by_name(repo)["v7"]["title"] == title_in(text)
 
 
 @pytest.mark.speed
@@ -309,7 +313,8 @@ def test_a_large_board_is_read_in_no_time(repo, within, text):
     """An account writes its own repo's board, and one server answers every
     account: each of these took from seconds to minutes."""
     write(repo, "board.md", text)
-    within.passes(lambda: versions(repo), pace.SLOW)
+    found = within.passes(lambda: versions(repo), pace.SLOW)
+    assert [version["title"] for version in found if version["name"] == "v7"] == [title_in(text)]
 
 
 def test_a_windows_line_end_is_read_the_same(repo, tmp_path):

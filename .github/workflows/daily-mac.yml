@@ -35,7 +35,9 @@ jobs:
         id: look
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/daily_mac.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --event "$GITHUB_EVENT_NAME"
+        run: >-
+          python3 scripts/already_tested.py --workflow daily-mac.yml --last-job "mac / Tests summary"
+          --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --event "$GITHUB_EVENT_NAME"
 
   mac:
     needs: [look]
