@@ -691,7 +691,7 @@ def check_a_reword_that_was_only_opened_leaves_nothing_of_a_note_that_is_gone(si
     page.get_by_role("button", name="Reword").click()
     page.get_by_role("button", name="Cancel").focus()
     drawn_after(page, (s.vault / BAKERY).unlink)
-    objective(page, "Second").wait_for(state="hidden")
+    objective(page, "Third").wait_for(state="hidden")
     assert page.get_by_text("This is gone.").count() == 0 and page.locator(".edit").count() == 0
 
 

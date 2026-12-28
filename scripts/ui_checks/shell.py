@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
 
 import pace
+from playwright.sync_api import APIResponse
 from ui_check import *  # noqa: F403
 from update_world import NEXT, NOW
 from ui_checks.views import INSTALLING, Installed, read_on, ready, says_update
@@ -3364,38 +3365,80 @@ def check_a_form_never_moves_to_a_line_that_stood_beside_its_own(site: Callable[
     expected_trouble(s, "ERR_FAILED")
 
 
-def check_reword_opens_from_a_menu_that_is_older_than_the_list(site: Callable[..., Site]) -> None:
-    """While a person types nothing is drawn, so the menu still stands on the
-    line that an agent ticks meanwhile."""
+def old_menu(site: Callable[..., Site], old: str, new: str, before: str = "- [ ] Second\n") -> tuple[Site, Page]:
+    """Second's menu, in a note that said `before`. While a person types
+    nothing is drawn, so it still stands there after an agent changed `old`
+    to `new`."""
     s, page = working(site)
-    page.get_by_role("button", name="Change: Second").click()
+    menus = page.get_by_role("button", name="Change: Second")
+    if before != "- [ ] Second\n":
+        write_objectives(s.vault, "- [ ] Second\n", before)
+        soon(page, lambda: menus.count() == before.count("Second"))
+    menus.first.click()
     page.get_by_role("button", name="Add an objective").click()
     page.keyboard.type("half a line")
     with page.expect_response(POLLED):
-        write_objectives(s.vault, "- [ ] Second\n", "- [x] Second \u2705 2026-03-10\n")
+        write_objectives(s.vault, old, new)
     page.wait_for_timeout(300)
+    return s, page
+
+
+def in_its_row(page: Page, words: str, text: str, is_done: bool) -> None:
+    """The only form with `text` stands under the objective `words`, a second later too."""
+    row = page.locator(".objective.done" if is_done else ".objective:not(.done)", has_text=words)
+    row.locator("form.edit").wait_for()
+    page.wait_for_timeout(1_200)
+    assert row.locator("form.edit input").input_value() == text and page.get_by_text("This changed meanwhile.").count() == 0
+
+
+def check_reword_opens_from_a_menu_that_is_older_than_the_list(site: Callable[..., Site]) -> None:
+    """The line was ticked meanwhile. Then it is unticked, by the agent again
+    or by the person."""
+    for is_person in (False, True):
+        s, page = old_menu(site, "- [ ] Second\n", "- [x] Second \u2705 2026-03-10\n")
+        page.get_by_role("button", name="Reword").click()
+        page.locator(".objective.done").locator("form.edit input").fill("Mine")
+        page.locator("h1").first.click()
+        if is_person:
+            objective(page, "Second").get_by_role("checkbox").click()
+            toast(page, "Unticked.")
+        else:
+            write_objectives(s.vault, "- [x] Second \u2705 2026-03-10\n", "- [ ] Second\n")
+        in_its_row(page, "Second", "Mine", is_done=False)
+
+
+def check_reword_opens_from_a_menu_whose_line_was_there_twice(site: Callable[..., Site]) -> None:
+    s, page = old_menu(site, "- [ ] Second\n- [ ] Second\n", "- [ ] Second\n", before="- [ ] Second\n- [ ] Second\n")
     page.get_by_role("button", name="Reword").click()
-    form = page.locator(".objective.done").locator("form.edit input")
-    form.fill("Mine")
-    page.locator("h1").first.click()
-    write_objectives(s.vault, "- [x] Second \u2705 2026-03-10\n", "- [ ] Second\n")
-    page.locator(".objective:not(.done)", has=page.locator("form.edit")).get_by_text("Second").wait_for()
-    assert page.locator(".objective form.edit input").first.input_value() == "Mine"
+    in_its_row(page, "Second", "Second", is_done=False)
 
 
-def check_an_objective_that_is_reworded_here_is_no_other_forms(site: Callable[..., Site]) -> None:
-    """The form's own line is gone, and the one beside it gets its old words."""
-    s, page = working(site, at=f"#/note/{BAKERY}")
+def check_reword_says_so_when_there_is_no_such_objective_any_more(site: Callable[..., Site]) -> None:
+    s, page = old_menu(site, "- [ ] Second\n", "- [ ] Theirs\n")
+    page.get_by_role("button", name="Reword").click()
+    page.get_by_text("\u201cSecond\u201d: This changed meanwhile.").wait_for()
+    assert objective(page, "Theirs").count() == 1 and page.locator("form.edit input").input_value() == "half a line"
+
+
+def check_a_form_stays_in_its_row_when_its_line_is_ticked(site: Callable[..., Site]) -> None:
+    """The page can read the note with the tick in it before its own tick is
+    answered, as when the vault's commit takes a while."""
+    s, page = working(site)
     reword(page, "Second", "Mine")
-    page.locator("h1").first.click()
-    write_objectives(s.vault, "- [ ] Second\n", "")
-    adds = page.get_by_role("button", name="Add as a new objective")
-    adds.wait_for()
-    reword(page, "Third", "Second")
-    objective(page, "Third").get_by_role("button", name="Save").click()
-    objective(page, "Second").wait_for()
-    page.wait_for_timeout(1_500)
-    assert adds.count() == 1 and objective(page, "Second").locator("form.edit").count() == 0
+    held = list[tuple[Route, APIResponse]]()
+    page.route("**/api/objectives", lambda route: held.append((route, route.fetch())))
+    for is_done in (True, False):
+        with page.expect_response("**/api/thread"):
+            objective(page, "Second").get_by_role("checkbox").click()
+        soon(page, lambda: bool(held))
+        page.wait_for_timeout(300)
+        route, answer = held.pop()
+        route.fulfill(response=answer)
+        in_its_row(page, "Second", "Mine", is_done)
+    page.unroute("**/api/objectives")
+    page.locator("form.edit").get_by_role("button", name="Save").click()
+    page.locator("form.edit").wait_for(state="detached")
+    assert "- [ ] Mine\n" in note_of(s) and "Second" not in note_of(s)
 
 
 def check_an_objective_added_unheard_from_a_loose_form_stays_typed(site: Callable[..., Site]) -> None:

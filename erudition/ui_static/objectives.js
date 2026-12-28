@@ -50,16 +50,27 @@ const isTwice = (line, all) => all.filter(item => item.line === line).length > 1
 const isOnlyOpened = edit => !isChanged(edit) && !edit.sent;
 const rewords = path => [...edits.values()].filter(edit => edit.kind === "reword" && edit.path === path);
 
-/* The item a reword belongs to: the one with its line. When none has it, the
-   only one that has come since and says the same, such as one ticked
-   meanwhile, or that says what was sent, while nobody knows what came of
-   that. Never a guess, and never one that stood `beside` its own. */
+/* The items that a reword can belong to: those with its line. When none has
+   it, those that have come since the list it was last looked up in and say the
+   same, such as one ticked meanwhile, or say what was sent, while nobody knows
+   what came of that. What stood `beside` its own in that list is another one. */
+function candidates(edit, all) {
+  const own = all.filter(item => item.line === edit.line), texts = [edit.from.text, isOpen(edit) ? edit.sent.text.trim() : null];
+  return own.length ? own : all.filter(item => !edit.beside.has(item.line) && texts.includes(item.text));
+}
+/* The one it belongs to, never a guess. */
 function itemOf(edit, all) {
-  const free = all.filter(item => !edit.beside.has(item.line)), own = free.filter(item => item.line === edit.line);
-  const texts = [edit.from.text, isOpen(edit) ? edit.sent.text.trim() : null], found = own.length ? own : free.filter(item => texts.includes(item.text));
+  const found = candidates(edit, all);
   return found.length === 1 ? found[0] : null;
 }
-const beside = (item, all) => new Set(all.filter(({id}) => id !== item.id).map(({line}) => line));
+const linesOf = all => new Set(all.map(({line}) => line));
+/* `edit` goes by this list from now on. */
+function follow(edit, all) {
+  const found = candidates(edit, all), [item] = found;
+  edit.beside = linesOf(all.filter(other => !found.includes(other)));
+  if (found.length === 1) Object.assign(edit, {line: item.line, from: {text: item.text}});
+  return found.length === 1;
+}
 export const lineOf = ({line, before, text, after}) => line ?? `${before}${text}${after}`;
 /* `sections` are the names of the note's headings. */
 export const mayAdd = (path, {writable, sections}) => { O.adds.set(path, {writable, sections}); };
@@ -67,10 +78,7 @@ function take(path, {sections, writable}) {
   O.lists.set(path, {sections: sections.map(({name, items}) => ({name, items: items.map(item => ({...item, line: lineOf(item)}))})), writable});
   mayAdd(path, {writable, sections: sections.map(section => section.name)});
   const all = items(path);
-  for (const edit of rewords(path)) {
-    const item = itemOf(edit, all);
-    if (item) Object.assign(edit, {line: item.line, from: {text: item.text}, beside: beside(item, all)});
-  }
+  for (const edit of rewords(path)) follow(edit, all);
 }
 
 /* It was asked on an item, whose `id` it is, or by saving an `edit`. A list
@@ -89,11 +97,7 @@ async function change(path, request, {edit = null, id = null, text = request.tex
   if (made) {
     O.told = null;
     if (edit) saved(edit);
-    for (const other of rewords(path)) {
-      const stood = other.beside.delete(request.line);
-      if (!stood && other.line === request.line) other.line = said.line;
-      else if (other !== edit) other.beside.add(said.line);
-    }
+    for (const other of rewords(path)) if (other.line === request.line) other.line = said.line;
   }
   if (isNews || made && !items(path).some(({line}) => line === said.line)) take(path, said);
   if (made) {
@@ -200,19 +204,20 @@ function itemRow(path, item, list, edit) {
     O.told?.id === id ? told() : null);
 }
 /* While a person types, the list may be newer than the menu that they press:
-   what stood beside the item is what was drawn with it. */
+   the form goes by the one that was drawn, and then by the newer. */
 function menu(path, item, list) {
   const {id} = item, names = list.sections.map(section => section.name), isLater = LATER.test(item.section ?? "");
-  const drawnBeside = beside(item, items(path));
+  const drawn = linesOf(items(path).filter(other => other.line !== item.line));
   const target = names.find(name => (isLater ? NOW : LATER).test(name ?? "")) ?? (isLater ? null : "Later"), word = isLater ? "Now" : "Later";
   const close = () => { O.menu = null; S.focus = `menu ${id}`; draw(); };
   const edit = () => {
-    if (isTwice(item.line, items(path))) {
-      O.told = {path, id, name: few(item.text), text: TWICE};
+    const all = items(path), form = {kind: "reword", path, line: item.line, from: {text: item.text}, beside: drawn};
+    if (!follow(form, all)) {
+      O.told = {path, id, name: few(item.text), text: isTwice(item.line, all) ? TWICE : CHANGED};
       return close();
     }
     O.menu = null;
-    open(`reword ${++O.rewords}`, {text: item.text}, {kind: "reword", path, line: item.line, beside: drawnBeside});
+    open(`reword ${++O.rewords}`, form.from, form);
   };
   return h("div", {class: "acts", onkeydown: event => { if (event.key === "Escape") close(); }},
     btn("Reword", edit, `do reword ${id}`), btn(`Move to ${word}`, () => move(path, item, target, word), `do move ${id}`));
