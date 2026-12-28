@@ -643,10 +643,12 @@ class Machines:
     vault that a test has built is `my-laptop`'s; `desk-pc` has a copy of it
     and of the home folder. `environment` is what a server's process is
     started with there; its code gets the way to the other machine from
-    `its_way`. No git carries files between the two: `sync` stands for that."""
+    `its_way`. No git carries files between the two: `sync` stands for that.
+    `within`: how many seconds one waits for the other, by itself the page's
+    own."""
 
     def __init__(self, tmp: Path, vault: Path, pages: range, doors: range, released: bool = True):
-        self.tailnet, self.pages, self.doors, self.released = Tailnet(tmp), pages, doors, released
+        self.tailnet, self.pages, self.doors, self.released, self.within = Tailnet(tmp), pages, doors, released, 5
         self.vaults, self.homes = {HOST: vault}, {HOST: Path(os.environ["HOME"])}
         away = tmp / "desk"
         left_out = shutil.ignore_patterns("ui*", ".git")
@@ -660,7 +662,7 @@ class Machines:
         one with that folder in its home."""
         home, me = str(self.homes[name]), self.tailnet.machine(name)
         way = {"command": me.command, "folder": str(self.tailnet.folder), "relay": self.tailnet.port, "trusted": str(self.tailnet.trusted),
-               "doors": [self.doors.start, self.doors.stop], "released": self.released}
+               "doors": [self.doors.start, self.doors.stop], "released": self.released, "within": self.within}
         others = {key: value for key, value in os.environ.items() if key != "CLAUDE_CONFIG_DIR"}
         return {**others, "HOME": home, "USERPROFILE": home, "ERUDITION_VAULT_PATH": str(self.vaults[name]), "ERUDITION_HOST": name,
                 "UI_TAILNET": json.dumps(way), "UI_PORTS": json.dumps([self.pages.start, self.pages.stop]),
@@ -690,5 +692,5 @@ def its_way() -> Any:
         return None
     way = json.loads(said)
     tailscale.PORTS, door.RELEASED = range(*way["doors"]), way["released"]
-    return door.Way(tailscale.Tailscale(tuple(way["command"])), dialer(Path(way["folder"]), way["relay"]),
-                    lambda: ssl.create_default_context(cafile=way["trusted"]))
+    return door.Way(tailscale.Tailscale(tuple(way["command"]), answers_in=way["within"]), dialer(Path(way["folder"]), way["relay"]),
+                    lambda: ssl.create_default_context(cafile=way["trusted"]), within=way["within"])
