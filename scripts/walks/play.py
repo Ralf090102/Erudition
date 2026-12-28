@@ -169,6 +169,8 @@ class Try:
                 continue
             self._crosses(number, tab)
             self.looks[number] = self.stage.look(tab)
+            if is_quiet and not self.looks[number].open:
+                tab.leads = ""  # it is there, or the page said why it isn't
         if any([judge.hears_codes(self._seen_by(judge)) for judge in self.judges]):
             self._guard()
         for judge in self.judges:

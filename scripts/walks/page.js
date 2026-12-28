@@ -399,6 +399,8 @@
     const notes = [...document.querySelectorAll("[data-k^='all objectives ']")].map(el => el.dataset.k.match(/^all objectives (.*?\.md) /)?.[1]).filter(Boolean);
     return keys.filter(key => ![...document.querySelectorAll("[data-k]")].some(el => el.dataset.k === key) && notes.some(note => key.startsWith(`objective ${note} `)));
   };
+  /* One in hand that another program ticked stays in its list, and is counted by that list's "Show all". */
+  const keptOnlyHere = all => all.dataset.k?.startsWith("all objectives ") ? [...all.parentElement.querySelectorAll(".objective.done form.edit")].filter(el => el.closest("details") === all.closest("details")).length : 0;
   /* `mine`: the objectives that a person ticked in the tab, or has in hand. They stay there, and a new tab leaves them out once they are done.
      `edited`: the forms that are open in the tab, by their edits' names.
      `behind`: the keys of the objectives in hand that the new tab cut away. */
@@ -434,7 +436,8 @@
         for (let el = walker.nextNode(); el; el = walker.nextNode()) {
           const done = el.matches("summary") ? [...el.parentElement.querySelectorAll(".objective.done")].filter(isTicked).length : 0;
           const own = squeeze([...el.childNodes].filter(node => node.nodeType === 3).map(node => node.data).join(" "))
-            .replace(/, (\d+)$/, (whole, count) => done ? `, ${count - done}` : whole), state = [];
+            .replace(/, (\d+)$/, (whole, count) => done ? `, ${count - done}` : whole)
+            .replace(/^Show all \((\d+)\)$/, (whole, count) => `Show all (${count - keptOnlyHere(el)})`), state = [];
           if (el.matches("input[type=checkbox], input[type=radio]")) state.push(el.checked ? "on" : "off");
           if (el.matches("select")) state.push(`chosen ${el.value}`);
           if (el.matches("input[type=number], .hex")) state.push(`holds ${el.value}`);
