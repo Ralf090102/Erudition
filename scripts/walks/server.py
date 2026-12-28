@@ -438,9 +438,19 @@ class Try:
 
     # --- asking -----------------------------------------------------------------------------
 
-    def ask(self, tab: Tab, path: str, body: Body | None = None, follows: bool = False, write: Write | None = None) -> Answer:
+    def _named(self, tab: Tab) -> str:
+        """The groups that T3 Code named last, as far as the server has heard,
+        for the threads that the tab's account took over from the owner. It is
+        told of its own threads with these, and the made-up T3 Code takes such
+        a thread out of the owner's group in the moment of the takeover."""
+        own = {thread for thread, account in self.bound.items() if account and account == tab.account and not world.THREADS[thread]}
+        return json.dumps([name for thread, name in self.stage.heard()["named"].items() if thread in own]) if own and self.stage.pid else ""
+
+    def ask(self, tab: Tab, path: str, body: Body | None = None, follows: bool = False, write: Write | None = None, named: str = "") -> Answer:
         """What the running server answers the tab: never what its account may
-        not see, and never that it broke."""
+        not see, and never that it broke. `named`: `_named` as the question
+        began that this load belongs to."""
+        named += self._named(tab)
         said = self.stage.ask(self.stage.origin, tab.key, path, body, follows)
         name = path.removeprefix("/api/").partition("?")[0]
         if said is GONE and self.stage.pid:
@@ -454,7 +464,7 @@ class Try:
             marks = hidden(*([world.LENT] if self.taken else []), *([world.OWN] if "whole" in self.taken else []))
             asked = json.dumps(body or {})
             for leaked in sorted(set(re.findall(marks, json.dumps(said.document)))):
-                if leaked not in asked:
+                if leaked not in asked and leaked not in named:
                     self._say("R3", name, f"the work account isn't told “{leaked}”", "it is in the answer")
         return said
 
@@ -464,7 +474,7 @@ class Try:
     def follow(self, tab: Tab) -> bool:
         """The question whether anything changed, and the loads after it, as
         the page asks once a second. Whether there was news."""
-        have = {topic: tab.held[topic].tag if topic in tab.held else "" for topic in tab.topics()}
+        have, named = {topic: tab.held[topic].tag if topic in tab.held else "" for topic in tab.topics()}, self._named(tab)
         said = self.ask(tab, "/api/changes", {"page": tab.page, "thread": tab.thread, "have": have})
         if not said.is_made:
             if said is not GONE:
@@ -474,7 +484,7 @@ class Try:
         news = [topic for topic, tag in said.document["tags"].items() if tag != have[topic] or topic not in tab.held]
         for topic in news:
             kind, _, about = topic.partition(":")
-            tab.held[topic] = self.ask(tab, *TOPIC[kind](about), follows=True)
+            tab.held[topic] = self.ask(tab, *TOPIC[kind](about), follows=True, named=named)
         tab.held = {topic: tab.held[topic] for topic in tab.topics() if topic in tab.held}
         return bool(news)
 
