@@ -1670,14 +1670,21 @@ def with_a_command_line_of(tmp_path, monkeypatch, part: str, size: int) -> Versi
     return Versions(tmp_path)
 
 
+def is_found_in_use(versions_here: Versions, tmp_path, monkeypatch) -> bool:
+    """Seen from where its process stands."""
+    monkeypatch.setattr(versions, "_where_they_stand", lambda pids: dict.fromkeys(pids, str(tmp_path)))
+    return versions_here.is_in_use("0.9.0")
+
+
+MORE_THAN_ARE_LOOKED_UP = {LONG_LINES["a folder of another home"], LONG_LINES["many paths and one python"]}
+
+
 @posix_only
 @pytest.mark.parametrize("part", LONG_LINES.values(), ids=LONG_LINES)
 def test_a_long_command_line_is_looked_through_in_a_moment(tmp_path, monkeypatch, part):
-    """And names no program of the version, seen from where its process stands. More paths before one python than are
-    looked up count as in use. The time is the next test's."""
-    monkeypatch.setattr(versions, "_where_they_stand", lambda pids: dict.fromkeys(pids, str(tmp_path)))
-    too_many = part in (LONG_LINES["a folder of another home"], LONG_LINES["many paths and one python"])
-    assert with_a_command_line_of(tmp_path, monkeypatch, part, 1_000).is_in_use("0.9.0") is too_many
+    """And names no program of the version. More paths before one python than are looked up count as in use. The time is
+    the next test's."""
+    assert is_found_in_use(with_a_command_line_of(tmp_path, monkeypatch, part, 1_000), tmp_path, monkeypatch) is (part in MORE_THAN_ARE_LOOKED_UP)
 
 
 @posix_only
@@ -1686,8 +1693,9 @@ def test_a_long_command_line_is_looked_through_in_a_moment(tmp_path, monkeypatch
 @pytest.mark.parametrize("part", LONG_LINES.values(), ids=LONG_LINES)
 def test_a_command_line_of_a_megabyte_takes_no_time(tmp_path, monkeypatch, within, part):
     """The lock is held meanwhile. A megabyte is the most that macOS takes."""
-    versions = with_a_command_line_of(tmp_path, monkeypatch, part, 1_000_000)
-    within.passes(lambda: versions.is_in_use("0.9.0"), SLOW)
+    long = with_a_command_line_of(tmp_path, monkeypatch, part, 1_000_000)
+    within.passes(lambda: long.is_in_use("0.9.0"), SLOW)
+    assert is_found_in_use(long, tmp_path, monkeypatch) is (part in MORE_THAN_ARE_LOOKED_UP)
 
 
 @posix_only

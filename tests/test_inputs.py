@@ -123,18 +123,22 @@ def test_only_the_block_directly_under_links_of_a_project_note_is_read():
 def hostile_note(size: int) -> str:
     lines = ["- always: " + part * (size // len(part)) for part in ("`", "[[", "[[a", "`a``", "` a", "``` ")]
     lines += ["- when" + " " * size, "- when " + "a b," * (size // 4) + ":", "- always: `x." + "a" * size + "-`"]
-    return _note("## Links\n### Inputs\n" + "\n".join(lines) + "\n- always: `last.md`" + "\n### Inputs" * (size // 10))
+    return _note("## Links\n### Inputs\n" + "\n".join(lines) + f"\n{LAST}" + "\n### Inputs" * (size // 10))
+
+
+LAST = "- always: `last.md`"
 
 
 def test_a_hostile_note_is_read_in_time_that_grows_with_its_length():
     """And what stands after its lines is found. The time is the next test's."""
-    assert inputs.declared(hostile_note(600))[-1].targets == inputs.declared(_note("## Links\n### Inputs\n- always: `last.md`"))[0].targets != ()
+    assert inputs.declared(hostile_note(600))[-1].targets == inputs.declared(_note(f"## Links\n### Inputs\n{LAST}"))[0].targets != ()
 
 
 @pytest.mark.speed
 def test_a_hostile_note_is_read_in_no_time(within):
     note = hostile_note(60_000)
-    within.passes(lambda: inputs.declared(note), pace.SLOW)
+    found = within.passes(lambda: inputs.declared(note), pace.SLOW)
+    assert found[-1].targets == inputs.declared(_note(f"## Links\n### Inputs\n{LAST}"))[0].targets
 
 
 # --- the words ----------------------------------------------------------------------------
