@@ -444,6 +444,7 @@ def test_a_look_asks_no_file_the_list_tells_of_but_links_and_every_fifteen_secon
         assert sorted(asked) == sorted(those), ahead
 
 
+@pytest.mark.own_clock("it is about two writes in one tick of the disk's clock, and a run with pauses has no ticks")
 @pytest.mark.parametrize("tick, behind, waits", [(2.0, 0, 2.1), (2.0, 0.0156, 2.1), (0.0156, 0, 0.06)])
 def test_a_second_write_of_the_same_size_in_the_same_tick_is_seen(vault, monkeypatch, lists_tell, tick, behind, waits):
     """A file system whose times move in steps of 2 s (FAT) or 15.6 ms
