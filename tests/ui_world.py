@@ -255,6 +255,10 @@ TAILNET = "tail0000.ts.net"
 OWNER = "someone@example.com"
 
 
+PATIENT = 60
+"""Seconds that a busy machine may take for what a test isn't about."""
+
+
 def once_free(do: "Callable[[], Any]", within: float = 5) -> "Any":
     """Windows opens no file in the moment in which another process puts a new
     one in its place, and replaces none that is being read."""
