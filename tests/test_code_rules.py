@@ -565,7 +565,6 @@ TIMEOUTS = {
     "test_ui_server.py::test_a_start_after_a_kill_takes_as_long_as_one_where_no_server_was": "nothing is waited for",
     "test_ui_server.py::test_a_start_does_not_wait_for_a_program_that_only_has_the_dead_servers_number": "nothing is waited for",
     "test_ui_server.py::test_that_nobody_listens_on_a_port_is_known_at_once": "nothing is waited for",
-    "test_updates.py::test_a_look_that_fails_is_said_in_health_alone": "nothing is waited for",
     "test_vaultscan.py::test_notes_that_stay_in_use_are_waited_for_together_and_once": "the wait for notes in use",
     "test_versions.py::test_a_lock_that_cannot_be_one_says_what_it_is_and_what_to_do": "nothing is waited for",
     "test_versions.py::test_what_the_launcher_adds_to_a_start": "runs with the wheels; a machine of CI's is held to nothing",
