@@ -62,7 +62,7 @@ A_NIGHT = 0.04
 """How likely a day ends at each step of a walk that saw none end: what the
 views say of a day is wrong for a moment only."""
 
-RUNS_OUT = 620
+GOOD_STILL, RUNS_OUT = 400, 620
 """Seconds after which a code that a tab shows is good no longer."""
 NEXT = ({"do": "wait"}, {"do": "wait"}, {"do": "go"}, {"do": "reload"}, {"do": "close"}, {"do": "hide"})
 """What a person does just after a change."""
@@ -88,14 +88,14 @@ def leavings(whole: Map) -> dict[str, tuple[str, dict[str, Any]]]:
 
 def of_a_code(lot: random.Random) -> list[Step]:
     """What becomes of a code that a tab shows: a person types it at another
-    machine, right, wrong or wrong too often, a program tries it, or it runs
-    out, and after that somebody types it once more."""
+    machine, right, wrong or wrong too often, some minutes later too, a
+    program tries it, or it runs out, and after that somebody types it once more."""
     def typed(is_right: bool) -> Step:
         """Mostly at the machine that isn't paired from the start: two are paired then."""
         return {"do": "outside", "what": around.TYPED_THERE, "n": 3 * (2 * lot.randrange(15_000) + (lot.random() < 0.25)) + (lot.randrange(2) if is_right else 2)}
 
     again, tried = ({"do": "outside", "what": what, "n": lot.randrange(100_000)} for what in (around.TYPED_AGAIN, around.TRIED))
-    return lot.choice(([typed(True), again], [typed(True)], [typed(False), typed(True), again], [*(typed(False) for _ in range(5)), again], [tried, again], [{"do": "wait", "then": RUNS_OUT}, again], []))
+    return lot.choice(([typed(True), again], [typed(True)], [typed(False), typed(True), again], [*(typed(False) for _ in range(5)), again], [tried, again], [{"do": "wait", "then": RUNS_OUT}, again], [{"do": "wait", "then": GOOD_STILL}, typed(True)], []))
 
 
 class Chooser:

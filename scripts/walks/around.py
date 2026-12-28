@@ -796,11 +796,12 @@ def pairing_removed_there(stage: Stage, n: int) -> Did | None:
 
 def code_typed_there(stage: Stage, n: int) -> Did | None:
     """A person reads the code that a tab shows, and types it at another
-    machine: as it stands there, or in one case of three another one."""
+    machine: as it stands there, or in one case of three another one, which
+    can be nearly right."""
     code, address = stage.code_shown(), _own_door(stage)
     if not code or not address:
         return None
-    typed = _another_one(code) if n % 3 == 2 else code
+    typed = _another_one(code, n // 6) if n % 3 == 2 else code
     stage.lets_time_go_on(lambda: stage.net.types_the_code((world.OLD, world.DESK)[n // 3 % 2], address, typed))
     return ()
 
@@ -811,8 +812,9 @@ def _own_door(stage: Stage) -> str:
     return f"https://{held['name']}:{held['port']}" if held.get("on") else ""
 
 
-def _another_one(code: str) -> str:
-    return code[1:] + code[0]
+def _another_one(code: str, n: int = 0) -> str:
+    """Its signs in another order, its first half, or all but the last sign."""
+    return (code[1:] + code[0], code[:4], code[:-1] + ("A" if code[-1] != "A" else "B"))[n % 3]
 
 
 def old_code_typed_there(stage: Stage, n: int) -> Did | None:
@@ -833,7 +835,7 @@ def codes_tried(stage: Stage, n: int) -> Did | None:
     code, address = stage.code_shown(), _own_door(stage)
     if not code or not address:
         return None
-    for one in [_another_one(code)] * 5 + [code] * (n % 2):
+    for one in [*(_another_one(code, at) for at in range(5)), *[code] * (n % 2)]:
         stage.lets_time_go_on(lambda one=one: stage.net.types_the_code(world.OLD, address, one, asks_first=False))
     return ()
 

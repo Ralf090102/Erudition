@@ -766,10 +766,53 @@ def _takes_codes(ui, which: str) -> None:
     """The code that a page shows pairs nobody, or any other one pairs them too."""
     from erudition import door
 
+    asked = door.Host.asked_to_pair
+    alike = {"by their first half": lambda one, code: one[:4] == code[:4], "but for the last sign": lambda one, code: one[:-1] == code[:-1]}.get(which)
+
+    def nearly(self, body, origin):
+        is_it = alike and "code" in body and self._code and alike(body["code"], self._code.text)
+        return asked(self, {**body, "code": self._code.text} if is_it else body, origin)
+
     if which == "none":
         door.Host.asked_to_pair = lambda self, body, origin: {"reason": "late"}
-    else:
+    elif which == "any":
         door.same = lambda one, other: True
+    else:
+        door.Host.asked_to_pair = nearly
+
+
+def _refuses_the_right_code(ui, how: str) -> None:
+    """The door answers as if it couldn't be reached, or breaks, and nothing stands in its way."""
+    from erudition import door
+
+    asked = door.Host.asked_to_pair
+
+    def asked_to_pair(self, body, origin):
+        if how == "no proof" or "code" in body and self._code and body["code"] == self._code.text:
+            if how != "between":
+                raise RuntimeError("broken on purpose")
+            return {"reason": "between"}
+        return asked(self, body, origin)
+
+    door.Host.asked_to_pair = asked_to_pair
+
+
+def _ends_a_code_early(ui, how: str) -> None:
+    """A code is good for half of its time, or for one wrong try."""
+    from erudition import door
+
+    if how == "by half":
+        door.CODE_SECONDS = 300
+        return
+    asked = door.Host.asked_to_pair
+
+    def asked_to_pair(self, body, origin):
+        said = asked(self, body, origin)
+        if said == {"reason": "wrong"}:
+            self._code.ended = "tries"
+        return said
+
+    door.Host.asked_to_pair = asked_to_pair
 
 
 def _takes_old_codes(ui, which: str) -> None:
@@ -812,12 +855,19 @@ def _tells_a_code_as(ui, how: str) -> None:
 
 
 def _pairs_badly(ui, how: str) -> None:
-    """Who is paired by a code takes the place of all others, or isn't written down."""
+    """Who is paired by a code takes the place of all others, isn't written
+    down, or is written with something else than its secret's hash, beside the
+    one that it had, or since another day."""
     from dataclasses import replace
 
     from erudition import door
 
-    door.Switch.with_pairing = (lambda self, one: replace(self, pairings=(one,))) if how == "alone" else lambda self, one: self
+    write, before = door.Switch.with_pairing, dt.timedelta(days=3)
+    door.Switch.with_pairing = {
+        "alone": lambda self, one: replace(self, pairings=(one,)), "nobody": lambda self, one: self,
+        "by its name": lambda self, one: write(self, replace(one, hash=door.hash_of(one.name))),
+        "twice": lambda self, one: replace(self, pairings=(*self.pairings, one)),
+        "since before": lambda self, one: write(self, replace(one, paired=one.paired - before))}[how]
 
 
 def _lets_an_account_ask(ui, path: str) -> None:
@@ -859,7 +909,7 @@ def _takes_visitors_for_the_owner(ui) -> None:
 
 BROKEN = {"visitors may do all": _lets_visitors_do_all, "a visit never ends": _keeps_visits, "each visitor is the owner": _takes_visitors_for_the_owner,
           "the machines hear nothing of the switch": _tells_no_machine, "an entry of Tailscale stays": _leaves_its_entry, "the switch is told as": _says_of_the_switch, "a code is told again": _tells_the_code,
-          "it takes codes": _takes_codes, "an old code is taken": _takes_old_codes, "a code may be typed at will": _counts_no_tries, "a used code is told as": _tells_a_code_as, "a code pairs": _pairs_badly, "an account may ask": _lets_an_account_ask, "a secret is logged": _logs_secrets, "an account hears of the switch": _tells_an_account_of_the_switch,
+          "it takes codes": _takes_codes, "it refuses the right code": _refuses_the_right_code, "a code ends early": _ends_a_code_early, "an old code is taken": _takes_old_codes, "a code may be typed at will": _counts_no_tries, "a used code is told as": _tells_a_code_as, "a code pairs": _pairs_badly, "an account may ask": _lets_an_account_ask, "a secret is logged": _logs_secrets, "an account hears of the switch": _tells_an_account_of_the_switch,
           "a document stays old": _stays_old, "done is said and nothing is written": _says_done, "not done is said and it is written": _says_not_done,
           "an account reads all": _shows_all, "a question breaks": _breaks, "each question breaks": _breaks_all,
           "a memory loses its rest": _drops_the_rest, "a draft's neighbour goes": _takes_the_neighbour, "a draft is logged for another project": _logs_for_another_project,
@@ -886,7 +936,7 @@ def serve(order: dict, pages: range, answers: int, way=None) -> None:
     listener = socket.create_server(("127.0.0.1", 0))
     if order.get("broken"):
         fault, _, where = order["broken"].partition(": ")
-        BROKEN[fault](ui, *([where] if fault in ("what is done goes again", "nothing tells of a change", "a question hangs", "an objective stands elsewhere", "an approval loses", "the switch is told as", "it takes codes", "an old code is taken", "a used code is told as", "a code pairs", "an account may ask") else []))
+        BROKEN[fault](ui, *([where] if fault in ("what is done goes again", "nothing tells of a change", "a question hangs", "an objective stands elsewhere", "an approval loses", "the switch is told as", "it takes codes", "it refuses the right code", "a code ends early", "an old code is taken", "a used code is told as", "a code pairs", "an account may ask") else []))
     made = ui.Server.__init__
 
     def init(self, *args, **more):
