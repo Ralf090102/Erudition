@@ -558,8 +558,6 @@ TIMEOUTS = {
     "test_threads.py::test_a_session_starts_without_t3": "the wait for T3 Code",
     "test_ui_accounts.py::test_hello_is_no_use_of_the_server": "a server that nobody uses",
     "test_ui_accounts.py::test_why_another_machines_page_didnt_open": "the visit to another machine",
-    "test_ui_live.py::test_a_question_waits_a_moment_for_t3_code_and_no_longer": "the wait for T3 Code",
-    "test_ui_live.py::test_an_accounts_question_never_waits_for_a_thread_it_may_not_see": "nothing is waited for",
     "test_ui_server.py::test_a_port_taken_after_a_crash_is_not_waited_for": "nothing is waited for",
     "test_ui_server.py::test_a_port_that_just_closed_is_bound_at_once": "nothing is waited for",
     "test_ui_server.py::test_a_server_is_asked_over_the_connection_it_took": "nothing is waited for",

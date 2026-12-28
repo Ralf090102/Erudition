@@ -346,14 +346,15 @@ def test_what_another_program_wrote_is_seen_once_it_closed_the_file(vault, lists
 
 def test_a_note_changed_under_its_second_name_is_seen_after_fifteen_seconds(vault, tmp_path, monkeypatch, lists_tell):
     """Windows brings only the entry of the name it was changed by up to
-    date, and says no word of the other one's."""
+    date, and says no word of the other one's. The clock moves by a little
+    more: 1010 s and 15 more, less 1010 s, can be less than 15 in floats."""
     clock, note = Clock(monkeypatch), settled(write(vault, "a.md", "One.\n"))
     os.link(note, tmp_path / "second-name.md")
     kept = vaultscan.Kept(vault)
     kept.scan(), in_folder(vault)
     for n in range(5):
         (tmp_path / "second-name.md").write_bytes(b"Another.\n" * (n + 1))
-        clock.ahead += 15
+        clock.ahead += 15.1
         assert kept.scan().text("a.md") == "Another.\n" * (n + 1) and in_folder(vault) == on_disk(vault)
 
 

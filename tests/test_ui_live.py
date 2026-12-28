@@ -7,6 +7,7 @@ here proves when the real ones know of what a transcript shows."""
 
 from __future__ import annotations
 
+import itertools
 import sys
 import threading
 import time
@@ -35,17 +36,18 @@ def prompted(text: str) -> dict:
 
 class Listened(Tab):
     """A tab whose T3 Code notes when it is asked about which thread, and
-    takes `slow` seconds to answer."""
+    answers once it `may_answer`."""
 
     def __init__(self, account: str = "personal", **limits: float):
         super().__init__(account, **{"t3_again": 0.3, "t3_hold": 5, **limits})
         self.asked: list[tuple[str, float]] = []
-        self.slow = 0.0
+        self.may_answer = threading.Event()
+        self.may_answer.set()
         self.server.t3.ask = self._show  # type: ignore[method-assign]
 
     def _show(self, thread: str) -> threadpage.T3Said | None:
         self.asked.append((thread, time.monotonic()))
-        time.sleep(self.slow)
+        assert self.may_answer.wait(60)
         return self.words.get(thread)
 
     def says(self, status: str, *questions: str, thread: str = "thread-garden") -> None:
@@ -61,12 +63,10 @@ class Listened(Tab):
         return next(row["state"] for row in rows if row["thread"] == thread)
 
     def settle(self) -> None:
-        """T3 Code's first round is over, and nothing is left to ask."""
-        for _ in range(100):
-            self.tags("home")
-            if self.asked_about() and not self.server.t3.asking:
-                break
-            time.sleep(0.02)
+        """T3 Code's first round is over, and nothing is left to ask: the
+        round asks about both threads, and the next one comes in an hour."""
+        self.tags("home")
+        ui_world.until(lambda: {thread for thread, _ in self.asked} == self.words.keys() and not self.server.t3.asking, 60)
         self.asked.clear()
 
 
@@ -125,16 +125,21 @@ def test_a_thread_that_only_writes_on_is_left_to_the_round(vault, listened, writ
 def test_t3_code_that_knows_later_is_asked_again_a_few_times_and_not_too_often(vault, listened):  # noqa: F811
     """Its word can lag behind the transcript. One that never agrees is left
     to the round after three tries, until the transcript shows something else.
-    The tries are 0.3 s apart by the server's clock; when each is heard here
-    differs by a step of Windows' clock and more."""
+    The tries are 0.3 s apart by the server's clock, whenever each is heard."""
     page = listened()
     append(vault, "thread-garden", ASKED)
-    until = time.monotonic() + 2
-    while time.monotonic() < until:
+    tries: list[float] = []
+
+    def tried() -> int:
         page.tags("home")
-        time.sleep(0.02)
-    asked = page.asked_about()
-    assert len(asked) == 3 and min(later - earlier for earlier, later in zip(asked, asked[1:], strict=False)) >= 0.2
+        if (last := page.server.t3.followed["thread-garden"].asked) not in tries:
+            tries.append(last)
+        return len(page.asked_about())
+
+    ui_world.until(lambda: tried() == 3)
+    assert len(tries) == 3 and min(later - earlier for earlier, later in itertools.pairwise(tries)) >= 0.3
+    time.sleep(0.4)
+    assert tried() == 3 and not page.server.t3.asking
     append(vault, "thread-garden", ANSWERED, spoken("Done.", "end_turn"))
     page.says("completed")
     assert page.shown() == "idle" and len(page.asked_about()) == 4
@@ -142,37 +147,31 @@ def test_t3_code_that_knows_later_is_asked_again_a_few_times_and_not_too_often(v
 
 def test_a_question_waits_a_moment_for_t3_code_and_no_longer(vault, listened):  # noqa: F811
     page = listened(t3_hold=0.3)
-    page.slow = 1.5
+    page.may_answer.clear()
     append(vault, "thread-garden", ASKED)
     page.says("running", REQUEST)
     began = time.monotonic()
     page.tags("home")
-    assert 0.3 <= time.monotonic() - began < 1.4
-    page.slow = 0
-    for _ in range(200):
-        if page.shown() == "waiting":
-            break
-        time.sleep(0.02)
-    assert page.shown() == "waiting" and len(page.asked_about()) == 1
+    assert time.monotonic() - began >= 0.3 and "thread-garden" in page.server.t3.asking, "answered without T3 Code's word"
+    page.may_answer.set()
+    ui_world.until(lambda: page.shown() == "waiting")
+    assert len(page.asked_about()) == 1
 
 
 def test_an_accounts_question_never_waits_for_a_thread_it_may_not_see(vault, listened):  # noqa: F811
     """T3 Code is being asked about it: the page of the account whose thread
     it is waits for the word, and nothing tells the other one."""
-    page = listened()
+    page = listened(t3_hold=60)
     theirs = page.beside("acme")
     append(vault, "thread-garden", ASKED)
-    page.slow = 1.5
+    page.may_answer.clear()
     ours = threading.Thread(target=page.tags, args=("home",))
     ours.start()
-    until = time.monotonic() + 5
-    while not page.asked and time.monotonic() < until:
-        time.sleep(0.01)
-    began = time.monotonic()
+    ui_world.until(lambda: page.asked)
     theirs.tags("home")
-    took, still_waits = time.monotonic() - began, ours.is_alive()
+    assert page.asked_about() and ours.is_alive()
+    page.may_answer.set()
     ours.join()
-    assert page.asked_about() and still_waits and took < 1
 
 
 # --- doctor -------------------------------------------------------------------------------------

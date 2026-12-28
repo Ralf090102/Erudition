@@ -829,6 +829,24 @@ def test_a_refresh_that_fails_leaves_the_watch_running_and_says_so(vault, monkey
 
 
 
+def test_a_watch_that_begins_late_starts_with_one_round_however_often_it_was_asked_for(vault, monkeypatch):
+    """Each round starts a program for every thread that works."""
+    watch = ui.T3Watch(threadpage.Threads(ui_world.config()), ui.Limits(), lambda thread: said("running"))
+    begins, rounds, run, refresh = threading.Event(), [], watch._run, watch.refresh
+    monkeypatch.setattr(watch, "_run", lambda: begins.wait(60) and run())
+    monkeypatch.setattr(watch, "refresh", lambda: (refresh(), rounds.append(1)))
+    watch.asked()
+    watch.asked()
+    begins.set()
+    try:
+        ui_world.until(lambda: rounds)
+        time.sleep(0.3)
+        assert len(rounds) == 1
+    finally:
+        watch.stop()
+    ui_world.until(lambda: not watch.worker.is_alive())
+
+
 def test_a_failure_that_lasts_is_said_once_and_again_after_a_round_that_worked(vault, monkeypatch, capsys):
     """Rounds 1-4 fail, 5 works, 6-7 fail, then it works: two lines, not six."""
     looks = []

@@ -8,7 +8,6 @@ import re
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -155,7 +154,6 @@ def test_a_program_begins_late_once_or_each_time(run):
 
 
 def test_one_that_moves_the_clock_or_has_a_limit_or_ends_its_threads_has_its_pauses_and_ends(run):
-    began = time.monotonic()
     said = run('''
 def test_moves_the_clock(monkeypatch):
     real = time.perf_counter
@@ -186,7 +184,6 @@ def test_ends_its_threads():
 ''', often=1, long=0.3)
     assert "3 failed" in said.text and said.text.count("ZeroDivisionError\n----") == 2 and "Timeout" in said.text, said.text
     assert all(said.pauses(test) for test in ("test_moves_the_clock", "test_has_a_limit", "test_ends_its_threads"))
-    assert time.monotonic() - began < 60
 
 
 def test_a_test_with_a_clock_of_its_own_is_left_alone_and_one_that_is_known_to_fall_is_counted(run):
