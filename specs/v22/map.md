@@ -318,6 +318,8 @@ Up to three tabs are open, of the owner and of a work account. In every second w
 | another machine shows a code | another machine shows a code, which a person can type here | settings machines | machines |
 | another machine removes the pairing | this machine is removed at the one that a code paired it with | settings machines | machines |
 | this machine's code is typed at another one | a person types the code that the page shows at another machine, or a wrong one | settings machines | machines |
+| a code from before is typed at another machine | a person types a code there that the page showed before: it was used, ran out, was typed wrong too often, or a newer one took its place | settings machines | machines |
+| a program tries codes at this machine's door | a program sends five wrong codes without asking for a proof first, and in every second case the right one after them | settings machines | machines |
 | another machine opens or closes its page | another machine's file says that its page is open, or isn't any more, which the next sync brings | settings machines | machines |
 | Erudition starts on the paired machine | the paired machine's page can be opened from here on, which every second walk begins with |  |  |
 | the paired machine's page is closed or opened | the owner turns the switch at the paired machine | settings machines | machines |

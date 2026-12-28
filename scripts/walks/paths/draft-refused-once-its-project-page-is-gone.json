@@ -1,0 +1,16 @@
+{
+  "name": "At the other machine's page a draft's words are sent in its project's view, the project's note gets another name, and they are refused: that address has no view any more, and the words stand on Home.",
+  "walker": "page",
+  "steps": [
+    {"do": "outside", "what": "Erudition starts on the paired machine", "n": 0},
+    {"do": "open", "account": "acme", "thread": null},
+    {"do": "press", "tab": 0, "k": "rail machine desk-pc", "how": "click"},
+    {"do": "press", "tab": 0, "k": "edit d6", "how": "click"},
+    {"do": "press", "tab": 0, "k": "rail project 01-Projects/Menu/Menu.md", "how": "click", "then": 0.6},
+    {"do": "press", "tab": 0, "k": "node 01-Projects/Bakery/Bakery.md", "how": "click", "then": 0},
+    {"do": "type", "tab": 0, "k": "what draft d6", "text": "[[Bakery]] typedx79n17x **now**", "send": true, "then": 3.0},
+    {"do": "outside", "what": "a decision is written", "n": 55361, "about": "01-Projects/Bakery/Bakery.md - [ ] Clean the oven", "then": 0},
+    {"do": "outside", "what": "a note is renamed", "n": 95179, "about": "01-Projects/Bakery/Bakery.md - [ ] Clean the oven", "then": 1.2, "machine": "desk-pc"},
+    {"do": "key", "tab": 0, "key": "Tab", "then": 7.0}
+  ]
+}

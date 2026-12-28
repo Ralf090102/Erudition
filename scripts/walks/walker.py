@@ -62,6 +62,8 @@ A_NIGHT = 0.04
 """How likely a day ends at each step of a walk that saw none end: what the
 views say of a day is wrong for a moment only."""
 
+RUNS_OUT = 620
+"""Seconds after which a code that a tab shows is good no longer."""
 NEXT = ({"do": "wait"}, {"do": "wait"}, {"do": "go"}, {"do": "reload"}, {"do": "close"}, {"do": "hide"})
 """What a person does just after a change."""
 
@@ -89,7 +91,7 @@ class Chooser:
     it did as often, its own share comes first: `share` is its number and how
     many walk beside each other."""
 
-    def __init__(self, whole: Map, share: tuple[int, int] = (0, 1)):
+    def __init__(self, whole: Map, share: tuple[int, int] = (0, 1), part: str = ""):
         self.map, self.share = whole, share
         self.done: Counter[tuple[str, str]] = Counter()
         self.missed: Counter[tuple[str, str]] = Counter()
@@ -97,7 +99,7 @@ class Chooser:
         self.met: Counter[tuple[str, str]] = Counter()
         """How often each change met each trouble on its way, each typed text
         what threatens it, and each view what happens around it."""
-        self.controls = [one for one in whole.controls if not one.more.get("generic")]
+        self.controls = [one for one in whole.controls if not one.more.get("generic") and part in ("", one.part)]
         self.is_beside = False
         """Whether Erudition runs on the paired machine as well, in this walk."""
         self.often = {one.k for one in self.controls if one.kind in OFTEN and one.more.get("fills") not in FILLS}
@@ -751,8 +753,10 @@ class Walk:
         after = {"a subagent begins": ("a subagent goes on", "a subagent ends"), "a thread asks": ("a thread is answered",)}.get(step.get("what", ""), ())
         about = step["about"] if step.get("about") in world.THREADS else list(world.THREADS)[step.get("n", 0) % len(world.THREADS)]
         self.due.extend({"do": "outside", "what": what, "n": lot.randrange(100_000), "about": about} for what in after if lot.random() < 0.6)
-        if step.get("k") == "code show" and lot.random() < 0.8:
-            self.due.append({"do": "outside", "what": around.TYPED_THERE, "n": lot.randrange(100_000)})
+        if step.get("k") == "code show" and (what := lot.choice((around.TYPED_THERE,) * 5 + (around.TRIED, "it runs out", ""))):
+            self.due.append({"do": "wait", "then": RUNS_OUT} if what == "it runs out" else {"do": "outside", "what": what, "n": lot.randrange(100_000)})
+        if (step.get("what") in around.AT_THE_DOOR or step.get("then") == RUNS_OUT) and lot.random() < 0.5:
+            self.due.append({"do": "outside", "what": around.TYPED_AGAIN, "n": lot.randrange(100_000)})
         if step["do"] == "back" and lot.random() < 0.5:
             self.due.append({"do": "forward", "tab": step["tab"]})
 
@@ -800,6 +804,8 @@ class Walker:
     walks: int = 0
     """After how many it stops; 0: when it is over."""
     share: tuple[int, int] = (0, 1)
+    part: str = ""
+    """The part of the map whose controls alone it presses of its own choice; "" for all."""
     map: Map = field(default_factory=Map.load)
     same: dict[Name, Name] = field(default_factory=dict)
     """What the same fault was called on another way."""
@@ -809,7 +815,7 @@ class Walker:
     story: Path | None = None
 
     def __post_init__(self) -> None:
-        self.chooser = Chooser(self.map, self.share)
+        self.chooser = Chooser(self.map, self.share, self.part)
         self.stage: Stage | None = None
 
     def has_more(self) -> bool:

@@ -1,0 +1,16 @@
+{
+  "name": "At the other machine's page a person signs out while a number that they typed isn't saved yet, and it is refused: the page says so, and then that they signed out.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "outside", "what": "Erudition starts on the paired machine", "n": 0},
+    {"do": "press", "tab": 0, "k": "rail machine desk-pc"},
+    {"do": "go", "tab": 0, "at": "#/settings/home"},
+    {"do": "type", "tab": 0, "k": "today_lines", "text": "5"},
+    {"do": "outside", "what": "a file is held", "n": 51679, "machine": "desk-pc"},
+    {"do": "type", "tab": 0, "k": "idle_hours", "text": "8"},
+    {"do": "go", "tab": 0, "at": "#/settings/about", "then": 0},
+    {"do": "net", "tab": 0, "on": "write", "how": "held", "ms": 4000, "then": 0},
+    {"do": "press", "tab": 0, "k": "sign out", "how": "click", "then": 9.0}
+  ]
+}

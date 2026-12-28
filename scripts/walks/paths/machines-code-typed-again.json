@@ -1,0 +1,19 @@
+{
+  "name": "A code that paired a machine is typed at another one, and so are two that a newer one took the place of: none pairs anybody, the newest does, and the page says of each what became of it.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click"},
+    {"do": "press", "tab": 0, "k": "code show", "how": "click"},
+    {"do": "outside", "what": "this machine's code is typed at another one", "n": 0, "then": 8},
+    {"do": "outside", "what": "a code from before is typed at another machine", "n": 1},
+    {"do": "press", "tab": 0, "k": "code show", "how": "click"},
+    {"do": "reload", "tab": 0},
+    {"do": "press", "tab": 0, "k": "code show", "how": "click"},
+    {"do": "outside", "what": "a code from before is typed at another machine", "n": 0},
+    {"do": "outside", "what": "a code from before is typed at another machine", "n": 3},
+    {"do": "outside", "what": "this machine's code is typed at another one", "n": 3, "then": 8},
+    {"do": "wait"}
+  ]
+}

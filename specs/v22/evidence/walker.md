@@ -387,7 +387,7 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 - What the page said that it did, once another program changed the same thing: from then on the disk says nothing about the page.
 - A button that does nothing and says nothing, when what it does is so already or its view went meanwhile. Else that is a finding.
 - A button that does nothing and says nothing while the page says at its top that Erudition has stopped, or as long as another question of its tab has no answer.
-- Enter in a form that shows no Save, or in a text for a compaction where the view offers none, and Save again in a form whose first save has no answer yet: nothing is expected of either, and the text has to stay.
+- Enter in a form that shows no Save (one of a draft that asks whether to drop what was typed, or of a thing that is gone), or in a text for a compaction where the view offers none, and Save again in a form whose first save has no answer yet: nothing is expected of either, and the text has to stay.
 - A control that says it can't be pressed (`aria-disabled`): nothing is expected of a press. That it says so for good is found only where a new tab shows it otherwise.
 - "Mark seen" and "Apply" pressed again before the first press has an answer, and a setting or a skill that the page shows as chosen already: the page asks for nothing then, and nothing is expected of it.
 - A refusal that comes while the person writes something else in the same view: the page shows it once they stop, and the walker looks for it then. That nothing says so before is no finding.
