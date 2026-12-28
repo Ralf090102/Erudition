@@ -157,6 +157,19 @@ The walker keeps its own account of each code that a tab showed: when it was sho
 
 The eight hunts of fifteen minutes took 28,592 steps on the page and 6,799 of the server alone. All twelve brought 14 new finds: four true ones, three open faults under a second name, and seven flaws of the walker, all cured, each held by a path that failed before. Five of the seven had to do with what is new in this round. A first hunt, `wave-5-a`, was broken off, since a walk of the server alone drew things that need the other machine. `R2-23` and `R4-37` were found while the claims were built.
 
+**After the machines were merged** (2026-12-28). A whole hour of another run (`round-4-hour-a`) told of three things that weren't so. Each has its cure and a path that failed before:
+
+- Enter in the form of an objective that asks "Drop what you typed?" sends it, as a browser sends a form that has one line and no button for it. The walker took what was saved for harm. A draft's form has two lines, so there Enter does nothing, and a memory's text takes it as a new line; both were right before (`objective-sent-by-enter-while-its-form-asks`, `reword-sent-by-enter-while-its-form-asks`, `reword-without-a-place-that-asks-and-isnt-sent`).
+- "Not saved" of a setting ended the claim of a person who signed out right after, so that the page's own word that they had signed out counted as a tab shut out for no reason (`signed-out-beside-a-setting-that-was-refused`).
+- A draft's words that are refused once their project's page is gone are owed on Home, which shows them, and not at the address without a view (`draft-refused-once-its-project-page-is-gone`). A page that loses them on the way is still found (`teeth.py`).
+
+| Seed | Minutes, walkers | Steps on the page (a minute for each walker) | Steps of the server alone | Known faults met | New | Of these true |
+|---|---|---|---|---|---|---|
+| `codes-a`, `--at machines` | 10, 2 | 633 (29) | – | 6 | 1 | 1: `R4-39`, which that hour had found too |
+| `round-5-a`, with the cures of what that hour had found | 15, 4 | 3,674 (70) | 407 (54) | 41 | 0 | – |
+
+The Mac had other work beside these, so that a minute holds a fifth to a half of the steps that it held before. In its 3,674 steps the hunt over the whole map showed a code of this machine twice, the 633 aimed at the machines six times: codes and pairings need `--at machines`.
+
 A second server takes a sixth of a walk's speed (156 steps a minute beside 188, two walkers side by side for two minutes) and 180 MB for each walker. The map has 291 ways now (171 controls, 14 moves, 106 things around the page).
 
 ## The faults
@@ -323,7 +336,7 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 ## How the walker is held to its rules
 
 - `run.py --teeth` plays 186 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
-- CI plays both of these in two halves (`--part`), each on a machine of its own: with 164 broken pages and 280 paths (186 and 286 by now) one machine came near the job's ten minutes, and passed them on a day when the browser took three minutes to install.
+- CI plays both of these in two halves (`--part`), each on a machine of its own: with 164 broken pages and 280 paths (186 and 283 by now) one machine came near the job's ten minutes, and passed them on a day when the browser took three minutes to install.
 - `run.py --saved` plays every path of the page, and `run.py --server --saved` and `tests/test_walks.py` those of the server alone. An open one that holds is a failure ("it holds now, so it can move up"), and so are an empty folder, a path that `known.json` doesn't list, a step that can't be taken any more, and a held path that passes over something else than the list says.
 - `tests/test_walks.py` holds the names over `paths/open/`: no `*` for a view, none at all for R3, and a cause only from a list of causes that `oracle.py` checks.
 
@@ -383,17 +396,19 @@ A fourth reader read only what was done about these, the same day. It led the wa
 
 A sixth reader put 15 faults into the product on 2026-12-28, one at a time, once the machines were walked. The walker was blind to nine, all about codes and pairings, and nothing here said so. It is told of each now:
 
-| Fault | Why it was walked past | Told as | By the saved path | One walker alone, `--at machines` |
+| Fault | Why it was walked past | Told as | By the saved path | Steps that one walker took to it, `--at machines` |
 |---|---|---|---|---|
-| Who is paired by a code puts all others out | What was written while a code was typed counted as another program's work | R2 a code typed there, with harm to the switch and who is paired | `machines-code-typed-at-another-one` | A1 |
-| A used code pairs a second machine | A code was held against the page only if no tab had ever shown it | R2 code, taken though it was used already | `machines-code-typed-again` | A2 |
-| Five wrong tries don't end a code | The path said so in its name, and no claim looked | R2 code, refused for another reason; R2 code, taken though it was typed wrong too often | `machines-code-runs-out`, `machines-code-tried-by-a-program` | A3 |
-| A wrong code is said to have run out | Any words of a refusal were taken for the reason | R2 pair, refused for another reason | `machines-code-of-another-one-typed-here` | A4 |
-| After a pairing the page says "The code has run out." | Nobody read that sentence | R2 code, said to have ended another way | `machines-code-typed-at-another-one` | A5 |
-| The question in one machine's row names another | Nobody read the question | R2 remove, asked about another machine | `machines-code-typed-at-another-one` | A6 |
-| The server lets an account turn the switch, show a code and remove a machine | Only a page that came from elsewhere asked in vain | R2 the owner's alone, done for an account | `machines-work-account-hears-of-the-switch` | A7 |
-| "Paired" and "last used" have each other's day | Only the names were compared | R2 who is paired, with other days | `machines-code-typed-at-another-one` | A8 |
-| A code stays open after it was used | It was noticed only by the button that was missing | R2 code, shown though it was used already | `machines-code-typed-at-another-one` | A15 |
+| Who is paired by a code puts all others out | What was written while a code was typed counted as another program's work | R2 a code typed there, with harm to the switch and who is paired | `machines-code-typed-at-another-one` | 7 |
+| A used code pairs a second machine | A code was held against the page only if no tab had ever shown it | R2 code, taken though it was used already | `machines-code-typed-again` | 29 |
+| Five wrong tries don't end a code | The path said so in its name, and no claim looked | R2 code, refused for another reason; R2 code, taken though it was typed wrong too often | `machines-code-runs-out`, `machines-code-tried-by-a-program` | 89 |
+| A wrong code is said to have run out | Any words of a refusal were taken for the reason | R2 pair, refused for another reason | `machines-code-of-another-one-typed-here` | 165 |
+| After a pairing the page says "The code has run out." | Nobody read that sentence | R2 code, said to have ended another way | `machines-code-typed-at-another-one` | 253 |
+| The question in one machine's row names another | Nobody read the question | R2 remove, asked about another machine | `machines-code-typed-at-another-one` | 11 |
+| The server lets an account turn the switch, show a code and remove a machine | Only a page that came from elsewhere asked in vain | R2 the owner's alone, done for an account | `machines-work-account-hears-of-the-switch` | 2 |
+| "Paired" and "last used" have each other's day | Only the names were compared | R2 who is paired, with other days | `machines-code-typed-at-another-one` | 24 |
+| A code stays open after it was used | It was noticed only by the button that was missing | R2 code, shown though it was used already | `machines-code-typed-at-another-one` | 11 |
+
+Each number is one walk of one seed: the walker gets there by itself, and how soon is luck. Before codes were typed mostly at the machine that isn't paired yet, the first three of them weren't found in 266 to 445 steps.
 
 One stays unfound after 30 minutes: an older answer to a view that is drawn over a newer one. It also couldn't be brought about by hand. Seen only when the walker was led there by hand: a deleted memory takes the next line of the list with it (one walk of 9 minutes deleted a single memory), and "Signed out" is said when no server heard it (two of 17 times that it was pressed no server was there, and each time something else came first).
 
