@@ -19,6 +19,11 @@ All four are red on some machine at 714997bf and cured in 0.25.0.
 
 **A fifth, open in 0.25.0:** with pauses in the walker and its server the walk of row 3 falls there too, by the rule that the account isn't told the private group's name. It was judged on 2026-12-29 and is the walk's fault: the account sees its own thread alone, with the group that T3 Code named last for it (v22/07, rule 12), while the made-up T3 Code takes the thread out of that group in the moment of the takeover. Cured here in the walk: it asks again once the server has heard T3 Code's new word.
 
+**Five more, from 03's runs under load** (2026-12-29, five copies of two files at once on GitHub's Windows: one machine red in 8 of 25 runs, the other in none; Linux green 200 of 200 times). None has turned an ordinary run red so far, and none is judged yet:
+
+- `test_ui_live.py::test_what_a_transcript_shows_is_asked_of_t3_code_at_once` (3 times), `test_a_question_waits_a_moment_for_t3_code_and_no_longer` (2), `test_a_thread_that_only_writes_on_is_left_to_the_round` (2: "words" and "words before a tool") and `test_t3_code_that_knows_later_is_asked_again_a_few_times_and_not_too_often` (1). The one message that was kept has T3 Code asked about both threads in one moment, so a round ran after the test took the first for over. Lead: the helper `settle` stops waiting for the first round after 100 looks and says nothing.
+- `test_vaultscan.py::test_a_note_changed_under_its_second_name_is_seen_after_fifteen_seconds` (2 times).
+
 **A first form was tried** ([evidence/stalls-trial.md](../../evidence/stalls-trial.md)): it finds rows 2 and 4 in 4 of 24 and 3 of 8 seeds at 714997bf and in none after the cures, and a seed that failed fails again in 13 of 15 tries.
 
 ## Behaviour
