@@ -15,13 +15,13 @@ gives it that one; here each such place gets one now and then:
 
 A place is a kind, a file and a line. The seed, the test and the place say whether it gets a pause (one in `ONE_IN`), at
 which of its passes and how long, so none hangs on how many others came before it. A process has `MOST` seconds of them
-for one test, by the clock as it was before a test moved it; a slow program's starts don't count.
+for one test, by the clock as it was before a test moved it; a slow program's starts don't count there, and are no longer
+late once they took `MOST_SLOW` together.
 
 Besides, no file counts as freshly written: the two ticks of `vaultscan` are 0 in every test.
 
-A test with a mark of `LEFT_OUT` gets nothing of all this. One marked `falls_when_stalled` is counted and not run; to
-work on it, take the mark off. A red test says its seed, its pauses and the command that plays it again. Two threads can
-still swap places from one run to the next, so it isn't bound to fall each time.
+A test with a mark of `LEFT_OUT` gets nothing of all this. A red test says its seed, its pauses and the command that
+plays it again. Two threads can still swap places from one run to the next, so it isn't bound to fall each time.
 
 What it doesn't see: a pause inside a program that a test starts, hooks among them. The one exception is the walks' own
 server (`scripts/walks/child.py`), which is told the seed and the test, and writes its pauses down (`for_a_process`)."""
@@ -46,9 +46,8 @@ from typing import Any, NamedTuple
 
 import pytest
 
-ONE_IN, LAST_PASS, SHORTEST, LONGEST, MOST = 10, 20, 0.05, 1.5, 5.0
+ONE_IN, LAST_PASS, SHORTEST, LONGEST, MOST, MOST_SLOW = 10, 20, 0.05, 1.5, 5.0, 60.0
 LEFT_OUT = ("own_clock", "speed", "wheels", "smoke")
-KNOWN = "falls_when_stalled"
 INSIDE = "STALLS_INSIDE"
 """The variable that tells the walks' server process to make its locks and threads here too."""
 
@@ -84,7 +83,7 @@ class _Now:
 
     def begins(self, test: str | None) -> None:
         with self.lock:
-            self.test, self.left, self.passes, self.plans = test, MOST, dict[tuple[str, str], int](), dict[tuple[str, str], tuple[int, float] | None]()
+            self.test, self.left, self.slow_left, self.passes, self.plans = test, MOST, MOST_SLOW, dict[tuple[str, str], int](), dict[tuple[str, str], tuple[int, float] | None]()
             self.had, self.beside = list[Pause](), list[Path]()
 
     def draw(self, kind: str, place: str) -> float:
@@ -102,9 +101,10 @@ class _Now:
             nth = self.passes[at] = self.passes.get(at, 0) + 1
             is_slow = kind == "slow program"
             seconds = plan[1] if is_slow else min(plan[1], self.left)
-            if not is_slow and nth != plan[0] or seconds <= 0:
+            if (self.slow_left <= 0 if is_slow else nth != plan[0] or seconds <= 0):
                 return 0.0
             self.left -= 0 if is_slow else seconds
+            self.slow_left -= seconds if is_slow else 0
             if not is_slow or nth == 1:
                 self.had.append(Pause(kind, place, nth, seconds))
                 if self.notes:
@@ -208,16 +208,27 @@ def _begins_late(start: Callable[[threading.Thread], None]) -> Callable[[threadi
 
 
 def _late_by(argv: Sequence[Any], named: dict[str, Any]) -> float:
-    """How late a program begins. One that isn't there fails as ever, so it is looked for first."""
+    """How late a program begins. One that isn't there fails as ever, so it is looked for first, and so does a file that
+    the system doesn't start: a shell takes such a one for a script."""
     if _now.test is None or os.name == "nt" or named.get("shell") or named.get("executable") not in (None, argv[0]):
         return 0.0
     program, path = os.fsdecode(argv[0]), (named.get("env") or os.environ).get("PATH", os.defpath)
     if os.sep in program:
         program = os.path.join(os.fsdecode(named.get("cwd") or ""), program)
-    place = _place()
-    if place is None or not shutil.which(program, path=path):
+    place, found = _place(), shutil.which(program, path=path)
+    if place is None or not found or not _is_started_by_the_system(found):
         return 0.0
     return _now.draw("slow program", place) or _now.draw("program", place)
+
+
+def _is_started_by_the_system(program: str) -> bool:
+    """Whether its first bytes are a script's that names its program, or those of a program of Linux or macOS."""
+    try:
+        with open(program, "rb") as file:
+            begins = file.read(4)
+    except OSError:
+        return False
+    return begins[:2] == b"#!" or begins in (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 
 
 def _program_begins_late(init: Callable[..., None]) -> Callable[..., None]:
@@ -293,12 +304,6 @@ def pytest_report_header(config: pytest.Config) -> str:
     return f"stalls: seed {config.getoption('--stalls')}"
 
 
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    for item in items:
-        if mark := item.get_closest_marker(KNOWN):
-            item.add_marker(pytest.mark.skip(reason=f"{KNOWN}: {mark.args[0]}"))
-
-
 def _id_of(item: pytest.Item) -> str:
     """Without what xdist adds for a group (`--dist=loadgroup`): a test has the same pauses with workers and without."""
     groups = {str(mark.args[0] if mark.args else mark.kwargs.get("name", "default")) for mark in item.iter_markers("xdist_group")}
@@ -307,7 +312,7 @@ def _id_of(item: pytest.Item) -> str:
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_protocol(item: pytest.Item) -> Iterator[None]:
-    if any(item.get_closest_marker(name) for name in (*LEFT_OUT, KNOWN)):
+    if any(item.get_closest_marker(name) for name in LEFT_OUT):
         return (yield)
     from erudition import vaultscan
 
@@ -330,9 +335,3 @@ def pytest_runtest_makereport(item: pytest.Item) -> Iterator[None]:
         again = f"uv run pytest -p stalls --stalls={shlex.quote(_now.seed)} {shlex.quote(_now.test)}"
         report.sections.append(("Stalls", "\n".join([f"seed {_now.seed}, {len(had)} pauses", *(f"  {one}" for one in had), f"again: {again}"])))
     return report
-
-
-def pytest_terminal_summary(terminalreporter: Any) -> None:
-    known = [one for one in terminalreporter.stats.get("skipped", []) if KNOWN in str(one.longrepr)]
-    if known:
-        terminalreporter.write_line(f"{len(known)} tests are known to fall when stalled, and weren't run")

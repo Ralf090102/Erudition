@@ -540,6 +540,7 @@ def test_a_note_that_is_just_being_replaced_is_waited_for(vault, monkeypatch, re
     assert vaultscan.Kept(vault).scan().text(rel) == "# a\n"
 
 
+@pytest.mark.own_clock("notes that another program holds cost a look 0.3 s together, and once")
 def test_notes_that_stay_in_use_are_waited_for_together_and_once(vault, monkeypatch):
     names = ("a.md", "b.md", "c.md")
     for name in names:

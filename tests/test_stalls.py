@@ -36,9 +36,9 @@ class Said(NamedTuple):
 def run(tmp_path):
     """Runs a project with one file of tests. `often` and `long` replace the plugin's one in ten and 0.05 to 1.5 s. Where
     each place is held up (`often=1`), it is at its first pass."""
-    def _run(tests: str, *options: str, seed: str = "7", often: int = 10, long: float = 0.01, most: float = 5.0) -> Said:
-        (tmp_path / "pyproject.toml").write_text(f'[tool.pytest.ini_options]\npythonpath = ["{TESTS}"]\nmarkers = ["own_clock", "falls_when_stalled", "speed"]\n', encoding="utf-8")
-        (tmp_path / "conftest.py").write_text(f"import stalls\nstalls.ONE_IN, stalls.LAST_PASS, stalls.SHORTEST, stalls.LONGEST, stalls.MOST = {often}, {1 if often == 1 else 20}, {long}, {long}, {most}\n", encoding="utf-8")
+    def _run(tests: str, *options: str, seed: str = "7", often: int = 10, long: float = 0.01, most: float = 5.0, slow: float = 60.0) -> Said:
+        (tmp_path / "pyproject.toml").write_text(f'[tool.pytest.ini_options]\npythonpath = ["{TESTS}"]\nmarkers = ["own_clock", "speed"]\n', encoding="utf-8")
+        (tmp_path / "conftest.py").write_text(f"import stalls\nstalls.ONE_IN, stalls.LAST_PASS, stalls.SHORTEST, stalls.LONGEST, stalls.MOST, stalls.MOST_SLOW = {often}, {1 if often == 1 else 20}, {long}, {long}, {most}, {slow}\n", encoding="utf-8")
         (tmp_path / "test_it.py").write_text(f"import subprocess, sys, threading, time\nimport pytest\n\n\n{tests}", encoding="utf-8")
         done = subprocess.run([sys.executable, "-P", "-m", "pytest", "-q", "-p", "stalls", *([f"--stalls={seed}"] if seed else []), "-p", "no:cacheprovider", *options],
                               cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=60, check=False)
@@ -128,8 +128,16 @@ def test_one_that_is_ended_leaves_no_pipe_open():
 def test_one_that_isnt_there():
     with pytest.raises(FileNotFoundError):
         subprocess.run(["no-such-program-anywhere"])
+
+
+def test_one_that_the_system_doesnt_start(tmp_path):
+    for name, begins in (("no-program", b"not a program\\n"), ("empty", b"")):
+        (tmp_path / name).write_bytes(begins)
+        (tmp_path / name).chmod(0o755)
+        with pytest.raises(OSError, match="Exec format error"):
+            subprocess.run([tmp_path / name])
 ''', often=1, long=1.0)
-    assert (said.code, "4 passed" in said.text) == (0, True), said.text
+    assert (said.code, "5 passed" in said.text) == (0, True), said.text
 
 
 def test_a_program_that_is_slow_is_so_at_each_start_from_one_line_and_costs_none_of_the_tests_seconds(run):
@@ -144,6 +152,20 @@ def test_it():
 ''', often=1, long=0.3, most=0.2)
     assert "\nE   " in said.text and "ZeroDivisionError" in said.text, said.text
     assert [re.sub(r" at [^,]+", "", one) for one in said.pauses("test_it")] == ["slow program, each time: 0.30 s", "wait, pass 1: 0.20 s"]
+
+
+def test_slow_programs_cost_a_test_a_minute_at_most(run):
+    """One that starts hundreds of them would run into its own time limit."""
+    said = run('''
+def test_it():
+    took = []
+    for _ in range(4):
+        began = time.monotonic()
+        subprocess.run(["/bin/sh", "-c", ":"])
+        took.append(time.monotonic() - began)
+    assert [one >= 0.3 for one in took] == [True, True, False, False], took
+''', often=1, long=0.3, most=0, slow=0.5)
+    assert (said.code, "1 passed" in said.text) == (0, True), said.text
 
 
 def test_a_program_begins_late_once_or_each_time(run):
@@ -186,7 +208,7 @@ def test_ends_its_threads():
     assert all(said.pauses(test) for test in ("test_moves_the_clock", "test_has_a_limit", "test_ends_its_threads"))
 
 
-def test_a_test_with_a_clock_of_its_own_is_left_alone_and_one_that_is_known_to_fall_is_counted(run):
+def test_a_test_with_a_clock_of_its_own_is_left_alone(run):
     said = run('''
 from erudition import vaultscan
 
@@ -208,13 +230,8 @@ def test_its_own():
 def test_an_ordinary_one():
     took, ticks = waits()
     assert took >= 0.3 and ticks == (0, 0)
-
-
-@pytest.mark.falls_when_stalled("specs/backlog.md")
-def test_known():
-    raise AssertionError
 ''', often=1, long=0.3)
-    assert said.code == 0 and "1 tests are known to fall when stalled, and weren't run" in said.text and "2 passed, 1 skipped" in said.text, said.text
+    assert said.code == 0 and "2 passed" in said.text, said.text
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="the walks' server is a fork")
