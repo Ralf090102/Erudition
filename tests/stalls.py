@@ -20,9 +20,8 @@ late once they took `MOST_SLOW` together.
 
 Besides, no file counts as freshly written: the two ticks of `vaultscan` are 0 in every test.
 
-A test with a mark of `LEFT_OUT` gets nothing of all this. One marked `falls_when_stalled` is counted and not run; to
-work on it, take the mark off. A red test says its seed, its pauses and the command that plays it again. Two threads can
-still swap places from one run to the next, so it isn't bound to fall each time.
+A test with a mark of `LEFT_OUT` gets nothing of all this. A red test says its seed, its pauses and the command that
+plays it again. Two threads can still swap places from one run to the next, so it isn't bound to fall each time.
 
 What it doesn't see: a pause inside a program that a test starts, hooks among them. The one exception is the walks' own
 server (`scripts/walks/child.py`), which is told the seed and the test, and writes its pauses down (`for_a_process`)."""
@@ -49,7 +48,6 @@ import pytest
 
 ONE_IN, LAST_PASS, SHORTEST, LONGEST, MOST, MOST_SLOW = 10, 20, 0.05, 1.5, 5.0, 60.0
 LEFT_OUT = ("own_clock", "speed", "wheels", "smoke")
-KNOWN = "falls_when_stalled"
 INSIDE = "STALLS_INSIDE"
 """The variable that tells the walks' server process to make its locks and threads here too."""
 
@@ -306,12 +304,6 @@ def pytest_report_header(config: pytest.Config) -> str:
     return f"stalls: seed {config.getoption('--stalls')}"
 
 
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    for item in items:
-        if mark := item.get_closest_marker(KNOWN):
-            item.add_marker(pytest.mark.skip(reason=f"{KNOWN}: {mark.args[0]}"))
-
-
 def _id_of(item: pytest.Item) -> str:
     """Without what xdist adds for a group (`--dist=loadgroup`): a test has the same pauses with workers and without."""
     groups = {str(mark.args[0] if mark.args else mark.kwargs.get("name", "default")) for mark in item.iter_markers("xdist_group")}
@@ -320,7 +312,7 @@ def _id_of(item: pytest.Item) -> str:
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_protocol(item: pytest.Item) -> Iterator[None]:
-    if any(item.get_closest_marker(name) for name in (*LEFT_OUT, KNOWN)):
+    if any(item.get_closest_marker(name) for name in LEFT_OUT):
         return (yield)
     from erudition import vaultscan
 
@@ -343,9 +335,3 @@ def pytest_runtest_makereport(item: pytest.Item) -> Iterator[None]:
         again = f"uv run pytest -p stalls --stalls={shlex.quote(_now.seed)} {shlex.quote(_now.test)}"
         report.sections.append(("Stalls", "\n".join([f"seed {_now.seed}, {len(had)} pauses", *(f"  {one}" for one in had), f"again: {again}"])))
     return report
-
-
-def pytest_terminal_summary(terminalreporter: Any) -> None:
-    known = [one for one in terminalreporter.stats.get("skipped", []) if KNOWN in str(one.longrepr)]
-    if known:
-        terminalreporter.write_line(f"{len(known)} tests are known to fall when stalled, and weren't run")
