@@ -592,6 +592,13 @@ def _keeps_another(ui) -> None:
     _after(ui, "/api/memory-keep", does)
 
 
+def _keeps_no_copy(ui) -> None:
+    from erudition import memories
+
+    writes = memories.write_bytes_atomic
+    memories.write_bytes_atomic = lambda vault, path, data: None if path.parent.name == "memory-trash" and path.suffix == ".md" else writes(vault, path, data)
+
+
 def _tells_of_all_that_was_deleted(ui) -> None:
     from erudition import memories
 
@@ -711,7 +718,7 @@ BROKEN = {"a document stays old": _stays_old, "done is said and nothing is writt
           "an account reads all": _shows_all, "a question breaks": _breaks, "each question breaks": _breaks_all,
           "a memory loses its rest": _drops_the_rest, "a draft's neighbour goes": _takes_the_neighbour, "a draft is logged for another project": _logs_for_another_project,
           "a draft is logged today": _logs_for_today, "a heading goes with a tick": _drops_a_heading, "an objective stands elsewhere": _puts_it_elsewhere,
-          "a move leaves what stands below": _leaves_what_stands_below, "two others are kept": _keeps_another, "an approval loses": _approving_loses, "all that was deleted is told": _tells_of_all_that_was_deleted,
+          "a move leaves what stands below": _leaves_what_stands_below, "two others are kept": _keeps_another, "an approval loses": _approving_loses, "all that was deleted is told": _tells_of_all_that_was_deleted, "a deleted memory isn't kept": _keeps_no_copy,
           "a line goes to another's inbox": _takes_the_wrong_inbox,
           "a long line is cut": _cuts_long_lines, "an objective beside it is unticked": _unticks_another, "a tick has another day": _ticks_with_another_day, "an untick leaves the day": _unticks_and_leaves_the_day, "a memory isn't listed again": _forgets_the_list, "a memory is listed elsewhere": _puts_the_list_in_another_order, "a sign-out ends each login": _ends_all_logins, "another setting is set": _sets_another,
           "reading writes": _writes_as_it_reads, "what others wrote goes": _drops_what_others_wrote, "a login never ends": _keeps_logins, "access stays when it can't be read": _keeps_access, "what is done goes again": _puts_back, "a sync sends nothing": _sends_nothing, "a sync never ends": _syncs_for_good, "nothing tells of a change": _gives_no_tags, "a question hangs": _hangs}

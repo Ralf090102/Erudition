@@ -1062,8 +1062,17 @@ class Judge:
         self._may_go(tab, was or "", is_kept=verb == "delete")
         if verb == "delete":
             self.typed = [one for one in self.typed if one.tab != tab or one.edit != f"memory {id}"]
-            self.lists[_undo_of(id, was or "")] = stood
-            self._claim(tab, verb, id, r"Deleted\.", lambda: "its file is still there" if rel in self.disk() else "the list of the memories still names it" if ledger.listed(rel, self.disk()) else None,
+            self.lists[undo := _undo_of(id, was or "")] = stood
+
+            def is_kept() -> str | None:
+                now = self.disk()
+                if rel in now:
+                    return "its file is still there"
+                if ledger.listed(rel, now):
+                    return "the list of the memories still names it"
+                return None if now.get(f"my-vault/.erudition/memory-trash/{undo}.md") == was else "the trash doesn't have what it said"
+
+            self._claim(tab, verb, id, r"Deleted\.", is_kept,
                         lambda: ledger.not_back(rel, was, entries, self.disk(), stood), rights=ledger.memory_gone(tab, verb, rel, was or "", self.before))
         else:
             whole = self.value(tab, f"text memory {id}")

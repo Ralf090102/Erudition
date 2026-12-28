@@ -77,6 +77,7 @@ Each has its path in `scripts/walks/paths/open/`, and why it waits stands in v22
 - **`R4-12`, `R4-25`**: the server doesn't tell the open page of a thread that something changed when the thread's account lost its access, or when no session has begun in it; the latter looks every ten seconds.
 - **`R4-13`**: "1 selected" stands beside a draft whose neighbour went.
 - **`R4-28`**: "See what changes", pressed in the very second in which what waits is taken back and comes again, says "Nothing: access is this way already" and stays so.
+- **From set H's reader, none with a path:** why an objective failed is said twice for up to three seconds once its closed "Later" group is opened. The message at the foot goes after six seconds, also in a tab that nobody looks at, and the note doesn't say it again. It can name an objective that the account ticked just before its project was taken away. "This is gone. Your text is still here to copy." stands on Home also when the thread runs on and only Compact went. When two settings are saved together and one row has said something since, a screen reader hears no "Saved" for the other.
 
 ## Another machine's page
 

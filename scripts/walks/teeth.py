@@ -173,6 +173,7 @@ SAYS_DONE = [
     Tooth("R1 project/text; R2 add an objective", "a new objective isn't in its note", OBJECTIVE, server=DONE),
     Tooth("R1 memories/text; R2 save", "a memory that is saved stays as it was", SAVE, server=DONE),
     Tooth("R2 delete", "a memory that is deleted is still there", DELETE, server=DONE),
+    Tooth("R2 delete", "a memory that is deleted from its folded card isn't in the trash", [*MEMORIES, press("fold to tidy"), press("same delete *"), press("same sure *")], server="a deleted memory isn't kept"),
     Tooth("R2 restore", "a memory that is brought back isn't there", [*DELETE, *RESTORE], server=f"{DONE}: memories/undo"),
     Tooth("R2 keep", "two memories that are both to stay are listed again", KEEP, server=DONE),
     Tooth("R2 bring back", "what was kept is brought back, and isn't", [*KEEP, press("bring back")], server=f"{DONE}: all"),

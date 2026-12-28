@@ -266,7 +266,7 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 
 ## How the walker is held to its rules
 
-- `run.py --teeth` plays 132 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
+- `run.py --teeth` plays 133 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
 - `run.py --saved` plays every path of the page, and `run.py --server --saved` and `tests/test_walks.py` those of the server alone. An open one that holds is a failure ("it holds now, so it can move up"), and so are an empty folder, a path that `known.json` doesn't list, a step that can't be taken any more, and a held path that passes over something else than the list says.
 - `tests/test_walks.py` holds the names over `paths/open/`: no `*` for a view, none at all for R3, and a cause only from a list of causes that `oracle.py` checks.
 
@@ -322,7 +322,7 @@ Another fresh reader planted ten faults on 2026-12-28 and led the walker to each
 | An objective that is opened again keeps the day on which it was done | The right to tick a line didn't look at the day of one that is open | R2 tick, with harm to a project's note |
 | The search offers an account the names of all projects | The only hidden project was named in a note that the account may read, so its bare name counted as known | R3 search, in the answer |
 
-A fourth reader read only what was done about these, the same day. It led the walker to nine more faults by hand; two were walked past, an answer that names the archive's notes or the owner's memory files to an account, and it is told of such names since. It also found one false alarm, a memory that is deleted from its folded card, which is gone.
+A fourth reader read only what was done about these, the same day. It led the walker to nine more faults by hand; two were walked past, an answer that names the archive's notes or the owner's memory files to an account, and it is told of such names since. It also found one false alarm, a memory that is deleted from its folded card, which is gone. The next reader found that its cure had opened a gap: a deleted memory of which the trash has an empty copy or none was passed over. The claim of a delete asks for the copy now.
 
 One stays unfound after 30 minutes: an older answer to a view that is drawn over a newer one. It also couldn't be brought about by hand. Seen only when the walker was led there by hand: a deleted memory takes the next line of the list with it (one walk of 9 minutes deleted a single memory), and "Signed out" is said when no server heard it (two of 17 times that it was pressed no server was there, and each time something else came first).
 
