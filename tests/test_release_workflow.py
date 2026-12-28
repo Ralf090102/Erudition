@@ -497,7 +497,7 @@ def test_the_run_with_stalls_starts_by_the_clock_and_by_hand_and_is_full_once_it
     it, so it is no check that `main` could wait for."""
     stalls = _yaml(_read("stalls"))
     look, stalled, last = (stalls["jobs"][name] for name in ("look", "stalled", "stalls"))
-    assert (stalls["name"], set(stalls["on"]), len(stalls["on"]["schedule"])) == ("Stalls", {"schedule", "workflow_dispatch"}, 1)
+    assert (stalls["name"], set(stalls["on"]), len(stalls["on"]["schedule"])) == ("Stalls", {"schedule", "workflow_dispatch", "push"}, 1)
     [asked] = [step["run"] for step in _steps(look) if "run" in step]
     assert asked.startswith(f"python3 scripts/already_tested.py --workflow stalls.yml --last-job {last['name']} ")
     assert look["outputs"] == {"covered": "${{ steps.look.outputs.covered }}"}
