@@ -24,4 +24,4 @@ A history, a chart, a limit that fails, numbers in the page; measuring `session-
 
 ## Depends on
 
-05 (`CLAUDE.md`'s lines on speed). On the PC: the plan's "Needed" 6.
+05 (`CLAUDE.md`'s lines on speed), 17 (the order of the plan). On the PC: the plan's "Needed" 6.
