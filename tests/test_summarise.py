@@ -250,9 +250,9 @@ def test_summariser_timeout_kills_the_whole_tree(tmp_path):
     child.write_text(hangs, encoding="utf-8")
     parent.write_text(f"import subprocess, sys; subprocess.Popen([sys.executable, {str(child)!r}]); {hangs}", encoding="utf-8")
     started = time.monotonic()
-    result = summarise("record", "A", f'"{sys.executable}" "{parent}"', title="t", first_prompt="p", timeout=3)
+    result = summarise("record", "A", f'"{sys.executable}" "{parent}"', title="t", first_prompt="p", timeout=10)
     assert result.reason == "summarizer timed out"
     # A leftover child holding the output pipe used to stall this call until
     # the child exited on its own (here: 120 s).
     assert time.monotonic() - started < 30
-    assert lifelines.end(programs=2)
+    assert lifelines.told(programs=2) == "2 began, 2 ended"

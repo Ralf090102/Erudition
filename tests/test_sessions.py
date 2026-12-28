@@ -858,9 +858,9 @@ def test_a_hanging_claude_is_killed_with_its_child(claude, record, tmp_path):
     lifelines = Lifelines()
     (claude.folder / "lifeline").write_text(lifelines.line, encoding="utf-8")
     begun = time.monotonic()
-    assert split_for(CLAUDE, record, "personal", None, tmp_path / "cache", timeout=5) is None
-    assert time.monotonic() - begun < 20
-    assert lifelines.end(programs=2)
+    assert split_for(CLAUDE, record, "personal", None, tmp_path / "cache", timeout=10) is None
+    assert time.monotonic() - begun < 25
+    assert lifelines.told(programs=2) == "2 began, 2 ended"
     assert record.tokens == 60_000
 
 

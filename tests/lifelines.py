@@ -14,19 +14,25 @@ class Lifelines:
         self._listener = socket.create_server(("127.0.0.1", 0))
         self.line = f"import socket; lifeline = socket.create_connection({self._listener.getsockname()!r})"
 
-    def end(self, programs: int, seconds: float = 10) -> bool:
-        """Whether so many programs took hold and every one of them has ended, waiting `seconds` for it at most."""
-        until = time.monotonic() + seconds
+    def told(self, programs: int, seconds: float = 10) -> str:
+        """How many of so many programs took hold and how many of them have ended, waiting `seconds` for it at most: a
+        program that never took hold is a machine that was too slow for the test, one that hasn't ended was missed."""
+        until, began, ended = time.monotonic() + seconds, 0, 0
         with self._listener:
             for _ in range(programs):
                 try:
                     self._listener.settimeout(max(0.01, until - time.monotonic()))
                     held = self._listener.accept()[0]
-                    with held:
+                except TimeoutError:
+                    break
+                began += 1
+                with held:
+                    try:
                         held.settimeout(max(0.01, until - time.monotonic()))
                         held.recv(1)
-                except ConnectionResetError:
-                    continue  # platform: how Windows tells that a program was ended
-                except TimeoutError:
-                    return False
-        return True
+                        ended += 1
+                    except ConnectionResetError:
+                        ended += 1  # platform: how Windows tells that a program was ended
+                    except TimeoutError:
+                        continue
+        return f"{began} began, {ended} ended"
