@@ -32,38 +32,37 @@ since a text may name both. A PowerShell command is judged by the commands that
 
 from __future__ import annotations
 
-import ast
 import math
 import os
 import posixpath
 import re
 import shlex
-import socket
 import sys
 import time
-import warnings
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from itertools import accumulate, chain, dropwhile, pairwise, takewhile, zip_longest
 from pathlib import Path, PureWindowsPath
 from types import ModuleType
-from typing import NamedTuple
-from urllib.parse import unquote
 
 from erudition import access, shellread
 from erudition.manifest import folded
-from erudition.shellread import LIVE, Pipeline
+from erudition.records import field, record
+from erudition.shellread import LIVE, Pipeline, lazily
 from erudition.shellread import program as _program
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    import ast
 
 BLOCK = 2
 ALLOW = 0
 
 _GLOBAL_OPTIONS_TAKING_A_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
-_JOINERS = re.compile(r"([;&|\n]+)")
-_STRIP = re.compile(r"[\"'`()$]")
+_JOINERS = lazily(r"([;&|\n]+)")
+_STRIP = lazily(r"[\"'`()$]")
 
 
 class Answers(dict):
@@ -200,7 +199,7 @@ def _judge(sub: str, rest: list[str]) -> str | None:
 
 
 _ACCESS_FILES = ("machines.toml", "access.lock")
-_ACCESS_FILE = re.compile(r"machines\.toml|access\.lock", re.IGNORECASE)
+_ACCESS_FILE = lazily(r"machines\.toml|access\.lock", re.IGNORECASE)
 
 
 def _access_file(text: str) -> re.Match[str] | None:
@@ -208,19 +207,19 @@ def _access_file(text: str) -> re.Match[str] | None:
     return _ACCESS_FILE.search(folded(text))
 
 
-_QUOTING = re.compile(r"[\"'\\]")
-_FRAGMENT = re.compile(r"[\s=@,;<>|&()\"'`]+|(?<![A-Za-z]):|(?<=[A-Za-z]{2}):")
-_PLAIN_WORD = re.compile(r"[\w./\\~+@:=,-]*")
-_SPACE = re.compile(r"\s")
-_GLOB = re.compile(r"[*?\[]")
-_INTERPRETER = re.compile(
+_QUOTING = lazily(r"[\"'\\]")
+_FRAGMENT = lazily(r"[\s=@,;<>|&()\"'`]+|(?<![A-Za-z]):|(?<=[A-Za-z]{2}):")
+_PLAIN_WORD = lazily(r"[\w./\\~+@:=,-]*")
+_SPACE = lazily(r"\s")
+_GLOB = lazily(r"[*?\[]")
+_INTERPRETER = lazily(
     r"(?:python|pypy)[\d.]*|(?:ba|z|da|k|fi|c|tc)?sh|node|deno|bun|ruby|perl|php|lua|[gmn]?awk|osascript|pwsh|powershell"
     r"|cmd|ssh|eval|watch|su|script|parallel|expect|tclsh|xonsh|nu", re.IGNORECASE)
-_PYTHON = re.compile(r"\bpython[\d.]*(?:\.exe)?\b", re.IGNORECASE)
-_ADMIN_CODE = re.compile(r"\b(write_lock|access_cli|access_plan|accesspage|scope_cli|cli\.main)\b")
-_NAMES_PYTHON = re.compile(rf"(?<=\s-\w){_PYTHON.pattern[2:]}|{_PYTHON.pattern}", re.IGNORECASE)
+_PYTHON = lazily(r"\bpython[\d.]*(?:\.exe)?\b", re.IGNORECASE)
+_ADMIN_CODE = lazily(r"\b(write_lock|access_cli|access_plan|accesspage|scope_cli|cli\.main)\b")
+_NAMES_PYTHON = lazily(rf"(?<=\s-\w){_PYTHON.pattern[2:]}|{_PYTHON.pattern}", re.IGNORECASE)
 _IS_PYTHON = r"\bpython[\d.]*+(?:\.exe)?\b(?![/\\])"
-_NAMES_EITHER = re.compile(rf"{_ADMIN_CODE.pattern}|{_IS_PYTHON}", re.IGNORECASE)
+_NAMES_EITHER = lazily(rf"{_ADMIN_CODE.pattern}|{_IS_PYTHON}", re.IGNORECASE)
 _OF_THE_SHELL = r"[{}!]|do|done|elif|else|esac|fi|if|then|time|until|while"
 _IN_SED = (rf"\0(?:[\s;{{}}!,$+~\d{LIVE}]|/(?:[^/\\\0]|\\[^\0])*/[IM]*|[pdqQ=DGHNPhnxg]|[sy](?P<by>[^\s\\\0])"
            r"(?:(?!(?P=by)|\[\^?\]?[^\]\0]*(?P=by))[^\\\0]|\\[^\0])*(?P=by)(?:(?!(?P=by))[^\\\0]|\\[^\0])*(?P=by)[gpiIM\d]*)*")
@@ -237,35 +236,35 @@ _TAKES_TEXT = {
 `python -m` too, `=` for a command that only sets variables, and what `find` starts has words of its own."""
 _STARTS_BY_ITSELF = frozenset("black gh git mypy pytest rg ruff".split())
 """Those of them that start what a hook, a setting or a plugin names, or load code from the folder they stand in."""
-_OPTIONS_DO_MORE = re.compile(r"(?:[ef]?grep|fd|find|git\0(?:.*\0)?(?:diff|grep|log|show|stash)|mypy|pytest|rg|ruff|sed|sort|uniq)(?:\0|\Z)", re.DOTALL)
+_OPTIONS_DO_MORE = lazily(r"(?:[ef]?grep|fd|find|git\0(?:.*\0)?(?:diff|grep|log|show|stash)|mypy|pytest|rg|ruff|sed|sort|uniq)(?:\0|\Z)", re.DOTALL)
 """And those that start another one or write a file by an option, which may be in a word that only the shell knows."""
-_KEEPS = re.compile(r"=(?=.*=)|(?:add-content|cp|export|for|mv|out-file|pbcopy|read|set-content|tee)(?:\0|\Z)|sed\0(?:.*\0)?-\w*i|(?:ruff|sort)\0(?:.*\0)?-(?:\w*o|-o)|find\0.*\0-f(?:print|ls)"
+_KEEPS = lazily(r"=(?=.*=)|(?:add-content|cp|export|for|mv|out-file|pbcopy|read|set-content|tee)(?:\0|\Z)|sed\0(?:.*\0)?-\w*i|(?:ruff|sort)\0(?:.*\0)?-(?:\w*o|-o)|find\0.*\0-f(?:print|ls)"
                     rf"|uniq(?:\0-[^\0]+)*\0[^\0]+\0[^\0]|printf\0(?:-v|-?{LIVE})|.*\0--ou", re.DOTALL)
-_SETS_WHAT_RUNS = re.compile(r"\w*(?:path|cmd|preload|libraries)\+?=.*", re.IGNORECASE | re.DOTALL)
-_WHERE_PROGRAMS_LIE = re.compile(r"(?!/(?:usr/)?bin/).*(?:bin|shims)(?:[/\\].*)?", re.IGNORECASE | re.DOTALL)
-_NO_FILE = re.compile(r"\d+|/dev/(?:null|stdout|stderr|tty)")
-_INLINE_CODE = re.compile(r"-[A-Za-z]*[ceE]|-p|-r|--eval|--print|-Command|/c")
+_SETS_WHAT_RUNS = lazily(r"\w*(?:path|cmd|preload|libraries)\+?=.*", re.IGNORECASE | re.DOTALL)
+_WHERE_PROGRAMS_LIE = lazily(r"(?!/(?:usr/)?bin/).*(?:bin|shims)(?:[/\\].*)?", re.IGNORECASE | re.DOTALL)
+_NO_FILE = lazily(r"\d+|/dev/(?:null|stdout|stderr|tty)")
+_INLINE_CODE = lazily(r"-[A-Za-z]*[ceE]|-p|-r|--eval|--print|-Command|/c")
 _ENV_SPLITS = ("-S", "--split-string")
 _FOLDER_OPTIONS = ("-C", "--chdir", "--directory", "--git-dir", "--work-tree")
 _MOST_FOLDERS = 64
-_ADMIN = re.compile(r"(?<![\w.-])([\w.-]++)(?=\s++(access\s+(?:approve|migrate|purge|suggest|show|export)|zone"
+_ADMIN = lazily(r"(?<![\w.-])([\w.-]++)(?=\s++(access\s+(?:approve|migrate|purge|suggest|show|export)|zone"
                     r"|scope\s+(?:add|show|export))\b)", re.IGNORECASE)
-_OTHER_PYTHON = re.compile(r"py|(?:i|b|pt)python[\d.]*(?:@.*)?|pythonw|pypy[\d.]*")
+_OTHER_PYTHON = lazily(r"py|(?:i|b|pt)python[\d.]*(?:@.*)?|pythonw|pypy[\d.]*")
 _ITS_INPUT = {"-", "/dev/stdin", "/dev/fd/0"}
 _STARTS_ERUDITION = r"\b(main|link_for|_running_link|run|serve)\b(?!\.__(?:code|doc)__)"
 """What `erudition.cli` and `erudition.ui` run their commands or give a login by: asked only of code that Python is given."""
 _OPENS_THE_DOOR = r"\b(Host|Visitor|Book|Switch|Tailscale)\b"
 """What `erudition.door` and `erudition.tailscale` open this machine's page to others by, or another machine's."""
-_RUNS_IT = re.compile(r"\berudition\.__main__\b|\brun_module\(\W*erudition\b")
-_IMPORTS_IT = re.compile(r"\berudition\.(?:cli|ui)\s+import\b\s*(\([^()]*|[^\n;(]*)")
-_IMPORTS_THE_DOOR = re.compile(r"\berudition\.(?:door|tailscale)\s+import\b\s*(\([^()]*|[^\n;(]*)")
-_NAMES_THE_DOOR = re.compile(r"\b(?:door|tailscale)\b(?:\s+as\s+(\w+))?")
-_FROM_ERUDITION = re.compile(r"\berudition\s+import\b\s*(\([^()]*|[^\n;(]*)|\berudition\.((?:door|tailscale)\b(?:\s+as\s+\w+)?)")
-_USES_THE_DOOR = re.compile(rf"\b(\w+)[\\\"')\]]*(?:\s*\.\s*|\s*,\s*[\\\"']+){_OPENS_THE_DOOR}")
+_RUNS_IT = lazily(r"\berudition\.__main__\b|\brun_module\(\W*erudition\b")
+_IMPORTS_IT = lazily(r"\berudition\.(?:cli|ui)\s+import\b\s*(\([^()]*|[^\n;(]*)")
+_IMPORTS_THE_DOOR = lazily(r"\berudition\.(?:door|tailscale)\s+import\b\s*(\([^()]*|[^\n;(]*)")
+_NAMES_THE_DOOR = lazily(r"\b(?:door|tailscale)\b(?:\s+as\s+(\w+))?")
+_FROM_ERUDITION = lazily(r"\berudition\s+import\b\s*(\([^()]*|[^\n;(]*)|\berudition\.((?:door|tailscale)\b(?:\s+as\s+\w+)?)")
+_USES_THE_DOOR = lazily(rf"\b(\w+)[\\\"')\]]*(?:\s*\.\s*|\s*,\s*[\\\"']+){_OPENS_THE_DOOR}")
 _LONGEST_CODE = 100_000
-_INLINE_PYTHON = re.compile(r"-[bBdEhiIOPqRsSuvVx]*c(.*)", re.DOTALL)
-_NAMES_IT = re.compile(r"\b(?:cli|ui)\s+as\s+(\w+)|\b(\w+)\s*=(?=[^\n;=]*\berudition\.(?:cli|ui)\b)")
-_USES_IT = re.compile(rf"\b(\w+)[\\\"')\]]*(?:\s*\.\s*|\s*,\s*[\\\"']+){_STARTS_ERUDITION}")
+_INLINE_PYTHON = lazily(r"-[bBdEhiIOPqRsSuvVx]*c(.*)", re.DOTALL)
+_NAMES_IT = lazily(r"\b(?:cli|ui)\s+as\s+(\w+)|\b(\w+)\s*=(?=[^\n;=]*\berudition\.(?:cli|ui)\b)")
+_USES_IT = lazily(rf"\b(\w+)[\\\"')\]]*(?:\s*\.\s*|\s*,\s*[\\\"']+){_STARTS_ERUDITION}")
 _REMOTE_CHANGES = {"add", "set-url", "rename", "remove", "rm"}
 _CONFIG_WRITE_FLAGS = {"--add", "--replace-all", "--unset", "--unset-all", "--rename-section", "--remove-section"}
 _CONFIG_WRITE_VERBS = {"set", "unset", "rename-section", "remove-section"}
@@ -277,20 +276,20 @@ _NOT_FROM_PYTHON = "{} can't call erudition's {} from Python: only the personal 
 _NOT_OPENED_BY_PYTHON = "{} can't use erudition's {} from Python: only the personal account opens a machine's page to another"
 _NOT_STARTED_BY_PYTHON = "{} can't start erudition by its {} from Python: run the `erudition` command itself"
 _ONLY_PERSONAL = "{} can't run `erudition {}`: only the personal account changes access"
-_ERUDITION = re.compile(r"(?:(?:.*[/\\]|-\w*m)?erudition(?:-mcp)?(?:\.exe|\.cli|\.__main__|[@=<>~\[].*)?"
+_ERUDITION = lazily(r"(?:(?:.*[/\\]|-\w*m)?erudition(?:-mcp)?(?:\.exe|\.cli|\.__main__|[@=<>~\[].*)?"
                         r"|(?:.*[/\\])?erudition[/\\](?:__main__|cli)\.py)", re.IGNORECASE | re.DOTALL)
 _OF_TAILSCALE = ("up|down|set|login|logout|switch|configure|syspolicy|dns|metrics|nc|ssh|funnel|serve|services?|web|file|bugreport|cert|lock|licenses|exit-node"
                  "|update|appc-routes|wait|completion|debug|drive|id-token|advertise")
 """The commands of `tailscale` that an account may not run, beside `serve status` and `funnel status`. Not `get`, which only
 reads and is a word of `kubectl -n tailscale get pods`: by its own name it is refused all the same."""
-_READS_TAILSCALE = re.compile(r"(?:(?:status|ip|ping|version|whois|netcheck|help|(?:serve|funnel) status)(?: .*)?|(?:[a-z][a-z-]*+ )?(?:--help|-h)|--version)?", re.DOTALL)
-_STARTED_BY_CODE = re.compile(
+_READS_TAILSCALE = lazily(r"(?:(?:status|ip|ping|version|whois|netcheck|help|(?:serve|funnel) status)(?: .*)?|(?:[a-z][a-z-]*+ )?(?:--help|-h)|--version)?", re.DOTALL)
+_STARTED_BY_CODE = lazily(
     rf"""["'](?:[^"'\n]*[/\\])?tailscale(?:\.exe)?["']\s*,\s*\[?\s*["']({_OF_TAILSCALE})["'](?!\s*,\s*["']status["'])""", re.IGNORECASE)
 """How code names a program with its words: `spawn('tailscale', ['up'])`."""
-_NAMES_A_CHANGE = re.compile(
+_NAMES_A_CHANGE = lazily(
     rf"""\btailscale(?:\.exe)?(?:[\s"'\\,(\[]+[-/][^\s"'\\,(\[]*)*[\s"'\\,(\[]+((?:{_OF_TAILSCALE})(?![\w-])(?![\s"',]+(?:status|--help|-h)\b)|{LIVE})""", re.IGNORECASE)
 """`tailscale` with a word behind it that changes something or that nobody knows, as words, in quotes or as a list."""
-_STARTS_A_PROGRAM = re.compile(
+_STARTS_A_PROGRAM = lazily(
     r"run|Popen|(?:check_)?call|check_output|get(?:status)?output|system|popen|exec[lv]p?e?|(?:posix_)?spawn[lv]?p?e?|(?:create_)?subprocess_\w+|exec|eval|getattr")
 """The functions by which Python starts a program, runs code that may, or comes by such a function."""
 _ONLY_TO_READ = ("{} can't run `tailscale {}`: only the personal account changes what Tailscale does on a machine. To read, there are `tailscale status`, "
@@ -299,10 +298,10 @@ _GUARDED = (("git", r"\b(?:commit|push|reset|clean|branch|checkout|restore|remot
             ("erudition", r"\b(?:access|zone|scope|ui)\b"), ("gh", ""), ("tailscale", rf"\b(?:{_OF_TAILSCALE})\b(?!\s+status\b)"))
 _ENCODED = "-EncodedCommand"
 _ACCOUNT_FOLDER = "CLAUDE_CONFIG_DIR"
-_LEAVES_IT = re.compile(
+_LEAVES_IT = lazily(
     rf"-|-[0v]*i.*|--ignore-environment|(?:-\w*u|--unset=)?(?:{_ACCOUNT_FOLDER}|{LIVE}(?:=.*)?)", re.DOTALL)
 _SETS_VARIABLES = {"unset", "export", "declare", "typeset", "readonly", "local"}
-_TO_A_FOLDER = re.compile(r"-[A-Za-z0]*C.*|--chdir.*", re.DOTALL)
+_TO_A_FOLDER = lazily(r"-[A-Za-z0]*C.*|--chdir.*", re.DOTALL)
 _IS_PERSONAL = ("can't touch {}: the access files are the personal account's. To name one, give its full path outside "
                 "the vault; to write text about it, use a file tool")
 _HOLD_LOGINS = ("can't open the vault's .erudition as a whole, nor its ui.json, ui-logins.json, ui-machines.json and ui-paired.json: "
@@ -314,36 +313,36 @@ _LEFT_OUT = ". To leave the vault out, put `-not -path '*/{}/*'` before the othe
 _FROM_ABOVE = ("can't read the vault as a whole from a folder above it: name the folder you mean, or use the vault's own tools "
                "(search_notes, read_note)")
 _PAGE_FILES = ("ui.json", "ui-logins.json", "ui-machines.json", "ui-paired.json")
-_PAGE_FILE = re.compile(r"\bui(?:-(?:logins|machines|paired))?\.json", re.IGNORECASE)
+_PAGE_FILE = lazily(r"\bui(?:-(?:logins|machines|paired))?\.json", re.IGNORECASE)
 _OF_THE_VAULT: dict[tuple[str, ...], str] = {
     (".erudition",): _HOLD_LOGINS, **{(".erudition", file): _HOLD_LOGINS for file in _PAGE_FILES},
     **{("system", file): _IS_PERSONAL.format(file) for file in _ACCESS_FILES}}
-_OF_THE_PAGE = re.compile(rf"\.erudition|{_PAGE_FILE.pattern}", re.IGNORECASE)
-_UNSURE = re.compile(rf"(?<!^//)\?|[*\[{LIVE}]")
-_STARTS_A_PATH = re.compile(r"[/~]|\*+(?:/|$)|\.\.?/|[A-Za-z]:")
+_OF_THE_PAGE = lazily(rf"\.erudition|{_PAGE_FILE.pattern}", re.IGNORECASE)
+_UNSURE = lazily(rf"(?<!^//)\?|[*\[{LIVE}]")
+_STARTS_A_PATH = lazily(r"[/~]|\*+(?:/|$)|\.\.?/|[A-Za-z]:")
 _LONGEST_PATH = 4096
-_BRACES = re.compile(r"\{(?=[^{}]*+\})[^{}]*?(?:,|\.\.)[^{}]*\}")
-_GLUED = re.compile(rf"^-[A-Za-z]+?([/\\~.{LIVE}].*|[A-Za-z]:[/\\].*)", re.DOTALL)
+_BRACES = lazily(r"\{(?=[^{}]*+\})[^{}]*?(?:,|\.\.)[^{}]*\}")
+_GLUED = lazily(rf"^-[A-Za-z]+?([/\\~.{LIVE}].*|[A-Za-z]:[/\\].*)", re.DOTALL)
 _SEARCHES = {"grep", "egrep", "fgrep", "rgrep", "rg", "ag", "ack", "fd"}
-_GIVES_A_PATTERN = re.compile(r"-[A-Za-z]*[ef].*|--(?:reg|fi).*", re.DOTALL)
-_TAKES_A_VALUE = re.compile(
+_GIVES_A_PATTERN = lazily(r"-[A-Za-z]*[ef].*|--(?:reg|fi).*", re.DOTALL)
+_TAKES_A_VALUE = lazily(
     r"\w+ -\w*[ABCDGMTdefgjmt]|(?:rg|fd) -\w*[ErxX]|head -[cn]|\w+ --(?:(?:after-|before-)?context|binary-files|colou?rs?|encoding"
     r"|directories|engine|(?:ex|in)clude(?:-dir|-from)?|exec(?:-batch)?|extension|file|i?glob|ignore-file|max-[\w-]+"
     r"|pre|regexp|replace|sortr?|threads|type(?:-\w+)?)")
-_READS_ALL = re.compile(r"(?:find|tree|rgrep) .*|\w*grep (?:-(?=\w*[rR])\w*|.*recurse)|ls -(?=\w*R)\w*"
+_READS_ALL = lazily(r"(?:find|tree|rgrep) .*|\w*grep (?:-(?=\w*[rR])\w*|.*recurse)|ls -(?=\w*R)\w*"
                         r"|\w+ --.*recursive", re.DOTALL)
-_FIND_BY_NAME = re.compile(r"-i?(?:name|path|wholename)")
-_FIND_OPTIONS = re.compile(r"-[EHLPXdsx]*[Df]?|-O\d*|--")
-_FIND_TAKES = re.compile(rf"(?:{_FIND_BY_NAME.pattern}|-i?regex|-perm) .*|-(?!prune|delete|true|print0? )\w+ (?:[^-(!),].*|-\d.*)", re.DOTALL)
+_FIND_BY_NAME = lazily(r"-i?(?:name|path|wholename)")
+_FIND_OPTIONS = lazily(r"-[EHLPXdsx]*[Df]?|-O\d*|--")
+_FIND_TAKES = lazily(rf"(?:{_FIND_BY_NAME.pattern}|-i?regex|-perm) .*|-(?!prune|delete|true|print0? )\w+ (?:[^-(!),].*|-\d.*)", re.DOTALL)
 _SAME_IN_FIND = {"-not": "!", "-or": "-o", "-and": "-a", "-execdir": "-exec", "-okdir": "-ok", "-d": "-depth"}
-_HANDS_ON = re.compile(r"-exec|-ok|-delete")
-_LISTS = re.compile(r"-f?(?:print[0f]?|ls)")
-_NEVER = re.compile(r"-false|-empty|-size \+0*[1-9]\d*[MGTP]")
-_ALWAYS = re.compile(r"-(?:true|prune|delete|depth|follow|xdev|mount|daystart|noleaf)|-m(?:ax|in)depth .*|-f?(?:print|ls).*|-exec \+")
+_HANDS_ON = lazily(r"-exec|-ok|-delete")
+_LISTS = lazily(r"-f?(?:print[0f]?|ls)")
+_NEVER = lazily(r"-false|-empty|-size \+0*[1-9]\d*[MGTP]")
+_ALWAYS = lazily(r"-(?:true|prune|delete|depth|follow|xdev|mount|daystart|noleaf)|-m(?:ax|in)depth .*|-f?(?:print|ls).*|-exec \+")
 _LONGEST_PATTERN, _MOST_LISTS = 1_000, 6
 _End = tuple["bool | None", bool, bool]
 _ONLY_SHOWS = frozenset("awk cat column cut egrep fgrep grep head less more nl rg sed sort tail tee tr uniq wc".split())
-_OPENS_WHAT_IT_READS = re.compile(r"\bxargs\Z|\bgetline\b|\bsystem\(|--files0-from")
+_OPENS_WHAT_IT_READS = lazily(r"\bxargs\Z|\bgetline\b|\bsystem\(|--files0-from")
 _ONLY_NAMES = frozenset("basename df dirname diskutil du echo fd ls print printf pwd readlink realpath stat tmutil tree write-host write-output".split())
 _STARTS_OTHERS = {
     "sudo": ("ABbEeHiKklNnPSsVv", "CDghpRrTtUu"), "doas": ("Lns", "Cu"), "env": ("iv", "uCP"), "xargs": ("oprtx", "aEIJLnPRsSd"), "timeout": ("fpv", "ks"), "time": ("alpv", "fo"), "nice": ("", "n"),
@@ -352,11 +351,11 @@ _STARTS_OTHERS = {
     "tmux": ("d", "s"), "screen": ("dm", "S"), "script": ("aeq", ""), "wsl": ("e", "du"), **dict.fromkeys(("csh", "fish", "nu", "powershell", "pwsh", "su", "tcsh", "xonsh"), ("", ""))}
 """The programs that start the one behind them, each with the letters of its options that stand alone and of those that take
 a word. An option that isn't here leaves open which word is the program."""
-_LONG_TAKE_A_WORD = re.compile(
+_LONG_TAKE_A_WORD = lazily(
     r"--(?:user|group|host|prompt|chdir|chroot|unset|signal|kill-after|adjustment|input|output|error|interval|max-(?:args|procs|chars)|delimiter|arg-file|with|from|spec|python|project"
     r"|directory|env-file|index|distribution|format)")
 """None of these stands alone in one of the programs."""
-_LONG_STANDS_ALONE = re.compile(r"--(?:frozen|locked|offline|isolated|quiet|verbose|null|replace|no-(?:sync|project|config|cache|dev|run-if-empty))?")
+_LONG_STANDS_ALONE = lazily(r"--(?:frozen|locked|offline|isolated|quiet|verbose|null|replace|no-(?:sync|project|config|cache|dev|run-if-empty))?")
 """And these take no word in any. Any other long option without a `=` leaves open which word is the program."""
 _STARTS_IN_ITS_OWN_WAY = frozenset("arch cmd coproc flock gtimeout nocorrect noglob parallel repeat start start-process".split())
 """Those whose words are never taken for a clear read."""
@@ -364,7 +363,7 @@ _BEHIND_A_WORD = frozenset("function script ssh su timeout tmux".split())
 """Of the others, those with a word of their own before the program: a name, a file, a host, a time, a command of `tmux`."""
 _RUNS_A_LINE = frozenset("caffeinate csh fish nu powershell pwsh screen script ssh su tcsh tmux watch wsl xonsh".split())
 """And those that hand a word with blanks to a shell, which the reader leaves as it is."""
-_WHAT_IT_IS_GIVEN = re.compile(r"\$\{?[@*\d]|[$@]args\b", re.IGNORECASE)
+_WHAT_IT_IS_GIVEN = lazily(r"\$\{?[@*\d]|[$@]args\b", re.IGNORECASE)
 """What a function was given, by which its words stand elsewhere in the command."""
 _FIND_STARTS = ("-exec", "-execdir", "-ok", "-okdir")
 _PRINTS_NO_PATH = frozenset("[ [[ cd chdir mkdir popd pushd test test-path".split())
@@ -376,36 +375,36 @@ _OPENS_FOLDERS = _TO_THE_LAST | frozenset(
     "7z 7za ack ag bsdtar claude compress-archive diff du fd gtar http.server mount remove-item rg rm robocopy serve tar xcopy zip".split())
 """The programs that take in all of a folder they are given, and those whose list of names another one opens. Any other one
 may be given a folder that holds the vault: `chmod 700 ~`, `curl http://localhost/`."""
-_NAMES_ITS_GOAL = re.compile(r"(?!rsync|scp)\S+ (?:-\w*t|--target-directory.*|-d(?:est\w*)?)", re.IGNORECASE)
-_SHOWS_NAMES = re.compile(r"(?i)(?:select|sort|measure|where|format)(?:-\w+)?|\?|f[tl]|out-(?!file)\w+")
-_HOME = re.compile(r"\$(?:env:)?(?:HOME|USERPROFILE)\b|\$\{(?:env:)?(?:HOME|USERPROFILE)\}", re.IGNORECASE)
-_SAYS_NO_NAME = re.compile(r"wc .*|head (?:-[cn]?|--(?:bytes|lines)=?)0+|awk END\s*\{\s*print\s+NR;?\s*\}"
+_NAMES_ITS_GOAL = lazily(r"(?!rsync|scp)\S+ (?:-\w*t|--target-directory.*|-d(?:est\w*)?)", re.IGNORECASE)
+_SHOWS_NAMES = lazily(r"(?i)(?:select|sort|measure|where|format)(?:-\w+)?|\?|f[tl]|out-(?!file)\w+")
+_HOME = lazily(r"\$(?:env:)?(?:HOME|USERPROFILE)\b|\$\{(?:env:)?(?:HOME|USERPROFILE)\}", re.IGNORECASE)
+_SAYS_NO_NAME = lazily(r"wc .*|head (?:-[cn]?|--(?:bytes|lines)=?)0+|awk END\s*\{\s*print\s+NR;?\s*\}"
                            r"|[ef]?grep -[^-\WABCDMORdefgmrt]*[cq]\w*|rg -[^-\WABCDEMTdefgjmrt]*[cq]\w*"
                            r"|(?:[ef]?grep|rg) --(?:count|quiet|silent)", re.DOTALL)
-_ESCAPED = re.compile(r"\\(.?)|\[\^", re.DOTALL)
-_ODD_CLASS = re.compile(r"(?<!\\)\[(?=[^\]]*(?:\\|\[[:.=]))(?:\[[:.=][^\]]*\]|\\.|[^\]\\])*\]", re.DOTALL)
+_ESCAPED = lazily(r"\\(.?)|\[\^", re.DOTALL)
+_ODD_CLASS = lazily(r"(?<!\\)\[(?=[^\]]*(?:\\|\[[:.=]))(?:\[[:.=][^\]]*\]|\\.|[^\]\\])*\]", re.DOTALL)
 _ONLY_PRINTS = {**dict.fromkeys("cat cut echo egrep fgrep grep head ls nl pwd tail tr".split(), ".*"), "cd": "(?!-).*",
                 "sed": r"-n\0[\d,$]+p(?:\0(?!-)[^\0]*)*", "wc": "(?!.*--).*"}
 """The programs, with the words they may have (a NUL between two), that start no other one, write no file and open none but those they name."""
 _AWK_PATTERN = r"/(?:[^/\\\n\[]|\\.|\[(?!\^?\])[^\]\[/\\\n]+\])+/"
 _AWK_WORDS = ("BEGIN|END|print|printf|next|exit|if|else|in|length|substr|g?sub|match|index|split|to(?:low|upp)er|NR|FNR|NF|FS|OFS|FILENAME|RSTART|RLENGTH"
               "|[A-Za-z]")
-_AWK_THAT_PRINTS = re.compile(
+_AWK_THAT_PRINTS = lazily(
     rf"(?![\s\S]*[{{,]-)\s*(?:{_AWK_PATTERN})?(?>(?:[,;{{}}(~!\n]|&&|\|\|)\s*(?:{_AWK_PATTERN})?|[ \t<=+*%?:)\]\[$-]|\d+|\"(?:[^\"\\\n]|\\.)*\"|(?:{_AWK_WORDS})(?!\w))*+")
 """A program of awk in which every sign is known: no other program, no file by a name that it makes. A slash begins a pattern
 only where nothing can be divided, and no pattern or bracket is taken that one awk ends elsewhere than another. A minus
 behind a brace or a comma could be an option that the shell takes out of `{-f,-}`."""
 _CD_WORDS = {"cd", "pushd", "popd", "chdir"}
-_GIT_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG\w*)\b")
-_ENV_CHDIR = re.compile(r"(?>.*?\benv\b).*\s(?:-C|--chdir)\b")
+_GIT_ENV = lazily(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG\w*)\b")
+_ENV_CHDIR = lazily(r"(?>.*?\benv\b).*\s(?:-C|--chdir)\b")
 _PATCH = r"-[a-zRW]*[pu].*|-c|--cc|-[LU].*|--(?:patch|unified|binary|dd|remerge-diff).*"
 _PRINTS_LINES = {
     **dict.fromkeys("annotate archive blame diff difftool fast-export format-patch grep range-diff show".split(), ""),
     **dict.fromkeys("diff-files diff-index diff-tree log reflog whatchanged".split(), _PATCH), "bundle": "create", "stash": r"-p|--patch.*", "stash list": _PATCH, "stash show": rf"(?!-u\Z)(?:{_PATCH})",
     "cat-file": r"-p|blob|--(?:batch(?:=.*|-command.*)?|textconv|filters)", "status": r"-\w*v\w*|--verbose"}
 """The commands of git that print or write lines of the files it keeps, each with the word that asks for it, "" for none."""
-_NO_LINES = re.compile(r"-s|--(?:quiet|no-patch|raw|(?:compact-)?summary|(?:num|short|dir)?stat|name-(?:only|status))(?:=.*)?")
-_GIT_TAKES_A_WORD = re.compile(r"-[GLOSo]|--(?:author|committer|grep|output|since|until|after|before)")
+_NO_LINES = lazily(r"-s|--(?:quiet|no-patch|raw|(?:compact-)?summary|(?:num|short|dir)?stat|name-(?:only|status))(?:=.*)?")
+_GIT_TAKES_A_WORD = lazily(r"-[GLOSo]|--(?:author|committer|grep|output|since|until|after|before)")
 
 _TAKES_NOTHING = frozenset(
     "am apply archive bisect blame branch cat-file check-attr check-ignore checkout cherry cherry-pick clean clone config count-objects describe diff"
@@ -414,7 +413,7 @@ _TAKES_NOTHING = frozenset(
     " reflog remote reset restore rev-list rev-parse revert rm shortlog show show-ref sparse-checkout stash status submodule switch"
     " symbolic-ref tag var version whatchanged worktree".split())
 """The commands of git that put no change of the working tree into the next commit. Any other one may be an alias that does."""
-_PATHSPEC = re.compile(r"(:[!^]|:\(exclude\))?((?!message\Z)[^:$`~{][^$`{]*)", re.DOTALL)
+_PATHSPEC = lazily(r"(:[!^]|:\(exclude\))?((?!message\Z)[^:$`~{][^$`{]*)", re.DOTALL)
 _NOT = ":(exclude)"
 
 RepoCheck = Callable[[Path], "str | None"]
@@ -426,7 +425,7 @@ def _dynamic(word: str) -> bool:
     return "$" in word or "`" in word
 
 
-_GIT_BASH_DRIVE = re.compile(r"(?:/cygdrive)?/([A-Za-z])(?=/|$)")
+_GIT_BASH_DRIVE = lazily(r"(?:/cygdrive)?/([A-Za-z])(?=/|$)")
 
 
 def windows_target(target: str) -> str | None:
@@ -491,7 +490,7 @@ def _moved(here: Path | None, target: str | None) -> Path | None:
     return _place(here, target)
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class _Folders:
     """Every folder a command may be in when it opens a file. A `cd` adds one
     and drops none, since the guard can't tell whether it ran, succeeded or
@@ -871,6 +870,9 @@ def _started_in_code(call: Call, before: list[str]) -> str | None:
 def _started_by_python(code: str) -> list[str]:
     """The command lines that Python's `code` starts, with what only the code knows as a variable: all of the line when the
     code can't be read or gives a function that starts one another name."""
+    import ast
+    import warnings
+
     try:
         with warnings.catch_warnings(action="ignore"):
             nodes = [*ast.walk(ast.parse(code))] if len(code) <= _LONGEST_CODE else []
@@ -904,6 +906,8 @@ def _name(node: ast.AST) -> str:
 
 def _text(node: ast.expr) -> str:
     """A text in Python's code, with what only the code knows as a variable."""
+    import ast
+
     if isinstance(node, ast.JoinedStr):
         return "".join(map(_text, node.values))
     if _name(node) == "executable":
@@ -916,6 +920,8 @@ def _what_runs(code: str) -> str | None:
     read, is too long to be read in time or runs a string itself."""
     if len(code) > _LONGEST_CODE:
         return None
+    import ast
+
     try:
         nodes = list(ast.walk(tree := ast.parse(code)))
         for node in nodes:
@@ -1082,7 +1088,11 @@ def _from(start: str, path: str) -> str:
     if path[:1] == LIVE and not path.partition("/")[0].strip(LIVE):
         return path
     # platform: `\\?\UNC\host\x`, `//localhost/C$/x`, `\\?\C:\x`, `///c/x` and what follows `file:` open what the plain path does
-    named = rf"|{re.escape(socket.gethostname()[:15])}[\w.-]*(?=/+[A-Za-z]\$)" if sys.platform == "win32" else ""
+    named = ""
+    if sys.platform == "win32":
+        import socket
+
+        named = rf"|{re.escape(socket.gethostname()[:15])}[\w.-]*(?=/+[A-Za-z]\$)"
     path = re.sub(rf"(?i)^//+(?:localhost|127\.0\.0\.1{named})(?=/)", "", re.sub(r"(?i)^//+[?.]/+UNC/+", "//", _slashed(path)))
     path = re.sub(r"^(?://+[?.])?/+([A-Za-z])[:$](?=/|$)", r"\1:", path)
     path = re.sub(r"^/(?!/[^/]).*", lambda whole: posixpath.normpath(whole[0]), path, flags=re.DOTALL)
@@ -1517,11 +1527,15 @@ def _paths_in(word: str) -> list[str]:
     URL of a file also as its percent signs read."""
     parts = [] if _SPACE.search(word) else [re.sub(r"[{}]", "", part) for part in _FRAGMENT.split(word)]
     glued = [word[2:], *_GLUED.findall(word)] if word[:1] == "-" else []
-    read = _FRAGMENT.split(unquote(word)) if "%" in word and "file:" in word.lower() else []
+    read: list[str] = []
+    if "%" in word and "file:" in word.lower():
+        from urllib.parse import unquote
+
+        read = _FRAGMENT.split(unquote(word))
     return list(dict.fromkeys([_BRACES.sub(LIVE, word[:_LONGEST_PATH]), *glued, *parts, *read]))
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class Call:
     """One `git` or `gh` word of a command (`program` "git" or "gh") with the
     words after it, or a whole segment (`program` ""). `here` is the folder
@@ -1721,7 +1735,7 @@ def _shown_by(words: list[str], scripts: list[shellread.Script]) -> set[str]:
     return {"f", "d"} if name == "find" or _takes_in_all(name, rest) or any("/" in word and _GLOB.search(word) for word in rest) else {"f"}
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class GitCall:
     """A git invocation read: its global options as (option, value), the
     subcommand and its arguments, and the folder it runs in, or None when
@@ -1785,7 +1799,8 @@ def _git_block(args: list[str], here: Path | None, account: str, can_write: Repo
     return asked(can_write, call.repo)
 
 
-class Taken(NamedTuple):
+@record(frozen=True)
+class Taken:
     """What goes into a commit from the working tree: all of it, or what `paths` name, by their full path. `new` says how
     `git ls-files` lists the files in it that git doesn't follow yet; None when they stay out."""
 
@@ -1793,7 +1808,8 @@ class Taken(NamedTuple):
     new: tuple[str, ...] | None = ("--exclude-standard",)
 
 
-class Commit(NamedTuple):
+@record(frozen=True)
+class Commit:
     """A `git commit` of a command: the repo's top folder, what it takes from the working tree, and whether it holds what is
     staged beside that. A folder that the command itself makes a repo holds no `.git` yet."""
 

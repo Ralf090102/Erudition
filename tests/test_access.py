@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -11,7 +12,7 @@ import pytest
 from conftest import approve
 from test_scope import READABLE_WRITABLE_CASES
 
-from erudition import access, lint, manifest, reader
+from erudition import access, lint, manifest, programs, reader
 from erudition.access import (
     AccessTable,
     AccountView,
@@ -556,7 +557,7 @@ def test_alias_host_matches_a_prefix_only_when_ssh_resolves_it(table, monkeypatc
 
 
 def test_alias_without_ssh_binary_never_matches(table, monkeypatch):
-    monkeypatch.setattr(access.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("ssh")))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("ssh")))
     monkeypatch.setattr(access, "_ssh_config", REAL_SSH_CONFIG)
     assert repo_zone(table, PROJECTS / "Amber", "git@github-work:Tundra/Amber.git", PROJECTS) is None
 
@@ -770,14 +771,14 @@ def test_a_remote_host_starting_with_dash_is_never_passed_to_ssh(table, monkeypa
 
 
 def test_ssh_g_gets_the_alias_after_double_dash(monkeypatch):
-    monkeypatch.setattr(access.programs, "require", "/bin/{}".format)
+    monkeypatch.setattr(programs, "require", "/bin/{}".format)
     seen: list[list[str]] = []
 
     def fake_run(argv, **kwargs):
         seen.append(argv)
         raise FileNotFoundError("ssh")
 
-    monkeypatch.setattr(access.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     assert REAL_SSH_CONFIG("github-work") is None
     assert seen == [["/bin/ssh", "-G", "--", "github-work"]]
 

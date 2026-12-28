@@ -58,11 +58,12 @@ ready-to-copy settings.json snippet.
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import sys
 
-from erudition import access, hook_account, hook_guard
+from erudition import access, hook_account
 from erudition.hook_account import err, scoped_error
 
 
@@ -127,33 +128,41 @@ def _run_thread_filter(requested: str | None, stdin_text: str) -> int:
     return 0
 
 
+def _git_guard(hook_input: dict) -> tuple[int, str]:
+    from erudition import hook_guard
+
+    return hook_guard.git_guard(hook_input)
+
+
 def _ticket_gate(hook_input: dict) -> tuple[int, str]:
     from erudition import gate
 
     return gate.check(hook_input)
 
 
-_PRE_TOOL_USE_HOOKS = {"git-guard": hook_guard.git_guard, "ticket-gate": _ticket_gate}
+_PRE_TOOL_USE_HOOKS = {"git-guard": _git_guard, "ticket-gate": _ticket_gate}
+
+
+_SESSION_HOOKS: dict[str | None, tuple[str, str, str]] = {
+    "session-start": ("hook_start", "session_start", "scope_session_start"),
+    "stop": ("hook_stop", "personal_stop", "scope_stop"),
+    "session-end": ("hook_digest", "session_end", "scope_session_end"),
+    "repo-start": ("hook_repo", "repo_start", "scope_repo_hook"),
+    "repo-stop": ("hook_repo", "repo_stop", "scope_repo_hook"),
+    "prompt": ("hook_inputs", "prompt", "scope_prompt"),
+}
+"""The module of each, and its functions for the personal account and for another one."""
 
 
 def _run_session_hook(subcommand: str | None, account: str | None, hook_input: dict) -> dict | None:
     """What the session hook answers for the personal account, or as
-    `account`; an unknown hook does nothing. git-guard runs before every
-    shell command and doesn't wait for these modules to load."""
-    from erudition import hook_digest, hook_inputs, hook_repo, hook_start, hook_stop
-
-    steps = {
-        "session-start": (hook_start.session_start, hook_start.scope_session_start),
-        "stop": (hook_stop.personal_stop, hook_stop.scope_stop),
-        "session-end": (hook_digest.session_end, hook_digest.scope_session_end),
-        "repo-start": (hook_repo.repo_start, hook_repo.scope_repo_hook),
-        "repo-stop": (hook_repo.repo_stop, hook_repo.scope_repo_hook),
-        "prompt": (hook_inputs.prompt, hook_inputs.scope_prompt),
-    }
-    if subcommand not in steps:
+    `account`; an unknown hook does nothing. Each loads its own steps alone:
+    `prompt` runs at every message."""
+    if subcommand not in _SESSION_HOOKS:
         return None
-    personal, scoped = steps[subcommand]
-    return scoped(account, hook_input) if account else personal(hook_input)
+    module, personal, scoped = _SESSION_HOOKS[subcommand]
+    steps = importlib.import_module(f"erudition.{module}")
+    return getattr(steps, scoped)(account, hook_input) if account else getattr(steps, personal)(hook_input)
 
 
 def _run_pre_tool_use(subcommand: str, stdin_text: str, account: str | None = None) -> int:

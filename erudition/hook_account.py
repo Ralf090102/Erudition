@@ -7,16 +7,29 @@ import contextlib
 import io
 import sys
 from pathlib import Path
+from types import ModuleType
 
-from erudition import access, syncing
+from erudition import access
 from erudition.config import configured_vault_path, from_machine, from_project_folder
-from erudition.interface import InterfaceError
 from erudition.manifest import ManifestError
-from erudition.vault import Vault
 
 
 def err(line: object) -> None:
     print(line, file=sys.stderr)
+
+
+def is_unloaded(exc: BaseException) -> bool:
+    """Whether a module that is loaded when it comes to it wasn't: it isn't there, is cut off, can't be read or ended with
+    an error of its own. Half of a file may load, and then lacks what stood in the other half."""
+    if isinstance(exc, (ImportError, SyntaxError)) or type(exc) is NameError or isinstance(getattr(exc, "obj", None), ModuleType):
+        return True
+    trace = exc.__traceback__
+    while trace:
+        code = trace.tb_frame.f_code
+        if code.co_name == "<module>" or code.co_filename.startswith("<frozen importlib"):
+            return True
+        trace = trace.tb_next
+    return False
 
 
 def session_context(content: str) -> dict:
@@ -46,6 +59,8 @@ SYNC_WAIT_SECONDS = 30
 
 def one_at_a_time(vault: Path, step, *args) -> list[str]:
     """`step(*args)`'s lines, run while no other sync touches the vault."""
+    from erudition import syncing
+
     try:
         with syncing.lock(vault, SYNC_WAIT_SECONDS):
             return step(*args)
@@ -93,11 +108,13 @@ def load_scope(name: str, surface: str):
     never the project folder; the account's table comes from the approved
     lock. Raises ScopeError, logged as a refusal, when the lock doesn't
     approve the account."""
-    from erudition import refusals
+    from erudition.vault import Vault
 
     config = from_machine()
     lock = access.load_lock(config.vault_path)
     if not isinstance(lock, access.AccessTable) or name not in lock.accounts:
+        from erudition import refusals
+
         problem = lock.kind if isinstance(lock, access.LockProblem) else "not in access.lock"
         refusals.record(
             config.vault_path, account=name, action="use", path="", zone=None, rule=f"lock: {problem}", surface=surface,
@@ -128,6 +145,7 @@ def scoped_error(
     which `erudition access show <account>` shows the personal account.
     With no vault to record it in, stderr gets the two error types."""
     from erudition import refusals
+    from erudition.interface import InterfaceError
 
     where = vault
     if where is None:
@@ -154,12 +172,16 @@ def scoped_error(
 def account_of(hook_input: dict, quiet: bool):
     """(the vault or None, its lock or the problem with it, the account this
     process runs under). The account comes from `transcript_path`, which a
-    shell can't unset; a hook never uses the live manifest's access table."""
+    shell can't unset; a hook never uses the live manifest's access table.
+    `quiet`: nothing is said of a vault that can't be told, and what doesn't
+    load is raised: it says nothing about the account."""
     vault: Path | None = None
     try:
         vault = access_vault()
         lock = access.load_lock(vault)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
+        if quiet and is_unloaded(exc):
+            raise
         if not quiet:
             err(f"account check without a vault: {exc}")
         lock = access.LockProblem("unreadable", f"no vault: {exc}")
@@ -199,12 +221,12 @@ def active_scope(requested: str | None, hook_input: dict, surface: str) -> str |
     account it runs under (access.current_account) and narrowed by
     `--scope`. Raises AccessRefused, logged as a refusal when the vault is
     known, when the hook must do nothing."""
-    from erudition import refusals
-
     vault, lock, account = account_of(hook_input, quiet=False)
     try:
         return access.run_as(account, requested, lock, hook=True)
     except access.AccessRefused as exc:
+        from erudition import refusals
+
         if vault is not None:
             rule = f"lock: {lock.kind}" if isinstance(lock, access.LockProblem) else exc.detail
             refusals.record(

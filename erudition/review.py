@@ -42,15 +42,14 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 from types import ModuleType
 
 from erudition import access, guard, hook_guard, shellread
 from erudition.access import AccessTable
-from erudition.git_utils import git_output, in_projects_root
 from erudition.manifest import same_path_key
+from erudition.records import record
+from erudition.shellread import lazily
 
 REQUIRED = "required"
 NONE = "none"
@@ -61,28 +60,33 @@ UNPLACED = ("git-guard can't tell which repo this merge is in, so it counts as n
 LOOSENS = ("only the personal account can loosen a project's review (set `review: none` or drop "
            "`review: required`)")
 
-_WORTH_A_LOOK = re.compile(r"commit|push|merge|PullRequest", re.IGNORECASE)
-_REST_MERGE = re.compile(r"repos/([^/\s'\"]+)/([^/\s'\"]+)/pulls/[^/\s'\"]+/merge(?![\w-])")
-_PUT = re.compile(r"(?:^|[\s='\"]|-X)PUT\b", re.IGNORECASE)
-_GRAPHQL_MERGE = re.compile(r"\b(?:mergePullRequest|enablePullRequestAutoMerge)\b")
+_WORTH_A_LOOK = lazily(r"commit|push|merge|PullRequest", re.IGNORECASE)
+_REST_MERGE = lazily(r"repos/([^/\s'\"]+)/([^/\s'\"]+)/pulls/[^/\s'\"]+/merge(?![\w-])")
+_PUT = lazily(r"(?:^|[\s='\"]|-X)PUT\b", re.IGNORECASE)
+_GRAPHQL_MERGE = lazily(r"\b(?:mergePullRequest|enablePullRequestAutoMerge)\b")
 _HTTP_CLIENTS = {"gh", "curl", "wget", "http", "https", "xh", "invoke-restmethod", "invoke-webrequest", "irm", "iwr"}
-_GH_REPO = re.compile(r"\bGH_REPO=([^\s;&|]+)")
+_GH_REPO = lazily(r"\bGH_REPO=([^\s;&|]+)")
 _PLACEHOLDERS = {"{owner}", ":owner"}
-_PR_URL = re.compile(r"https?://[^/\s]+/[^/\s]+/[^/\s]+/pull/\d+\S*")
-_HOSTED = re.compile(r"(?:(?:https?|ssh)://)?(?:[^@/\s]+@)?((?=[^/:\s]+?\.[^/:\s])[^/:\s]++)[:/]([^/\s]+)/([^/\s]+?)"
+_PR_URL = lazily(r"https?://[^/\s]+/[^/\s]+/[^/\s]+/pull/\d+\S*")
+_HOSTED = lazily(r"(?:(?:https?|ssh)://)?(?:[^@/\s]+@)?((?=[^/:\s]+?\.[^/:\s])[^/:\s]++)[:/]([^/\s]+)/([^/\s]+?)"
                      r"(?:\.git)?(?:/pull/\S*)?/?")
-_OWNER_NAME = re.compile(r"([^/\s:]+)/([^/\s:]+?)(?:\.git)?")
-_git = partial(guard.asked, git_output)
+_OWNER_NAME = lazily(r"([^/\s:]+)/([^/\s:]+?)(?:\.git)?")
 _PUSH_VALUE_OPTIONS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 _PUSH_EVERY_BRANCH = {"--all", "--branches", "--mirror"}
 _DEFAULTS = frozenset({"main", "master"})
+
+
+def _git(folder: Path, *args: str) -> str | None:
+    from erudition.git_utils import git_output
+
+    return guard.asked(git_output, folder, *args)
 
 
 def is_merge_tool(name: str) -> bool:
     return re.fullmatch(MERGE_MATCHER, name) is not None
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class Checkout:
     """A git work tree: its top folder, its own git dir and the common git
     dir its branches live in (the same one outside a linked worktree)."""
@@ -173,7 +177,7 @@ class Checkout:
         return access.same_folder(self.main, vault) or access.same_folder(self.top, vault)
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class Target:
     """The repo a merge or push goes to: its name (a remote's repo name, or
     the main checkout's folder), the remote URL when the command names one,
@@ -488,5 +492,7 @@ def _folder_under(target: Target, root: Path | None) -> str | None:
     linked worktree's main checkout), else None."""
     if target.checkout is None or root is None:
         return None
+    from erudition.git_utils import in_projects_root
+
     judged_path = in_projects_root(target.checkout.top / "x", root)[0]
     return access._top_folder(judged_path, root) or access._top_folder(target.checkout.main, root)

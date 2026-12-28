@@ -40,7 +40,7 @@ import update_world
 from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
-from erudition import memories, objectives, reader, refusals, roadmap, sessions, syncing, themes, threadpage, ui
+from erudition import memories, objectives, projectnote, reader, refusals, roadmap, sessions, syncing, themes, threadpage, ui
 from erudition import capture, changes, commands, door, filesight, memory_sync, memoryuse, tailscale
 from erudition import hook_digest, project as project_view, shellfiles
 from erudition.config import load_config
@@ -1211,7 +1211,7 @@ PAGE_FILTERS = {
     "the look": (themes, "look", 1),
     "the never-used items": (sessions, "kept_split", 2, access.PERSONAL),
     "the active threads": (threadpage.Threads, "_bound", 1),
-    "a row's project": ((threadpage, "project_of", 2), (threadpage, "_project_row", 1)),
+    "a row's project": ((projectnote, "project_of", 2), (threadpage, "_project_row", 1)),
     "a memory's project": (ui.Server, "_memory_project", 2),
     "a project's notes and links": (project_view, "_files", 1),
     "a project's Log lines": (project_view, "_log_entries", 3),
@@ -1485,7 +1485,7 @@ def test_a_split_kept_for_one_account_is_not_shown_to_another_with_the_same_sess
 
 def test_the_threads_project_without_its_filters_is_caught(world, monkeypatch):
     """Its note is looked up for the account and then read for it again."""
-    monkeypatch.setattr(threadpage, "project_of", _personal_view(threadpage, "project_of", 2))
+    monkeypatch.setattr(threadpage, "project_of", _personal_view(projectnote, "project_of", 2))
     sweep_page(world, "tundra")
     assert page_leaks(world, "tundra") == []
     world.outputs.clear()

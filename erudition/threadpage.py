@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from erudition import (
-    access, bootstrap, contextsettings, dailynote, denyrules, home, hook_account, lint, logline, objectives, projectnote, sessions,
+    access, bootstrap, contextsettings, dailynote, denyrules, home, lint, logline, objectives, projectnote, sessions,
     programs, shellfiles, subagents, summarise, themes, threadgroups, threads,
 )
 from erudition.access import AccountView
@@ -740,10 +740,10 @@ class Threads:
         """The note of the project a session in `cwd` works on (`project_of`)."""
         scan = sources.scan
         if scan is None:
-            return project_of(self.config, cwd, view)
+            return projectnote.project_of(self.config, cwd, view)
         manifest = scan.setup.declared.manifest
         repo = sources.value(("repo of", cwd), lambda: projectnote.repo_of(manifest, cwd))
-        return sources.parts.once(("project of", cwd), (scan.version, repo), lambda: project_of(self.config, cwd, view, scan))
+        return sources.parts.once(("project of", cwd), (scan.version, repo), lambda: projectnote.project_of(self.config, cwd, view, scan))
 
     def split(self, thread: str, view: AccountView | None) -> dict[str, Any] | None:
         """What fills the thread's context, asked of its program if it isn't
@@ -1460,57 +1460,10 @@ def _top(split: dict[str, Any] | None, messages: list[dict[str, Any]], notes: li
     return sorted(found, key=lambda item: -item["tokens"])[:TOP_ITEMS]
 
 
-def project_of(config: EruditionConfig, cwd: str, view: AccountView | None, scan: Scan | None = None) -> lint.Note | None:
-    """The note of the project a session in `cwd` works on: the one the
-    repo's folder is mapped to, else the one whose `repo:` names it. None in
-    the vault, outside the projects folder, and for a repo without one.
-    `scan`: the vault's notes when the caller has them read."""
-    declared = scan.setup.declared if scan else Vault.of(config)
-    vault, manifest = config.vault_path, declared.manifest
-    repo, _ = projectnote.repo_of(manifest, cwd)
-    code = Path((manifest.current_host()[1] or {}).get("projects_root") or "").expanduser()
-    if not repo or hook_account.inside(cwd, vault) or hook_account.inside(str(vault), code / repo):
-        return None
-    interface = declared.interface
-    root = interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES
-    names = view.projects(root) if view else [Path(rel).stem for rel in access._project_notes(vault, root, scan)]
-    mapped = manifest.automation.project_for(repo)
-    if scan is None:
-        name = mapped if mapped in names else projectnote.project_by_repo(vault, view, root, names, repo)
-        return projectnote.project_note(vault, view, root, name) if name else None
-    named = (scan.derived_for(view) if view else scan.derived).once(
-        ("named projects", root), None, lambda: {name: _project_note(scan, view, root, name) for name in names})
-    if mapped in names:
-        return named[mapped]
-    return next((note for note in named.values() if note and _names_repo(note.frontmatter.get("repo"), repo)), None)
-
-
-def _project_note(scan: Scan, view: AccountView | None, root: str, name: str) -> lint.Note | None:
-    """`projectnote.project_note` in the notes the caller has read. Raises
-    OSError for one that is there and can't be read, as that does."""
-    base = root.strip("/")
-    try:
-        folders = access._folders_in(scan, Path(base))
-    except OSError:
-        folders = []
-    for folder in (base, *(path.as_posix() for path in folders)):
-        rel = f"{folder}/{name}/{name}.md"
-        if (view is None or view.may(rel, "read")) and scan.has(rel):
-            return scan.note(rel)
-    return None
-
-
 def _transcript_place(record: dict[str, Any], sources: Sources) -> str:
     """Where the transcript a thread's file names really lies."""
     named = record.get("transcript")
     return sources.place(Path(named)) if isinstance(named, str) else ""
-
-
-def _names_repo(value: object, repo: str) -> bool:
-    """Whether a note's `repo:` names the folder, as
-    `projectnote.project_by_repo` reads it."""
-    last = str(value).strip().replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].removesuffix(".git") if isinstance(value, str) else ""
-    return bool(last) and last.casefold() == repo.casefold()
 
 
 def _project_row(note: lint.Note | None, view: AccountView | None) -> dict[str, str] | None:

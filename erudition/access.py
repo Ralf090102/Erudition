@@ -21,23 +21,23 @@ import json
 import os
 import posixpath
 import re
-import subprocess
 import sys
 import tomllib
 from collections.abc import Callable, Iterable, Iterator, Mapping
-import datetime as dt
-from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
-from urllib.parse import urlsplit
 
-from erudition import dailynote, programs
 from erudition.manifest import Manifest, ManifestError, folded, host_key, path_refused_under, path_under, same_path_key
+from erudition.records import field, record, replace
 
+TYPE_CHECKING = False
 if TYPE_CHECKING:
+    import datetime as dt
+    from typing import Literal
+
     from erudition.vaultscan import Scan
 
-Action = Literal["read", "write", "log"]
+    Action = Literal["read", "write", "log"]
+
 ACTIONS: tuple[Action, ...] = ("read", "write", "log")
 PERSONAL = "personal"
 SCHEMA = 2
@@ -52,13 +52,13 @@ _NAME = re.compile(r"[a-z0-9-]+")
 _NOTE_REPLACE_SECONDS = 1.0
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class Grant:
     zone: str
     allow: tuple[Action, ...]
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class AccountSpec:
     """One account. `host_config_dirs` holds the per-host overrides
     (`[hosts.<k>] account_config_dir.<id>`), by host key."""
@@ -79,7 +79,7 @@ class AccountSpec:
         return any(g.zone == zone for g in self.grants)
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class ZoneSpec:
     """One zone. `notes` are vault-relative paths; `repos` folder names under
     `projects_root`; `remotes` lowercased `host/owner[/repo]` prefixes."""
@@ -96,7 +96,7 @@ class ZoneSpec:
 PERSONAL_ACCOUNT = AccountSpec(id=PERSONAL)
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class AccessTable:
     schema: int = SCHEMA
     accounts: Mapping[str, AccountSpec] = field(default_factory=lambda: {PERSONAL: PERSONAL_ACCOUNT})
@@ -109,7 +109,7 @@ class AccessTable:
         return Path(raw).expanduser() if raw else None
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class Decision:
     """The answer to one access question. `zone` and `rule` say what decided
     it and are for the personal account and the refusal log only; a
@@ -302,6 +302,7 @@ def _notes(vault: Path, scan: Scan | None = None) -> Iterator[tuple[str, str]]:
 
 
 def _is_project(note: Path) -> bool:
+    from erudition import dailynote
     from erudition.lint import parse_frontmatter
 
     try:
@@ -324,7 +325,7 @@ def account_config_dir(table: AccessTable, account_id: str, host: str | None) ->
 
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class Remote:
     """A parsed git remote: host and owner lowercased. `via_ssh` marks the
     scp-like and ssh:// forms, whose host may be an alias in ~/.ssh/config."""
@@ -341,6 +342,8 @@ def normalise_remote(url: str | None) -> Remote | None:
     else (a local path, an owner with no repo)."""
     text = (url or "").strip()
     if "://" in text:
+        from urllib.parse import urlsplit
+
         parts = urlsplit(text)
         host, path = (parts.hostname or ""), parts.path
         via_ssh = parts.scheme in ("ssh", "git+ssh")
@@ -360,6 +363,10 @@ def normalise_remote(url: str | None) -> Remote | None:
 
 def _ssh_config(alias: str) -> str | None:
     """`ssh -G <alias>` output, or None without an ssh binary or on failure."""
+    import subprocess
+
+    from erudition import programs
+
     try:
         result = subprocess.run(
             [programs.require("ssh"), "-G", "--", alias], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
@@ -737,6 +744,8 @@ def _remote_prefix(raw: str, where: str) -> str:
     """A `remotes` entry as lowercased `host/owner[/repo...]` segments."""
     text = raw.strip()
     if "://" in text:
+        from urllib.parse import urlsplit
+
         parts = urlsplit(text)
         text = f"{parts.hostname or ''}/{parts.path}"
     segments = [s for s in text.lower().split("/") if s]
@@ -803,7 +812,7 @@ class AccessRefused(RuntimeError):
         self.detail = detail or message
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class LockProblem:
     """Why there is no approved table. `transient` marks a read the OS
     refused (a sharing violation while another process holds the file),
@@ -814,7 +823,7 @@ class LockProblem:
     transient: bool = False
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class Account:
     """The Claude account a process runs under. `kind` is "personal", an
     approved non-personal "account", or "foreign": a config folder the
@@ -947,6 +956,11 @@ def _toml(value: str | tuple[str, ...]) -> str:
 def write_lock(vault: Path, table: AccessTable, host: str | None = None, now: dt.datetime | None = None) -> None:
     """Approve `table`: write `System/access.lock` in one rename, under the
     vault writer lock. Only the personal account may; any other raises."""
+    import datetime as dt
+
+    from erudition.dailynote import write_atomic
+    from erudition.logline import vault_lock
+
     account = current_account(vault)
     if account.kind != "personal":
         raise AccessRefused("only the personal account can approve access", f"current account: {account.id}")
@@ -956,9 +970,6 @@ def write_lock(vault: Path, table: AccessTable, host: str | None = None, now: dt
     if isinstance(check, LockProblem) or canonical(check) != canonical(table):
         detail = check.detail if isinstance(check, LockProblem) else "it reads back as another table"
         raise ManifestError(f"this access table can't be approved: {detail}")
-    from erudition.dailynote import write_atomic
-    from erudition.logline import vault_lock
-
     with vault_lock(Path(vault)):
         write_atomic(Path(vault), Path(vault) / LOCK_PATH, text, newline="\n")
 
@@ -1045,9 +1056,9 @@ def current_account(
     environment says.
     """
     found = load_lock(vault) if lock is None else lock
-    host = host_key()
     folders = [(PERSONAL_IDENTITY, personal_config_dir())]
     if isinstance(found, AccessTable):
+        host = host_key() if any(spec.host_config_dirs for spec in found.accounts.values()) else None
         for account_id in found.accounts:
             folder = account_config_dir(found, account_id, host)
             if folder is not None:
@@ -1118,7 +1129,7 @@ class ScopeError(RuntimeError):
     """Raised when a process asks to run as an account the approved lock doesn't hold."""
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class AccountView:
     """What one non-personal account may see and do in the vault, from its
     approved table (`load_lock`). The MCP server, the hooks and the digest

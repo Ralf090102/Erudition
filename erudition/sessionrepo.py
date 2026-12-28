@@ -20,14 +20,17 @@ from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from erudition import access, hook_account, lint, projectnote, threadpage
+from erudition import access, hook_account, projectnote
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
 from erudition.manifest import Manifest, folded
-from erudition.threadpage import project_of
 from erudition.transcript import _inside, _pure
 from erudition.vault import Vault
-from erudition.vaultscan import Scan
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from erudition import lint
+    from erudition.vaultscan import Scan
 
 Ask = Callable[[Hashable, Callable[[], Any]], Any]
 """`changes.Sources.value`: what the second gives, under a name by which it is
@@ -62,12 +65,12 @@ def lies(manifest: Manifest, folder: str) -> Lies:
 
 def of(config: EruditionConfig, folder: str, view: AccountView | None) -> SessionRepo | None:
     """The project a session that started in `folder` worked on, as
-    `threadpage.project_of` finds it. For a folder that is gone and in no
+    `projectnote.project_of` finds it. For a folder that is gone and in no
     repo's path, the project whose repo's folder name is one of the parts of
     its path below the home folder."""
     manifest = Vault.of(config).manifest
     for name, path in _looked_for(manifest, folder, lies(manifest, folder)):
-        note = project_of(config, path, view)
+        note = projectnote.project_of(config, path, view)
         if note is not None:
             return SessionRepo(note, name)
     return None
@@ -118,11 +121,11 @@ class Projects:
         return found
 
     def _note_of(self, repo: str) -> str | None:
-        """The path of the note `threadpage.project_of` takes for a repo."""
+        """The path of the note `projectnote.project_of` takes for a repo."""
         if repo not in self._by_repo:
             mapped = self.manifest.automation.project_for(repo)
             self._by_repo[repo] = self._notes[mapped][0] if mapped in self._notes else next(
-                (rel for rel, named in self._notes.values() if rel and threadpage._names_repo(named, repo)), None)
+                (rel for rel, named in self._notes.values() if rel and projectnote.names_repo(named, repo)), None)
         return self._by_repo[repo]
 
 
@@ -130,7 +133,7 @@ def _note_in(scan: Scan, view: AccountView | None, folder: str, name: str) -> tu
     """The path of a project's note and its `repo:`. A note that can't be read
     makes another state of the vault as soon as it can."""
     try:
-        note = threadpage._project_note(scan, view, folder, name)
+        note = projectnote.note_in(scan, view, folder, name)
     except OSError:
         note = None
     return (note.rel, note.frontmatter.get("repo")) if note else (None, None)

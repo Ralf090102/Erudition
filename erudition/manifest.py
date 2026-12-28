@@ -10,18 +10,16 @@ vault with no manifest gets defaults and nothing is enabled.
 
 from __future__ import annotations
 
-import dataclasses
 import functools
 import os
-import socket
-import subprocess
 import sys
 import tomllib
 import unicodedata
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
 
+from erudition.records import field, record
+
+TYPE_CHECKING = False
 if TYPE_CHECKING:
     from erudition.access import AccessTable
 
@@ -46,7 +44,7 @@ def not_utf8(exc: UnicodeDecodeError) -> str:
     return f"isn't UTF-8 text (line {line})"
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class BootstrapSpec:
     """What `erudition bootstrap` sets up. Paths are vault-relative.
     `repo_hooks`: personal sessions in any repo sync the vault and are told
@@ -63,7 +61,7 @@ class BootstrapSpec:
 DEFAULT_SUMMARIZER = "claude -p --model haiku --no-session-persistence --safe-mode --tools="
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class AutomationSpec:
     """The transcript digest's settings (`[automation]`). Off unless enabled."""
 
@@ -89,7 +87,7 @@ class AutomationSpec:
         return Path(raw).expanduser()
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class Manifest:
     """`erudition_version` is the floor under the version `System/pins.toml`
     names; `Vault.pin` weighs the two, and nothing else reads it."""
@@ -197,8 +195,10 @@ def _automation(raw: object) -> AutomationSpec:
     deny = raw.get("deny_terms", [])
     if not isinstance(deny, list) or not all(isinstance(t, str) for t in deny):
         raise ManifestError("automation.deny_terms must be a list of strings")
+    from dataclasses import fields
+
     scalars = {}
-    for f in dataclasses.fields(AutomationSpec):
+    for f in fields(AutomationSpec):
         if f.type in ("bool", "str", "int"):
             scalars[f.name] = value = raw.get(f.name, f.default)
             if type(value).__name__ != f.type:
@@ -260,6 +260,8 @@ def _macos_local_host_name() -> str | None:
     """The LocalHostName set in macOS System Settings, or None off macOS or when unset."""
     if sys.platform != "darwin":
         return None
+    import subprocess
+
     try:
         result = subprocess.run(
             ["/usr/sbin/scutil", "--get", "LocalHostName"],
@@ -282,7 +284,11 @@ def machine_name() -> str:
     from System Settings wins there. Everywhere else, and when it's unset,
     the hostname.
     """
-    return _macos_local_host_name() or socket.gethostname()
+    if name := _macos_local_host_name():
+        return name
+    import socket
+
+    return socket.gethostname()
 
 
 def host_key() -> str:

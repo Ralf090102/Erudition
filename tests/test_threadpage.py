@@ -1021,7 +1021,7 @@ def test_a_part_that_fails_is_named_and_the_rest_is_shown(vault, acme, monkeypat
     ("my-vault/01-Projects/Bakery", None), ("elsewhere", None)])
 def test_the_project_is_the_one_whose_repo_the_session_runs_in(vault, tmp_path, folder, name):
     (tmp_path / folder).mkdir(parents=True, exist_ok=True)
-    note = threadpage.project_of(ui_world.config(), str(tmp_path / folder), None)
+    note = projectnote.project_of(ui_world.config(), str(tmp_path / folder), None)
     assert (Path(note.rel).stem if note else None) == name
 
 
@@ -1029,9 +1029,9 @@ def test_a_project_an_account_may_not_read_is_none(vault, acme, tmp_path):
     garden = vault / "01-Projects/Garden/Garden.md"
     garden.write_text(garden.read_text(encoding="utf-8").replace("status:", "repo: Garden\nstatus:"), encoding="utf-8")
     cwd = str(tmp_path / "code/Garden")
-    note = threadpage.project_of(ui_world.config(), cwd, None)
+    note = projectnote.project_of(ui_world.config(), cwd, None)
     assert note is not None and note.rel == "01-Projects/Garden/Garden.md"
-    assert threadpage.project_of(ui_world.config(), cwd, acme) is None
+    assert projectnote.project_of(ui_world.config(), cwd, acme) is None
 
 
 DEFAULT_SETTINGS = {"open_in_threads": True, "theme": "ridge", "appearance": "system", "accent": "", "idle_hours": 2,
