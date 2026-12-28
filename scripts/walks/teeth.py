@@ -159,7 +159,7 @@ TYPED = [
           """addEventListener("input", event => { if (event.target.id === "capture-text") Promise.resolve().then(() => { event.target.value = ""; }); }, true)"""),
     Tooth("R1 any/#capture-text, not all of it", "a field keeps the beginning of a long line", [OPEN, write("#capture-text", LINE)],
           """addEventListener("input", event => { if (event.target.id === "capture-text") Promise.resolve().then(() => { event.target.value = event.target.value.slice(0, 60); }); }, true)"""),
-    Tooth("R1 any/#capture-text", "a text goes under the bar that says that the page waits for it", [*NOTHING[0].steps[:2], write("what draft d2", "Counted typedx2x"), write("#capture-text", LINE), {"do": "server", "what": "comes back in a new version"}, SENT],
+    Tooth("R1 any/#capture-text", "a text goes under the bar that says that the page waits for it", [*NOTHING[0].steps[:2], write("what draft d2", "Counted typedx2x"), write("#capture-text", LINE), {"do": "server", "what": "comes back in a new version", "then": 40}, SENT],
           """setInterval(() => { if (document.getElementById("gone")?.textContent.includes("reloads once")) document.getElementById("capture-text").value = ""; }, 200)"""),
     Tooth("R1 memories/filter", "what a list is narrowed by goes", [*MEMORIES, write("filter", "oven")],
           """addEventListener("input", event => { if (event.target.dataset.k === "filter") Promise.resolve().then(() => { event.target.value = ""; }); }, true)"""),
