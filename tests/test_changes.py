@@ -345,6 +345,19 @@ def test_a_question_without_a_change_reads_and_builds_nothing(vault, tab, clock,
     assert (documents.vault.files_read, documents.built) == counted
 
 
+def inputs_ready(page: Tab) -> tuple[int, str | None, dict]:
+    """The answer once every session was read: where that takes longer than
+    half a second, the first one says "reading"."""
+    said = []
+
+    def is_ready() -> bool:
+        said.append(page.get("/api/inputs", {"path": BAKERY}))
+        return said[-1][2]["inputs"]["state"] == "ready"
+
+    ui_world.until(is_ready)
+    return said[-1]
+
+
 @pytest.mark.parametrize("is_turned", [False, True], ids=["in their order", "the other way round"])
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_documents_of_one_look_are_what_each_is_alone(vault, tab, clock, monkeypatch, account, is_turned):
@@ -353,7 +366,7 @@ def test_documents_of_one_look_are_what_each_is_alone(vault, tab, clock, monkeyp
     page_world.declare_inputs(vault)
     alone, together = tab(account), tab(account)
     asked: dict[str, Callable[[Tab], tuple]] = {topic: lambda page, topic=topic: page.load(topic) for topic in alone.topics()}
-    asked["inputs"] = lambda page: page.get("/api/inputs", {"path": BAKERY})
+    asked["inputs"] = inputs_ready
     each = [(name, asked[name]) for name in ([*asked][::-1] if is_turned else asked)]
 
     def told(page: Tab) -> dict[str, tuple[int, dict]]:

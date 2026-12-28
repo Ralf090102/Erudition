@@ -280,8 +280,8 @@ jobs:
     # server. And the first of them as a uv tool install that moves into folders of its own, goes
     # back and goes forward beside its running server. And the newest release on PyPI, which has to take
     # this one beside an account it set up. macOS on release PRs only, as in the test matrix, and with
-    # more time: its machine is the slowest. The date below reaches the tests' own installs through
-    # `among_releases`; while it didn't, cryptography was compiled for each install that goes past uv's
+    # more time: its machine is the slowest. The date and the retries below reach the tests' own installs
+    # through `among_releases`; while the date didn't, cryptography was compiled for each install that goes past uv's
     # cache, and on 2026-12-28 one of them took more than its five minutes.
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 45 || 30 }}
@@ -318,6 +318,8 @@ jobs:
           # backslashes (D:\t\pt became the relative D:tpt, inside the checkout); use forward slashes.
           printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
       - run: pytest -m wheels --timeout=900 --durations=10
+        env:
+          UV_HTTP_RETRIES: "7"
 
   walks:
     # The page in a real browser on a built vault: every saved path of the walker holds (`saved`, scripts/walks/paths),

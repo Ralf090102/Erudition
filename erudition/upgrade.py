@@ -121,7 +121,7 @@ PYPI_INDEX = "https://pypi.org/simple"
 UV_VARIABLES = frozenset({
     "UV_CACHE_DIR", "UV_NO_CACHE", "UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_LINK_MODE",
     "UV_PYTHON", "UV_PYTHON_INSTALL_DIR", "UV_PYTHON_PREFERENCE", "UV_PYTHON_DOWNLOADS", "UV_MANAGED_PYTHON", "UV_NO_MANAGED_PYTHON",
-    "UV_SYSTEM_CERTS", "UV_NATIVE_TLS", "UV_HTTP_TIMEOUT", "UV_OFFLINE", "UV_EXCLUDE_NEWER",
+    "UV_SYSTEM_CERTS", "UV_NATIVE_TLS", "UV_HTTP_TIMEOUT", "UV_HTTP_RETRIES", "UV_OFFLINE", "UV_EXCLUDE_NEWER",
 })
 UV_SINCE = {"--exclude-newer-package": "0.8.4", "--default-index": "0.4.23", "--no-project": "0.2.32", "--relocatable": "0.2.31"}
 UV_ADDS = ("INSTALLER", "REQUESTED", "RECORD", "uv_cache.json")

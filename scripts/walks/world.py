@@ -392,8 +392,13 @@ class Groups:
 
 def tells_groups(folder: Path) -> bool:
     """Whether the stand-in in `folder` gives an answer that holds groups."""
+    return (folder / "t3").exists() and t3_mode(folder) not in ("silent", "broken")
+
+
+def t3_mode(folder: Path) -> str:
+    """What the stand-in in `folder` was told to be; "" when it answers as T3 Code does."""
     mode = folder / "t3-mode"
-    return (folder / "t3").exists() and (mode.read_text(encoding="utf-8").strip() if mode.exists() else "") not in ("silent", "broken")
+    return mode.read_text(encoding="utf-8").strip() if mode.exists() else ""
 
 
 def _put(path: Path, text: str) -> None:

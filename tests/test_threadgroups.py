@@ -165,6 +165,18 @@ class Tab(Page):
 
     def __init__(self, account: str = "personal", **limits: float):
         super().__init__(account, **{"look_every": 0, "lively": 0, "split_after": 3600, **limits})
+        self.rounds: list[int] = []
+        """One for each round of T3 Code's threads that began and hasn't ended."""
+        refresh = self.server.t3.refresh
+
+        def counted() -> None:
+            self.rounds.append(1)
+            try:
+                refresh()
+            finally:
+                self.rounds.pop()
+
+        self.server.t3.refresh = counted  # type: ignore[method-assign]
 
     def beside(self, account: str) -> Tab:
         other = copy.copy(self)
@@ -188,9 +200,11 @@ class Tab(Page):
         until(lambda: self.server.t3.kept and self.rests())
 
     def rests(self, wants_lists: bool = True) -> bool:
-        """Nothing is asked of T3 Code now, no round is due, and no list."""
+        """Nothing is asked of T3 Code now, no round is due or finds out whom
+        to ask, and no list is due."""
         t3, now = self.server.t3, time.monotonic()
-        return not t3.asking and t3.refreshed_at > now - t3.limits.t3_every and (t3.lists.next_at > now or not wants_lists)
+        is_due = t3.refreshed_at <= now - t3.limits.t3_every or wants_lists and t3.lists.next_at <= now
+        return not (is_due or self.rounds or t3.asking)
 
     def stays_open(self, clock: Clock, seconds: int, step: int = 4) -> None:
         """Time goes by while the tab asks as one does that is looked at."""
