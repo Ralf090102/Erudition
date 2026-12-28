@@ -1,0 +1,18 @@
+{
+  "name": "A code is shown for ten minutes, and typed wrong five times: each time the page says that it is good no longer.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click"},
+    {"do": "press", "tab": 0, "k": "code show", "how": "click"},
+    {"do": "wait", "then": 300},
+    {"do": "wait", "then": 310},
+    {"do": "press", "tab": 0, "k": "code show", "how": "click"},
+    {"do": "outside", "what": "this machine's code is typed at another one", "n": 2, "then": 1.0},
+    {"do": "outside", "what": "this machine's code is typed at another one", "n": 2, "then": 1.0},
+    {"do": "outside", "what": "this machine's code is typed at another one", "n": 2, "then": 1.0},
+    {"do": "outside", "what": "this machine's code is typed at another one", "n": 2, "then": 1.0},
+    {"do": "outside", "what": "this machine's code is typed at another one", "n": 2, "then": 8}
+  ]
+}

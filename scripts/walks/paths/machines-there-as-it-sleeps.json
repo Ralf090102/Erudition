@@ -1,0 +1,18 @@
+{
+  "name": "The paired machine sleeps and wakes while a tab shows its page; the tab is hidden, shown and closed there.",
+  "walker": "page",
+  "steps": [
+    {"do": "outside", "what": "Erudition starts on the paired machine", "n": 0},
+    {"do": "open", "account": ""},
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 1, "at": "#/settings/machines"},
+    {"do": "press", "tab": 0, "k": "rail machine desk-pc", "then": 3},
+    {"do": "outside", "what": "another machine sleeps or wakes", "n": 0, "then": 8},
+    {"do": "outside", "what": "another machine sleeps or wakes", "n": 0, "then": 8},
+    {"do": "reload", "tab": 0},
+    {"do": "hide", "tab": 0},
+    {"do": "outside", "what": "a draft is added", "n": 0, "machine": "desk-pc", "then": 8},
+    {"do": "show", "tab": 0},
+    {"do": "close", "tab": 0}
+  ]
+}

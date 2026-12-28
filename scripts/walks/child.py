@@ -14,7 +14,10 @@ where the server listens. A forked server
   walk knows when all is quiet;
 - is the leader of a process group of its own, and ends when this process ends.
 
-  child.py <run folder> <first port>
+  child.py <run folder> <first port> <how many ports> [--build <machine>]
+
+With `--build` it builds the world of that machine in the folder first, and
+says so on a line of its own.
 """
 
 from __future__ import annotations
@@ -35,8 +38,13 @@ from contextlib import suppress
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
+sys.path[:0] = [str(REPO), str(REPO / "tests"), str(REPO / "scripts")]
+from walks import waiting  # noqa: E402
+
 REFUSED = "refused"
 """The file beside the vault with the drafts that the server didn't settle."""
+TAILNET = "WALK_TAILNET"
+"""The variable that tells of the tailnet that the walk plays (`tailnet.py`)."""
 CLOCK = struct.Struct("ddd")
 """Seconds since the start: for deadlines, and for the date. Then how many files are held."""
 
@@ -151,11 +159,15 @@ def busy(server) -> list[str]:
             working.append(name)
     if SETTLES:
         working.append("what waits for a file")
+    if WAITS and not WAITS[0].are_over:
+        working.append("the switch")
     return working
 
 
 LEFT: list[str] = []
 """What pages sent as they went, once it is done."""
+WAITS: list[waiting.Waits] = []
+"""What is done for the switch and for other machines, where a tailnet is played."""
 SETTLES: list[object] = []
 """The drafts that are being settled, and what a page sent as it went, which
 waits for no answer. Both can stand still until another program lets go."""
@@ -179,15 +191,18 @@ def tell(listener: socket.socket, server) -> None:
                 lines.flush()
 
 
-def beside(order: dict, answers: int) -> None:
+def beside(order: dict, answers: int, way) -> None:
     """In the forked process: a new server that knows nothing but the disk and
     what it is told. It writes no file of the page's own, asks T3 Code nothing,
-    and starts no sync, no doctor and no split. Only to be compared with."""
-    from erudition import threadgroups, threadpage, ui
+    opens no door, and starts no sync, no doctor and no split. Only to be
+    compared with."""
+    from erudition import door, threadgroups, threadpage, ui
     from erudition.config import from_machine
 
+    door.Host.begin = lambda *_: None  # type: ignore[method-assign]
+
     ui.Session.restore = lambda *_: None  # type: ignore[method-assign]
-    server = ui.Server(from_machine(), limits_of_a_walk(split_after=0), ("/bin/sh", "-c", "echo '{}'"), started_as="personal")
+    server = ui.Server(from_machine(), limits_of_a_walk(split_after=0), ("/bin/sh", "-c", "echo '{}'"), started_as="personal", way=way)
     server.session.file, server.salt = None, bytes.fromhex(order["heard"]["salt"])
     server.syncer.ask = server.warmer.want = lambda *_, **__: None
     server.doctor.start_if_old = server.doctor.look = lambda: None
@@ -434,7 +449,8 @@ def _puts_back(ui, which: str) -> None:
 
 
 CHANGES = ("/api/drafts", "/api/capture", "/api/objectives", "/api/memories/change", "/api/memories/delete", "/api/memories/undo", "/api/memory-keep", "/api/seen",
-           "/api/settings", "/api/fold-group", "/api/context-setting", "/api/context-setting/undo", "/api/compact", "/api/access/apply")
+           "/api/settings", "/api/fold-group", "/api/context-setting", "/api/context-setting/undo", "/api/compact", "/api/access/apply",
+           "/api/machines/switch", "/api/machines/remove", "/api/machines/pair")
 
 
 def _sends_nothing(ui) -> None:
@@ -714,7 +730,79 @@ def _sets_another(ui) -> None:
     _after(ui, "/api/settings", does)
 
 
-BROKEN = {"a document stays old": _stays_old, "done is said and nothing is written": _says_done, "not done is said and it is written": _says_not_done,
+def _tells_no_machine(ui) -> None:
+    ui.health.publish_page = lambda *_, **__: False
+
+
+def _leaves_its_entry(ui) -> None:
+    from erudition import tailscale
+
+    tailscale.Tailscale.remove = lambda self, port: None
+
+
+def _says_of_the_switch(ui, what: str) -> None:
+    """What the owner is told of it isn't so."""
+    from erudition import door
+
+    state = door.Host.state
+    lies = {"on": {"on": True, "address": f"https://{door.host_key()}.tail0000.ts.net:1"}, "nobody": {"paired": []}}[what]
+    door.Host.state = lambda self: {**state(self), **lies}
+
+
+def _tells_the_code(ui) -> None:
+    """The code stands in each answer about the switch."""
+    from erudition import door
+
+    state = door.Host.state
+    door.Host.state = lambda self: {**state(self), "text": self._code and self._code.text}
+
+
+def _takes_codes(ui, which: str) -> None:
+    """The code that a page shows pairs nobody, or any other one pairs them too."""
+    from erudition import door
+
+    if which == "none":
+        door.Host.asked_to_pair = lambda self, body, origin: {"reason": "late"}
+    else:
+        door.same = lambda one, other: True
+
+
+def _logs_secrets(ui) -> None:
+    pair = ui._MACHINES["/api/machines/pair"]
+
+    def says(self, body, login):
+        answer = pair(self, body, login)
+        print("paired by", (self.config.vault_path / ".erudition/ui-paired.json").read_text(encoding="utf-8"), flush=True)
+        return answer
+
+    ui._MACHINES["/api/machines/pair"] = says
+
+
+def _tells_an_account_of_the_switch(ui) -> None:
+    state = ui._MACHINES["/api/machines/state"]
+    ui._MACHINES["/api/machines/state"] = lambda self, body, login: {**state(self, body, login), **({k: v for k, v in self.host.state().items() if k != "may_change"} if login.account else {})}
+
+
+def _lets_visitors_do_all(ui) -> None:
+    """Another machine's page may ask whatever the machine's own may."""
+    ui.DoorHandler._must_be_asked_here = lambda self, is_so: None
+
+
+def _keeps_visits(ui) -> None:
+    """Who came from another machine stays, whatever becomes of the switch and of its pairing."""
+    ui.Session.end_visits = lambda self: None
+    ui.Server._may_visit = lambda self, kept: True
+
+
+def _takes_visitors_for_the_owner(ui) -> None:
+    made = ui.Server.visitors_token
+    ui.Server.visitors_token = lambda self, account, visit: made(self, "personal", visit)
+
+
+BROKEN = {"visitors may do all": _lets_visitors_do_all, "a visit never ends": _keeps_visits, "each visitor is the owner": _takes_visitors_for_the_owner,
+          "the machines hear nothing of the switch": _tells_no_machine, "an entry of Tailscale stays": _leaves_its_entry, "the switch is told as": _says_of_the_switch, "a code is told again": _tells_the_code,
+          "it takes codes": _takes_codes, "a secret is logged": _logs_secrets, "an account hears of the switch": _tells_an_account_of_the_switch,
+          "a document stays old": _stays_old, "done is said and nothing is written": _says_done, "not done is said and it is written": _says_not_done,
           "an account reads all": _shows_all, "a question breaks": _breaks, "each question breaks": _breaks_all,
           "a memory loses its rest": _drops_the_rest, "a draft's neighbour goes": _takes_the_neighbour, "a draft is logged for another project": _logs_for_another_project,
           "a draft is logged today": _logs_for_today, "a heading goes with a tick": _drops_a_heading, "an objective stands elsewhere": _puts_it_elsewhere,
@@ -726,20 +814,21 @@ BROKEN = {"a document stays old": _stays_old, "done is said and nothing is writt
 After a colon stands where: `what is done goes again: untick`."""
 
 
-def serve(order: dict, first_port: int, answers: int) -> None:
-    """In the forked process: the server, until it is told to stop or killed."""
+def serve(order: dict, pages: range, answers: int, way=None) -> None:
+    """In the forked process: the server, until it is told to stop or killed.
+    `way`: into the tailnet; without one it finds no Tailscale."""
     import erudition
     from erudition import ui
 
     os.setpgid(0, 0)
     erudition.__version__ = order.get("version") or erudition.__version__
     if "heard" in order:
-        return beside(order, answers)
-    ui.PORTS = range(first_port, first_port + 25)
+        return beside(order, answers, way)
+    ui.PORTS = pages
     listener = socket.create_server(("127.0.0.1", 0))
     if order.get("broken"):
         fault, _, where = order["broken"].partition(": ")
-        BROKEN[fault](ui, *([where] if fault in ("what is done goes again", "nothing tells of a change", "a question hangs", "an objective stands elsewhere", "an approval loses") else []))
+        BROKEN[fault](ui, *([where] if fault in ("what is done goes again", "nothing tells of a change", "a question hangs", "an objective stands elsewhere", "an approval loses", "the switch is told as", "it takes codes") else []))
     made = ui.Server.__init__
 
     def init(self, *args, **more):
@@ -756,24 +845,33 @@ def serve(order: dict, first_port: int, answers: int) -> None:
     notes_refusals(ui, Path.home().parent / REFUSED)
     counts_the_last_words(ui)
     writes_down_what_breaks(ui)
-    code = ui.run(["--no-open"], limits_of_a_walk(), ("/bin/sh", "-c", "echo '{}'"))
+    code = ui.run(["--no-open"], limits_of_a_walk(), ("/bin/sh", "-c", "echo '{}'"), way)
     os._exit(code)
 
 
 def main() -> None:
-    folder, first_port = Path(sys.argv[1]), int(sys.argv[2])
-    sys.path[:0] = [str(REPO), str(REPO / "tests"), str(REPO / "scripts")]
+    folder, first_port, ports = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
     import ui_world
     from walks import holds
 
+    if "--build" in sys.argv:
+        from walks import world
+
+        world.build(folder, range(*json.loads(os.environ[TAILNET])["doors"]), sys.argv[-1])
+        print('{"built": true}', flush=True)
     assert Path.home().is_relative_to(folder), "this home is a real one"
     time.tzset()
     clock = Clock(folder / "clock")
     move_the_clock(clock, ui_world.NOW)
     holds.refuse(clock.held)
-    from erudition import pins, tailscale, threadpage, ui  # noqa: F401
+    from erudition import door, pins, tailscale, threadpage, ui
 
     tailscale.installed = lambda: None
+    way = None
+    if TAILNET in os.environ:
+        WAITS.append(waits := waiting.Waits(clock))
+        waits.is_held = lambda: bool(clock.held())
+        way = waiting.way(os.environ.pop(TAILNET), waits, door, tailscale, ui, lambda: ui_world.NOW.timestamp() + clock.date())
     threadpage.SEND_TIMEOUT = 1.0
     pins.ask = lambda *_, **__: None
     answers = os.dup(1)
@@ -786,7 +884,7 @@ def main() -> None:
             signal.signal(signal.SIGCHLD, signal.SIG_DFL)
             threading.Thread(target=end_with, args=(os.getppid(),), daemon=True).start()
             try:
-                serve(json.loads(line), first_port, answers)
+                serve(json.loads(line), range(first_port, first_port + ports), answers, way)
             except BaseException:  # noqa: BLE001
                 traceback.print_exc()
                 os.write(answers, b'{"failed": true}\n')

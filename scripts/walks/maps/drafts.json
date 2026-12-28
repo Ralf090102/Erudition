@@ -29,7 +29,7 @@
     {"k": "waiting *", "does": "leads to what waits on one project", "kind": "lead", "on": ["project"], "at": "#/project/01-Projects/Bakery/Bakery.md"},
     {"k": "every project", "does": "leads from one project's waiting things to all", "kind": "lead", "on": ["waiting"], "at": "#/project/01-Projects/Bakery/Bakery.md", "from": ["project"], "first": [{"do": "press", "k": "waiting *"}]},
     {"k": "asked *", "does": "leads to the thread that asks", "kind": "lead", "on": ["home", "waiting"], "after": "T3 Code says that a thread asks", "first": [{"do": "outside", "what": "a thread asks", "fit": [3, 2]}]},
-    {"k": "access waits", "does": "leads to the access that waits for a yes", "kind": "lead", "on": ["home", "waiting"], "who": "owner"},
+    {"k": "access waits", "does": "leads to the access that waits for a yes", "kind": "lead", "on": ["home", "waiting"], "who": "owner", "here": true},
     {"k": "note *", "does": "leads to a note", "kind": "lead", "on": ["home", "waiting", "log", "note"]},
     {"k": "card *", "does": "leads to a thread", "kind": "lead", "on": ["home", "project"], "at": ["#/", "#/project/01-Projects/Bakery/Bakery.md"]},
     {"k": "open *", "does": "leads to the fullest thread, or opens a group of what fills a context", "kind": "lead", "on": ["home"]},

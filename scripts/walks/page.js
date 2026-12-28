@@ -26,7 +26,7 @@
   const before = JSON.parse(real.get(KEPT) ?? "null");
   if (before) [wall, now, seed, hides, goal, said] = before;
   said = said.filter(([at]) => at <= now - 2000);
-  const born = now;
+  const born = now, stoodAt = before ? now : -1;
   class Moved extends real.Date {
     constructor(...given) { if (given.length) super(...given); else super(wall); }
     static now() { return wall; }
@@ -79,10 +79,12 @@
   const sent = [];
   /* When each question was asked last that had a good answer, by its path and what it was about, and when one had none. */
   const known = {}, missed = {}, waits = new Map();
+  let passed = [];
+  addEventListener("hashchange", () => { passed = Object.keys(missed); }, true);
   const pathOf = url => { const at = new URL(url, location.href); return at.origin === location.origin ? at.pathname + at.search : at.href; };
   const wait = ms => new Promise(done => later(done, ms, [], false));
   /* What a person does; of all other questions some only say that the tab is there. */
-  const WRITES = /^\/api\/(access\/apply|capture|compact|context-setting(\/undo)?|drafts|memories\/(change|delete|undo)|memory-keep|refresh|seen|settings|sync|upgrade)$/;
+  const WRITES = /^\/api\/(access\/apply|machines\/(switch|code|remove|pair)|capture|compact|context-setting(\/undo)?|drafts|memories\/(change|delete|undo)|memory-keep|refresh|seen|settings|sync|upgrade)$/;
   const OWN = /^\/api\/(bye|changes|count|hello|login|ping)$/;
   function kindOf(path, body) {
     if (WRITES.test(path) || path === "/api/objectives" && String(body).includes('"request"') || path === "/api/bye" && String(body).includes('"sign_out"')) return "write";
@@ -155,9 +157,11 @@
     try {
       const answer = await answered(url, options, path, signal, fault, own ?? {});
       if (!own) (answer.status === 200 ? known : missed)[named] = began;
+      passed = passed.filter(one => one !== named);
       return answer;
     } catch (error) {
       if (!own) missed[named] = began;
+      passed = passed.filter(one => one !== named);
       if (own) own.end = fault?.how === "failed" ? "failed" : "lost";
       throw error;
     } finally {
@@ -167,9 +171,10 @@
     }
   };
   /* What an answer to a change says of itself, and not what the document in it says of anything. */
-  function endOf(status, text) {
+  function endOf(path, status, text) {
     let said = null;
     try { said = JSON.parse(text); } catch { /* It isn't a document. */ }
+    if (path.startsWith("/api/machines/") && (said?.why || said?.reason)) return "refused";
     if (["unanswered", "working"].includes(said?.reason)) return "unsure";
     const saysNo = status !== 200 || !!said?.error || !!said?.refused || [said?.changed, said?.failed].some(them => Array.isArray(them) && them.length) || ["changed", "refused", "busy", "error", "failed", "gone"].includes(said?.state);
     return saysNo ? "refused" : said?.unsure ? "unsure" : "done";
@@ -194,13 +199,13 @@
     if (signal?.aborted) throw signal.reason;
     const text = /json|text/.test(answer.headers.get("Content-Type") ?? "") ? new TextDecoder().decode(body) : "";
     note(path, answer.status, text, hidden);
-    own.end = endOf(answer.status, text);
+    own.end = endOf(path, answer.status, text);
     try { ({state: own.state = "", gone: own.gone = []} = JSON.parse(text)); } catch { own.state = ""; own.gone = []; }
     const given = new Response(answer.status === 204 || answer.status === 304 ? null : body, {status: answer.status, statusText: answer.statusText, headers: answer.headers});
     Object.defineProperty(given, "url", {value: answer.url});
     return given;
   }
-  const aboutOf = body => { try { const {path, thread} = JSON.parse(body ?? "{}"); return path ?? thread ?? ""; } catch { return ""; } };
+  const aboutOf = body => { try { const {path, thread, machine} = JSON.parse(body ?? "{}"); return path ?? thread ?? machine ?? ""; } catch { return ""; } };
   /* What the server says it can't tell the page the changes of. */
   let untold = [];
   const forms = () => document.querySelectorAll("form.edit").length;
@@ -313,14 +318,20 @@
       try { next.run(); } catch (error) { trouble.push(`an error: ${error.message}${whereOf(error)}`); }
       await quiet(patience);
       const bar = document.getElementById("gone");
-      if (bar && !bar.hidden && bar.textContent.includes("has stopped")) stoppedAt = Math.round(now);
+      if (bar && !bar.hidden && /has stopped|doesn't answer/.test(bar.textContent)) stoppedAt = Math.round(now);
     }
   }
 
   /* --- eyes --- */
+  /* Whether it is a page of Erudition's: this machine's own, or another one's by its name. */
+  const isOurs = /^https?:$/.test(location.protocol);
+  // Tailscale answers with an empty page of its own when nothing runs on the machine that it asked.
+  const isNobodys = () => !isOurs || document.readyState === "complete" && !document.querySelector("#app");
   const isDrawn = el => el.checkVisibility({visibilityProperty: true}) && el.getClientRects().length > 0;
   /* What stands behind a dialog is drawn, and can't be pressed. */
   const isSeen = el => isDrawn(el) && !el.closest("[inert]");
+  /* Whose page it says it is, above all else: "" on this machine's own. */
+  const whose = () => { const name = document.querySelector("#away .whose"); return name && isSeen(name) ? squeeze(name.textContent) : ""; };
   const FIELD = "input:not([type=checkbox], [type=radio], [type=button]), textarea";
   const nameOf = el => el.dataset.k ?? (el.id ? `#${el.id}` : null);
   const labelOf = el => squeeze(el.getAttribute("aria-label") || el.innerText || el.title || el.value).slice(0, 80);
@@ -388,6 +399,8 @@
     const notes = [...document.querySelectorAll("[data-k^='all objectives ']")].map(el => el.dataset.k.match(/^all objectives (.*?\.md) /)?.[1]).filter(Boolean);
     return keys.filter(key => ![...document.querySelectorAll("[data-k]")].some(el => el.dataset.k === key) && notes.some(note => key.startsWith(`objective ${note} `)));
   };
+  /* One in hand that another program ticked stays in its list, and is counted by that list's "Show all". */
+  const keptOnlyHere = all => all.dataset.k?.startsWith("all objectives ") ? [...all.parentElement.querySelectorAll(".objective.done form.edit")].filter(el => el.closest("details") === all.closest("details")).length : 0;
   /* `mine`: the objectives that a person ticked in the tab, or has in hand. They stay there, and a new tab leaves them out once they are done.
      `edited`: the forms that are open in the tab, by their edits' names.
      `behind`: the keys of the objectives in hand that the new tab cut away. */
@@ -423,7 +436,8 @@
         for (let el = walker.nextNode(); el; el = walker.nextNode()) {
           const done = el.matches("summary") ? [...el.parentElement.querySelectorAll(".objective.done")].filter(isTicked).length : 0;
           const own = squeeze([...el.childNodes].filter(node => node.nodeType === 3).map(node => node.data).join(" "))
-            .replace(/, (\d+)$/, (whole, count) => done ? `, ${count - done}` : whole), state = [];
+            .replace(/, (\d+)$/, (whole, count) => done ? `, ${count - done}` : whole)
+            .replace(/^Show all \((\d+)\)$/, (whole, count) => `Show all (${count - keptOnlyHere(el)})`), state = [];
           if (el.matches("input[type=checkbox], input[type=radio]")) state.push(el.checked ? "on" : "off");
           if (el.matches("select")) state.push(`chosen ${el.value}`);
           if (el.matches("input[type=number], .hex")) state.push(`holds ${el.value}`);
@@ -473,7 +487,7 @@
       whole = whole.replace(beside.outerHTML, "");
     }
     for (const one of new Set(whole.match(pattern) ?? [])) for (const where of partsWith(one)) found.push([where, one]);
-    if (location.protocol !== "http:") return found;
+    if (!isOurs) return found;
     look("a field", typed([...document.querySelectorAll("input, textarea")].filter(el => !el.closest("form.edit"))));
     look("the tab's title or address", `${document.title} ${decodeURIComponent(location.href.replace(/%(?![0-9a-f]{2})/gi, "%25"))}`);
     look("the history entry", JSON.stringify(history.state));
@@ -491,10 +505,21 @@
     return !!at?.matches(`${FIELD}, select`) && at.id !== "q" && at.id !== "capture-text" || !!chosen && !chosen.isCollapsed || !!document.querySelector("[aria-invalid=true]");
   }
 
+  /* What stands under the list of the machines: the switch, the code and who is paired; null where it isn't drawn.
+     An account is only told of it, in the words beside the switch's name. */
+  function door() {
+    const row = document.getElementById("set-pages"), box = row?.querySelector("[data-k='machine pages']");
+    if (!row) return null;
+    const about = squeeze(row.querySelector("#pages-about")?.textContent);
+    return {may_change: !!box, on: box ? box.checked : about.startsWith("On."), turning: !!row.querySelector("[role=status]"), address: box ? squeeze(row.querySelector("code")?.textContent) : "",
+      bad: [...row.querySelectorAll(".bad")].map(el => squeeze(el.textContent)), code: squeeze(document.querySelector("p.code .unseen")?.textContent).replaceAll(" ", ""),
+      paired: box ? [...document.querySelectorAll("ul.paired > li b")].map(el => squeeze(el.textContent)) : (about.match(/Paired with (.*)\.$/)?.[1] ?? "").split(", ").filter(Boolean)};
+  }
+
   function look() {
     const gone = document.getElementById("gone"), app = document.getElementById("app");
-    const taken = {at: location.protocol === "http:" ? location.hash : "the browser's own page", born: performance.timeOrigin, title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), stopped: stoppedAt, open, sent, known, missed, waits: [...waits.values()], mute: [...mute], told, barrier: barrier(), rows: [...document.querySelectorAll(".set .said")].map(el => [el.closest(".set").id, squeeze(el.textContent)]), writes: isWriting(),
-      out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: forms(),
+    const taken = {at: isNobodys() ? "the browser's own page" : location.hash, born: performance.timeOrigin, title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), stopped: stoppedAt, open, sent, known, missed, passed, waits: [...waits.values()], mute: [...mute], told, barrier: barrier(), rows: [...document.querySelectorAll(".set .said")].map(el => [el.closest(".set").id, squeeze(el.textContent)]), writes: isWriting(),
+      out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: forms(), door: door(), whose: whose(),
       toasts: [...document.querySelectorAll("#toasts .toast")].map(el => squeeze(el.textContent)),
       said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0), flashed: flashed.splice(0),
       held: secrets ? holds(secrets) : [], text: squeeze(see(document.body?.innerText ?? ""))};
@@ -504,10 +529,10 @@
   /* Whether the page drew its view and waits for no answer. */
   const isThere = () => open === 0 && document.getElementById("app")?.getAttribute("aria-busy") === "false" && !!document.querySelector("#rail [data-k]");
 
-  /* What leads out of the page stays unopened; the page still hears the press. */
+  /* What leads out of the page stays unopened; the page still hears the press. From another machine's page the way back leads to this one's. */
   addEventListener("click", event => {
     const link = event.target.closest?.("a[href]");
-    if (link && new URL(link.href, location.href).origin !== location.origin) event.preventDefault();
+    if (link && new URL(link.href, location.href).origin !== location.origin && link.dataset.k !== "back to visitor") event.preventDefault();
   });
 
   let hidden = false;
@@ -522,7 +547,7 @@
     begin(at, elapsed, lot, source) { if (!before) { wall = at; now = elapsed; seed = lot; this.secrets(source); } },
     jump(ms) { wall += ms; keep(); },
     clock(at, elapsed) { wall = at; now = elapsed; keep(); },
-    advance, look, shows, isThere, place, find: (k, nth) => !!find(k, nth),
+    advance, look, door, shows, isThere, place, find: (k, nth) => !!find(k, nth),
     net(one) { for (let i = 0; i < (one.times ?? 1); i++) faults.push(one.for === undefined ? {...one} : {...one, until: now + one.for}); },
     /* No fault waits any more, and no control has the focus, for which a view may keep what it shows. */
     calm() { faults = []; document.activeElement?.blur(); },
@@ -536,8 +561,18 @@
       getSelection().removeAllRanges();
       return key;
     },
-    /* A tab that stood on the browser's own page has no clock of the walk's: it goes on from now. */
-    catchUp(at, elapsed) { if (elapsed > now) { wall = at; now = elapsed; keep(); } },
+    /* A tab that stood on the browser's own page, or on another machine's, has no clock of the walk's: it goes on from now.
+       `source`: what it may not show at the address where it was not since then. */
+    catchUp(at, elapsed, source) {
+      if (elapsed > now) { wall = at; now = elapsed; keep(); }
+      if (source !== null && elapsed > stoodAt) this.secrets(source);
+    },
+    /* What the server says to a question that no control of the page asks: its status, and the reason for a no. */
+    async asks(path, body) {
+      const answer = await real.fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Erudition-Key": sessionStorage.getItem("key") ?? ""}, body: JSON.stringify(body)}), text = await answer.text();
+      note(path, answer.status, text, secrets);
+      return [answer.status, text];
+    },
     isWell: () => !faults.some(one => one.until > now),
     seen() { see(document.body?.innerText ?? ""); return [...seen]; },
     given: () => [...given],

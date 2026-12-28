@@ -1,0 +1,12 @@
+{
+  "name": "Who comes back from the other machine's page and goes on at once is where they went, with their half-typed line.",
+  "walker": "page",
+  "steps": [
+    {"do": "outside", "what": "Erudition starts on the paired machine", "n": 0},
+    {"do": "open", "account": ""},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "Buy typedx1x"},
+    {"do": "press", "tab": 0, "k": "rail machine desk-pc", "how": "click", "then": 0.6},
+    {"do": "press", "tab": 0, "k": "back to visitor", "how": "click", "then": 0},
+    {"do": "go", "tab": 0, "at": "#/settings/machines"}
+  ]
+}

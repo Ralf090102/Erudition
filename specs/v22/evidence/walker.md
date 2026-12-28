@@ -112,7 +112,43 @@ In the hour `i` alone, which is two walkers, seven of the 272 stayed under 20 fo
 
 Until 2026-12-27 the walker counted "it is late in the evening" as "night", so that the table of ways after each earlier hour says 0 for it. It was walked all the same.
 
-The map has 262 ways now (158 controls, 14 moves, 90 things around the page).
+The map had 262 ways then (158 controls, 14 moves, 90 things around the page).
+
+**The switch between machines** (2026-12-28, ticket 09). The walked world has other machines since: a played Tailscale and a played tailnet, a vault that syncs, a machine that is paired already, one whose page a code opens, and one that never opened its page. The owner's walks turn the switch, show a code, type one, remove a pairing, look for pages again and press a machine's name.
+
+**The other machine's page** (2026-12-28, ticket 09). In every second walk Erudition runs on the paired machine as well: a second server with a vault, a home and a git remote of its own, which the first one's page leads to through the played tailnet. A tab goes there by the machine's name in the sidebar and comes back by the link above that page, or by the browser's own Back and Forward; an account's tab does so too. There a person does what they do at home, and things happen beside that vault as well: its notes change, a thread goes on, its server ends, starts and comes in a new version, it sleeps, its switch is turned and it removes this machine. The rules hold at both machines, each with its own disk. Beside them these claims are for the way there and back:
+
+| Claim | Broken page or server that it finds |
+|---|---|
+| Another machine's page says above everything else, and in the tab's title, whose it is; this machine's own says neither | the line above the page is gone |
+| What can only be done at the machine itself (19 controls of the map) isn't offered there | the switch is offered |
+| Its server refuses each of the 11 questions behind them to a tab that came from elsewhere, and nothing on the disk changes. The walker asks one of them itself whenever it compares such a tab with a new one | the server lets every visitor do all |
+| The name opens the other page, or the page here says why it doesn't, with the reason that is so: nothing runs there, its switch is off, it doesn't know this machine any more, it sleeps | a machine that runs is said to be stopped |
+| The way back leads to the view that was left, with the half-typed line for the inbox | it leads to Home; the line is gone |
+| An account sees at the other machine what the access approved there gives it, and nothing of the owner's | each visitor is taken for the owner |
+| Once its switch is off, or this machine is removed there, the visit is over: the page says so, says where to open it again and shows nothing more, also after the switch is on again | a visit never ends (twice); the way back isn't named |
+| Once no server answers there, the page says that it doesn't | it says nothing |
+
+**The hunts of this round** (`--walkers 2`), each with a new seed and with every flaw of the one before cured. "Machines" stands for hunts that draw from the machines' controls alone.
+
+| Seed | Minutes | Steps on the page (a minute for each walker) | Steps of the server alone | Known faults met | New | Of these true |
+|---|---|---|---|---|---|---|
+| `wave-5-b` | 15 | 2,923 (116) | 654 | 47 | 3 | 1: `R4-38` |
+| `wave-5-c` | 15 | 3,008 (120) | 613 | 36 | 2 | 0: a flaw, and the open `R4-35` under a second name |
+| `wave-5-d` | 15 | 4,391 (176) | 923 | 39 | 1 | 0: the open `R2-6` under a second name |
+| `wave-5-e` | 15 | 4,304 (172) | 945 | 84 | 0 | |
+| `focus-f`, machines | 6 | 1,180 | – | not noted | 1 | 1: `R2-24` |
+| `focus-g`, machines | 5 | 273 | – | 7 | 1 | 0 |
+| `focus-h`, machines | 6 | 350 | – | 3 | 1 | 0 |
+| `focus-i`, machines | 7 | 1,005 | – | 12 | 1 | 1: `R2-25`, which didn't come on each try: the file is held for exactly as long as the server tries to save it. Its path holds it for longer, and fails each time |
+| `wave-5-g` | 15 | 3,642 (146) | 860 | 50 | 1 | 1: `R3-8` |
+| `wave-5-h` | 15 | 3,280 (131) | 945 | 63 | 2 | 0 |
+| `wave-5-i` | 15 | 3,336 (124) | 944 | 45 | 1 | 0: the open `R2-15` under a second name |
+| `wave-5-j` | 15 | 3,708 (148) | 915 | 39 | 0 | |
+
+The eight hunts of fifteen minutes took 28,592 steps on the page and 6,799 of the server alone. All twelve brought 14 new finds: four true ones, three open faults under a second name, and seven flaws of the walker, all cured, each held by a path that failed before. Five of the seven had to do with what is new in this round. A first hunt, `wave-5-a`, was broken off, since a walk of the server alone drew things that need the other machine. `R2-23` and `R4-37` were found while the claims were built.
+
+A second server takes a sixth of a walk's speed (156 steps a minute beside 188, two walkers side by side for two minutes) and 180 MB for each walker. The map has 289 ways now (171 controls, 14 moves, 104 things around the page).
 
 ## The faults
 
@@ -136,7 +172,7 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | `R2-3` | 6 | "Discarded." for several drafts, the person goes to another view, and the server refuses one of them because its words changed, or can't be reached: nobody is told. The same when the draft itself is gone by then, as its Daily was deleted or another program handled it: the refusal is only written beside the draft. | no |
 | `R2-4` | 5 | "Discarded.", the net is away for a few seconds so that the bar says "Erudition has stopped", and the person reloads: the discard is lost and the browser doesn't ask. | no |
 | `R2-5` | 6 | The page says "This changed meanwhile." about its own save, as long as the slow answer to it is on its way; also when Save is pressed twice. | no |
-| `R2-6` | 3 | A draft is approved or discarded, or a line is added for the inbox, and the tab is reloaded or closed within the time to undo. When the server refuses it then, the page that would say so is gone: the draft waits as before, and the line is lost. A draft that was changed went the same way; since the second wave the browser asks before that. | no |
+| `R2-6` | 3 | A draft is approved or discarded, or a line is added for the inbox, and the tab is reloaded or closed within the time to undo. When the server refuses it then (a file is held, or the account just lost its access), the page that would say so is gone: the draft waits as before, and the line is lost. A draft that was changed went the same way; since the second wave the browser asks before that. | no |
 | `R2-7` | 3 | A work account approves a draft while another program holds the project's note: the page says "Already handled elsewhere.", the draft waits as before, and this tab leaves it out until it is loaded anew. A discard ends the same way without a word. | no |
 | `R2-8` | 4 | "Discarded.", "Approved." or "Added to inbox." with its Undo, the net goes away, and the tab is reloaded within that time: nothing was done, and nobody is told. The same with a line for the inbox, which is lost. | no |
 | `R2-9` | 4 | The same with a server that is gone, when the tab is closed or reloaded within that time. | no |
@@ -147,6 +183,9 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | `R2-14` | 6 | The owner deletes a memory of an account whose access was just taken away: "Not deleted: There is no such memory.", and it is there. | no |
 | `R2-15` | 4 | What is left of `R2-7`: a draft is approved or discarded while another program holds its Daily note. The page says "Already handled elsewhere.", the draft waits as before, and this tab leaves it out. | no |
 | `R2-16` | 5 | A work account approves or discards a draft, and its server begins anew within the time to undo: the page loads itself anew as soon as the answer is there. When that is a refusal nobody sees it, and the draft waits as before. The same with day or night chosen in the rail, whose refusal is on the page for half a second at most. | no |
+| `R2-23` | 6 | **The page stays open to other machines.** Turning the switch off fails (the server answers with an error, or not at all): "The page wasn't turned off. Try again." The button "Try again" then asks to turn it **on**, and the page says "On." (`switchRow` in `machines.js` turns on wherever no entry of Tailscale is left over). The switch itself still turns it off. | – |
+| `R2-24` | 5 | "Pair" is pressed before a code is typed. After that the right code does nothing, by Enter or by the button, and the page says nothing: the pressed button keeps the focus, so the next drawing keeps the form around it and puts a new field into that. The form goes on reading the field of the drawing before (`codeForm` in `machines.js` hands `pair` the `edit` that it was drawn with, and doesn't look it up at the press). | – |
+| `R2-25` | 7 | Another program holds the switch's file for longer than five seconds while the switch is turned off. The page is closed at once and the file says so soon after, but the other machines go on being told its address, until this machine's next report of its health: `turn_off` tells them while the file still says "on" and takes that for told, and `settle` in `door.py`, which saves the switch once it can, tells nobody. | – |
 | `R2-17` | 5 | An objective is ticked, moved or reworded, the person goes to another view and presses Undo there, and the server refuses it or can't be reached: the message goes as if it were undone. The refusal is kept for the view that shows the objective, and going back there drops it (`O.told` in `objectives.js`, `P.told` in `project.js`), so nobody is told. | no |
 | `R2-18` | 6 | The same with the tick or the move itself, when it is refused after the person went on. | no |
 | `R2-19` | 4 | In a thread's page an objective is ticked or moved while other ones come before it in its note, and the server refuses it, as when its line is there twice: by then it stands behind "Show all", and the refusal stands beside it there. Nobody is told (`shown` in `objectives.js` counts what is behind "Show all"). | no |
@@ -165,6 +204,7 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | `R3-5` | 3 | "How it got here" is open, and the account loses a folder: the list keeps the names of that folder's notes, since it isn't asked for again. | no |
 | `R3-6` | 5 | What a person typed for a compaction isn't sent, the thread leaves Home's list over the night, and the account loses a folder: Home keeps the thread's card as it was last, and its chart names a note of that folder (`onPanel` in `home.js`). It goes once the text is sent or dropped. | no |
 | `R3-7` | 4 | A note is opened from another one, and the account loses the folder of the first: the bar still leads back to it by its title, also after the page loaded itself anew, since the way back lies in the browser's history. Its text isn't there. | no |
+| `R3-8` | 4 | The server began anew, one question for news fails, and within the second after it the approved access can't be read any more: the account's view stays as it was, with all that it showed, and never says that it isn't up to date. After a question that failed the page loads each document once and then waits until one is answered (`refused` in `live.js`); that once went well, and from then on every question is refused. Nothing new is told to the account. | – |
 
 ### An open tab that is old (R4)
 
@@ -199,8 +239,11 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | `R4-32` | 4 | The approved access can't be read any more after a restart: the server answers every question with 503, and Settings (all but About) and a search go on showing what they had. The other views say "Not up to date". | no |
 | `R4-33` | 4 | The same thread as in `R4-12`, and the first answer to its view fails: "This thread couldn't be loaded" stays until somebody presses "Try again", since the page asks again by itself only for what has a tag or is held (`changed` in `live.js`). | no |
 | `R4-34` | 5 | On the list of objectives: one is ticked, Undo is pressed and the answers to that are lost twice. The undo was done, and the page goes on showing the objective as ticked, also after 70 seconds: the list is the one it had asked for by itself before, and it asks for the same one no second time (`load.tried` in `changed`, `live.js`). | no |
-| `R4-35` | 4 | The same cause as `R4-33`, with a note or a project that was renamed or deleted: its address is opened, the first answer fails, and "This note couldn't be loaded" stays until somebody presses "Try again", where a new tab says at once "There is nothing here to show". | no |
+| `R4-35` | 4 | The same cause as `R4-33`, with a note or a project that was renamed or deleted, or that the account may not see: its address is opened, the first answer fails, and "This note couldn't be loaded" stays until somebody presses "Try again", where a new tab says at once "There is nothing here to show". | no |
 | `R4-36` | 6 | A change of access is applied, and while "Applied" stands there the last other account goes and something waits for approval again: the page lists what waits without "See what changes", so that nobody can approve it until the view is left (`accessPart` in `access.js`). | no |
+
+| `R4-37` | 5 | Settings, "Every machine", stays open in a tab of a work account, and the owner turns the switch: that tab goes on saying "Off." until it is shown again. The owner's own tabs follow it (`machines_mark` stands in their document of Home alone). | – |
+| `R4-38` | 6 | A thread's page lists what a summary leaves out. The list fails to load, and the person goes to another view before the page asks again: from then on nobody asks (`askOthers` in `live.js` forgets what no open view wants, and `askUnnamed` in `story.js` takes the list for asked). Back at the thread it offers "Try again" for good. | – |
 
 ### Errors
 
@@ -262,11 +305,11 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 | `errors-1` | `daily-held-beside-a-thread` |
 | `errors-3` | `note-opened-while-it-is-held` |
 
-24 paths are open: 22 of the page and 2 of the server alone.
+30 paths are open: 28 of the page and 2 of the server alone.
 
 ## How the walker is held to its rules
 
-- `run.py --teeth` plays 133 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
+- `run.py --teeth` plays 164 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
 - `run.py --saved` plays every path of the page, and `run.py --server --saved` and `tests/test_walks.py` those of the server alone. An open one that holds is a failure ("it holds now, so it can move up"), and so are an empty folder, a path that `known.json` doesn't list, a step that can't be taken any more, and a held path that passes over something else than the list says.
 - `tests/test_walks.py` holds the names over `paths/open/`: no `*` for a view, none at all for R3, and a cause only from a list of causes that `oracle.py` checks.
 
@@ -364,6 +407,8 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 - A tab that was shut out for a reason: when the access is given back, or can be read again, it isn't looked at any more.
 - "Sync now" and "Try again" that do nothing and say nothing. Every other button that writes has a claim. After a sync only "Synced" is judged, and only when nothing else was done since it was pressed.
 - A tab that didn't come to rest, or that was told as such: it isn't judged there again until the person does something in it.
+- The switch while it turns, for a minute and a half: the page says "Turning…", and what is so by then isn't settled. After that "Turning…" is a finding.
+- Why the page of another machine doesn't open, as long as Tailscale here is slow, silent or refuses: more than one reason is true then. Otherwise the page has to say the one that is so.
 
 **Not held on the disk**
 
@@ -372,6 +417,7 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 - What the server keeps for itself under `.erudition`: logins, addresses, counts, the results of the doctor and of a sync, everything about a session that can be made again. Held are the settings, the trash, what was kept, what was decided, what was seen and whose a thread is.
 - Files that are no `.md`, `.json`, `.jsonl`, `.toml` or `.lock`, and what a commit says.
 - Of a transcript only that it changed.
+- Of the file with the switch: the port, the machine's name in the tailnet, which entries of Tailscale are the page's own, and the day on which a paired machine last came by. Held are the switch, and who is paired since when. That the address on the page has that port and that name is held on the page.
 - Of the rules in an account's settings that an approval writes: that the vault and the owner's transcripts are closed, the account's own repo just as far as it may not read or write its zone, and that no other rule goes. Whether the list of the other places is whole isn't judged.
 
 **Not compared with a new tab (R4)**
@@ -397,17 +443,31 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 
 **Not in the walked world**
 
-- A real Windows, a real T3 Code, a browser other than Chromium, a phone, a screen reader, two machines that sync at the same time.
+- A real Windows, a real T3 Code, a browser other than Chromium, a phone, a screen reader.
+- Two machines that sync with each other: each of the two vaults has a remote of its own, so nothing that is done on one comes to the other.
+- A code that is shown by one of the two servers and typed at the other. They are paired from the start, and codes are walked with a played machine whose door alone answers. For the same reason a walk can't pair the two again once one removed the other.
+- A third machine's page, and a page there that leads on to another one: the page offers no such way, and the walker holds that it doesn't.
+- How long a browser waits for a machine that sleeps: the played one hangs up at once.
+- Tailscale that stops on this machine while a tab is at the other one: the tab goes on there, as the played tailnet doesn't ask for it.
 - How it looks: overlap, contrast, a control that is there and can't be reached. `scripts/ui_check.py` looks at that.
 - How fast it is. Time is the walker's own, so a view that takes a real second too long is as good as one that doesn't.
-- Installing another version from the page, pairing another machine and going to one: the page only offers them here. The controls for the switch between machines are on the page since the second wave, and no walk presses them yet.
+- Installing another version from the page: it is only offered here.
+- A real Tailscale, a real tailnet and its certificates. `tests/ui_world.py` plays the program and what it answers, and `tailnet.py` the machines behind it. No process of a walk finds the real one: `child.py` holds that, and a test.
+- The page of a machine that a code opened: only its door is played, so the walk stays here after its name is pressed.
 - A race inside the server within one look, and a view that is old and heals at its next question a second later.
 - What a status line tells a screen reader about the view before this one.
 - Files of a real size: the built vault has 4 projects and 3 threads.
 
+**At the other machine**
+
+- A find has the same name there as at home. So a fault that is there alone, and looks like an open one, counts as that one.
+- What becomes of the half-typed line when the tab is closed at the other machine: it goes with the tab, unasked, and the walker doesn't call that a loss.
+- Where the way back led, when the person did something else before the page had come to rest.
+- That page, while nothing runs there and it is loaded anew: Tailscale's own empty answer stands there, and nothing of Erudition.
+
 **Known by a wide name**
 
-- "…, until its tab is shown again" (`R4-4`, a search) stands for all of a view that isn't told of changes: the walker shows the tab again and looks whether that cures it. A second fault in such a view that is also cured by showing the tab goes by the same name.
+- "…, until its tab is shown again" (`R4-4`, a search; `R4-37`, the machines for a work account) stands for all of a view that isn't told of changes: the walker shows the tab again and looks whether that cures it. A second fault in such a view that is also cured by showing the tab goes by the same name.
 - "…, after its transcript was deleted" (the server's `R4-6`) stands for all that the server says of such a thread, and with it for the number of threads in the rail and the ridge of the first one.
 - One failure of a step ends its walk's judging of that step: what else broke in the same look is found by another walk.
 
@@ -431,7 +491,7 @@ Bombadil 0.9.0, tried once on the same built vault, in a sandbox without a netwo
 | Can tell R2 | no: it sees the page and not the disk | yes |
 | Can tell R3 | only by words that are given to it | yes, also in storage, history and answers |
 | Can tell R4 | no: it has one tab and no new server to compare with | yes |
-| Things beside the page (another program, a second account, the clock, the net) | no | 90 kinds (76 when it was compared) |
+| Things beside the page (another program, a second account, the clock, the net) | no | 104 kinds (76 when it was compared) |
 | The way to a fault | the whole run | cut to its shortest, played again from a new world |
 
 It is five to ten times as fast because it waits for nothing and compares nothing. It can't put the vault back between two tries, and the page's login is good once, so a run can't be repeated or shortened. It joins nothing of ours.

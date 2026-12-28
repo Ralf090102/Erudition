@@ -25,7 +25,8 @@ from typing import TYPE_CHECKING
 from walks import holds, ledger, world
 
 if TYPE_CHECKING:
-    from walks.ground import Ground as Stage
+    from walks.stage import Stage
+    from walks.there import There
 
 Did = tuple[str, ...]
 """The words that another program wrote and that nobody took out since."""
@@ -109,6 +110,7 @@ ABOUT = {
     "thread": re.compile(r"\bthread-\w+\b"),
     "setting": re.compile(r"(?:switch|setting|back on) (?P<kind>server|skill) (?P<item>\S+)(?: (?!of )[\w-]+)?(?: of (?P<account>\w+))?"),
     "access": re.compile(r"access (?:look|apply)$"),
+    "machines": re.compile(r"(?:machine pages(?: again)?|code show|remove yes .+|(?P<visits>(?:typed|pair) code .+|rail machine .+)|look for pages)$"),
 }
 """What a change can be aimed at, and how `about` names it."""
 
@@ -118,7 +120,7 @@ def subject(said: str, memories: dict[str, str]) -> str:
     `memories` holds the file of each memory by the id that the page uses."""
     if (id := re.search(r"\b[0-9a-f]{32}\b", said)) and id[0] in memories:
         return memories[id[0]]
-    return next((found[0] for kind in ("objective", "note", "draft", "thread", "setting", "access") if (found := ABOUT[kind].search(said))), "")
+    return next((found[0] for kind in ("objective", "note", "draft", "thread", "setting", "access", "machines") if (found := ABOUT[kind].search(said))), "")
 
 
 def kinds(about: str) -> list[str]:
@@ -141,6 +143,8 @@ def _file(stage: Stage) -> Path | None:
             return next((path for path in days if any(line.endswith(f" ^{stage.about}") for line in path.read_text(encoding="utf-8").split("\n"))), None)
         case ["setting"]:
             return _settings(stage)[stage.about.endswith(f" of {world.ACCOUNT}")]
+        case ["machines"]:
+            return stage.vault / (world.PAIRED if ABOUT["machines"].match(stage.about)["visits"] else world.SWITCH)  # type: ignore[index]
         case ["thread"] | ["access"] | []:
             return None
     return stage.vault / _note(stage, 0, PROJECTS)
@@ -741,8 +745,102 @@ def memory_deleted(stage: Stage, n: int) -> Did | None:
 
 
 def machine_reports(stage: Stage, n: int) -> Did | None:
-    at = now(stage).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    world.ui_world.machine(stage.vault, ("desk-pc", "old-pc", "attic")[n % 3], at, [["settings"], [], ["skills", "commands"]][n % 3], [], acme=[["skills"], []][n % 2])
+    """It says again where its page is open. None while what it said last is on its way here."""
+    name, at = (world.DESK, world.OLD, world.ATTIC)[n % 3], now(stage).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    said = note(stage, rel := f"System/health/{name}.json")
+    if said is None or stage.pushed.get(f"my-vault/{rel}", said) != said:
+        return None
+    world.ui_world.machine(stage.vault, name, at, [["settings"], [], ["skills", "commands"]][n % 3], [], acme=[["skills"], []][n % 2])
+    if page := json.loads(said).get("page"):
+        world.ui_world.with_page(stage.vault, name, page)
+    stage.pushed.pop(f"my-vault/{rel}", None)
+    return ()
+
+
+def _tailscale(*modes: str) -> Callable[[Stage, int], Did | None]:
+    """This machine's Tailscale is so from here on, or by the number one of these."""
+    def do(stage: Stage, n: int) -> Did | None:
+        stage.net.plays(*filter(None, [modes[n % len(modes)]]))
+        _answers_in_time(stage)
+        return ()
+    return do
+
+
+def _answers_in_time(stage: Stage) -> None:
+    """The server's answers can need the walk's time from here on, so that no
+    tab may wait for them first."""
+    if stage.net.takes_time:
+        stage.patience = 60
+
+
+def machine_sleeps(stage: Stage, n: int) -> Did | None:
+    """The paired machine sleeps, and gives no answer, or it wakes up."""
+    stage.net.desk.becomes(online=not stage.net.desk.is_now["online"])
+    _answers_in_time(stage)
+    return ()
+
+
+def code_shown_there(stage: Stage, n: int) -> Did | None:
+    """A person has another machine show a code, which is to be typed here."""
+    stage.net.codes.shows()
+    return ()
+
+
+def pairing_removed_there(stage: Stage, n: int) -> Did | None:
+    """A person removes this machine at the one that it was paired with by a code."""
+    if not stage.net.codes.paired:
+        return None
+    stage.net.codes.paired.clear()
+    return ()
+
+
+def code_typed_there(stage: Stage, n: int) -> Did | None:
+    """A person reads the code that a tab shows, and types it at another
+    machine: as it stands there, or in one case of three another one."""
+    code, held = stage.code_shown(), json.loads(note(stage, world.SWITCH) or "{}")
+    if not code or not held.get("on"):
+        return None
+    machine, typed = (world.OLD, world.DESK)[n // 3 % 2], code[1:] + code[0] if n % 3 == 2 else code
+    stage.net.refused = stage.lets_time_go_on(lambda: stage.net.types_the_code(machine, f"https://{held['name']}:{held['port']}", typed))
+    stage.net.typed_there = typed
+    return ()
+
+
+def starts_there(stage: Stage, n: int) -> Did | None:
+    """Erudition starts on the paired machine, whose page is open to this one."""
+    if stage.there:
+        return None
+    stage.starts_there()
+    return ()
+
+
+def page_turned_there(there: There, n: int) -> Did | None:
+    """At the paired machine its owner closes its page to the others, or opens it."""
+    if not there.pid:
+        return None
+    there.does("/api/machines/switch", {"on": not there.door["on"]})
+    return ()
+
+
+def removed_there(there: There, n: int) -> Did | None:
+    """At the paired machine its owner removes the one that is walked."""
+    if not there.pid or not there.knows(world.HERE):
+        return None
+    there.does("/api/machines/remove", {"id": next(one["hash"] for one in there.door["pairings"] if one["name"] == world.HERE)[:16]})
+    return ()
+
+
+def machine_opens_its_page(stage: Stage, n: int) -> Did | None:
+    """Another machine opens its page to the others, or closes it, and says so
+    in its file: the next sync brings it."""
+    rel = f"System/health/{world.ATTIC}.json"
+    if (other := _elsewhere(stage)) is None or world.page_world.git(stage.vault, "status", "--porcelain", "--", rel).strip():
+        return None
+    had = json.loads((other / rel).read_text(encoding="utf-8")) if (other / rel).exists() else {}
+    if not had:  # it never reported until now
+        world.ui_world.machine(other, world.ATTIC, now(stage).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), [], [])
+    world.ui_world.with_page(other, world.ATTIC, None if "page" in had else world.address_of(stage.net.doors, world.ATTIC))
+    _pushes(stage, other, rel)
     return ()
 
 
@@ -756,8 +854,8 @@ def theme_file(stage: Stage, n: int) -> Did | None:
     return ()
 
 
-def another_machine(stage: Stage, n: int) -> Did | None:
-    """Another machine pushed a note: the next sync brings it."""
+def _elsewhere(stage: Stage) -> Path | None:
+    """The vault as it stands on another machine, just synced; None while the remote is gone."""
     if not (stage.root / "w/remote.git").exists():
         return None
     other = stage.root / "w" / "other-machine"
@@ -766,13 +864,25 @@ def another_machine(stage: Stage, n: int) -> Did | None:
         branch = git(stage.vault, "branch", "--show-current").strip()
         git(stage.root / "w", "clone", "-q", "-b", branch, str(stage.root / "w/remote.git"), str(other))
     git(other, "pull", "-q", "--ff-only")
-    path = other / "01-Projects/Garden" / f"{world.HIDDEN}from-{n}.md"
-    path.parent.mkdir(parents=True, exist_ok=True)  # all its notes can be gone by a sync, and git leaves no empty folder
-    path.write_text(text := f"# From the desk {world.HIDDEN}from\n\nSeen {word(n, 'desk')} {world.HIDDEN}desk.\n", encoding="utf-8")
-    stage.pushed[f"my-vault/01-Projects/Garden/{path.name}"] = text
+    return other
+
+
+def _pushes(stage: Stage, other: Path, rel: str) -> None:
+    git = world.page_world.git
+    stage.pushed[f"my-vault/{rel}"] = (other / rel).read_text(encoding="utf-8")
     git(other, "add", "-A")
     git(other, "commit", "-qm", "desk", at=now(stage).timestamp())
     git(other, "push", "-q")
+
+
+def another_machine(stage: Stage, n: int) -> Did | None:
+    """Another machine pushed a note: the next sync brings it."""
+    if (other := _elsewhere(stage)) is None:
+        return None
+    path = other / (rel := f"01-Projects/Garden/{world.HIDDEN}from-{n}.md")
+    path.parent.mkdir(parents=True, exist_ok=True)  # all its notes can be gone by a sync, and git leaves no empty folder
+    path.write_text(f"# From the desk {world.HIDDEN}from\n\nSeen {word(n, 'desk')} {world.HIDDEN}desk.\n", encoding="utf-8")
+    _pushes(stage, other, rel)
     return ()
 
 
@@ -864,7 +974,13 @@ def vault_locked(stage: Stage, n: int) -> Did | None:
     return ()
 
 
-OUTSIDE: dict[str, Callable[[Stage, int], Did | None]] = {
+GOES_THERE, COMES_BACK = f"rail machine {world.DESK}", "back to visitor"
+"""What leads a tab to the paired machine's page, and the link above that page which leads back."""
+TYPED_THERE = "this machine's code is typed at another one"
+STARTS = "Erudition starts on the paired machine"
+THERE = ("the paired machine's page is closed or opened", "the paired machine removes this one")
+"""What only happens at the other machine. Each ends the visits there: they come by its open page, and by the pairing."""
+OUTSIDE: dict[str, Callable[..., Did | None]] = {
     "an objective is added": objective_added,
     "many objectives are added": many_added,
     "an objective is ticked": objective_ticked,
@@ -908,6 +1024,20 @@ OUTSIDE: dict[str, Callable[[Stage, int], Did | None]] = {
     "a memory changes": memory_changed,
     "a memory is deleted": memory_deleted,
     "a machine reports": machine_reports,
+    "Tailscale is slow": _tailscale("slow"),
+    "Tailscale is silent": _tailscale("mute"),
+    "Tailscale doesn't say how a change ended": _tailscale("after", "silent"),
+    "Tailscale refuses a change": _tailscale("denied"),
+    "Tailscale stops": _tailscale("no daemon"),
+    "Tailscale is well": _tailscale(""),
+    "another machine sleeps or wakes": machine_sleeps,
+    "another machine shows a code": code_shown_there,
+    "another machine removes the pairing": pairing_removed_there,
+    TYPED_THERE: code_typed_there,
+    "another machine opens or closes its page": machine_opens_its_page,
+    STARTS: starts_there,
+    THERE[0]: page_turned_there,
+    THERE[1]: removed_there,
     "a theme's file comes or goes": theme_file,
     "another machine pushes": another_machine,
     "the remote is gone": remote_gone,

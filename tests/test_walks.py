@@ -7,10 +7,14 @@ browser: CI's job `walks` plays them."""
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import re
+import shutil
 import signal
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -19,19 +23,23 @@ import tomllib
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 
-from test_ui_server import OWN_PORTS
+import ui_world
+from test_ui_server import OWN_PORTS, _own_doors, listed, routes_in_the_code
 
 sys.path.append(str(Path(__file__).resolve().parent.parent / "scripts"))
 
 from erudition import ui  # noqa: E402
 from walks import around, ledger, processes, run, world  # noqa: E402
-from walks.finding import WHOLE, Finding, is_it, save, shorten, without  # noqa: E402
+from walks.finding import WHOLE, Finding, from_here, is_it, save, shorten, without  # noqa: E402
 from walks.mapping import Map, title  # noqa: E402
 from walks.ground import Ground, Lost  # noqa: E402
+from walks import oracle  # noqa: E402
 from walks.oracle import Judge, alone, differences, disk, hidden  # noqa: E402
+from walks.there import There  # noqa: E402
 
 PATHS = run.PATHS / "server"
 LONG = 60
@@ -149,11 +157,11 @@ CAUSES = {
            "refused after the person went on", "as its draft was gone already", "as its page took the server for gone", "refused as the tab went", "while its draft still waits",
            "as the net was away when the tab went", "as its server was gone when the tab went", "as its save failed", "while its file was held", "after its note was renamed or deleted",
            "though it is there", "though it is as it was", "as its list leaves out what another program holds", "after a script failed",
-           "refused beside a draft that isn't shown", "refused beside an objective that isn't shown", "as only the one before was saved", "as the next one is there twice", "refused in a view that doesn't show it", "as the page loaded itself anew", "refused as the page loaded itself anew", "as its account isn't in the approved access"},
-    "R3": {"until the person stops typing", "until its tab is shown again", "while its access can't be read", "until it is closed", "which wasn't asked for again once its access changed", "which a typed text keeps there", "which names the view before"},
+           "refused beside a draft that isn't shown", "refused beside an objective that isn't shown", "as only the one before was saved", "as the next one is there twice", "refused in a view that doesn't show it", "after it was pressed with an empty field", "as the page loaded itself anew", "refused as the page loaded itself anew", "as its account isn't in the approved access", "as what is tried again is the other way"},
+    "R3": {"until the person stops typing", "until its tab is shown again", "while its access can't be read", "while its access can't be read, as the one look that it took went well", "until it is closed", "which wasn't asked for again once its access changed", "which a typed text keeps there", "which names the view before"},
     "R4": {"until its tab is shown again", "until the view is entered again", "as its draft was taken for handled", "only what is declared", "only a number", "only what is selected", "only who changed it",
            "which isn't read again once the person changed it there", "as what was being changed is gone", "as a note was held when it was asked for", "as a thread's account isn't in the approved access", "after its day was over", "as its ages went on", "as what waits was gone for a moment", "after a new session began", "after its project was deleted", "after its transcript was deleted",
-           "which couldn't be read a moment ago", "which waits for an answer that another control got", "as two answers crossed", "after the answer to its last change was lost", "as something was applied there before", "as its note is gone", "as it is never answered", "as its server never answers", "as no answer comes", "while its access can't be read", "after an answer that failed", "after its server was gone", "as the last question for it failed"},
+           "which couldn't be read a moment ago", "which waits for an answer that another control got", "as two answers crossed", "as its view was left while it was asked for", "as its account may not see it", "after the answer to its last change was lost", "as something was applied there before", "as its note is gone", "as it is never answered", "as its server never answers", "as no answer comes", "while its access can't be read", "while its access can't be read, as the one look that it took went well", "after an answer that failed", "after its server was gone", "as the last question for it failed"},
     "errors": {"while a file is held", "while its file is held"},
 }
 """Each cause that a name may give. The rules look up whether it is so before
@@ -386,6 +394,36 @@ def approves(files: dict[str, str]) -> list[ledger.Right]:
     return ledger.access(0, "/w")
 
 
+SWITCH, PAIRED, REPORT = ledger.SWITCH, ledger.PAIRED, ledger.OWN_REPORT
+
+
+def door(on: bool, *paired: str, used: str = "2026-03-09", port: int = 21700) -> dict[str, str]:
+    """The file with the switch, and with the machines that may open this one's page."""
+    them = [{"hash": f"hash of {name}", "name": name, "paired": "2026-03-01", "used": used} for name in paired]
+    return {SWITCH: json.dumps({"on": on, "port": port, "name": "my-laptop", "entries": [port] if on else [], "pairings": them})}
+
+
+def opens(**secrets: str) -> dict[str, str]:
+    """The file with this machine's own secrets, by the machine whose page each opens."""
+    return {PAIRED: json.dumps(secrets)}
+
+
+def nothing(files: dict[str, str]) -> list[ledger.Right]:
+    return []
+
+
+def turns(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.turned(0)
+
+
+def unpairs(files: dict[str, str]) -> list[ledger.Right]:
+    return ledger.unpaired(0, "desk")
+
+
+def pairs(verb: str) -> Callable[[dict[str, str]], list[ledger.Right]]:
+    return lambda files: ledger.paired(0, "desk", verb)
+
+
 def looks_at_what_is_new(files: dict[str, str]) -> list[ledger.Right]:
     return ledger.seen(0, "acme")
 
@@ -444,6 +482,21 @@ def looks_at_what_is_new(files: dict[str, str]) -> list[ledger.Right]:
     ("what is new is seen", looks_at_what_is_new, {SEEN: '{"at": "a"}'}, {SEEN: '{"at": "b"}'}, False),
     ("what is new is seen by another", looks_at_what_is_new, {SEEN.replace("-acme", ""): '{"at": "a"}'}, {SEEN.replace("-acme", ""): '{"at": "b"}'}, True),
     ("a thread goes to another account", looks_at_what_is_new, {THREAD: '{"account": "acme"}'}, {THREAD: '{"account": "personal"}'}, True),
+    ("the switch turns", turns, door(False, "desk", "shed"), door(True, "desk", "shed"), False),
+    ("the switch turns, and a machine isn't paired any more", turns, door(False, "desk", "shed"), door(True, "desk"), True),
+    ("the switch turns, and one more is paired", turns, door(False, "desk"), door(True, "desk", "shed"), True),
+    ("the switch turns, and the others hear what this machine's checks came to", turns, {REPORT: '{"checked": "a"}'}, {REPORT: '{"checked": "b", "page": "https://here"}'}, False),
+    ("the switch turns, and another machine's report says something else", turns, {REPORT.replace("my-laptop", "desk"): '{"checked": "a"}'}, {REPORT.replace("my-laptop", "desk"): '{"checked": "b"}'}, True),
+    ("a machine is removed", unpairs, door(True, "desk", "shed"), door(True, "shed"), False),
+    ("a machine is removed, and another with it", unpairs, door(True, "desk", "shed"), door(True), True),
+    ("a machine is removed, and the switch turns", unpairs, door(True, "desk", "shed"), door(False, "shed"), True),
+    ("a machine comes by, and Tailscale has another port", nothing, door(True, "desk"), door(True, "desk", used="2026-03-10", port=21701), False),
+    ("the switch turns by itself", nothing, door(True, "desk"), door(False, "desk"), True),
+    ("a code is taken", pairs("pair"), opens(shed="a"), opens(shed="a", desk="b"), False),
+    ("a code is taken again", pairs("pair"), opens(shed="a", desk="b"), opens(shed="a", desk="c"), False),
+    ("a code is taken, and another machine's page can't be opened", pairs("pair"), opens(shed="a"), opens(desk="b"), True),
+    ("another machine says that it removed this one", pairs("open"), opens(shed="a", desk="b"), opens(shed="a"), False),
+    ("a machine's page is opened, and its secret is another", pairs("open"), opens(desk="b"), opens(desk="c"), True),
     ("one just added and ticked is open again", adds_and_ticks, {R: swapped(NOTE, (BAKES, TICKED))}, {R: NOTE}, False),
     ("one just added and ticked is gone", adds_and_ticks, {R: swapped(NOTE, (BAKES, TICKED))}, {R: swapped(NOTE, (BAKES, ""))}, True),
     ("an access that nobody asked for is in force", approves, BEFORE_IT, {**BEFORE_IT, LOCK: IN_FORCE % ("b", NARROW, '"A", "B"')}, True),
@@ -480,7 +533,7 @@ def built(tmp_path_factory: pytest.TempPathFactory):
     before, root = dict(os.environ), tmp_path_factory.mktemp("walk").resolve()
     for name in [name for name in os.environ if name.startswith(("ERUDITION", "CLAUDE", "T3"))]:
         del os.environ[name]
-    world.build(root)
+    world.build(root, _own_doors()[1])
     inside, asks = dict(os.environ), server.Asks(root, OWN_PORTS[0])
     os.environ.clear()
     os.environ.update(before)
@@ -744,15 +797,21 @@ def test_all_that_the_account_may_not_see_has_a_mark(built) -> None:
 
 @forks
 @pytest.mark.parametrize("n", range(1, 7))
-def test_what_happens_beside_the_page_gives_what_it_hides_a_mark(asks, n: int) -> None:
+@pytest.mark.parametrize("stay", [set(), {"a note is deleted", "a note is renamed"}], ids=["", "notes-stay"])
+def test_what_happens_beside_the_page_gives_what_it_hides_a_mark(asks, n: int, stay: set[str]) -> None:
     """Each thing that can happen, one after the other in one world: whatever
     the account may not see afterwards has a mark, and most of them did happen.
+    Once no note goes, so that what is written in each is there at the end.
     What the walk before had in hand steers none of them."""
     asks.about = "01-Projects/Shop/Shop.md"
     asks.anew()
     assert asks.about == ""
-    kept = {"the approved access is broken", "the account's access is taken away", "a file is held", "a note is written and held", "the vault is being written"}
-    did = {what: do(asks, n) for what, do in around.OUTSIDE.items() if what not in kept}
+    happens = {one["what"] for one in Map.load().without_a_page if one["do"] == "outside"}
+    kept = {"the approved access is broken", "the account's access is taken away", "a file is held", "a note is written and held", "the vault is being written", *stay}
+    did = {}
+    for what, do in around.OUTSIDE.items():
+        if what in happens - kept:
+            did[what] = do(asks, n)
     assert without_a_mark(asks.vault.parent) == []
     assert sum(one is not None for one in did.values()) > 40, [what for what, one in did.items() if one is None]
 
@@ -969,3 +1028,159 @@ def test_a_run_that_is_ended_leaves_no_process_and_no_folder(tmp_path: Path, how
     finally:
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGKILL)
+
+
+# --- the switch, and the tailnet of a walk ---------------------------------------------------------
+
+
+@pytest.fixture
+def owner(asks) -> Callable[..., dict]:
+    """What the server answers the owner's own tab, in a world set anew.
+    Tailscale is a stand-in here, so a pass says nothing of the real one."""
+    asks.anew()
+    link = asks.order("login-link", {"account": "personal", "thread": None})["link"]
+    key = asks.ask(asks.origin, "", "/api/login", {"token": link.partition("#login=")[2]}).document["key"]
+    return lambda path, **body: asks.ask(asks.origin, key, f"/api/machines/{path}", body).document
+
+
+@forks
+def test_the_switch_of_a_walk_turns_in_the_stand_in_and_in_the_walks_own_ports(asks, owner) -> None:
+    on = owner("switch", on=True)
+    assert (on["on"], on["why"], list(asks.net.here.entries)) == (True, None, [on["address"].removeprefix("https://")])
+    assert int(on["address"].rpartition(":")[2]) in _own_doors()[1]
+    assert asks.net.shows(on["address"]) == 200
+    off = owner("switch", on=False)
+    assert (off["on"], off["why"], asks.net.here.entries, asks.net.shows(on["address"])) == (False, None, {}, 0)
+
+
+@pytest.fixture
+def calls(asks, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The machine that the walk runs on has a Tailscale of its own: each time
+    that it is started, it writes into this file."""
+    calls, program = tmp_path / "calls", tmp_path / "bin/tailscale"
+    program.parent.mkdir()
+    program.write_text(f"#!/bin/sh\necho \"$@\" >> {calls}\n", encoding="utf-8")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{program.parent}{os.pathsep}{os.environ['PATH']}")
+    return calls
+
+
+@forks
+def test_a_server_that_is_given_no_stand_in_starts_no_tailscale(asks, calls: Path) -> None:
+    """The floor under each walk."""
+    from walks import server
+
+    bare = server.Asks(asks.root, OWN_PORTS[0], has_tailscale=False)
+    try:
+        bare.anew()
+        link = bare.order("login-link", {"account": "personal", "thread": None})["link"]
+        key = bare.ask(bare.origin, "", "/api/login", {"token": link.partition("#login=")[2]}).document["key"]
+        said = bare.ask(bare.origin, key, "/api/machines/switch", {"on": True}).document
+        assert (said["on"], said["why"], calls.exists()) == (False, "Tailscale isn't installed on this machine.", False)
+    finally:
+        bare.close()
+
+
+@pytest.fixture
+def there(asks, calls: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[There]:
+    """The paired machine with its own server, beside the one that is walked.
+    No browser is here, so nothing waits in a tab when a server goes."""
+    monkeypatch.setattr(world, "pages_beside", lambda first_port: range(OWN_PORTS[0] + 13, OWN_PORTS[1]))
+    monkeypatch.setattr(asks, "cuts", lambda machine: None, raising=False)
+    asks.anew()
+    one = There(asks)
+    try:
+        one.anew()
+        assert one.rests()  # its door opens beside the server's start
+        yield one
+    finally:
+        one.close()
+        shutil.rmtree(one.root)
+
+
+@forks
+def test_two_servers_of_a_walk_are_each_others_other_machine(asks, there: There, calls: Path) -> None:
+    """One is come to from the other by the walk's tailnet, and each has a
+    vault of its own. Neither finds the Tailscale of the machine it runs on."""
+    link = asks.net.link_to(world.DESK, "personal", f"{asks.origin}/")
+    address = link.partition("/#login=")[0]
+    status, said = asks.net.ask(address, "/api/login", {"token": link.partition("#login=")[2]})
+    assert (status, said["elsewhere"]) == (200, {"host": world.DESK, "visitor": world.HERE, "page": f"{asks.origin}/", "vault": "my-vault"})
+    assert there.vault != asks.vault and there.knows(world.HERE) and there.is_open
+    there.does("/api/capture", {"text": "Buy rye", "id": "0" * 16})
+    held = ["\n".join(text for rel, text in disk(one).items() if "Inbox" in rel) for one in (asks, there)]
+    assert ["Buy rye" in text for text in held] == [False, True]
+    there.does("/api/machines/switch", {"on": False})
+    assert (there.is_open, asks.net.shows(address), asks.net.desk.entries) == (False, 0, {})
+    there.does("/api/machines/remove", {"id": there.door["pairings"][0]["hash"][:16]})
+    assert not there.knows(world.HERE) and not calls.exists()
+
+
+@forks
+def test_a_machine_that_sleeps_answers_no_browser(asks, there: There) -> None:
+    address = world.address_of(asks.net.doors, world.DESK)
+    with ui_world.dialer(asks.net.tailnet.folder, asks.net.tailnet.port)(address.split("/")[2].partition(":")[0], int(address.rpartition(":")[2]), 1) as awake:
+        assert awake.getpeername()
+    reaches = functools.partial(_status_for_a_browser, asks.net.tailnet, address)
+    assert reaches() == 200
+    asks.net.desk.becomes(online=False)
+    assert reaches() == 0
+    asks.net.desk.becomes(online=True, serve={})
+    assert reaches() == 0
+
+
+def _status_for_a_browser(tailnet, address: str) -> int:
+    """What a browser with `browser_args` is answered there: it comes to the
+    relay whatever the name, as DNS isn't asked. 0 for no answer."""
+    to = urlsplit(address)
+    asks = ssl.create_default_context(cafile=tailnet.trusted)
+    with socket.create_connection(("127.0.0.1", tailnet.port), timeout=10) as reached, asks.wrap_socket(reached, server_hostname=to.hostname) as secured:
+        secured.sendall(f"GET / HTTP/1.1\r\nHost: {to.netloc}\r\nConnection: close\r\n\r\n".encode())
+        said = secured.makefile("rb").readline()
+    return int(said.split()[1]) if said else 0
+
+
+def test_what_is_only_here_is_all_that_the_pages_server_has_for_it() -> None:
+    """A walk asks each of these at the other machine, where it has to be refused."""
+    routes = {path for path in routes_in_the_code() if path.startswith("/api/") and listed(path) == ["here"]}
+    assert routes and routes | {"/api/sync"} == set(oracle.ONLY_HERE)
+
+
+def test_a_walk_is_cut_to_its_end_with_the_tab_at_the_machine_where_it_was() -> None:
+    begins, goes = step("outside", what=around.STARTS, n=0), step("press", tab=1, k=around.GOES_THERE)
+    steps = [begins, step("open"), step("open"), step("go", tab=0, at="#/log"), goes, step("press", tab=0, k="rail log"), step("press", tab=1, k="rail health")]
+    at = [{}, {}, {}, {0: "#/", 1: "#/"}, {0: "#/log", 1: "#/"}, {0: "#/log", 1: ""}, {0: "#/log", 1: ""}]
+    assert from_here(steps, at, 1) == [step("open", then=0), begins, step("press", tab=0, k=around.GOES_THERE, then=1.2), step("press", tab=0, k="rail health")]
+
+
+@forks
+def test_what_a_server_wrote_down_in_one_try_isnt_read_in_the_next(asks) -> None:
+    """A secret in its log would be told of in every try after that one."""
+    asks.anew()
+    with (asks.root / "server.log").open("a", encoding="utf-8") as log:
+        log.write("500 for /api/look: it broke\n")
+    assert asks.why("500 for /api/look") == "500 for /api/look: it broke"
+    asks.anew()
+    assert asks.why("500 for /api/look") == "500 for /api/look"
+
+
+@forks
+def test_no_find_tells_a_code_or_a_secret(asks) -> None:
+    """A find is written into a path, and a path into the repo."""
+    code, secret = asks.net.codes.shows(), next(iter(asks.net.told))
+    said = asks.net.named(f"{code}, {' '.join(code)}, {code[:4]}</span> <span>{code[4:]}, {secret}")
+    assert said == ", ".join(["‹the code of another machine›"] * 3 + ["‹a secret›"])
+
+
+def test_all_that_happens_to_the_switch_and_the_other_machines_is_in_a_saved_path() -> None:
+    steps = [step for path in run.PATHS.glob("*.json") for step in json.loads(path.read_text(encoding="utf-8"))["steps"]]
+    happens = {one["what"] for one in Map.load().around if "machines" in one.get("aims", ()) and one["do"] == "outside"}
+    assert len(happens) > 10 and happens <= {step.get("what") for step in steps}
+
+
+@forks
+def test_a_silent_tailscale_is_waited_for_by_the_walks_clock(asks, owner) -> None:
+    asks.net.plays("silent")
+    began, real = asks.elapsed, time.monotonic()
+    said = owner("switch", on=True)
+    assert "didn't answer" in said["why"] and asks.elapsed - began >= 5 and time.monotonic() - real < 10

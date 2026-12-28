@@ -1,0 +1,13 @@
+{
+  "name": ["R2", "pair, after it was pressed with an empty field", ""],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "outside", "what": "another machine shows a code", "n": 0},
+    {"do": "press", "tab": 0, "k": "pair code old-pc", "how": "Enter"},
+    {"do": "type", "tab": 0, "k": "typed code old-pc", "text": "the code", "send": true, "then": 8}
+  ],
+  "expected": "the page does it, or says why it doesn't",
+  "seen": "the right code stands in the field, and neither Enter nor “Pair” asks the server or says a word. “Pair” was pressed before anything was typed: the button keeps the focus, so the next drawing keeps its old form and puts a new field into it, and the form goes on reading the old one"
+}

@@ -216,16 +216,19 @@ def a_stage(folder: Path, port: int, broken: str = "") -> Iterator[Callable[[], 
     from walks import world
     from walks.stage import Stage
 
-    world.build(folder)
+    world.build(folder, world.doors_beside(port))
     with sync_playwright() as playwright:
         browsers: list[Any] = []
 
-        def make() -> Stage:
+        def launches(more: list[str]) -> Any:
             for old in browsers:
                 with suppress(Exception):
                     old.close()
-            browsers[:] = [playwright.chromium.launch(args=CHROMIUM)]
-            stage = Stage(folder, browsers[0], port)
+            browsers[:] = [playwright.chromium.launch(args=[*CHROMIUM, *more])]
+            return browsers[0]
+
+        def make() -> Stage:
+            stage = Stage(folder, launches, port)
             stage.broken = broken
             return stage
 
@@ -262,7 +265,7 @@ def as_walker(given: argparse.Namespace) -> None:
     if given.server:
         from walks import server, world
 
-        world.build(folder)
+        world.build(folder, world.doors_beside(port))
 
         def make() -> server.Asks:
             asks = server.Asks(folder, port)
@@ -379,7 +382,7 @@ def ways(is_server: bool) -> list[tuple[str, str, bool]]:
         from walks.server import READS, WRITES
 
         rows = [(f"read {name}", "reads", name == "access") for name in READS] + [(f"write {name}", "writes", name == "keep-memory") for name in WRITES]
-        return rows + [(title(one), "around", False) for one in whole.around if one["do"] in ("outside", "server", "night", "bind") and not one.get("late")]
+        return rows + [(title(one), "around", False) for one in whole.without_a_page]
     from walks.walker import leavings
 
     rows = [(one.k, one.part, one.more.get("who") == "owner") for one in whole.controls if not one.more.get("generic")] + [(name, "leaving", False) for name in leavings(whole)]
@@ -537,7 +540,7 @@ def a_player(given: argparse.Namespace, is_server: bool) -> Iterator[Callable[..
     if is_server:
         from walks import server, world
 
-        world.build(Path(given.folder))
+        world.build(Path(given.folder), world.doors_beside(given.port))
         asks = server.Asks(Path(given.folder), given.port)
         asks.broken = given.broken
         try:
