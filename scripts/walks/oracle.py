@@ -209,7 +209,7 @@ class Shown:
     """A value that the page shows only once it is chosen: what stands there right after that."""
 
     def __init__(self, now: Callable[[], str]):
-        self.now, self.value = now, ""
+        self.now, self.value, self.was = now, "", now()
 
     def settle(self) -> None:
         self.value = self.now()
@@ -1648,6 +1648,8 @@ class Judge:
         mine = step.get("tab", len(self.stage.tabs) - 1 if step["do"] == "open" else None)
         if step.get("k") == "theme" and self.chosen:
             self.chosen.settle()
+            if self.chosen == self.chosen.was:  # the list ends there, so an arrow chooses nothing
+                self.claims = [one for one in self.claims if (one.tab, one.verb, one.about) != (mine, "set", "theme")]
         if step["do"] == "net":
             self.shaken.add(step["tab"])
         elif step["do"] == "reload":
@@ -2160,6 +2162,8 @@ class Judge:
             if kind == self.place(look) or kind == "home" and self.place(look) in ("home", "waiting"):
                 if kind in ("note", "project") and f"my-vault/{about}" not in self.disk():
                     return "as its note is gone"
+                if kind in ("note", "project") and tab.account and (_is_hidden(about) or about == world.MENU and "part" in self.taken):
+                    return "as its account may not see it"
                 whose = [self.whose(about)] if kind == "thread" else self.bound.values()
                 return "as a thread's account isn't in the approved access" if any(one and self.is_out(one) for one in whose) else "as its server never says that it changed"
         return ""
