@@ -398,8 +398,8 @@ class Try:
         self.judge_of(step["tab"]).is_approved |= step["k"] == "access apply"
         if to := {around.COMES_BACK: world.HERE, around.GOES_THERE: world.DESK}.get(step["k"], ""):
             tab.is_led_by_link = True
-            if to != world.HERE:
-                self.judge_at(to).comes(step["tab"], is_new=True)  # it gets a login of its own there
+            if to != world.HERE and self.other:
+                self.other.comes(step["tab"], is_new=True)  # it gets a login of its own there
             self.stage.sends(tab, to, self.judge_at(to).forbidden(tab, step["tab"]))
         return self.stage.press(tab, step["k"], step.get("how", "click")) or None
 

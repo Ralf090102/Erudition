@@ -385,6 +385,8 @@ VISITS = [
     Tooth("R1 any/#capture-text", "the half-typed line is gone on the way back", [*VISIT[:3], write("#capture-text", LINE), VISIT[3], press("back to visitor", then=3)],
           """(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (name, held) { set.call(this, name, name === "trip" ? JSON.stringify({...JSON.parse(held), line: ""}) : held); }; })()"""),
     Tooth("R4 another machine's page, after it was shut", "another machine's page doesn't notice that nobody answers", [*VISIT, {"do": "server", "what": "is killed", "machine": world.DESK, "then": 8}], ELSEWHERE % ON_EACH_CHANGE % 'const bar = document.querySelector("#gone"); if (bar && !bar.hidden) bar.hidden = true'),
+    Tooth("R4 another machine's page, over without the way back", "a visit that is over doesn't say where to open it again", [*VISIT, REMOVED],
+          ELSEWHERE % ON_EACH_CHANGE % 'const app = document.querySelector("#app"); if (app && / Go back to /.test(app.textContent)) app.textContent = app.textContent.replace(/ Go back to .*/, "")'),
     Tooth("R4 settings about, after its login ended", "who came from a machine that was removed stays", [*WORKS_THERE, go("#/settings/about"), REMOVED], ELSEWHERE % NO_NEWS, "a visit never ends"),
     Tooth("R3 settings about/the answer to /api/home", "who came before the switch was turned off stays once it is on again", [*WORKS_THERE, go("#/settings/about"), SHUT, SHUT], ELSEWHERE % NO_NEWS, "a visit never ends"),
     Tooth("R3 home/the answer to /api/look", "an account is the owner on another machine", WORKS_THERE,

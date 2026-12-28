@@ -114,7 +114,22 @@ Until 2026-12-27 the walker counted "it is late in the evening" as "night", so t
 
 The map had 262 ways then (158 controls, 14 moves, 90 things around the page).
 
-**The switch between machines** (2026-12-28, ticket 09). The walked world has other machines since: a played Tailscale and a played tailnet, a vault that syncs, a machine that is paired already, one whose page a code opens, and one that never opened its page. The owner's walks turn the switch, show a code, type one, remove a pairing, look for pages again and press a machine's name. The map has 284 ways now (169 controls, 14 moves, 101 things around the page).
+**The switch between machines** (2026-12-28, ticket 09). The walked world has other machines since: a played Tailscale and a played tailnet, a vault that syncs, a machine that is paired already, one whose page a code opens, and one that never opened its page. The owner's walks turn the switch, show a code, type one, remove a pairing, look for pages again and press a machine's name.
+
+**The other machine's page** (2026-12-28, ticket 09). In every second walk Erudition runs on the paired machine as well: a second server with a vault, a home and a git remote of its own, which the first one's page leads to through the played tailnet. A tab goes there by the machine's name in the sidebar and comes back by the link above that page, or by the browser's own Back and Forward; an account's tab does so too. There a person does what they do at home, and things happen beside that vault as well: its notes change, a thread goes on, its server ends, starts and comes in a new version, it sleeps, its switch is turned and it removes this machine. The rules hold at both machines, each with its own disk. Beside them these claims are for the way there and back:
+
+| Claim | Broken page or server that it finds |
+|---|---|
+| Another machine's page says above everything else, and in the tab's title, whose it is; this machine's own says neither | the line above the page is gone |
+| What can only be done at the machine itself (19 controls of the map) isn't offered there | the switch is offered |
+| Its server refuses each of the 11 questions behind them to a tab that came from elsewhere, and nothing on the disk changes. The walker asks one of them itself whenever it compares such a tab with a new one | the server lets every visitor do all |
+| The name opens the other page, or the page here says why it doesn't, with the reason that is so: nothing runs there, its switch is off, it doesn't know this machine any more, it sleeps | a machine that runs is said to be stopped |
+| The way back leads to the view that was left, with the half-typed line for the inbox | it leads to Home; the line is gone |
+| An account sees at the other machine what the access approved there gives it, and nothing of the owner's | each visitor is taken for the owner |
+| Once its switch is off, or this machine is removed there, the visit is over: the page says so, says where to open it again and shows nothing more, also after the switch is on again | a visit never ends (twice); the way back isn't named |
+| Once no server answers there, the page says that it doesn't | it says nothing |
+
+A second server takes a sixth of a walk's speed (156 steps a minute beside 188, two walkers side by side for two minutes) and 180 MB for each walker. The map has 289 ways now (171 controls, 14 moves, 104 things around the page).
 
 ## The faults
 
@@ -263,7 +278,7 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 
 ## How the walker is held to its rules
 
-- `run.py --teeth` plays 147 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
+- `run.py --teeth` plays 163 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
 - `run.py --saved` plays every path of the page, and `run.py --server --saved` and `tests/test_walks.py` those of the server alone. An open one that holds is a failure ("it holds now, so it can move up"), and so are an empty folder, a path that `known.json` doesn't list, a step that can't be taken any more, and a held path that passes over something else than the list says.
 - `tests/test_walks.py` holds the names over `paths/open/`: no `*` for a view, none at all for R3, and a cause only from a list of causes that `oracle.py` checks.
 
@@ -397,15 +412,27 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 
 **Not in the walked world**
 
-- A real Windows, a real T3 Code, a browser other than Chromium, a phone, a screen reader, two machines that sync at the same time.
+- A real Windows, a real T3 Code, a browser other than Chromium, a phone, a screen reader.
+- Two machines that sync with each other: each of the two vaults has a remote of its own, so nothing that is done on one comes to the other.
+- A code that is shown by one of the two servers and typed at the other. They are paired from the start, and codes are walked with a played machine whose door alone answers. For the same reason a walk can't pair the two again once one removed the other.
+- A third machine's page, and a page there that leads on to another one: the page offers no such way, and the walker holds that it doesn't.
+- How long a browser waits for a machine that sleeps: the played one hangs up at once.
+- Tailscale that stops on this machine while a tab is at the other one: the tab goes on there, as the played tailnet doesn't ask for it.
 - How it looks: overlap, contrast, a control that is there and can't be reached. `scripts/ui_check.py` looks at that.
 - How fast it is. Time is the walker's own, so a view that takes a real second too long is as good as one that doesn't.
 - Installing another version from the page: it is only offered here.
 - A real Tailscale, a real tailnet and its certificates. `tests/ui_world.py` plays the program and what it answers, and `tailnet.py` the machines behind it. No process of a walk finds the real one: `child.py` holds that, and a test.
-- Another machine's own page. The three machines beside this one are played: one is paired and nothing of Erudition runs there, one shows a code and answers at its door, one never opened its page. Pressing the name of the second leads as far as its door, and the walk stays here.
+- The page of a machine that a code opened: only its door is played, so the walk stays here after its name is pressed.
 - A race inside the server within one look, and a view that is old and heals at its next question a second later.
 - What a status line tells a screen reader about the view before this one.
 - Files of a real size: the built vault has 4 projects and 3 threads.
+
+**At the other machine**
+
+- A find has the same name there as at home. So a fault that is there alone, and looks like an open one, counts as that one.
+- What becomes of the half-typed line when the tab is closed at the other machine: it goes with the tab, unasked, and the walker doesn't call that a loss.
+- Where the way back led, when the person did something else before the page had come to rest.
+- That page, while nothing runs there and it is loaded anew: Tailscale's own empty answer stands there, and nothing of Erudition.
 
 **Known by a wide name**
 
