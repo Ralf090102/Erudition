@@ -33,6 +33,7 @@
     {"says": "Tailscale *", "section": "Machines", "asked": "/api/machines/switch", "why": "why it didn't turn is told to the tab that turned it"},
     {"says": "This machine's page is closed to other machines*", "section": "Machines", "asked": "/api/machines/switch", "why": "why it didn't turn is told to the tab that turned it"},
     {"says": "Another program holds the file with the switch, *", "section": "Machines", "asked": "/api/machines/switch", "why": "why it didn't turn is told to the tab that turned it"},
+    {"says": "It is being used by another process", "section": "Machines", "asked": "/api/machines/switch", "why": "why it didn't turn is told to the tab that turned it"},
     {"says": "The page wasn't turned o*", "section": "Machines", "by": "machine pages", "asked": "/api/machines/switch", "why": "why it didn't turn is told to the tab that turned it"},
     {"says": "That didn't work.", "section": "Machines", "asked": "/api/machines/switch", "why": "why it didn't turn is told to the tab that turned it"},
     {"says": "It was turned off again meanwhile.", "section": "Machines", "asked": "/api/machines/switch", "why": "why it didn't turn is told to the tab that turned it"},

@@ -1,0 +1,15 @@
+{
+  "name": "a machine that another tab pairs stays listed as long as a code for it is typed here",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "type", "tab": 0, "k": "typed code old-pc", "text": "bread"},
+    {"do": "go", "tab": 0, "at": "#/objectives", "then": 1.0},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 1, "at": "#/settings/machines", "then": 1.0},
+    {"do": "outside", "what": "another machine shows a code", "n": 0},
+    {"do": "type", "tab": 1, "k": "typed code old-pc", "text": "the code", "send": true, "then": 3}
+  ]
+}

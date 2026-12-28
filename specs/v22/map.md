@@ -425,6 +425,7 @@ Rule 4 leaves these out when it compares an open tab with a new one, besides the
 | “Tailscale *” | why it didn't turn is told to the tab that turned it |
 | “This machine's page is closed to other machines*” | why it didn't turn is told to the tab that turned it |
 | “Another program holds the file with the switch, *” | why it didn't turn is told to the tab that turned it |
+| “It is being used by another process” | why it didn't turn is told to the tab that turned it |
 | “The page wasn't turned o*” | why it didn't turn is told to the tab that turned it |
 | “That didn't work.” | why it didn't turn is told to the tab that turned it |
 | “It was turned off again meanwhile.” | why it didn't turn is told to the tab that turned it |

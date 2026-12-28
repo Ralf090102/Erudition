@@ -2625,7 +2625,8 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[Shows, S
     on, and without what stands around its open forms. A text that a field
     refused stays there as its person's own. An objective whose form is open
     stands past the end of a list that is cut, where the new tab counts it
-    under "Show all". An objective that stays where it
+    under "Show all". A machine that was paired meanwhile stays in the list of
+    those to pair as long as a code for it is typed here. An objective that stays where it
     was ticked is counted by "Show all", and takes the place of another in a
     list that is cut. What a person unfolded can be folded again, also once it
     is short. A group is remembered, but for one that the page said is open or
@@ -2655,6 +2656,10 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[Shows, S
         for shows in (own, new):  # the button is back once the sync ended, which the page asks every two seconds
             shows["app"] = [line for line in shows["app"] if not re.match(r"sync( |$)", line[0])]
     drawn = {line[0] for line in new["app"]}
+    for machine in (key.removeprefix("typed code ") for key, value, _ in look.fields if (key or "").startswith("typed code ") and value.strip()):
+        if f"pair code {machine}" not in drawn:
+            for shows in (own, new):  # one that lost its page has a line without a field in the new tab
+                shows["app"] = [line for line in shows["app"] if not (line[3] == "Enter a code" and (line[0].endswith(f" code {machine}") or machine in line[1]))]
     own["app"] = [line for line in own["app"] if not (line[0].startswith("more ") and line[1] == "Less" and line[0] not in drawn)]
     refused = [one.k for one in judge.map.controls if "takes" in one.more
                and any(line[0] == one.k and not re.search(rf" {one.more['takes']}$", line[1]) for line in own["app"])]
