@@ -1,0 +1,75 @@
+name: Stalls
+
+# The tests on a machine that stops for a moment here and there, on purpose (tests/stalls.py): each day that `main`
+# changed, with another seed each time. It finds a test that only a fast machine passes before a slow one does by chance.
+# No pull request waits for it. A red test says how it is played again; what is done about it stands in CLAUDE.md.
+on:
+  schedule:
+    - cron: "17 22 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    # As in daily-mac.yml: nothing runs again on a commit whose full run was green.
+    name: anything new
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      covered: ${{ steps.look.outputs.covered }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Was this commit tested in full
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 scripts/already_tested.py --workflow stalls.yml --last-job Stalls
+          --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --event "$GITHUB_EVENT_NAME"
+
+  stalled:
+    needs: [look]
+    if: ${{ !cancelled() && needs.look.outputs.covered != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      SHARDS: 3
+      SEED: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - run: uv pip install --system -e . --group dev
+        env:
+          UV_HTTP_RETRIES: "7"
+      - name: pytest with the run's number as the seed (shard ${{ matrix.shard }} of ${{ env.SHARDS }})
+        run: >-
+          pytest -p stalls --stalls="$SEED" --numprocesses=auto --dist=loadgroup --max-worker-restart=0 --timeout=300
+          --splits=${{ env.SHARDS }} --group=${{ matrix.shard }} --splitting-algorithm=least_duration
+
+  stalls:
+    # The job that a full run ends with, by which the next one knows it.
+    name: Stalls
+    needs: [stalled]
+    if: ${{ !cancelled() && needs.stalled.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed
+        env:
+          RESULT: ${{ needs.stalled.result }}
+        run: test "$RESULT" = "success"
