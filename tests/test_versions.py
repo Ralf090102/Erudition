@@ -24,7 +24,6 @@ import shutil
 import statistics
 import subprocess
 import sys
-import sysconfig
 import threading
 import time
 import urllib.request
@@ -1534,6 +1533,42 @@ def test_which_command_lines_name_a_version(tmp_path, monkeypatch, command, name
     assert there.is_in_use("0.9.0", put_aside) is in_use, "a session keeps the path it was started by"
 
 
+MACS_OWN = "/Library/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+STARTED_BY = {
+    "its python": ("{home}/versions/0.9.0/bin/python", "-c x", True),
+    "its python, through a link with a space": ("{aside}/bin/python", "/usr/local/bin/erudition wait", True),
+    "another program's python": ("{other}/bin/python", "/usr/local/bin/erudition wait", False),
+    "no install's": ("/usr/local/bin/python3.14", "-m http.server", False),
+    "one that ended meanwhile": (None, "-c x", False),
+    "one that ended meanwhile and could be any version's": (None, "-m erudition", True),
+    "nobody tells it in time": (subprocess.TimeoutExpired, "-c x", True),
+}
+
+
+@posix_only
+@pytest.mark.parametrize("started_by, runs, in_use", STARTED_BY.values(), ids=STARTED_BY)
+def test_a_macs_own_python_counts_for_the_install_that_it_was_started_from(tmp_path, monkeypatch, started_by, runs, in_use):
+    """What `ps` says is as python.org's 3.14 has it on macOS 27."""
+    home, aside, other = tmp_path / "home", tmp_path / "a link", tmp_path / "other"
+    for folder in (home / "versions/0.9.0", other / "bin"):
+        folder.mkdir(parents=True)
+    aside.symlink_to(home / "versions/0.9.0")
+
+    def ps(argv, *_, **__):
+        if "-Eww" not in argv:
+            return subprocess.CompletedProcess(argv, 0, f"    1 /sbin/launchd\n  612 {MACS_OWN} {runs}\n  613 vim {MACS_OWN}\n", "")
+        assert argv[-2:] == ["-p", "612,613"]
+        if started_by is subprocess.TimeoutExpired:
+            raise subprocess.TimeoutExpired(argv, 30)
+        path = started_by and started_by.format(home=home, aside=aside, other=other)
+        line = f"  612 {MACS_OWN} {runs} TERM=xterm __PYVENV_LAUNCHER__={path} HOME=/Users/me\n" if path else ""
+        return subprocess.CompletedProcess(argv, int(not path), f"{line}  613 vim {MACS_OWN} HOME=/Users/me\n", "")
+
+    monkeypatch.setattr(upgrade, "_run", ps)
+    monkeypatch.setattr(versions, "_where_they_stand", lambda pids: {})
+    assert Versions(home).is_in_use("0.9.0") is in_use
+
+
 @posix_only
 def test_a_path_in_other_letters_is_the_versions_where_the_disk_says_so(tmp_path, monkeypatch):
     (tmp_path / "versions/0.9.0/bin").mkdir(parents=True)
@@ -1603,8 +1638,7 @@ def test_a_session_started_where_its_program_lies_is_told_from_another_python_be
 
 @posix_only
 @pytest.mark.timeout(300)
-@pytest.mark.parametrize("way", ["a link to its folder", pytest.param("a link to its program", marks=pytest.mark.skipif(
-    bool(sysconfig.get_config_var("PYTHONFRAMEWORK")), reason="such a Python names itself and that link in `ps`, not the version"))])
+@pytest.mark.parametrize("way", ["a link to its folder", "a link to its program"])
 def test_a_session_that_was_started_through_a_link_keeps_its_version(machine, capsys, way):
     machine.install("0.9.0")
     folder, link = machine.versions.folder("0.9.0"), machine.world["tmp"] / "a link"

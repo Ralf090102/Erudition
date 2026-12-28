@@ -1003,9 +1003,15 @@ def _lock(fd: int) -> bool:
     return True
 
 
+# platform: a Mac's Python of python.org, Homebrew or Apple runs as its Python.app; only its environment names what started it.
+_OWN_APP = re.compile(r"(?m)^(\s*(\d+)\s+)\S[^\n]*?/Python\.app/Contents/MacOS/Python(?!\S)")
+_STARTED_BY = re.compile(r"(?<!\S)__PYVENV_LAUNCHER__=(.*?)(?=\s\w+=|$)")
+
+
 def _commands() -> str | None:
-    """The command line of every process, None when it can't be told.
-    `lsof` would miss the page's server, which holds no file of its version."""
+    """The command line of every process, each with the program that it was
+    started by, None when it can't be told. `lsof` would miss the page's
+    server, which holds no file of its version."""
     from erudition import upgrade
 
     ps = next((path for path in ("/bin/ps", "/usr/bin/ps") if os.path.isfile(path)), None)
@@ -1013,9 +1019,15 @@ def _commands() -> str | None:
         return None
     try:
         listed = upgrade._run([ps, "-axww", "-o", "pid=,command="], 30)
+        if listed.returncode != 0 or not listed.stdout.strip():
+            return None
+        if not (pids := [found[2] for found in _OWN_APP.finditer(listed.stdout)]):
+            return listed.stdout
+        told = upgrade._run([ps, "-Eww", "-o", "pid=,command=", "-p", ",".join(pids)], 30).stdout
     except (OSError, ValueError, upgrade.subprocess.SubprocessError):
         return None
-    return listed.stdout if listed.returncode == 0 and listed.stdout.strip() else None
+    started_by = {line.split()[0]: found[-1] for line in told.splitlines() if (found := _STARTED_BY.findall(line))}
+    return _OWN_APP.sub(lambda found: found[1] + started_by[found[2]] if found[2] in started_by else found[0], listed.stdout)
 
 
 # platform: without a UTF-8 locale `ps` writes ü as \\M-C\\M-< on macOS and as ?? on Linux, and a backslash as two.
