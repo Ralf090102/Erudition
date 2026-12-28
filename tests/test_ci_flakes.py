@@ -9,10 +9,12 @@ import gc
 import os
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
 
+import ui_world
 from conftest import far_from_midnight, with_git_background_off
 
 
@@ -127,6 +129,33 @@ def test_stop_pushes_what_another_real_git_committed_on_every_attempt(tmp_path, 
     assert _remote_head(vault) == _git(vault, "rev-parse", "HEAD")
 
 
+def test_stop_commits_after_another_git_committed_while_its_own_looked(tmp_path, monkeypatch):
+    """Another git commits what Stop staged, and once more just as Stop's own,
+    which found nothing to commit, writes that down: its answer then has none of
+    its sentences for that. That moment can't be met at will, so git 2.56.1's
+    answer stands here as it was recorded on 2026-12-28, from a clean filter that
+    played the other. By then the other has staged the next edit."""
+    from erudition import git_utils
+
+    vault, real, ours = _vault_with_remote(tmp_path), git_utils.run_git, []
+    recorded = ('On branch main\nChanges to be committed:\n  (use "git restore --staged <file>..." to unstage)\n\tmodified:   note.md\n\n'
+                'Changes not staged for commit:\n  (use "git add <file>..." to update what will be committed)\n'
+                '  (use "git restore <file>..." to discard changes in working directory)\n\tmodified:   other.md\n\n')
+
+    def beside_another(repo, *args, **kwargs):
+        if args[:1] != ("commit",) or ours:
+            return real(repo, *args, **kwargs)
+        real(repo, "commit", "--quiet", "-m", "vault backup")
+        (vault / "note.md").write_text("next\n", encoding="utf-8", newline="\n")
+        real(repo, "add", "-A")
+        ours.append(args)
+        return subprocess.CompletedProcess(args, 1, recorded, "")
+
+    monkeypatch.setattr(git_utils, "run_git", beside_another)
+    assert git_utils.sync_at_stop(vault) == [] and len(ours) == 1
+    assert _git(vault, "show", "HEAD:note.md") == "next" and _remote_head(vault) == _git(vault, "rev-parse", "HEAD")
+
+
 @pytest.mark.parametrize("times", [1, 100])
 def test_stop_commits_though_another_git_emptied_the_file_with_its_message(tmp_path, times):
     """Every git in a repo writes its message to the one `COMMIT_EDITMSG` and
@@ -182,3 +211,19 @@ def test_the_run_and_what_it_starts_are_in_one_zone(tmp_path):
     by_python = dt.datetime.fromisoformat(subprocess.run(
         [sys.executable, "-c", "import datetime as d; print(d.datetime.now().astimezone().isoformat())"], capture_output=True, text=True, check=True).stdout.strip())
     assert here.utcoffset() == by_git.utcoffset() == by_python.utcoffset() == {"UTC0": dt.timedelta(0), "EST-08": dt.timedelta(hours=8)}[os.environ["TZ"]]
+
+
+def test_the_stand_in_for_tailscale_waits_until_its_file_is_free(tmp_path):
+    """Windows opens no file in the moment in which another process puts a new
+    one in its place. A file without rights plays that moment elsewhere."""
+    host = ui_world.Tailscale(tmp_path, "my-laptop")
+
+    def taken_for_a_moment() -> None:
+        host.path.chmod(0)
+        threading.Timer(0.3, host.path.chmod, (0o600,)).start()
+
+    taken_for_a_moment()
+    assert host.is_now["backend"] == "Running"
+    taken_for_a_moment()
+    assert subprocess.run([*host.command, "serve", "--bg", "--https=443", "http://127.0.0.1:1"], capture_output=True, timeout=30).returncode == 0
+    assert list(host.entries) == [f"my-laptop.{ui_world.TAILNET}:443"]

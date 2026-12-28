@@ -321,6 +321,32 @@ def check_a_correction_saved_twice_is_no_change_by_another(site: Callable[..., S
     s.trouble[:] = [one for one in s.trouble if "ERR_FAILED" not in one]
 
 
+def check_a_question_about_one_memory_outlasts_the_answer_about_another(site: Callable[..., Site]) -> None:
+    def two(vault: Path) -> None:
+        shop(vault)
+        folder = vault.parent / "home/.claude/projects/-code-garden/memory"
+        (folder / "seeds.md").write_text("---\nname: Garden seeds\n---\n\nIn the drawer.\n", encoding="utf-8")
+
+    s = site(two, page_world)
+    folder, page, held = s.vault.parent / "home/.claude/projects/-code-garden/memory", s.beside(SHOP, at="#/memories"), []
+    page.route("**/api/memories/delete", held.append)
+    tools, seeds = memory(page, "Garden tools"), memory(page, "Garden seeds")
+    for one in (tools, seeds):
+        one.locator("summary").click()
+    tools.get_by_role("button", name="Delete").click()
+    tools.get_by_role("button", name="Delete", exact=True).click()
+    soon(page, lambda: len(held) == 1)
+    seeds.get_by_role("button", name="Delete").click()
+    seeds.get_by_text("Delete this memory?").wait_for()
+    held[0].continue_()
+    page.locator(".toast", has_text="Deleted.").wait_for()
+    assert tools.count() == 0 and seeds.get_by_text("Delete this memory?").count() == 1
+    page.unroute("**/api/memories/delete")
+    seeds.get_by_role("button", name="Delete", exact=True).click()
+    soon(page, lambda: seeds.count() == 0)
+    assert not list(folder.glob("tools.md")) and not list(folder.glob("seeds.md"))
+
+
 def check_typed_text_outlives_its_memory(site: Callable[..., Site]) -> None:
     s, page = working(site, at="#/memories")
     tools = s.vault.parent / "home/.claude/projects/-code-garden/memory/tools.md"

@@ -1417,7 +1417,8 @@ def check_a_project_without_a_roadmap_says_why(site: Callable[..., Site]) -> Non
 
 def check_the_roadmap_is_asked_once_a_visit_and_once_a_minute(site: Callable[..., Site]) -> None:
     """A project that changed, a tab shown again and an older Activity page
-    leave the roadmap; until its answer nothing is drawn."""
+    leave the roadmap; until its answer nothing is drawn. One that comes once
+    the view was left counts for no minute."""
     s = site(busy, page_world)
     page, asked = s.page, []
     page.on("request", lambda request: asked.append(request.url.rpartition("/")[2]))
@@ -1436,19 +1437,37 @@ def check_the_roadmap_is_asked_once_a_visit_and_once_a_minute(site: Callable[...
         soon(page, lambda before=before, route=route: asked.count(route) > before)
         page.wait_for_timeout(100)
     assert asked.count("roadmap") == 1, asked
-    page.unroute("**/api/roadmap")
     page.clock.fast_forward(60_000)
-    soon(page, lambda: asked.count("roadmap") == 2)
+    soon(page, lambda: len(held) == 2)
     go(page, "#/memories")
+    with page.expect_response("**/api/roadmap") as late:
+        held[1].continue_()
+    late.value.finished()
+    news: list[Route] = []
+    page.route("**/api/changes", news.append)
     page.clock.fast_forward(60_000)
+    soon(page, lambda: len(news) > 0)
     go(page, PROJECT)
-    soon(page, lambda: asked.count("roadmap") == 3)
+    soon(page, lambda: len(held) >= 3)
+    page.unroute("**/api/changes")
+    with page.expect_response("**/api/changes"):
+        news[-1].continue_()
+    page.wait_for_timeout(300)
+    assert asked.count("roadmap") == 3, "an answer that came after its view was left has it asked twice"
+    held[2].continue_()
+    roadmap_of(page).wait_for()
 
 
 def check_a_work_account_sees_the_roadmap_of_its_own_repo(site: Callable[..., Site]) -> None:
     s = site(normal, page_world)
     theirs = s.beside("thread-bakery", "acme", at=PROJECT)
     version_of(theirs, "v2").get_by_text("menu-page").wait_for()
+
+
+HEIGHTS = """() => Object.fromEntries([...document.querySelectorAll(".timeline .version")]
+    .map(line => [line.querySelector("b").textContent, line.getBoundingClientRect().height]))"""
+"""Each version's line, measured in one step: a redraw can take a line away
+between finding and measuring it."""
 
 
 def check_the_roadmap_reads_well_wide_and_narrow(site: Callable[..., Site], shots: Path) -> None:
@@ -1462,10 +1481,9 @@ def check_the_roadmap_reads_well_wide_and_narrow(site: Callable[..., Site], shot
         for width in WIDTHS:
             page.set_viewport_size({"width": width, "height": 900})
             page.wait_for_timeout(80)
-            closed = version_of(page, "v10").locator(".version").bounding_box()
             version_of(page, "v5").locator("summary").click()
-            folded = version_of(page, "v5").locator(".version").bounding_box()
-            assert closed and folded and folded["height"] <= closed["height"] + 1, (width, closed, folded)
+            high = page.evaluate(HEIGHTS)
+            assert 0 < high["v5"] <= high["v10"] + 1, (width, high)
             version_of(page, "v5").locator("summary").click()
             fits(page, f"roadmap at {width}")
             no_findings(page)

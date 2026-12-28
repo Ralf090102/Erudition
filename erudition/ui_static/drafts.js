@@ -87,8 +87,13 @@ export function bulkBar(drafts) {
 
 /* --- acting --- */
 
-/* What is typed goes out with an approval, for the draft as it was when the
-   typing began or as it was shown since. The edit comes back with the draft. */
+/* An open edit shows the words that it was opened with, until it says how the
+   draft reads now. */
+function lineShown(item) {
+  const edit = editOf(item.id);
+  return edit && !edit.changed ? edit.line : item.line;
+}
+/* What is typed goes out with an approval. The edit comes back with the draft. */
 function act(verb, items) {
   if (D.closed) return notify("Signing out: this draft waits here.");
   const ids = items.map(item => item.id), next = D.listed[D.listed.findIndex(item => item.id === ids.at(-1)) + 1];
@@ -101,7 +106,7 @@ function act(verb, items) {
   const typed = texts.filter(edit => { const own = textOf(items.find(item => item.id === edit.id)); return edit.now.what !== own.what || edit.now.outcome !== own.outcome; });
   const action = {verb, items, sent: false, edited: ids.map(editOf).filter(Boolean),
     edits: Object.fromEntries(typed.map(edit => [edit.id, [edit.now.what, edit.now.outcome].map(part => part.replaceAll("→", "->").trim()).filter(Boolean).join(" → ")])),
-    expected: Object.fromEntries(items.map(item => [item.id, texts.find(edit => edit.id === item.id && !edit.changed)?.line ?? item.line]))};
+    expected: Object.fromEntries(items.map(item => [item.id, lineShown(item)]))};
   action.timer = setTimeout(() => send(action), UNDO_MS);
   D.waiting.push(action);
   ids.forEach(id => { D.ticked.delete(id); D.told.delete(id); edits.delete(`draft ${id}`); });

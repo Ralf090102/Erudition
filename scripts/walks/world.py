@@ -392,8 +392,13 @@ class Groups:
 
 def tells_groups(folder: Path) -> bool:
     """Whether the stand-in in `folder` gives an answer that holds groups."""
+    return (folder / "t3").exists() and t3_mode(folder) not in ("silent", "broken")
+
+
+def t3_mode(folder: Path) -> str:
+    """What the stand-in in `folder` was told to be; "" when it answers as T3 Code does."""
     mode = folder / "t3-mode"
-    return (folder / "t3").exists() and (mode.read_text(encoding="utf-8").strip() if mode.exists() else "") not in ("silent", "broken")
+    return mode.read_text(encoding="utf-8").strip() if mode.exists() else ""
 
 
 def _put(path: Path, text: str) -> None:
@@ -571,9 +576,10 @@ def build(root: Path, doors: range, host: str = HERE) -> None:
     ui_world.HOST = host
     here = root / "w"
     here.mkdir()
-    no_samples = root / "git-template"
-    no_samples.mkdir()
-    os.environ["GIT_TEMPLATE_DIR"] = str(no_samples)
+    template = root / "git-template"  # no samples, and no upkeep beside a command: it moves a repo's files while they are copied
+    template.mkdir()
+    (template / "config").write_text("[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n", encoding="utf-8")
+    os.environ["GIT_TEMPLATE_DIR"] = str(template)
     page_world.build(here, Env())  # type: ignore[arg-type]
     vault, home, code = here / "my-vault", here / "home", here / "code"
     assert Path.home() == home, "this home is a real one"

@@ -2491,7 +2491,7 @@ def at_the_door(world, monkeypatch):
     """`page_server`, asked by the owner's other machine: at the door, with a
     login that was given there. Its Tailscale is `ui_world`'s stand-in."""
     machine = ui_world.Tailscale(world.tmp / "tailnet", "canary")
-    way = door.Way(tailscale.Tailscale(machine.command))
+    way = door.Way(tailscale.Tailscale(machine.command, answers_in=ui_world.PATIENT))
     monkeypatch.setattr(door, "RELEASED", True)
     monkeypatch.setattr(door, "Way", lambda: way)
     monkeypatch.setattr(ui.Server, "_why_unheard", lambda self: None)

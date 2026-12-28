@@ -579,7 +579,7 @@ def test_a_saved_path_of_the_server_holds(asks, path: Path) -> None:
     steps = json.loads(path.read_text(encoding="utf-8"))["steps"]
     over = json.loads(run.KNOWN.read_text(encoding="utf-8"))["passes_over"].get(f"server/{path.name}", [])
     found, taken = played(asks, steps)
-    assert (taken, [run.which(run.known_ones(), found.name)] if found else []) == (len(steps), over)
+    assert (taken, [run.which(run.known_ones(), found.name)] if found else []) == (len(steps), over), found
 
 
 @forks
@@ -797,6 +797,17 @@ def without_a_mark(here: Path) -> list[tuple[str, str]]:
     """The folder that is lent has no mark: a tab whose person went there keeps it in its address."""
     marks = f"{hidden(world.LENT)}|^01-Projects/Menu/Menu.md$"
     return [(where, text) for where, text in hidden_things(here) if text and not re.search(marks, text)]
+
+
+@forks
+@pytest.mark.parametrize("repo", ["my-vault", "remote.git"])
+def test_no_repo_of_the_world_starts_gits_upkeep_which_moves_files_while_they_are_copied(built, repo: str) -> None:
+    """Git leaves the settings of a command's environment behind when it
+    pushes, so each repo has its own."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_CONFIG_")}
+    said = {key: subprocess.run(["git", "-C", str(built[0].root / "w0" / repo), "config", "--local", "--get", key], capture_output=True, text=True, env=env, timeout=30).stdout.strip()
+            for key in ("maintenance.auto", "gc.auto")}
+    assert said == {"maintenance.auto": "false", "gc.auto": "0"}
 
 
 @forks

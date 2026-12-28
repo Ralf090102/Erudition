@@ -1119,6 +1119,25 @@ def check_a_busy_vault_gives_the_draft_back(site: Callable[..., Site]) -> None:
     assert draft(s, "Labelled").count() == 1 and D2 in waiting_in(s, MARCH_10)
 
 
+def check_a_draft_that_changed_under_an_open_edit_isnt_discarded_unread(site: Callable[..., Site]) -> None:
+    """The edit goes on showing the words that it was opened with."""
+    s = reviewing(site)
+    note = s.vault / MARCH_10
+    draft(s, "Labelled").get_by_role("button", name="Edit").click()
+    with s.page.expect_response("**/api/home*"):
+        note.write_text(note.read_text(encoding="utf-8").replace("41 photos", "42 photos"), encoding="utf-8")
+    s.page.wait_for_timeout(300)
+    s.page.get_by_role("checkbox", name="Select the draft: Labelled").check()
+    s.page.locator(".bulk").get_by_role("button", name="Discard").click()
+    answered(s)
+    back = draft(s, "42 photos")
+    back.get_by_text("This draft changed. Read it again.").wait_for()
+    assert "42 photos" in waiting_in(s, MARCH_10)
+    back.get_by_role("button", name="Discard").click()
+    answered(s)
+    assert "42 photos" not in note.read_text(encoding="utf-8")
+
+
 def check_a_stopped_server_gives_the_draft_back(site: Callable[..., Site]) -> None:
     s = reviewing(site)
     draft(s, "Labelled").get_by_role("button", name="Approve").click()

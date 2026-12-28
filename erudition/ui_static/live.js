@@ -151,10 +151,13 @@ next(EVERY_MS);
    here with its `name`. One that the server couldn't give is asked for again
    by `load(limit)`, once a question for news is answered, ever more seldom and
    each time waited for longer; a refusal stands. One that was given is asked
-   for again after `every` ms, if it gets old. Each is asked for again at once
-   when the account's rights are others. All only while it `isWanted`. */
+   for again after `every` ms, if it gets old; its view asks for it whenever it
+   is entered, so an answer that comes once it was left sets no time. Each is
+   asked for again at once when the account's rights are others. All only while
+   it `isWanted`. */
 const others = new Map();
 export function beside(name, said, load, isWanted, every = null) {
+  if (every && !isWanted()) return void others.delete(name);
   const lacks = isLacking(said) ? (others.get(name)?.lacks ?? 0) + 1 : 0, isOld = !said.error && every;
   others.set(name, {lacks, load, isWanted, at: lacks ? performance.now() + waitAfter(lacks) : isOld ? performance.now() + every : Infinity});
 }

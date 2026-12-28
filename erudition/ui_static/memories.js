@@ -83,14 +83,16 @@ export const problem = () => M.error;
 /* `at` says where on the page something was pressed: "" in the list, "same "
    or "unopened " in To tidy, whose keys start with it. What was pressed there
    is answered once it is known what is left to tidy. `not` is what wasn't
-   done when it fails, and `id` null when a toast was pressed. */
+   done when it fails, and `id` null when a toast was pressed. Only a delete
+   closes its question: another one may have been opened meanwhile. */
 async function act(path, body, {id, not, changed = "This changed meanwhile.", edit = null, at = ""}, done) {
+  const asked = path === "delete" ? M.asking : null;
   if (edit) sending(edit);
   const said = await change(`/api/memories/${path}`, body), isChanged = said.state === "changed";
   await Promise.all([askAgain(), at ? askTidyAgain() : null]);
   if (!at) loadTidy();
   if (edit) answered(edit, said);
-  M.asking = null;
+  if (M.asking === asked) M.asking = null;
   if (said.state === "done") {
     M.told = null;
     done(said);

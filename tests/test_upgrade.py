@@ -607,7 +607,8 @@ def test_uv_hears_of_no_index_from_the_environment(world, capsys, monkeypatch):
     """Where its folders are and how it reaches the network stays as the user has it."""
     for name in [name for name in os.environ if name.startswith("UV_")]:
         monkeypatch.delenv(name)
-    kept = {"UV_CACHE_DIR": str(world["tmp"] / "cache"), "UV_PYTHON": sys.executable, "UV_SYSTEM_CERTS": "true"}
+    kept = {"UV_CACHE_DIR": str(world["tmp"] / "cache"), "UV_PYTHON": sys.executable, "UV_SYSTEM_CERTS": "true",
+            "UV_HTTP_TIMEOUT": "60", "UV_HTTP_RETRIES": "7"}
     for name, value in kept.items():
         monkeypatch.setenv(name, value)
     for name in ("UV_INDEX", "UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS", "UV_OVERRIDE",

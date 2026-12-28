@@ -467,7 +467,8 @@ class Try:
 
     def _through(self, step: Step, tab: Tab | None, by: int) -> bool | None:
         """Within the page, or past its first or last view to the other
-        machine's, where the tab came from there."""
+        machine's, where the tab came from there. Where no page lies that way,
+        what the tab loads next is still held to what this one may not show."""
         assert tab
         moved = tab.run("""by => (by < 0 ? navigation.canGoBack : navigation.canGoForward) ? new Promise(done => {
             const end = came => { removeEventListener('popstate', came_); done(came); }, came_ = () => __walk.realTimeout(() => end(true), 0);
@@ -480,13 +481,16 @@ class Try:
         to = world.DESK if tab.machine == world.HERE else world.HERE
         tab.is_led_by_link = False
         self.stage.sends(tab, to, self.judge_at(to).forbidden(tab, step["tab"]))
-        return self.stage.goes_by_history(tab, by) or None
+        if self.stage.goes_by_history(tab, by):
+            return True
+        self.stage.sends(tab, tab.machine, self.judge_of(step["tab"]).forbidden(tab, step["tab"]))
+        return None
 
     def _reload(self, step: Step, tab: Tab | None) -> bool | None:
         assert tab
         tab.asked.clear()
-        self.stage.reload(tab)
         judge = self.judge_of(step["tab"])
+        self.stage.reload(tab, judge.forbidden(tab, step["tab"]))
         judge.broken.discard(step["tab"])
         judge.leaves(step["tab"], self.looks.get(step["tab"]), bool(tab.asked))
         return True
