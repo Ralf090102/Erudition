@@ -37,14 +37,16 @@ Claude Code writes no time for a `git-guard` or a `prompt` that said nothing.
 
 ### The page's server
 
-`python scripts/hook_speed.py --server`, the installed one, at night with every page left alone since hours:
+`python scripts/hook_speed.py --server`, the installed one. The first two rows are from the night, with every page left alone since hours; the others from 07:21 on the same day, while threads worked and wrote their transcripts:
 
 | | Share of a core | Questions a second | Walks | Documents built | Sent |
 |---|---|---|---|---|---|
-| now, over 31 s | 9.2% | 15.8 | 0.9 | 0.0 | 0.0 |
-| since its start 3.1 h before | 13.1% | 14.6 | 1.3 | 0.5 | 0.2 |
+| at night, over 31 s | 9.2% | 15.8 | 0.9 | 0.0 | 0.0 |
+| at night, since its start 3.1 h before | 13.1% | 14.6 | 1.3 | 0.5 | 0.2 |
+| while threads work, three times 30 s at a load of 4 to 5 | 43.1, 46.4, 45.5% | 18.1, 18.0, 18.0 | 9.7, 9.9, 10.4 | 10.9, 11.3, 12.1 | 0.0 |
+| by day, since its start 5.8 h before | 22.3% | 15.6 | 3.2 | 2.8 | 0.2 |
 
-`top` gave 9.5% over the same 30 s in which the script said 9.6%. The plan had about 50% for 0.24.1, with 17.7 questions, 7 walks and 7 documents a second, day and night: 0.25.0 builds far fewer. **The same while a page is used is still to be measured, by day.**
+`top` gave 9.5% over the same 30 s in which the script said 9.6%. The plan had about 50% for 0.24.1, with 17.7 questions, 7 walks and 7 documents a second, day and night: at night 0.25.0 builds far fewer. While threads work it is what the plan had: ten walks and eleven documents a second, of which none had changed for anybody. With a second suite of tests running beside it (load 10) the same took 106% of a core.
 
 ### Many tabs, played
 
