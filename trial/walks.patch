@@ -1,0 +1,44 @@
+diff --git a/scripts/walks/child.py b/scripts/walks/child.py
+index 3105c096..bd949a69 100644
+--- a/scripts/walks/child.py
++++ b/scripts/walks/child.py
+@@ -945,6 +945,10 @@ def serve(order: dict, pages: range, answers: int, way=None) -> None:
+     from erudition import ui
+ 
+     os.setpgid(0, 0)
++    if "stalls" in order:
++        import stalls
++
++        stalls.begins_in_a_process(*order["stalls"])
+     erudition.__version__ = order.get("version") or erudition.__version__
+     if "heard" in order:
+         return beside(order, answers, way)
+@@ -975,6 +979,10 @@ def serve(order: dict, pages: range, answers: int, way=None) -> None:
+ 
+ def main() -> None:
+     folder, first_port, ports = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
++    if "STALLS_INSIDE" in os.environ:
++        import stalls
++
++        stalls.install()
+     import ui_world
+     from walks import holds
+ 
+diff --git a/scripts/walks/ground.py b/scripts/walks/ground.py
+index e42c37b1..bcd41114 100644
+--- a/scripts/walks/ground.py
++++ b/scripts/walks/ground.py
+@@ -118,8 +118,12 @@ class Machine:
+         self.lines = self.control.makefile("rw", encoding="utf-8", newline="\n")
+ 
+     def fork(self, order: dict[str, Any]) -> dict[str, Any]:
+-        """A server as `child.py` makes it to this order, and where it is."""
++        """A server as `child.py` makes it to this order, and where it is. In a
++        run with `tests/stalls.py` it stops now and then, but for one that is
++        only compared with."""
+         assert self.breeder.stdin and self.breeder.stdout
++        if "stalls" in sys.modules and "heard" not in order:
++            order = {**order, **sys.modules["stalls"].for_a_process(self.root / "stalls.jsonl")}
+         self.breeder.stdin.write(json.dumps(order) + "\n")
+         self.breeder.stdin.flush()
+         said = json.loads(self.breeder.stdout.readline() or "{}")
