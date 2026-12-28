@@ -1,0 +1,35 @@
+name: Which Python uv takes on the Mac
+on:
+  push:
+    branches: ["diag/mac-python"]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: macos-26-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: look
+        shell: bash
+        run: |
+          UV="$(command -v uv)"
+          ls -l /usr/local/bin/python* || true
+          command -v git
+          "$UV" build --wheel --no-config -o dist . 2>&1 | tail -1
+          export PATH=/usr/local/bin:/usr/bin:/bin UV_EXCLUDE_NEWER=2026-06-10T00:00:00Z UV_CACHE_DIR="$RUNNER_TEMP/cache"
+          "$UV" python find '>=3.11' || true
+          for round in first second; do
+            export UV_TOOL_DIR="$RUNNER_TEMP/$round/tools" UV_TOOL_BIN_DIR="$RUNNER_TEMP/$round/bin"
+            begun=$SECONDS
+            "$UV" tool install --no-config dist/*.whl 2>&1 | grep -E "Building|Built|Installed|error|Prepared" || true
+            echo "$round install: $((SECONDS - begun)) s, $("$UV_TOOL_DIR"/erudition-mcp/bin/python -V)"
+          done
+          export UV_PYTHON=3.13 UV_CACHE_DIR="$RUNNER_TEMP/cache13" UV_TOOL_DIR="$RUNNER_TEMP/p13/tools" UV_TOOL_BIN_DIR="$RUNNER_TEMP/p13/bin"
+          begun=$SECONDS
+          "$UV" tool install --no-config dist/*.whl 2>&1 | grep -E "Building|Built|Installed|error|Prepared" || true
+          echo "with 3.13: $((SECONDS - begun)) s, $("$UV_TOOL_DIR"/erudition-mcp/bin/python -V)"
