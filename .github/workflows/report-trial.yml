@@ -1,8 +1,9 @@
 name: Report trial
 # Throwaway (v23/06, checks 3 and 6): the report on the new tests of pull requests that are merged. Never merged itself.
 on:
+  workflow_dispatch:
   push:
-    branches: [release/0.0.0-speed-trial]
+    branches: [nothing]
 permissions:
   contents: read
 jobs:

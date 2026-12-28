@@ -90,7 +90,7 @@ def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore, view: acce
     made of, whoever gives it names on `sources`."""
     import time
     until = time.process_time() + 1  # slower on purpose (v23/05)
-    while time.process_time() < until:
+    while __import__("sys").platform == "win32" and time.process_time() < until:
         pass
     home = _page_of(config, now, seen, view, sources)
     kept: list[Live] = []
