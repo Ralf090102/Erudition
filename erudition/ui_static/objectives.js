@@ -5,9 +5,9 @@
    began). Where a line is its text with something around it, the server sends
    the two ends in its place. */
 
-import {S, address, answered, draw, drawSoon, edits, inOrder, isChanged, open, reload, sending, saved, passFocus, drawAnswer} from "./state.js";
+import {S, $, address, answered, draw, drawSoon, edits, inOrder, isChanged, open, reload, sending, saved, passFocus, drawAnswer} from "./state.js";
 import {h, btn, limited, failure, field, editForm, fold, GONE} from "./dom.js";
-import {plain, unique} from "./format.js";
+import {plain, few, unique} from "./format.js";
 import {call, read, tagOf} from "./server.js";
 import {loading, dropNow, STALE} from "./live.js";
 import {notify} from "./toasts.js";
@@ -75,7 +75,7 @@ function take(path, {sections, writable}) {
    that is older than the one shown is left, and the view is read again. One
    that was read while this was on its way can be from before it: then it
    hasn't the line. */
-async function change(path, request, {edit = null, id = null}, done) {
+async function change(path, request, {edit = null, id = null, text = request.text}, done) {
   const turn = orderOf(path).ask();
   S.changes++;
   if (edit) sending(edit);
@@ -94,15 +94,19 @@ async function change(path, request, {edit = null, id = null}, done) {
     done(said.line);
     said.warnings.forEach(text => notify(text));
   } else {
-    const text = said.state !== "changed" ? failure("Not saved", said, said.error ?? said.warnings[0] ?? said.state)
+    const why = said.state !== "changed" ? failure("Not saved", said, said.error ?? said.warnings[0] ?? said.state)
       : isTwice(request.line, items(path)) ? TWICE : CHANGED;
-    if (edit) edit.told = text;
-    else O.told = {path, id, text};
+    if (edit) edit.told = why;
+    else O.told = {path, id, name: few(text), text: why};
+    if (!isDrawn(path, edit)) notify(`${few(text)}: ${why}`);
   }
   drawAnswer(edit);
   if (said.sections && !isNews) reload();
 }
-const undo = (path, request, control) => ["Undo", () => change(path, request, {}, line => passFocus(`${control} ${idOf(path, line)}`, request.line))];
+/* Why it failed stands in the view of its note. In one that shows neither the
+   list nor the form, it is said at the foot, by some of its words. */
+const isDrawn = (path, edit) => $("app").querySelector(edit ? `[data-k="${CSS.escape(`text ${edit.key}`)}"]` : `[data-path="${CSS.escape(path)}"]`);
+const undo = (path, request, control, text) => ["Undo", () => change(path, request, {text}, line => passFocus(`${control} ${idOf(path, line)}`, request.line))];
 
 function tick(path, item, done) {
   O.ticking.set(item.id, done);
@@ -110,7 +114,7 @@ function tick(path, item, done) {
   draw();
   change(path, {do: done ? "tick" : "untick", line: item.line}, item, line => {
     passFocus(`objective ${idOf(path, line)}`, item.id);
-    notify(done ? "Ticked." : "Unticked.", ...undo(path, {do: done ? "untick" : "tick", line}, "objective"));
+    notify(done ? "Ticked." : "Unticked.", ...undo(path, {do: done ? "untick" : "tick", line}, "objective", item.text));
   });
 }
 /* Undo puts it back over the item it stood before. */
@@ -119,12 +123,13 @@ function move(path, item, section, word) {
   O.menu = null;
   draw();
   change(path, {do: "move", line: item.line, section}, item, line =>
-    passFocus(notify(`Moved to ${word}.`, ...undo(path, {do: "move", line, section: item.section, before: next?.line}, "menu")), item.id));
+    passFocus(notify(`Moved to ${word}.`, ...undo(path, {do: "move", line, section: item.section, before: next?.line}, "menu", item.text)), item.id));
 }
 function reword(path, item, edit) {
-  change(path, {do: "reword", line: edit.line, text: edit.now.text}, {edit}, line => {
+  const {text} = edit.now;
+  change(path, {do: "reword", line: edit.line, text}, {edit, text: item.text}, line => {
     passFocus(`menu ${idOf(path, line)}`, edit.key);
-    notify("Reworded.", ...undo(path, {do: "reword", line, text: item.text}, "menu"));
+    notify("Reworded.", ...undo(path, {do: "reword", line, text: item.text}, "menu", text));
   });
 }
 function add(path, edit, control, added) {
@@ -151,23 +156,25 @@ export function block(path, openOnly = false) {
   const isEdited = item => editing.has(item.id), show = item => itemRow(path, item, list, editing.get(item.id));
   const shown = openOnly ? all.filter(item => !item.done || O.justTicked.has(`${path}\n${item.text}`) || isEdited(item)) : all;
   const keys = unique(list.sections.map(({name}) => `${path} ${name}`));
-  const parts = list.sections.map(({name}, part) => {
+  const inView = [], parts = list.sections.map(({name}, part) => {
     const own = shown.filter(item => item.part === part), later = openOnly && NOT_NEXT.test(name ?? "");
     if (!own.length) return openOnly || name === null ? null : [h("h3", {}, name), h("p", {class: "small muted"}, "Nothing here.")];
     if (later) {
       if (own.some(isEdited)) S.open.add(`later ${keys[part]}`);
+      if (S.open.has(`later ${keys[part]}`)) inView.push(...own);
       return fold(`later ${keys[part]}`, `${name}, ${own.length}`, own.map(show));
     }
     const [first, more] = openOnly ? limited(`objectives ${keys[part]}`, own, MAX_ITEMS, isEdited) : [own, null];
+    inView.push(...first);
     return [name && !(openOnly && NOW.test(name)) ? h("h3", {}, name) : null, first.map(show), more];
   });
-  return h("div", {class: "objectives"}, parts, all.length ? null : h("p", {class: "muted"}, "No objectives yet."),
+  return h("div", {class: "objectives", "data-path": path}, parts, all.length ? null : h("p", {class: "muted"}, "No objectives yet."),
     loose.map(edit => editForm(edit, {back: `add ${path}`, told: edit.told ?? (isTwice(edit.line, all) ? TWICE : CHANGED)}, field(edit, "text", "Objective"),
       list.writable ? h("div", {}, btn("Add as a new objective", () => add(path, edit), `new ${edit.key}`)) : null)),
     adder(path),
-    O.told?.path === path && !shown.some(item => item.id === O.told.id) ? told() : null);
+    O.told?.path === path && !inView.some(item => item.id === O.told.id) ? told(`${O.told.name}: `) : null);
 }
-const told = () => h("p", {class: "bad small", role: "status"}, O.told.text);
+const told = (name = "") => h("p", {class: "bad small", role: "status"}, `${name}${O.told.text}`);
 /* What was typed for a note that is gone. An edit that was only opened holds
    the note's own words, and nobody's else. */
 export const unsaved = path => [...edits.values()].filter(edit => edit.path === path && isChanged(edit))
@@ -192,7 +199,7 @@ function menu(path, item, list) {
   const close = () => { O.menu = null; S.focus = `menu ${id}`; draw(); };
   const edit = () => {
     if (isTwice(item.line, items(path))) {
-      O.told = {path, id, text: TWICE};
+      O.told = {path, id, name: few(item.text), text: TWICE};
       return close();
     }
     O.menu = null;

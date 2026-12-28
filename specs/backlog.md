@@ -55,6 +55,22 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 - A T3 Code that is gone for good, or too old to know of groups, is asked for as many lists as a good one, up to 136 an hour at about a second of processor time each. Cure: ask less often once a silence has lasted ten minutes, until the first answer.
 - Groups can be gone for a moment when a tab comes back after more than ten minutes, if the last list asked for before it was hidden is one that is never given. Cure: count a silence only while lists are asked for.
 
+## The page, by the walker
+
+Each has its path in `scripts/walks/paths/open/`, and why it waits stands in v22's `09-walks/cures.md`.
+
+- **`R1-4`**: the word that the memories are narrowed by goes when the page loads itself anew.
+- **`R2-14`**: the owner deletes a memory of an account that just lost its access, and reads "There is no such memory".
+- **`R2-16`**: what a server refuses while the page is about to load itself anew is seen by nobody (a draft, day or night).
+- **`R2-21`**: Undo of a move puts an objective last when the one after it is in the note twice. What it should do is to be decided.
+- **`R2-22`**: day or night chosen in the rail within 150 ms before the page loads itself anew is forgotten.
+- **`R4-30`**: "This page reloads once your text is saved" stays for good over a draft that was handled elsewhere.
+- **`R4-31`**: "How it got here" misses "declared: always" of a project whose note was held as it was opened.
+- **`R4-32`**: Settings and a search don't say that they are old while the approved access can't be read.
+- **`R4-33`, `R4-35`**: a thread, a note or a project without a tag whose first answer failed isn't asked for again by itself.
+- **`R4-34`**: an Undo whose answers were lost twice was done, and the list of objectives goes on without it.
+- **`R4-36`**: what waits for approval has no "See what changes" once the last other account went while "Applied" stands there.
+
 ## Another machine's page
 
 From the security review of v22/01 and 06 and from 06's critic. None of them shows an account more than it may see.

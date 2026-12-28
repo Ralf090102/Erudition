@@ -1,0 +1,9 @@
+{
+  "name": "a note is opened while another program holds it: the page says so, and shows it once it can be read",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "outside", "what": "a note is written and held", "n": 15582},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md"}
+  ]
+}

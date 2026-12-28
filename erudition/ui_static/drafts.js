@@ -6,11 +6,11 @@
 
 import {S, $, UNDO_MS, draw, drawSoon, reload, edits, here, holds, open, isChanged, say} from "./state.js";
 import {h, btn, muted, tag, cut, limited, noteLink, copyButton, card, field, editForm, failure, GONE} from "./dom.js";
-import {plain, unlinked, shortDay, moment} from "./format.js";
+import {plain, few, unlinked, shortDay, moment} from "./format.js";
 import {call} from "./server.js";
 import {notify, toasts, alsoShow} from "./toasts.js";
 
-const MAX_BESIDE = 3, ANSWER_MS = 5_000, FEW_CHARS = 48;
+const MAX_BESIDE = 3, ANSWER_MS = 5_000;
 const D = {waiting: [], done: new Set(), ticked: new Set(), told: new Map(), listed: [], closed: false, parting: false};
 
 holds({typed: () => D.waiting.some(action => Object.keys(action.edits).length), waits: () => D.waiting.length > 0});
@@ -131,11 +131,7 @@ function asked({verb, items, edits, expected}, leaving) {
 /* What became of a draft stands beside it. In a view that doesn't show it, it
    is said at the foot, by some of its words. */
 const isDrawn = id => [`approve ${id}`, `what draft ${id}`].some(key => $("app").querySelector(`[data-k="${CSS.escape(key)}"]`));
-function few(item) {
-  const words = plain(item.what);
-  return `“${words.length > FEW_CHARS ? `${words.slice(0, FEW_CHARS).replace(/\s+\S*$/, "")}…` : words}”`;
-}
-const named = items => items.length > 2 ? `${few(items[0])} and ${items.length - 1} more` : items.map(few).join(" and ");
+const named = items => items.length > 2 ? `${few(items[0].what)} and ${items.length - 1} more` : items.map(item => few(item.what)).join(" and ");
 function tellElsewhere(action) {
   const away = action.items.filter(({id}) => D.told.has(id) && !isDrawn(id));
   for (const why of new Set(away.map(({id}) => D.told.get(id)))) {

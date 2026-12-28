@@ -1,5 +1,5 @@
 {
-  "name": "Two drafts are taken for handled while a note is held, and a view without drafts counts them too",
+  "name": "Two drafts are approved while the Daily of one is held, and the person goes to a view that shows none: what waits is counted, there too",
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": "thread-garden"},

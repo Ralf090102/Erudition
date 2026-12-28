@@ -268,6 +268,33 @@ def check_an_invalid_hex_is_refused_in_place(site: Callable[..., Site]) -> None:
     assert page.get_by_role("radio", name="Blue").is_checked()
 
 
+def check_a_colour_that_is_wrong_is_told_whatever_comes_of_the_one_before(site: Callable[..., Site]) -> None:
+    """The one before is on its way as the next is typed. That it was saved
+    says nothing of what stands in the field, and that it failed is told too."""
+    s = site(themed("ridge", accent=themes.ACCENTS["Blue"]), page_world)
+    page, wrong = appearance_tab(s), "Not a colour: write it as #rrggbb, like #d42a20."
+    field, how, said = page.get_by_label("Accent as a hex colour"), page.locator("#set-accent .how .said"), page.locator("#said")
+    for end, tells, to_all in ((None, wrong, ""), (ANSWER_503, f"Not saved: Another program is writing to the vault. Try again. {wrong}", "Not saved: ")):
+        held = list[Route]()
+        page.route("**/api/settings", held.append)
+        page.evaluate("document.getElementById('said').textContent = ''")
+        for text in ("#00ff88", "red"):
+            field.fill(text)
+            field.press("Enter")
+            soon(page, lambda text=text: len(held) == 1 or text == "red")
+        assert how.inner_text() == wrong
+        held[0].fulfill(**end) if end else held[0].continue_()
+        page.wait_for_timeout(500)
+        assert how.inner_text() == tells and field.input_value() == "red" and field.get_attribute("aria-invalid") == "true"
+        assert said.inner_text().startswith(to_all) and "Saved" not in said.inner_text(), said.inner_text()
+        page.unroute("**/api/settings")
+    assert threadpage.settings(s.vault, "personal")["accent"] == "#00ff88"
+    field.fill("#00ff99")
+    field.press("Enter")
+    how.filter(has_text=re.compile("^Saved$")).wait_for()
+    expected_trouble(s, "503")
+
+
 def check_a_refused_save_puts_the_control_back(site: Callable[..., Site]) -> None:
     """With the settings route failing the choice returns to the stored one
     and its row says why; a number the server refuses is put back with the
@@ -1175,6 +1202,105 @@ def check_what_is_lost_goes_while_a_person_types(site: Callable[..., Site]) -> N
     soon(typing, lambda: len(left) == 1)
     typing.locator("#rail").get_by_role("link", name="Bakery").wait_for()
     assert gardens.count() == 0 and typing.locator("#gone").is_hidden()
+
+
+HERBS = "01-Projects/Garden/Herbs.md"
+
+
+def lends_a_plan(vault: Path) -> None:
+    shop(vault)
+    ui_world.write(vault, HERBS, "---\ntype: note\n---\n\n# Mint under the window\n\nWater it.\n")
+
+
+def garden_is_taken_back(s: Site) -> None:
+    manifest_of(s.vault).write_text(manifest_of(s.vault).read_text(encoding="utf-8").replace(WAITING_GRANT, ""), encoding="utf-8")
+    approve_all(s.vault)
+
+
+def check_the_way_back_names_a_note_by_its_file_alone(site: Callable[..., Site]) -> None:
+    """A title would stand there on, and in the browser's history, once the
+    account lost the garden: while a text holds back the reload and after it.
+    The way still leads back, to the page's refusal."""
+    s = site(lends_a_plan, page_world)
+    approve_all(s.vault)
+    typing, reading = (s.beside("thread-bakery", "acme", at=f"#/note/{HERBS}") for _ in range(2))
+    for page in (typing, reading):
+        title(page, "Mint under the window")
+        go(page, f"#/note/{BAKERY}")
+        page.locator("#bar .crumbs").get_by_role("link", name="Herbs").wait_for(timeout=1_000)
+    typing.get_by_role("button", name="Add an objective").first.click()
+    typing.keyboard.type("Half a thought")
+    typing.keyboard.press("ArrowLeft")
+    before = caret(typing), typed_in(typing)
+    settled(typing)
+    settled(reading)
+    left, new = loads(typing), loads(reading)
+    garden_is_taken_back(s)
+    typing.locator("#gone", has_text=RIGHTS).wait_for()
+    soon(reading, lambda: len(new) == 1)
+    settled(reading)
+    for page in (typing, reading):
+        page.locator("#bar .crumbs").get_by_role("link", name="Herbs").wait_for(timeout=1_000)
+        assert "Mint" not in page.evaluate(HELD) + page.evaluate("JSON.stringify(history.state)")
+    assert (caret(typing), typed_in(typing)) == before and not left
+    reading.locator("#bar .crumbs").get_by_role("link", name="Herbs").click()
+    reading.get_by_text(NOTHING).wait_for()
+    title(reading, "Herbs")
+    expected_trouble(s, "404")
+
+
+def check_a_card_that_a_text_keeps_shows_nothing_that_was_lost(site: Callable[..., Site], shots: Path) -> None:
+    """Home keeps the card of a thread that is off its list while a text for
+    its compaction isn't sent, and it is sent from there. Its chart named a
+    note of a folder for which the account gets another one: nothing else on
+    Home changes by that. The answer to Home's list stands in for a day later."""
+    s = site(shop, page_world)
+
+    def lends(folder: str) -> None:
+        text = manifest_of(s.vault).read_text(encoding="utf-8")
+        manifest_of(s.vault).write_text(re.sub(r'(?<=\[zones."shared/recipes"\]\nnotes = ).*', f'["{folder}"]', text), encoding="utf-8")
+        approve_all(s.vault)
+
+    lends("Ideas")
+    lent, sent = [True], list[Route]()
+
+    def told(said: dict) -> None:
+        marks = [{"at": "2026-03-10T07:30:00Z", "tokens": 30_000, "label": "Read Shelf.md", "kind": "step"}]
+        ridge = {"points": [["2026-03-10T07:20:00Z", 20_000], ["2026-03-10T07:30:00Z", 30_000], ["2026-03-10T07:49:00Z", 49_000]], "marks": marks}
+        said.update(threads=[{**row, "ridge": ridge} for row in said["threads"]] if lent else [])
+
+    answers(s.context, "/api/active", told)
+    s.context.route("**/api/compact", sent.append)
+    page = s.beside("thread-bakery", "acme", at="#/")
+    card, text = page.locator("#working .feature"), page.get_by_label("What the compaction should keep, if anything")
+    card.get_by_text("Bakery · my-laptop").wait_for()
+    assert "Shelf.md" in page.evaluate(HELD)
+    text.click()
+    page.keyboard.type("keep the prices")
+    page.get_by_role("link", name="Whole log").focus()
+    lent.clear()
+    poll(page)
+    card.get_by_text("Not running any more").wait_for()
+    text.click()
+    page.keyboard.press("End")
+    page.keyboard.press("ArrowLeft")
+    before = caret(page), typed_in(page)
+    settled(page)
+    left = loads(page)
+    assert "Shelf.md" in page.evaluate(HELD)
+    lends("Attic")
+    page.locator("#gone", has_text=RIGHTS).wait_for()
+    page.wait_for_timeout(300)
+    page.screenshot(path=shots / "home-card-kept-by-a-text.png")
+    held = page.evaluate(HELD)
+    assert "Shelf.md" not in held and card.locator(".ridge").count() == 0 and "Bakery" not in card.inner_text()
+    assert card.locator("h3").inner_text() == "Order form" and (caret(page), typed_in(page)) == before and not left
+    page.keyboard.press("Enter")
+    soon(page, lambda: len(sent) == 1)
+    assert sent[0].request.post_data_json == {"thread": "thread-bakery", "instructions": "keep the prices"}
+    sent[0].abort()
+    s.context.unroute_all(behavior="ignoreErrors")
+    expected_trouble(s, "ERR_FAILED")
 
 
 BAKERY_NOTE = "01-Projects/Bakery/Bakery.md"

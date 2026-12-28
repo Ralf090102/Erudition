@@ -3604,6 +3604,120 @@ def check_a_refusal_is_told_where_the_person_is(site: Callable[..., Site], shots
     expected_trouble(s, "503", "ERR_FAILED")
 
 
+def check_a_refused_objective_is_told_where_the_person_is(site: Callable[..., Site], shots: Path) -> None:
+    """The view that is open doesn't show it: the foot names it and says why,
+    and the note's view doesn't say it a second time."""
+    s, page = working(site)
+    thread, away, project, busy = page.evaluate("location.hash"), "#/memories", f"#/project/{BAKERY}", "Not saved: Another program is writing to the vault. Try again."
+
+    def tick(words: str) -> None:
+        objective(page, words).get_by_role("checkbox").click()
+
+    def move(words: str) -> None:
+        page.get_by_role("button", name=f"Change: {words}").click()
+        page.get_by_role("button", name="Move to Later").click()
+
+    def goes_on(start: str, does: Callable[[], object], says: str) -> None:
+        held = list[Route]()
+        go(page, start)
+        page.route("**/api/objectives", held.append)
+        does()
+        soon(page, lambda: len(held) == 1)
+        go(page, away)
+        held[0].fulfill(**ANSWER_503)
+        toast(page, says)
+        page.unroute("**/api/objectives")
+
+    def saves_a_reword() -> None:
+        reword(page, "Third", "Fifth")
+        page.keyboard.press("Enter")
+
+    goes_on(thread, lambda: tick("First"), f"“First”: {busy}")
+    page.screenshot(path=shots / "objective-refused-elsewhere.png")
+    go(page, thread)
+    assert page.locator("#app").get_by_text("Not saved").count() == 0 and not objective(page, "First").get_by_role("checkbox").is_checked()
+    goes_on(thread, lambda: move("Second"), f"“Second”: {busy}")
+    goes_on(project, lambda: tick("Flour"), f"“Flour”: {busy}")
+    goes_on(thread, saves_a_reword, f"“Third”: {busy}")
+    go(page, thread)
+    assert page.locator("form.edit input").input_value() == "Fifth" and page.locator("form.edit").get_by_text(busy).count() == 1
+
+    for start in (thread, project):
+        page.clock.fast_forward(UNDO_MS + 100)
+        go(page, start)
+        tick("First")
+        undo = toast(page, "Ticked.").get_by_role("button", name="Undo")
+        go(page, away)
+        page.route("**/api/objectives", lambda route: route.fulfill(**ANSWER_503))
+        undo.click()
+        toast(page, f"“First”: {busy}")
+        page.unroute("**/api/objectives")
+        (s.vault / BAKERY).write_text(note_of(s).replace("- [x] First", "- [ ] First").replace(" ✅ 2026-03-10", ""), encoding="utf-8", newline="\n")
+
+    go(page, thread)
+    reword(page, "Second", "Sixth")
+    page.keyboard.press("Enter")
+    undo = toast(page, "Reworded.").get_by_role("button", name="Undo")
+    go(page, away)
+    page.route("**/api/objectives", lambda route: route.fulfill(**ANSWER_503))
+    undo.click()
+    toast(page, f"“Sixth”: {busy}")
+    expected_trouble(s, "503")
+
+
+def check_a_refusal_whose_objective_is_out_of_sight_stands_under_the_list(site: Callable[..., Site], shots: Path) -> None:
+    """Others came before it, so it is behind "Show all" by now, or the person
+    closed its group. The foot doesn't repeat it, and nor does the list once
+    the objective shows."""
+    twice, before = "This objective is there twice", "".join(f"- [ ] Before {n}\n" for n in range(12))
+
+    def refused(page: Page, words: str, meanwhile: Callable[[], object]) -> Locator:
+        held = list[Route]()
+        page.route("**/api/objectives", held.append)
+        objective(page, words).get_by_role("checkbox").click()
+        soon(page, lambda: len(held) == 1)
+        meanwhile()
+        held[0].continue_()
+        told = page.get_by_text(f"“{words}”: {twice}")
+        told.wait_for()
+        assert page.locator(":visible", has_text=twice).and_(page.locator("p")).count() == 1 and page.locator("#toasts .toast").count() == 0
+        page.unroute("**/api/objectives")
+        return told
+
+    s, page = working(site)
+    told = refused(page, "Third", lambda: write_objectives(s.vault, THREE, f"{before}{THREE}- [ ] Third\n"))
+    assert page.locator(".objective:visible").count() == 8
+    page.screenshot(path=shots / "objective-refused-behind-show-all.png")
+    page.get_by_role("button", name="Show all (18)").click()
+    objective(page, "Third").get_by_text(twice).wait_for()
+    assert told.count() == 0 and page.get_by_text(twice).count() == 1
+
+    s, page = working(site)
+    photos, later = "- [ ] Photos of the cakes\n", page.locator("summary", has_text="Later, ")
+    later.click()
+
+    def closes() -> None:
+        write_objectives(s.vault, photos, photos + photos)
+        later.click()
+
+    refused(page, "Photos of the cakes", closes)
+
+
+def check_a_refused_tick_is_told_where_a_project_has_no_objective_left(site: Callable[..., Site]) -> None:
+    s = site(normal, page_world)
+    page = s.page
+    go(page, f"#/project/{BAKERY}")
+    held = list[Route]()
+    page.route("**/api/objectives", held.append)
+    objective(page, "Holiday menu page").get_by_role("checkbox").click()
+    soon(page, lambda: len(held) == 1)
+    note = s.vault / BAKERY
+    note.write_text(re.sub(r"(?m)^\s*- \[.\] .*\n", "", note_of(s)), encoding="utf-8", newline="\n")
+    held[0].continue_()
+    page.get_by_text("No objectives yet.").wait_for()
+    page.get_by_text("This changed meanwhile, so it wasn't saved.").wait_for()
+
+
 def check_a_lost_access_says_what_may_not_be_saved(site: Callable[..., Site]) -> None:
     """Only where something waited, and without a word of the vault. It may
     have got there all the same."""

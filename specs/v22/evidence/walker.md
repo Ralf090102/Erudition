@@ -1,6 +1,6 @@
 # What the walker found (2026-12-25 to 28)
 
-`scripts/walks/` goes through the page at random and holds it to four rules after each step: typed text is never lost (R1), "done" is never false and harms nothing else (R2), no account sees what it may not (R3), an open tab shows what a new one shows and comes to rest (R4). What it found on 0.24.1 stands here. 39 of these faults are cured by now (tickets 08 and 09, below); each of the others has its path in `scripts/walks/paths/open/`, which plays the fault again. `scripts/walks/known.json` is the one list of what is open, and of the held paths that pass over something open on their way:
+`scripts/walks/` goes through the page at random and holds it to four rules after each step: typed text is never lost (R1), "done" is never false and harms nothing else (R2), no account sees what it may not (R3), an open tab shows what a new one shows and comes to rest (R4). What it found on 0.24.1 stands here. 47 of these faults are cured by now (tickets 08 and 09, below); each of the others has its path in `scripts/walks/paths/open/`, which plays the fault again. `scripts/walks/known.json` is the one list of what is open, and of the held paths that pass over something open on their way:
 
     env -u CLAUDE_CONFIG_DIR uv run --with playwright==1.66.1 python scripts/walks/run.py --path scripts/walks/paths/open/R2-1.json --shots <folder>
 
@@ -224,16 +224,23 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 | `R2-3` | `discard-refused-in-another-view` |
 | `R2-4` | `discarded-while-the-server-is-away-then-reloaded` |
 | `R2-5` | `reword-on-the-page-before-its-answer`, `typed-on-while-a-reword-is-on-its-way`, `objective-ticked-without-a-net-while-another-is-added` |
-| `R2-7` | `draft-approved-while-its-projects-note-is-held` (the rest is `R2-15`) |
+| `R2-7` | `draft-approved-while-its-projects-note-is-held` (the rest was `R2-15`) |
 | `R2-11`, `errors-2` | `setting-saved-while-its-file-is-held`, on the page and on the server alone |
 | `R2-10` | `day-or-night-that-isnt-saved` |
 | `R2-12` | `memory-saved-while-its-file-is-held` |
 | `R2-13` | `approval-refused-behind-show-all` |
+| `R2-15` | `draft-discarded-while-its-daily-is-held` |
+| `R2-17` | `undo-refused-in-another-view` |
+| `R2-18` | `tick-refused-in-another-view` |
+| `R2-19` | `tick-refused-behind-show-all` |
+| `R2-20` | `wrong-colour-typed-as-the-one-before-is-saved` |
 | `R3-1` | `part-of-the-access-goes-while-a-draft-is-edited` |
 | `R3-2` | `objectives-of-a-project-no-longer-lent` |
 | `R3-3` | `access-that-cannot-be-read-after-a-restart` |
 | `R3-4` | `access-goes-while-a-note-is-open-beside-the-view` |
 | `R3-5` | `access-goes-while-how-it-got-here-is-open` |
+| `R3-6` | `access-goes-while-a-text-keeps-a-card-on-home` |
+| `R3-7` | `access-goes-to-the-note-before` |
 | `R4-1` | `state-changes-in-an-open-note` |
 | `R4-2` | `objective-reworded-by-a-program` |
 | `R4-3` | `memory-written-while-the-list-is-open` |
@@ -253,8 +260,9 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 | `R4-26` | `objectives-while-the-projects-note-is-held` |
 | `R4-27` | `health-over-a-quiet-night` |
 | `errors-1` | `daily-held-beside-a-thread` |
+| `errors-3` | `note-opened-while-it-is-held` |
 
-32 paths are open: 30 of the page and 2 of the server alone.
+24 paths are open: 22 of the page and 2 of the server alone.
 
 ## How the walker is held to its rules
 
@@ -401,7 +409,6 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 
 - "…, until its tab is shown again" (`R4-4`, a search) stands for all of a view that isn't told of changes: the walker shows the tab again and looks whether that cures it. A second fault in such a view that is also cured by showing the tab goes by the same name.
 - "…, after its transcript was deleted" (the server's `R4-6`) stands for all that the server says of such a thread, and with it for the number of threads in the rail and the ridge of the first one.
-- "…, as its draft was taken for handled" (`R2-15`) stands for all that a view shows of what waits.
 - One failure of a step ends its walk's judging of that step: what else broke in the same look is found by another walk.
 
 ## Left for 09

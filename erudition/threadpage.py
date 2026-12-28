@@ -630,8 +630,13 @@ class Threads:
             "thread": bound.thread, "title": bare_title(record.title), "project": project, "machine": host_key(),
             "state": state, "since": record.updated, "waiting_known": known, "tokens": record.tokens,
             "compactions": record.compactions, "compacts_at": fills["limit"], **{name: value for name, value in fills.items() if name != "limit"},
-            "link": said.link if said else None,
+            "link": said.link if said else None, "compact": self._may_compact(bound, view, sources),
         }
+
+    def _may_compact(self, bound: Bound, view: AccountView | None, sources: Sources) -> bool:
+        """The viewer may ask for a compaction: its own account's thread in T3 Code."""
+        return bound.account == (view.account if view else access.PERSONAL) and sources.value(
+            ("t3 command", bound.thread), lambda: _t3(bound.thread)) is not None
 
     def _fills(self, bound: Bound, record: sessions.Record, near_limit: int, sources: Sources) -> dict[str, Any]:
         """How full the thread is and with what, from kept data only: no
@@ -911,8 +916,7 @@ class Threads:
         `more`, how many were cut beyond `ITEMS_KEPT`; `top` is the
         `TOP_ITEMS` largest of the split's and the messages' items, each
         with its `group` (the part it is in). `messages` is None from a
-        program that gives no steps. `compact`: the viewer may ask for a
-        compaction here, its own account's thread in T3 Code."""
+        program that gives no steps."""
         if bound is None or record is None:
             return None
         provider, cache, _ = self._cached(bound, record, sources)
@@ -936,8 +940,7 @@ class Threads:
             "never_used": _listed([_switchable(shown.item(item)) if item["kind"] == "server" else shown.item(item)
                                    for item in sessions.never_used(record, split)]),
             "top": _top(setup, messages, notes),
-            "compact": bound.account == (view.account if view else access.PERSONAL)
-            and sources.value(("t3 command", bound.thread), lambda: _t3(bound.thread)) is not None,
+            "compact": self._may_compact(bound, view, sources),
         }
 
     def _story(self, bound: Bound | None, record: sessions.Record | None, view: AccountView | None, sources: Sources) -> dict[str, Any]:

@@ -1,0 +1,11 @@
+{
+  "name": "the card that a typed text keeps on Home shows nothing of a folder that the account lost",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/"},
+    {"do": "type", "tab": 0, "k": "compact text thread-bakery", "text": "typedx1x"},
+    {"do": "night"},
+    {"do": "outside", "what": "a part of its access is taken away", "n": 1}
+  ]
+}
