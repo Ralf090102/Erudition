@@ -1,0 +1,35 @@
+name: stalls trial (never merged)
+on:
+  push:
+    branches: [try/v23-17-seeds]
+permissions:
+  contents: read
+jobs:
+  five:
+    name: seed ${{ matrix.seed }}, shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        seed: [6, 7, 8, 9, 10]
+        shard: [1, 2, 3]
+    env:
+      SEED: ${{ matrix.seed }}
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv pip install --system -e . --group dev
+      - run: >-
+          pytest -p stalls --stalls="$SEED" --numprocesses=auto --dist=loadgroup --max-worker-restart=0 --timeout=300
+          --ignore=tests/test_release_workflow.py --splits=3 --group="$SHARD" --splitting-algorithm=least_duration --report-log=shard.jsonl
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: seed-${{ matrix.seed }}-${{ matrix.shard }}
+          path: shard.jsonl
