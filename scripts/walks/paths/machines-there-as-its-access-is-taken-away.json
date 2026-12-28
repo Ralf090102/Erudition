@@ -1,0 +1,11 @@
+{
+  "name": "A work account loses its access at the paired machine while its tab is there: the page says so and names the machine, and the way back leads to its page here.",
+  "walker": "page",
+  "steps": [
+    {"do": "outside", "what": "Erudition starts on the paired machine", "n": 0},
+    {"do": "open", "account": "acme"},
+    {"do": "press", "tab": 0, "k": "rail machine desk-pc", "how": "click", "then": 3},
+    {"do": "outside", "what": "the account's access is taken away", "n": 0, "machine": "desk-pc", "then": 8},
+    {"do": "back", "tab": 0, "then": 3}
+  ]
+}

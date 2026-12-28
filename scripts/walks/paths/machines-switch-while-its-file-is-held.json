@@ -1,0 +1,13 @@
+{
+  "name": "Another program holds the file with the switch as it is turned.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 1, "at": "#/settings/machines"},
+    {"do": "outside", "what": "a file is held", "n": 0, "about": "machine pages", "then": 0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click", "then": 8},
+    {"do": "wait", "then": 30}
+  ]
+}

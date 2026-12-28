@@ -1,0 +1,12 @@
+{
+  "name": "turning the switch off is refused, and it is tried again",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click"},
+    {"do": "net", "tab": 0, "on": "write", "how": "refused", "status": 500, "then": 0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click"},
+    {"do": "press", "tab": 0, "k": "machine pages again", "how": "click"}
+  ]
+}

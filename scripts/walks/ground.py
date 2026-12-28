@@ -13,6 +13,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from collections.abc import Callable
@@ -20,11 +21,17 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from walks import holds, world
+from walks import holds, tailnet, world
+from walks.child import TAILNET
 
 HERE = Path(__file__).resolve().parent
+PATIENCE = 8000
+"""Real milliseconds that a tab waits for an answer before time goes on; one
+that needs the walk's time to be given is waited for less (`Ground.patience`)."""
 SLICE, LONG_SLICE = 0.5, 2.0
 """How far time goes at once, and how far while much of it is left."""
+DELIVERED = 2.0
+"""Seconds in which the browser delivers what a page sent as it went."""
 BROWSERS_OWN = "the browser's own page"
 """Where a tab is that was loaded while no server was there."""
 
@@ -33,21 +40,30 @@ class Lost(Exception):
     """The ground itself failed: no server, no browser. Never a finding."""
 
 
-class Ground:
-    def __init__(self, root: Path, first_port: int):
-        self.root, self.first_port = root, first_port
+class Machine:
+    """One machine of a walk: its world at `root`, and the server that is
+    forked for it. `Ground` is the one that is walked, `There` the one that is
+    paired with it."""
+
+    name = world.HERE
+    elapsed: float
+    jumped: float
+    later: list[tuple[float, Callable[[], None]]]
+    patience: int
+    net: tailnet.Net
+
+    def __init__(self, root: Path, pages: range, tailnet: str | None, builds: bool = False):
+        """`pages`: the ports that its server chooses from. `tailnet`: the way
+        into the walk's; without it the server finds none, whatever the real
+        machine has. `builds`: whether its world is still to be built."""
+        self.root, self.pages = root, pages
         self.vault = root / "w" / "my-vault"
-        (root / "clock").write_bytes(bytes(24))
-        holds.in_this_process()
         self.breeder = subprocess.Popen(
-            [sys.executable, str(HERE / "child.py"), str(root), str(first_port)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            text=True, encoding="utf-8", env={**os.environ, "TZ": "Europe/Paris"})
-        self.elapsed = self.jumped = 0.0
+            [sys.executable, str(HERE / "child.py"), str(root), str(pages.start), str(len(pages)), *(["--build", self.name] if builds else [])], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            text=True, encoding="utf-8", env={**os.environ, "TZ": "Europe/Paris", **({TAILNET: tailnet} if tailnet else {})})
         self.pid = 0
         self.link = self.origin = ""
         self.version = ""
-        self.later: list[tuple[float, Callable[[], None]]] = []
-        self.patience = 8000
         self.broken = ""
         """A fault of `child.BROKEN` that each server gets on purpose."""
         self.about = ""
@@ -64,24 +80,17 @@ class Ground:
         """When another program let go of each file that it held."""
         self.held_from: dict[str, float] = {}
         """When it took each for itself."""
+        self.sent_off, self.sent_at = 0, 0.0
+        """How much pages sent to this server as they went, and when the last did, by the real clock."""
 
     # --- the world -----------------------------------------------------------
 
-    def anew(self) -> None:
-        """A new world with its server."""
-        self.clear()
-        holds.OWN.clear()
-        world.again(self.root)
-        self.pushed.clear()
-        self.texts.clear()
-        self.stood.clear()
-        self.held_until.clear()
-        self.held_from.clear()
-        self.elapsed = self.jumped = 0.0
+    def begins(self) -> None:
+        """The world was just set anew, and nothing happened in it."""
+        for them in (self.pushed, self.texts, self.stood, self.held_until, self.held_from):
+            them.clear()
         self.version = self.about = ""
-        self.later.clear()
-        self.patience = 8000
-        self.start()
+        (self.root / "server.log").write_bytes(b"")  # each server only adds to it
 
     def clear(self) -> None:
         self.kill()
@@ -90,6 +99,11 @@ class Ground:
         self.clear()
         self.breeder.kill()
         self.breeder.wait()
+
+    @property
+    def held_now(self) -> list[Path]:
+        """The files of this machine that another program holds."""
+        return [path for path in map(Path, holds.OWN) if path.is_relative_to(self.vault.parent)]
 
     # --- the server ----------------------------------------------------------
 
@@ -126,18 +140,25 @@ class Ground:
             except ProcessLookupError:
                 break
             time.sleep(0.001)
-        self.pid = 0
+        self.pid = self.sent_off = 0
         self.lines.close()
         self.control.close()
 
     def working(self) -> list[str]:
         """What the server still does beside answering. What waits until a
-        file is free again doesn't count, as time has to go on for that."""
+        file is free again doesn't count, as time has to go on for that. What
+        a page sent as it went does, which the browser delivers on its own."""
         if not self.pid:
             return []
-        self.lines.write("?\n")
+        them = [one for one in self._asks("?") or [] if one != "what waits for a file" or not self.later]
+        if self.sent_off and time.monotonic() - self.sent_at < DELIVERED and self._asks("left") < self.sent_off:
+            them.append("the last words of a page")
+        return them
+
+    def _asks(self, what: str) -> Any:
+        self.lines.write(f"{what}\n")
         self.lines.flush()
-        return [one for one in json.loads(self.lines.readline() or "[]") if one != "what waits for a file" or not self.later]
+        return json.loads(self.lines.readline() or "null")
 
     def rests(self, within: float = 6) -> bool:
         until = time.monotonic() + within
@@ -149,9 +170,7 @@ class Ground:
 
     def heard(self) -> dict[str, Any]:
         """What the server knows that stands in no file."""
-        self.lines.write("heard\n")
-        self.lines.flush()
-        return json.loads(self.lines.readline())
+        return dict(self._asks("heard"))
 
     def why(self, failed: str) -> str:
         """`failed`, as "500 for /api/look", with what the server wrote down of it last."""
@@ -161,40 +180,15 @@ class Ground:
     def order(self, path: str, body: dict[str, Any]) -> dict[str, Any] | None:
         """What a hook or a second `erudition ui` tells the server."""
         state = json.loads((self.vault / ".erudition/ui.json").read_text(encoding="utf-8"))
-        origin = f"http://127.0.0.1:{state['port']}"
-        request = urllib.request.Request(f"{origin}/control/{path}", json.dumps(body).encode(), {
-            "Origin": origin, "Content-Type": "application/json", "X-Erudition-Control": state["control"]})
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=10) as answer:
-            return json.loads(answer.read())
+        return self.post(f"/control/{path}", body, {"X-Erudition-Control": state["control"]})
 
-    # --- time ----------------------------------------------------------------
+    def post(self, path: str, body: dict[str, Any], headers: dict[str, str]) -> Any:
+        """What the server answers at its own address."""
+        request = urllib.request.Request(f"{self.origin}{path}", json.dumps(body).encode(), {"Origin": self.origin, "Content-Type": "application/json", **headers})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=30) as answer:
+            return json.loads(answer.read() or b"null")
 
-    def pass_time(self, seconds: float) -> None:
-        """Let time go on, and what was set to happen `later` happen on the way."""
-        until = self.elapsed + seconds
-        while True:
-            step = min(LONG_SLICE if until - self.elapsed > 20 else SLICE, until - self.elapsed)
-            self.elapsed += step
-            self._tell_time()
-            for due, act in [one for one in self.later if one[0] <= self.elapsed]:
-                self.later.remove((due, act))
-                act()
-            is_last = self.elapsed >= until - 1e-9
-            self._goes_on(step, is_last)
-            if is_last:
-                return
-
-    def _goes_on(self, seconds: float, is_last: bool) -> None:
-        """What else has a clock of its own."""
-
-    def jump(self, seconds: float) -> None:
-        """The date moves, as over a night that the machine slept through."""
-        self.jumped += seconds
-        self._tell_time()
-
-    def _tell_time(self) -> None:
-        with open(self.root / "clock", "r+b") as clock:
-            clock.write(struct.pack("ddd", self.elapsed, self.elapsed + self.jumped, float(len(holds.OWN))))
+    # --- files ---------------------------------------------------------------
 
     def text_of(self, path: str) -> str:
         """What stands in it, read once for each time that it is written. Of a
@@ -217,6 +211,99 @@ class Ground:
             self.held_from[rel] = self.elapsed
         (self.root / "held").write_text("\n".join(sorted(holds.OWN)), encoding="utf-8")
         self._tell_time()
+
+    def _tell_time(self) -> None:
+        raise NotImplementedError
+
+
+class Ground(Machine):
+    """The machine that is walked, with the clock of the walk and the tailnet."""
+
+    def __init__(self, root: Path, first_port: int, has_tailscale: bool = True):
+        self.first_port = first_port
+        (root / "clock").write_bytes(bytes(24))
+        holds.in_this_process()
+        self.elapsed = self.jumped = 0.0
+        self.later = []
+        self.patience = PATIENCE
+        self.net = tailnet.Net(root, lambda: self.elapsed + self.jumped)
+        super().__init__(root, world.pages_of(first_port), self.net.environment(world.HERE) if has_tailscale else None)
+
+    def anew(self) -> None:
+        """A new world with its server."""
+        self.clear()
+        holds.OWN.clear()
+        world.again(self.root)
+        self.net.anew()
+        self.begins()
+        self.elapsed = self.jumped = 0.0
+        self._tell_time()
+        self.later.clear()
+        self.patience = PATIENCE
+        self.start()
+
+    def close(self) -> None:
+        super().close()
+        self.net.closes()
+
+    # --- time ----------------------------------------------------------------
+
+    def pass_time(self, seconds: float) -> None:
+        """Let time go on, and what was set to happen `later` happen on the way."""
+        until = self.elapsed + seconds
+        while True:
+            step = min(LONG_SLICE if until - self.elapsed > 20 else SLICE, until - self.elapsed)
+            self.elapsed += step
+            self._tell_time()
+            for due, act in [one for one in self.later if one[0] <= self.elapsed]:
+                self.later.remove((due, act))
+                act()
+            is_last = self.elapsed >= until - 1e-9
+            self._goes_on(step, is_last)
+            if self.patience < PATIENCE and self._waits_for_the_switch():
+                self._goes_on(0, is_last)
+            if is_last:
+                return
+
+    def _waits_for_the_switch(self) -> bool:
+        """Until the server did all that it can do for the switch by now.
+        Whether it had to. The tabs wait for no answer for long then, and it
+        comes to them in the same slice on each try."""
+        until, had_to = time.monotonic() + 6, False
+        while "the switch" in self.working() and time.monotonic() < until:
+            had_to = True
+            time.sleep(0.003)
+        return had_to
+
+    def lets_time_go_on(self, does: Callable[[], Any]) -> Any:
+        """What comes of `does`, which asks the server. While that waits for
+        what another program holds, for Tailscale or for another machine, it
+        is given the time that this takes."""
+        said: list[Any] = []
+        doing = threading.Thread(target=lambda: said.append(does()), daemon=True)
+        doing.start()
+        doing.join(0.5)
+        while doing.is_alive() and (self.later or self.net.takes_time):
+            self.pass_time(1)
+            doing.join(0.2)
+        doing.join()
+        return said[0]
+
+    def code_shown(self) -> str:
+        """The code that a tab shows for another machine; nobody sees one here."""
+        return ""
+
+    def _goes_on(self, seconds: float, is_last: bool) -> None:
+        """What else has a clock of its own."""
+
+    def jump(self, seconds: float) -> None:
+        """The date moves, as over a night that the machine slept through."""
+        self.jumped += seconds
+        self._tell_time()
+
+    def _tell_time(self) -> None:
+        with open(self.root / "clock", "r+b") as clock:
+            clock.write(struct.pack("ddd", self.elapsed, self.elapsed + self.jumped, float(len(holds.OWN))))
 
     def settle(self, seconds: float = 0.0) -> None:
         """Until nothing is on its way and the server has nothing to do."""

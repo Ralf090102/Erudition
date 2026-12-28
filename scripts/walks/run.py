@@ -4,6 +4,7 @@
   python scripts/walks/run.py --path <file> [--shots <folder>]     one path, with a picture after each step
   python scripts/walks/run.py --saved                      every path in paths/, as CI does; ends 1 when one fails
   python scripts/walks/run.py --teeth                      pages broken on purpose: each rule has to find its own
+  python scripts/walks/run.py --saved --part 1/2           the first half of them, or of the broken pages
   python scripts/walks/run.py --server --minutes 5         a random walk of the server alone, without a browser
 
 A sixth of a random walk's time goes to the server alone (`--page` leaves it
@@ -216,16 +217,19 @@ def a_stage(folder: Path, port: int, broken: str = "") -> Iterator[Callable[[], 
     from walks import world
     from walks.stage import Stage
 
-    world.build(folder)
+    world.build(folder, world.doors_beside(port))
     with sync_playwright() as playwright:
         browsers: list[Any] = []
 
-        def make() -> Stage:
+        def launches(more: list[str]) -> Any:
             for old in browsers:
                 with suppress(Exception):
                     old.close()
-            browsers[:] = [playwright.chromium.launch(args=CHROMIUM)]
-            stage = Stage(folder, browsers[0], port)
+            browsers[:] = [playwright.chromium.launch(args=[*CHROMIUM, *more])]
+            return browsers[0]
+
+        def make() -> Stage:
+            stage = Stage(folder, launches, port)
             stage.broken = broken
             return stage
 
@@ -262,7 +266,7 @@ def as_walker(given: argparse.Namespace) -> None:
     if given.server:
         from walks import server, world
 
-        world.build(folder)
+        world.build(folder, world.doors_beside(port))
 
         def make() -> server.Asks:
             asks = server.Asks(folder, port)
@@ -379,7 +383,7 @@ def ways(is_server: bool) -> list[tuple[str, str, bool]]:
         from walks.server import READS, WRITES
 
         rows = [(f"read {name}", "reads", name == "access") for name in READS] + [(f"write {name}", "writes", name == "keep-memory") for name in WRITES]
-        return rows + [(title(one), "around", False) for one in whole.around if one["do"] in ("outside", "server", "night", "bind") and not one.get("late")]
+        return rows + [(title(one), "around", False) for one in whole.without_a_page]
     from walks.walker import leavings
 
     rows = [(one.k, one.part, one.more.get("who") == "owner") for one in whole.controls if not one.more.get("generic")] + [(name, "leaving", False) for name in leavings(whole)]
@@ -503,6 +507,15 @@ def is_missing(is_server: bool) -> str:
     return ""
 
 
+def shares(part: str, walkers: int) -> list[tuple[int, int]]:
+    """Of `part` ("2/3") for each walker the first path that it plays and how
+    many it goes on by. The parts together play each path once."""
+    this, parts = (int(number) for number in part.split("/"))
+    if not 1 <= this <= parts:
+        raise ValueError(f"there is no part {part}")
+    return [((this - 1) * walkers + number, parts * walkers) for number in range(walkers)]
+
+
 def in_children(given: argparse.Namespace) -> int:
     """Run this same command in groups of their own, each with a folder and a
     share of the paths, and pass on what they say."""
@@ -512,10 +525,10 @@ def in_children(given: argparse.Namespace) -> int:
     since, ends = time.monotonic(), []
     with a_lane() as port, a_run() as (folder, tell):
         children = []
-        for number in range(given.walkers if not given.path else 1):
+        for number, (share, of_all) in enumerate(shares(given.part, given.walkers if not given.path else 1)):
             own = folder / str(number)
             own.mkdir()
-            children.append(subprocess.Popen([sys.executable, str(HERE / "run.py"), *sys.argv[1:], "--walkers", str(given.walkers), "--share", str(number), "--port", str(port + PORTS * number), "--folder", str(own)],
+            children.append(subprocess.Popen([sys.executable, str(HERE / "run.py"), *sys.argv[1:], "--walkers", str(of_all), "--share", str(share), "--port", str(port + PORTS * number), "--folder", str(own)],
                                              env=environment(own), start_new_session=True, stdin=subprocess.DEVNULL))
             tell(children[-1].pid)
         try:
@@ -537,7 +550,7 @@ def a_player(given: argparse.Namespace, is_server: bool) -> Iterator[Callable[..
     if is_server:
         from walks import server, world
 
-        world.build(Path(given.folder))
+        world.build(Path(given.folder), world.doors_beside(given.port))
         asks = server.Asks(Path(given.folder), given.port)
         asks.broken = given.broken
         try:
@@ -622,6 +635,7 @@ def main() -> int:
     for name in ("--saved", "--teeth", "--server", "--page", "--first", "--as-walker"):
         told.add_argument(name, action="store_true")
     told.add_argument("--paths", default="", help="another folder of paths than the walker's own")
+    told.add_argument("--part", default="1/1", help="of the saved paths or the broken pages, the second of three parts: 2/3")
     told.add_argument("--only", default="", help="of the pages broken on purpose, those that say this of themselves")
     told.add_argument("--broken", default="", help="a server with this fault, as child.py names it, to test the walker with")
     told.add_argument("--sweep", default="", help=argparse.SUPPRESS)

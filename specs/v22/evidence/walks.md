@@ -33,6 +33,10 @@ The faults that the walker found on 0.24.1 stand in [walker.md](walker.md). Here
 | `R2-20` | The answer to a save writes into its row whatever stands there by then | It writes over its own "Saving" only. A failure stands before what was said since (`settle` in `settings.js`) |
 | `R3-7` | The way back was kept with its name in the browser's history, which outlives the page and knows nothing of an access | Only the address is kept, and a note is named by its file, as a project is (`placeOf` in `note.js`) |
 | `R3-6` | The card that a typed text keeps on Home was the row as it came last, whatever was lost since | Once the account may see something else it goes on without its project and its chart (`onPanel` in `home.js`). The page draws once as soon as it hears that the rights are others, also when no document changed (`compare` in `live.js`) |
+| `R2-23` | "Try again" beside the switch turned it on wherever no entry of Tailscale was left over, also when it was turning it off that had failed | It does what failed once more (`tried` in `machines.js`) |
+| `R2-24` | A pressed button keeps its form over a drawing, and the form gets a new field. "Pair" went on reading the old one, which was empty | It looks the text up when it is pressed (`pair` in `machines.js`) |
+| `R2-25` | The other machines were told of the switch while its file still said "on", since another program held it. The server saved the switch later and told nobody | It tells them then (`settle` in `door.py`) |
+| `R3-8` | A refused question loads each document once, and then not again until one is answered. When the reason was another one by then, nobody looked | Another reason loads each once more (`refused` in `live.js`) |
 
 **What its reader found (critic 1, 2026-12-27), of the same cause, all of it older than v22.** A file that is only read can cost as much, where something else is written by what it said:
 

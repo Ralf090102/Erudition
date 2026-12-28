@@ -543,9 +543,11 @@ class Host:
                 return
             self.is_settled = False
             try:
-                if self._off_is_unsaved and (said := self._save_off()):
-                    self.trouble = said
-                    return
+                if self._off_is_unsaved:
+                    if said := self._save_off():
+                        self.trouble = said
+                        return
+                    self._tell()
                 was = self.book.known()
                 if self._is_on(was):
                     port, me = self._lead()

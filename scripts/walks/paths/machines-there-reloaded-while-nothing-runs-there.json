@@ -1,0 +1,14 @@
+{
+  "name": "The paired machine's page is loaded anew while nothing runs there, which gives an empty page of Tailscale's, and again once it runs.",
+  "walker": "page",
+  "steps": [
+    {"do": "outside", "what": "Erudition starts on the paired machine", "n": 0},
+    {"do": "open", "account": ""},
+    {"do": "press", "tab": 0, "k": "rail machine desk-pc", "how": "click"},
+    {"do": "server", "what": "is killed", "machine": "desk-pc"},
+    {"do": "reload", "tab": 0},
+    {"do": "server", "what": "starts", "machine": "desk-pc"},
+    {"do": "reload", "tab": 0, "then": 3},
+    {"do": "press", "tab": 0, "k": "back to visitor", "how": "click", "then": 3}
+  ]
+}

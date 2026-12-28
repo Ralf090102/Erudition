@@ -10,6 +10,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from walks import around
+
 Step = dict[str, Any]
 Name = tuple[str, str, str]
 WHOLE = re.compile(r", (until|before|while|refused|after|as|which|though|only) ")
@@ -80,6 +82,21 @@ ANY = "*"
 def is_it(found: Name, wanted: Name) -> bool:
     """Whether this is what is looked for, `ANY` last step being good enough."""
     return found[:2] == wanted[:2] and wanted[2] in (ANY, found[2])
+
+
+def from_here(steps: list[Step], at: list[dict[int, str]], last: int) -> list[Step]:
+    """Only the last steps, begun with the tabs where they were then."""
+    first = len(steps) - last
+    begun: list[Step] = [{**step, "then": 0} for step in steps[:first] if step["do"] == "open"]
+    count = len(begun)
+    leads = {step["tab"]: step["k"] for step in steps[:first] if step["do"] == "press" and step["k"] in (around.GOES_THERE, around.COMES_BACK)}
+    """Who went to the paired machine's page last, and who came back."""
+    begun += [step for step in steps[:first] if step.get("what") == around.STARTS]
+    begun += [{"do": "press", "tab": tab, "k": k, "then": 1.2} for tab, k in leads.items() if k == around.GOES_THERE and tab < count]
+    begun += [{"do": "go", "tab": tab, "at": where, "then": 0} for tab, where in at[first].items() if tab < count and where not in ("", "#/")] if first < len(at) else []
+    whole = begun + steps[first:]
+    used = {step["tab"] for step in steps[first:] if "tab" in step}
+    return without(whole, {at for at, step in enumerate(begun) if step["do"] != "outside" and step.get("tab", at) not in used}) if used else whole
 
 
 def shorten(plays: Ends, name: Name, steps: list[Step], begins: Iterable[list[Step]] = (), simpler: Callable[[Step], Iterable[Step]] = lambda step: (),

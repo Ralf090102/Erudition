@@ -1110,6 +1110,52 @@ def check_why_the_page_isnt_open_is_said_by_the_switch(site: Callable[..., Site]
         assert not its_switch(page).is_checked() and row.get_by_text("Turning off…").is_visible() is is_on
 
 
+def check_what_is_tried_again_is_what_failed(site: Callable[..., Site]) -> None:
+    """Turning it off fails: "Try again" turns it off, not on."""
+    s = two(site)
+    page = s.open(LAPTOP, at=MACHINES_TAB)
+    row = page.locator("#set-pages")
+    its_switch(page).click()
+    row.get_by_text("On, at https://").wait_for()
+    asked: list[dict] = []
+
+    def fails_once(one: ThroughTheTailnet) -> None:
+        asked.append(one.request.post_data_json)
+        one.fulfill(SimpleNamespace(status=500), {"error": "The disk is full"}) if len(asked) == 1 else one.fallback()
+
+    page.route("**/api/machines/switch", fails_once)
+    its_switch(page).click()
+    row.get_by_text("The disk is full.").wait_for()
+    assert its_switch(page).is_checked()
+    row.get_by_role("button", name="Try again").click()
+    row.locator(".bad, [role=status]").wait_for(state="hidden")
+    row.get_by_text("On, at https://").wait_for(state="hidden")
+    assert [one["on"] for one in asked] == [False, False]
+    assert not s.asks(page, "state")["on"] and not its_switch(page).is_checked()
+    s.expects_no_answers()
+
+
+def check_pair_pressed_too_early_does_no_harm(site: Callable[..., Site]) -> None:
+    """With an empty field, by Enter and by a click, and the page draws itself
+    again while the button has the focus. The code that is typed then pairs."""
+    s = two(site)
+    laptop, desk = s.open(LAPTOP, at=MACHINES_TAB), s.open(DESK)
+    its_switch(laptop).click()
+    laptop.locator("#app").get_by_text("On, at https://").wait_for()
+    s.machines.sync()
+    code = show_a_code(laptop)
+    go(desk, MACHINES_TAB)
+    field, press = code_field(desk, LAPTOP), its_part(desk, "Enter a code").get_by_role("button", name="Pair", exact=True)
+    press.click()
+    poll(desk)
+    home_comes_again(desk)
+    assert desk.evaluate("document.activeElement.dataset.k") == f"pair code {LAPTOP}"
+    field.fill(code)
+    press.click()
+    desk.locator("#app").get_by_text(f"Paired. {LAPTOP} is in the sidebar now.").wait_for()
+    s.expects_no_answers()
+
+
 def check_who_cant_change_the_switch_is_told_who_can(site: Callable[..., Site]) -> None:
     """Rule 6's last: the work account, and the owner's tab beside a thread of
     another account. An address, a code and a day of last use aren't told."""

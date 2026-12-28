@@ -1,0 +1,16 @@
+{
+  "name": "The switch turns while Tailscale is slow, and then while it gives no answer.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 1, "at": "#/settings/machines"},
+    {"do": "outside", "what": "Tailscale is slow", "n": 0, "then": 0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click", "then": 8},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click", "then": 8},
+    {"do": "outside", "what": "Tailscale is silent", "n": 0, "then": 0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click", "then": 30},
+    {"do": "wait", "then": 30}
+  ]
+}

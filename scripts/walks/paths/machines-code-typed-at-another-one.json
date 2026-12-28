@@ -1,0 +1,17 @@
+{
+  "name": "The switch is turned on and a code shown, which another machine takes: right, then a wrong one, and the machine that was paired is removed. The other tab hears of each, and is never told the code.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 1, "at": "#/settings/machines"},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click"},
+    {"do": "press", "tab": 0, "k": "code show", "how": "click"},
+    {"do": "outside", "what": "this machine's code is typed at another one", "n": 0, "then": 8},
+    {"do": "press", "tab": 0, "k": "code show", "how": "click"},
+    {"do": "outside", "what": "this machine's code is typed at another one", "n": 2},
+    {"do": "press", "tab": 1, "k": "remove old-pc", "how": "click"},
+    {"do": "press", "tab": 1, "k": "remove yes old-pc", "how": "click", "then": 8}
+  ]
+}

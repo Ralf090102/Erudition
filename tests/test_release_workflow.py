@@ -373,6 +373,6 @@ def test_the_walks_job_plays_the_saved_paths_with_the_playwright_that_the_walker
     runs = [step["run"] for step in _steps(walks) if "run" in step]
     [pin] = set(re.findall(r"playwright==[\d.]+", (GITHUB.parent / "scripts/walks/run.py").read_text(encoding="utf-8")))
     assert pin in runs[0].split()
-    assert runs[-1].split(" --walkers")[0] == "python scripts/walks/run.py --${{ matrix.part }}"
-    assert walks["strategy"] == {"fail-fast": False, "matrix": {"part": ["teeth", "saved"]}}
+    assert runs[-1].split(" --walkers")[0] == "python scripts/walks/run.py --${{ matrix.what }} --part ${{ matrix.part }}/2"
+    assert walks["strategy"] == {"fail-fast": False, "matrix": {"what": ["teeth", "saved"], "part": [1, 2]}}
     assert not any("if" in step or "continue-on-error" in step for step in _steps(walks)) and "if" not in walks

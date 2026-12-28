@@ -1,0 +1,12 @@
+{
+  "name": "the name of a machine on which nothing runs leads nowhere, so the browser's own page after a reload is this machine's",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "press", "tab": 0, "k": "rail machine desk-pc", "how": "click"},
+    {"do": "server", "what": "is killed"},
+    {"do": "reload", "tab": 0},
+    {"do": "server", "what": "starts"},
+    {"do": "reload", "tab": 0}
+  ]
+}

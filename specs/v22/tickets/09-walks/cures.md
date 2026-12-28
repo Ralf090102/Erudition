@@ -14,6 +14,7 @@ The faults are those of [walker.md](../../evidence/walker.md). They are put side
 | **F, a day goes by** | A view is drawn when its document changes, and an age changes without one | `R4-16`, `R4-27`, `R4-15` | Home's document names its day, and a view that shows ages is drawn anew once they read otherwise. `R4-15` goes with D1 | `home.py`, `app.js`, `home.js`, `log.js`, `health.js` |
 | **G, a text whose note goes** | The edit belongs to a place in a document, and when the place is gone no view shows it | `R1-2` | As drafts do it (`editsWithout`): the view that would have held it shows the text with "This is gone. Your text is still here to copy." | `objectives.js`, `project.js`, `note.js` |
 | **H, what the third round found** | Seven causes, each small and by itself | `R2-15`, `R2-17`, `R2-18`, `R2-19`, `R2-20`, `R3-6`, `R3-7`, `errors-3`, and "Compact" on another account's thread | See "Set H" | `pending.py`, `ui.py`, `threadpage.py`, `objectives.js`, `project.js`, `drafts.js`, `format.js`, `settings.js`, `note.js`, `home.js`, `live.js` |
+| **I, the switch between machines** | Three causes in what 06 built, and one in how the page asks for news | `R2-23`, `R2-24`, `R2-25`, `R3-8` | See "Set I" | `machines.js`, `live.js`, `door.py` |
 
 `R4-1` to `R4-3`, `R4-8` and `R3-2` were D1's; those, `R2-11`, `errors-2`, `R1-2` and the sets C, D, E and F are cured (`walks.md`). `R4-4` still fails.
 
@@ -53,6 +54,13 @@ The last one before the release. Each cure is the smallest that ends its cause, 
 
 What it costs: the way back to a note always says its file's name, where it had said the note's title. For most notes both are the same. A title for as long as the page holds the note was tried first: the same tab said another word after a reload, which the walk found (rule 4).
 
+### Set I
+
+1. **"Try again" does again what failed** (`R2-23`), whatever the switch says by then. A switch that is off with an entry of Tailscale left over still has "Turn it off again".
+2. **"Pair" reads the text at the press** (`R2-24`), as every control does that keeps the focus over a drawing.
+3. **The other machines hear of it** (`R2-25`) as soon as a switch that couldn't be saved as off is saved.
+4. **A question for news that is refused for another reason than the last one loads each document once more** (`R3-8`), so an account's view says that it isn't up to date. For the same reason it is loaded once, as before. It only takes away sooner what the server already refuses. The user hears of it with the release.
+
 ## What goes to the backlog
 
 | Fault | Why it isn't above the bar |
@@ -74,6 +82,8 @@ What it costs: the way back to a note always says its file's name, where it had 
 | `R4-33`, `R4-35` | A thread, a note or a project that is gone, and whose first answer failed as well: "Try again" helps |
 | `R4-34` | Two answers lost one after the other. The note is right, and the list too once the view is loaded anew |
 | `R4-36` | A change of access while "Applied" stands there: leaving the view and coming back helps |
+| `R4-37` | A work account's tab, open on this one part of Settings while the owner turns the switch. It says "Off." of a page that is on, and showing the tab again helps. Telling it at once needs a mark that every account's document of Home has |
+| `R4-38` | The list of what a summary leaves out fails to load just as the thread is left. "Try again" stands there and helps |
 
 Those of the backlog that a cure above mends on its way have their paths moved up all the same.
 
