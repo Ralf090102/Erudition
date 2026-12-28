@@ -678,11 +678,12 @@ def a_second():
     return max(1.0, A_SECOND * a_pass())
 
 
+@pytest.mark.speed
 @pytest.mark.parametrize("who", ["work", "personal"])
 @pytest.mark.parametrize("command", LONG.values(), ids=LONG)
-def test_a_long_command_is_judged_or_refused_within_a_second(world, capsys, a_second, command, who):
+def test_a_long_command_is_judged_or_refused_within_a_second(world, capsys, a_second, within, command, who):
     transcript = world.work_transcript if who == "work" else world.personal_transcript
-    assert _takes(lambda: _judged(world, capsys, command, transcript)) < a_second
+    within(_takes(lambda: _judged(world, capsys, command, transcript)), a_second)
 
 
 REPEATED = [
@@ -693,19 +694,28 @@ REPEATED = [
 ]
 
 
+@pytest.mark.speed
 @pytest.mark.parametrize("around", ["{}", "echo '{}", 'pwsh -Command "git {}"', "cat {}x", "$x = {}", 'cmd /c "{}"', "cmd /c '{}'", "Start-Process git -ArgumentList '{}'"])
-def test_a_long_run_of_anything_is_judged_within_a_second(world, capsys, monkeypatch, a_second, around):
+def test_a_long_run_of_anything_is_judged_within_a_second(world, capsys, monkeypatch, a_second, within, around):
     """Nothing can end a regular expression at work, so each has to be linear. Half the limit leaves room to see one."""
     monkeypatch.setattr(hook_guard, "SECONDS", hook_guard.SECONDS / 2)
-    slow = {piece: spent for piece in REPEATED if (spent := _takes(
-        lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece)))))) > a_second}
-    assert slow == {}
+    within.each({piece: _takes(lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece)))))
+                 for piece in REPEATED}, a_second)
 
 
-def test_the_reading_of_a_long_command_grows_with_its_length(a_second):
-    """Judged in time could mean given up in time: what an agent may write in earnest is read to its end."""
+IN_EARNEST = ("one word", "commits", "one here-string", "here-strings", "arguments", "blocks side by side", "a table")
+
+
+def test_the_reading_of_a_long_command_grows_with_its_length():
+    """Judged in time could mean given up in time: what an agent may write in earnest is read to its end. The time is the
+    next test's."""
     from erudition import psread
 
-    for name in ("one word", "commits", "one here-string", "here-strings", "arguments", "blocks side by side", "a table"):
-        command = LONG[name]
-        assert _takes(lambda command=command: psread.read(command)) < a_second, name
+    assert [name for name in IN_EARNEST if not psread.read(LONG[name])] == []
+
+
+@pytest.mark.speed
+def test_the_reading_of_a_long_command_takes_no_time(a_second, within):
+    from erudition import psread
+
+    within.each({name: _takes(lambda name=name: psread.read(LONG[name])) for name in IN_EARNEST}, a_second)

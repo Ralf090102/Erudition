@@ -253,28 +253,46 @@ def test_a_note_in_a_dot_folder_counts_as_the_tools_open_it(world):
     assert "Shared/Alpha/.drafts/hidden.md" in gained.paths
 
 
+def hits_after(world, first_line: str, second_line: str) -> list[str]:
+    world.write("Shared/Alpha/long.md", f"{first_line}\n{second_line}\n")
+    return access_plan.prescan(world.vault, load_manifest(world.vault).access, "shared/alpha").hits
+
+
 @pytest.mark.parametrize("times", [9_000, 99_000])
 def test_one_long_word_is_scanned_as_fast_as_many_short_ones(world, times):
+    """And what stands after it is found. The time is the next test's."""
+    for words in ("abcd efgh ", "abcdefghij"):
+        assert "Shared/Alpha/long.md:2: email: someone@example.com" in hits_after(world, words * (times // 100), "x" * 100 + " someone@example.com")
+
+
+@pytest.mark.speed
+@pytest.mark.parametrize("times", [9_000, 99_000])
+def test_the_scan_of_one_long_word_takes_no_longer(world, within, times):
     """A picture pasted into a note is one word of nearly a megabyte, the most
     that is scanned. A pattern that takes more than ten minutes over that takes
     half a minute over the shorter one, so its failure is seen."""
-    took = {}
-    for words in ("abcd efgh " * times, "abcdefghij" * times):
-        world.write("Shared/Alpha/long.md", words + "\n" + "x" * 100 + " someone@example.com\n")
+    took = []
+    for words in ("abcd efgh ", "abcdefghij"):
         begun = time.perf_counter()
-        hits = access_plan.prescan(world.vault, load_manifest(world.vault).access, "shared/alpha").hits
-        took[words[:10]] = time.perf_counter() - begun
-        assert "Shared/Alpha/long.md:2: email: someone@example.com" in hits
-    assert took["abcdefghij"] < 3 * took["abcd efgh "] + 1
+        hits_after(world, words * times, "x" * 100 + " someone@example.com")
+        took.append(time.perf_counter() - begun)
+    within(took[1], 3 * took[0] + 1)
 
 
-@pytest.mark.parametrize("sign", [" 1.", "(1.", " 1a", "1 ", "+1(", "-1_", "+1", "1-", "a1 "])
+SIGNS = [" 1.", "(1.", " 1a", "1 ", "+1(", "-1_", "+1", "1-", "a1 "]
+
+
+@pytest.mark.parametrize("sign", SIGNS)
 def test_a_row_made_to_look_like_a_phone_number_is_scanned_at_once(world, sign):
+    """And a real one after it is found. The time is the next test's."""
+    assert "Shared/Alpha/long.md:2: phone: +63 912 345 6789" in hits_after(world, sign * (600 // len(sign)), "Call +63 912 345 6789 now")
+
+
+@pytest.mark.speed
+@pytest.mark.parametrize("sign", SIGNS)
+def test_the_scan_of_a_row_like_a_phone_number_takes_no_time(world, within, sign):
     """Each digit was tried as the beginning of a number up to the row's end: a note of 1 MB took a quarter of an hour."""
-    world.write("Shared/Alpha/row.md", sign * (60_000 // len(sign)) + "\nCall +63 912 345 6789 now\n")
-    table, hits = load_manifest(world.vault).access, []
-    assert pace.passes(lambda: hits.append(access_plan.prescan(world.vault, table, "shared/alpha").hits)) < pace.SLOW
-    assert "Shared/Alpha/row.md:2: phone: +63 912 345 6789" in hits[0]
+    within.passes(lambda: hits_after(world, sign * (60_000 // len(sign)), "Call +63 912 345 6789 now"), pace.SLOW)
 
 
 def test_a_phone_number_is_found_wherever_one_pattern_for_it_would_find_it():

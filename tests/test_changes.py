@@ -1660,6 +1660,21 @@ def usual(times: list[float]) -> float:
 
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_home_after_one_notes_change_costs_a_walk_and_little_else(a_thousand_notes, tab, clock, account):
+    """It reads that note alone. The time is the next test's."""
+    vault, page = a_thousand_notes, tab(account)
+    text = (vault / BAKERY).read_text(encoding="utf-8")
+    settled(page)
+    read = page.server.documents.vault.files_read
+    for n in range(10):
+        ui_world.write(vault, BAKERY, text.replace("Waiting for the price list", f"Waiting, day {n}"))
+        page.load("home")
+        assert f"Waiting, day {n}" in json.dumps(page.load("home")[2])
+    assert page.server.documents.vault.files_read <= read + 20
+
+
+@pytest.mark.speed
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_home_after_one_notes_change_is_there_in_no_time(a_thousand_notes, tab, clock, within, account):
     """The `usual` one of ten, in processor time: v21's 50 ms, in the
     machine's own pace. On 2026-12-24 a Mac took 16 on a quiet core, where 33
     were allowed, and 43 of 75 on a busy one; CI's Linux took 38 of 50. With
@@ -1667,51 +1682,65 @@ def test_home_after_one_notes_change_costs_a_walk_and_little_else(a_thousand_not
     vault, page = a_thousand_notes, tab(account)
     text = (vault / BAKERY).read_text(encoding="utf-8")
     settled(page)
-    walk, read = pace.seconds(lambda: lint.file_mtimes(vault)), page.server.documents.vault.files_read
-    took = []
+    walk, took = pace.seconds(lambda: lint.file_mtimes(vault)), []
     for n in range(10):
         ui_world.write(vault, BAKERY, text.replace("Waiting for the price list", f"Waiting, day {n}"))
         took.append(spent(lambda: page.load("home")))
-        assert f"Waiting, day {n}" in json.dumps(page.load("home")[2])
-    assert page.server.documents.vault.files_read <= read + 20
-    assert usual(took) < 1.5 * walk + pace.a_pass() / 2
+        page.load("home")
+    within(usual(took), 1.5 * walk + pace.a_pass() / 2)
 
 
 FOLLOWED_IN = ["thread settings", "project", "note", "objectives", "memories memory-tidy"]
 """What five tabs with five views open ask for beside Home's document and the look."""
 
 
+class FiveTabs:
+    """Five tabs with five views open, whose documents all stand."""
+
+    def __init__(self, page) -> None:
+        settled(page)
+        topics = {topic.partition(":")[0]: topic for topic in page.topics()}
+        self.page, self.documents = page, page.server.documents
+        self.tabs = [[topics[kind] for kind in ("home", "look", *view.split())] for view in FOLLOWED_IN]
+        self.documents.look()
+        page.tags(*topics.values())
+        self.documents.look()
+        self.tags = page.tags(*topics.values())
+        self.questions: list[float] = []
+
+    def _ask(self, followed: list[str]) -> None:
+        began = time.perf_counter()
+        assert self.page.tags(*followed) == {topic: self.tags[topic] for topic in followed}
+        self.questions.append(time.perf_counter() - began)
+
+    def second(self) -> None:
+        self.documents.look()
+        for followed in self.tabs:
+            self._ask(followed)
+
+
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_a_second_of_five_open_tabs_costs_a_walk_and_little_else(a_thousand_notes, tab, clock, account):
+    """Nothing is read and nothing built. The time is the next test's."""
+    five = FiveTabs(tab(account, look_every=3600))
+    counted = (five.documents.vault.files_read, five.documents.built)
+    for _ in range(20):
+        five.second()
+    assert (five.documents.vault.files_read, five.documents.built) == counted
+
+
+@pytest.mark.speed
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_a_second_of_five_open_tabs_takes_no_time(a_thousand_notes, tab, clock, within, account):
     """Twenty seconds of five tabs, back to back: at each, the server looks
     at the files once and answers five questions, the client's side counted
     in. D6's 3% of a core and 10 ms a question are 30 ms and 10 ms on a Mac
     whose bare walk of this vault takes 6 ms and whose pass takes 90."""
-    page = tab(account, look_every=3600)
-    settled(page)
-    topics = {topic.partition(":")[0]: topic for topic in page.topics()}
-    tabs = [[topics[kind] for kind in ("home", "look", *view.split())] for view in FOLLOWED_IN]
-    page.server.documents.look()
-    page.tags(*topics.values())
-    page.server.documents.look()
-    tags, documents = page.tags(*topics.values()), page.server.documents
-    walk, a_pass, counted = pace.seconds(lambda: lint.file_mtimes(a_thousand_notes)), pace.a_pass(), (documents.vault.files_read, documents.built)
-    questions: list[float] = []
-
-    def ask(followed: list[str]) -> None:
-        began = time.perf_counter()
-        assert page.tags(*followed) == {topic: tags[topic] for topic in followed}
-        questions.append(time.perf_counter() - began)
-
-    def second() -> None:
-        documents.look()
-        for followed in tabs:
-            ask(followed)
-
-    seconds = [spent(second) for _ in range(20)]
-    assert (documents.vault.files_read, documents.built) == counted
-    assert usual(seconds) < 1.5 * walk + a_pass / 6
-    assert statistics.median(questions) < a_pass / 9
+    five = FiveTabs(tab(account, look_every=3600))
+    walk, a_pass = pace.seconds(lambda: lint.file_mtimes(a_thousand_notes)), pace.a_pass()
+    seconds = [spent(five.second) for _ in range(20)]
+    within(usual(seconds), 1.5 * walk + a_pass / 6, "a second of five tabs")
+    within(statistics.median(five.questions), a_pass / 9, "a question")
 
 
 @pytest.fixture

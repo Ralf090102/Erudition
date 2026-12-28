@@ -147,12 +147,22 @@ def test_a_listing_and_what_leaves_the_vault_out_run(judged, command):
     assert judged(command) == (0, "")
 
 
-def test_loops_in_loops_that_would_make_words_without_end_are_judged_at_once(judged):
+def loops_in_loops() -> str:
     """Eight loops, each of which would make the word 200 times as long."""
     loops = "".join(f"for {name} in {' '.join([f'${before}'] * 1)}{f'${before}' * 200}; do " for before, name in zip("abcdefgh", "bcdefghi", strict=True))
+    return f"for a in {'x' * 40} y; do {loops}rg x src/$i{'; done' * 9}"
+
+
+def test_loops_in_loops_that_would_make_words_without_end_are_judged_at_once(judged):
+    """The time is the next test's."""
+    assert judged(loops_in_loops())[0] in (0, 2)
+
+
+@pytest.mark.speed
+def test_loops_in_loops_take_no_time(judged, within):
     begun = time.process_time()
-    assert judged(f"for a in {'x' * 40} y; do {loops}rg x src/$i{'; done' * 9}")[0] in (0, 2)
-    assert time.process_time() - begun < 1
+    judged(loops_in_loops())
+    within(time.process_time() - begun, 1)
 
 
 def test_where_the_session_stands_counts(judged, built):
