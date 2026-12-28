@@ -47,6 +47,16 @@ Each passes three times with the seeds it had fallen for.
 
 Each still fails when what it tests is broken: each build counts as a change, nothing that was looked up is kept, the limit isn't for the whole request, the page waits for PyPI, a thread leaves a second early or 2.5 s late (by its last record, and by its file), each note is waited for by itself. The review of this ticket broke the first ten again and found that three had lost something with their cure: that an account's question doesn't wait for another account's thread, that a question waits for T3 Code's word no longer than it should, and that a fourth try doesn't come late either. All three hold it again; the second does so by the clock and carries `own_clock`. None is left for the backlog, so the mark `falls_when_stalled` that the prd planned for such tests went out again.
 
+## All ten again, with every cure in
+
+29 of the 30 shards were green. Seed 9 found one more, which it hadn't the first time (two threads can swap places between two runs):
+
+| Test | Seed | What it took for granted | Cure |
+|---|---|---|---|
+| `test_inputsread.py::test_a_question_left_unanswered_long_ago_is_a_new_one` | 9 | that the sessions are placed within the half second for which a question waits, so that the first question has them read | it asks until one is being read, as a page does |
+
+It falls with seed 9 in 3 of 3 tries on the Mac, passes with the cure in 3 of 3 and with seeds 1 to 10, and still fails when a round never ends.
+
 ## A planted one
 
 A test with sixty waits that lets none take 0.04 s, alone in the workflow on a throwaway branch: all three shards red and `Stalls` with them. Its message, the same as on the Mac with that seed:
