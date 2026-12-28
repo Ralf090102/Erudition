@@ -193,7 +193,12 @@ def test_what_is_open_is_on_the_one_list_of_it(folder: Path) -> None:
     lists(folder, ["server/open/R4-6.json", "server/open/R4-7.json"], {"server/gone.json": ["open/R4-6.json"]})
     assert run.is_missing(is_server=True) == "known.json names what isn't in paths/: server/gone.json, server/open/R4-7.json"
     lists(folder, ["server/open/R4-6.json"])
-    (folder / "server/a-line.json").unlink()
+    line, open_one = folder / "server/a-line.json", folder / "server/open/R4-6.json"
+    was, failure = line.read_bytes(), open_one.read_bytes()
+    open_one.write_bytes(was)
+    assert run.is_missing(is_server=True) == "these stand in the wrong folder, for what they are called: server/open/R4-6.json"
+    open_one.write_bytes(failure)
+    line.unlink()
     assert "no path has to hold" in run.is_missing(is_server=True)
 
 
@@ -425,6 +430,8 @@ def looks_at_what_is_new(files: dict[str, str]) -> list[ledger.Right]:
 
 @pytest.mark.parametrize(("what", "right", "was", "now", "is_harm"), [
     ("a tick", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES, TICKED))}, False),
+    ("a tick taken back", ticks, {R: swapped(NOTE, (BAKES, TICKED))}, {R: NOTE}, False),
+    ("a tick taken back leaves its day", ticks, {R: swapped(NOTE, (BAKES, TICKED))}, {R: swapped(NOTE, (BAKES, TICKED.replace("[x]", "[ ]")))}, True),
     ("a tick takes a heading", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES, TICKED), ("### Someday\n", ""))}, True),
     ("a tick puts it elsewhere in its section", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES, ""), ("- [ ] Sweep\n", "- [ ] Sweep\n" + TICKED))}, True),
     ("a tick puts it in another section", ticks, {R: NOTE}, {R: swapped(NOTE, (BAKES, ""), ("- [ ] Rest\n", "- [ ] Rest\n" + TICKED))}, True),
@@ -632,6 +639,17 @@ def test_the_same_seed_takes_the_same_steps(asks) -> None:
     assert (first := walked()) == walked() and len(first) == 12
 
 
+class Listing(contextlib.nullcontext):
+    """What `os.scandir` gives: `os.walk` of Python 3.11 takes the next one of
+    it without entering it."""
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return next(self.enter_result)
+
+
 @pytest.mark.parametrize(("breaks", "times", "is_lost"), [
     ("scandir", 0, False), ("scandir", 1, False), ("scandir", 99, True), ("read", 1, False), ("read", 99, True),
     ("a listing leaves one out", 1, False), ("a listing leaves one out", 99, True)])
@@ -656,7 +674,7 @@ def test_a_folder_or_a_file_that_cant_be_read_is_no_finding(tmp_path: Path, monk
         if breaks == "scandir" and fails(place):
             raise OSError(24, "Too many open files", place)
         if breaks == "a listing leaves one out" and fails(place):
-            return contextlib.nullcontext(iter([one for one in scandir(place) if one.name != "MEMORY.md"]))
+            return Listing(iter([one for one in scandir(place) if one.name != "MEMORY.md"]))
         return scandir(place)
 
     def reads(path: str) -> str:
@@ -677,6 +695,10 @@ def test_a_folder_or_a_file_that_cant_be_read_is_no_finding(tmp_path: Path, monk
 
 EVERY_NOTE = re.compile(r"|---|(type|status): \w+|blocked:|# \d{4}-\d\d-\d\d|## (Why|State|Objectives|Decisions|Links|Log|Log \(pending\))|### (Now|Later)")
 """What every note has: the names of its parts, and the words of its head that a list gives."""
+
+
+ANY_FOLDER = ("CLAUDE.md", "MEMORY.md")
+"""Files whose name says nothing of what they are about."""
 
 
 def texts_of(held: object) -> Iterator[str]:
@@ -706,7 +728,8 @@ def said_in(transcript: Path) -> Iterator[tuple[str, dict]]:
 
 def hidden_things(here: Path) -> Iterator[tuple[str, str]]:
     """Every title, name and text in the world at `here` that the work account
-    may not know of, with where it stands. What it may see is read from the
+    may not know of, with where it stands. A note is named without its ending, a
+    memory with it: "style" is a word like any other. What it may see is read from the
     access that is approved, and not from what the walker holds for hidden."""
     vault, home = here / "my-vault", here / "home"
     access = tomllib.loads((vault / world.APPROVED).read_text(encoding="utf-8"))
@@ -723,6 +746,8 @@ def hidden_things(here: Path) -> Iterator[tuple[str, str]]:
         if is_seen(rel) or rel.startswith(".erudition/"):
             continue
         yield rel, rel
+        if path.stem not in known and not rel.startswith("Daily/") and path.name not in ANY_FOLDER:
+            yield rel, path.name if rel.startswith("Memory/") else path.stem
         for line in path.read_text(encoding="utf-8").split("\n"):
             of = re.match(r"- \[\[(\w+)\]\]", line)
             if not EVERY_NOTE.fullmatch(line) and line not in (f"- [[{name}]]" for name in known) and not (rel.startswith("Daily/") and of and of[1] in projects):
@@ -730,6 +755,8 @@ def hidden_things(here: Path) -> Iterator[tuple[str, str]]:
     for path in sorted(home.glob(".claude/projects/*/memory/*.md")):
         rel = path.relative_to(home).as_posix()
         yield rel, rel
+        if path.name not in ANY_FOLDER:
+            yield rel, path.name
         for line in path.read_text(encoding="utf-8").split("\n"):
             if not EVERY_NOTE.fullmatch(line):
                 yield rel, line
@@ -764,6 +791,8 @@ def test_all_that_the_account_may_not_see_has_a_mark(built) -> None:
     here = built[0].root / "w0"
     assert len(list(hidden_things(here))) > 100
     assert without_a_mark(here) == []
+    assert any(rel == world.CELLAR for rel, _ in hidden_things(here)), "a project that nothing names which the account may read"
+    assert not any(world.CELLAR.split("/")[1] in path.read_text(encoding="utf-8") for path in (here / "my-vault/01-Projects/Bakery").rglob("*.md"))
 
 
 @forks
@@ -772,8 +801,11 @@ def test_all_that_the_account_may_not_see_has_a_mark(built) -> None:
 def test_what_happens_beside_the_page_gives_what_it_hides_a_mark(asks, n: int, stay: set[str]) -> None:
     """Each thing that can happen, one after the other in one world: whatever
     the account may not see afterwards has a mark, and most of them did happen.
-    Once no note goes, so that what is written in each is there at the end."""
+    Once no note goes, so that what is written in each is there at the end.
+    What the walk before had in hand steers none of them."""
+    asks.about = "01-Projects/Shop/Shop.md"
     asks.anew()
+    assert asks.about == ""
     kept = {"the approved access is broken", "the account's access is taken away", "a file is held", "a note is written and held", "the vault is being written", around.STARTS, *around.THERE, *stay}
     did = {}
     for what, do in around.OUTSIDE.items():
@@ -781,6 +813,14 @@ def test_what_happens_beside_the_page_gives_what_it_hides_a_mark(asks, n: int, s
             did[what] = do(asks, n)
     assert without_a_mark(asks.vault.parent) == []
     assert sum(one is not None for one in did.values()) > 40, [what for what, one in did.items() if one is None]
+
+
+@forks
+def test_a_note_that_only_the_owner_may_read_gets_a_mark_with_what_a_session_writes_there(asks) -> None:
+    asks.anew()
+    assert around.OUTSIDE["a thread changes a note"](asks, 1)
+    assert "Then editedx1x" in (asks.vault / world.BEDS).read_text(encoding="utf-8")
+    assert without_a_mark(asks.vault.parent) == []
 
 
 # --- what happens beside the page -----------------------------------------------------------------------

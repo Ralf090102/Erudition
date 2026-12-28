@@ -378,10 +378,12 @@ def capture(tab: int, folder: str, text: str) -> list[Right]:
 
 
 def tick(tab: int, rel: str, words: str) -> list[Right]:
-    """The box and the day of the line that says this, where it stands."""
+    """The box and the day of the line that says this, where it stands. One
+    that is open again has no day."""
     def turns(was: str, now: str) -> bool:
         one, other = OBJECTIVE.match(was), OBJECTIVE.match(now)
-        return bool(one and other and one["lead"] == other["lead"] and one["box"] != other["box"] and one["words"] == other["words"] and plain(one["words"]) == plain(words))
+        return bool(one and other and one["lead"] == other["lead"] and one["box"] != other["box"] and one["words"] == other["words"] and plain(one["words"]) == plain(words)
+                    and not (other["box"] == " " and other["day"]))
 
     return [Right(tab, "tick", _files(re.escape(rel)), turns=turns)]
 

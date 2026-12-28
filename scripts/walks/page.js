@@ -205,12 +205,17 @@
   /* What the server says it can't tell the page the changes of. */
   let untold = [];
   const forms = () => document.querySelectorAll("form.edit").length;
-  /* The walk's own words that any answer told this tab of. */
-  const knows = new Set(), WORDS = /[a-z]+x\d+(n\d+)?x/g;
+  /* The walk's own words: `seen` are those that stood on this page, or in a field of it, when it was looked at or something
+     was pressed, `given` those that any answer brought. */
+  const seen = new Set(), given = new Set(), WORDS = /[a-z]+x\d+(n\d+)?x/g;
+  function see(text) {
+    for (const word of [text, ...[...document.querySelectorAll(FIELD)].map(el => el.value)].join("\n").match(WORDS) ?? []) seen.add(word);
+    return text;
+  }
   function note(path, status, text, hidden) {
     if (path.startsWith("/api/changes") && status === 200) untold = Object.entries(JSON.parse(text).tags ?? {}).filter(([, tag]) => tag === "").map(([topic]) => topic);
     if (status === 500) trouble.push(`${status} for ${path}`);
-    for (const word of text.match(WORDS) ?? []) knows.add(word);
+    for (const word of text.match(WORDS) ?? []) given.add(word);
     if (!path.startsWith("/api/changes") && !path.startsWith("/api/hello")) answers.push([path.split("?")[0], status]);
     if (hidden === secrets) told = true;
     if (hidden) for (const found of new Set(text.match(hidden) ?? [])) leaks.push([`the answer to ${path.split("?")[0]}`, found]);
@@ -510,7 +515,7 @@
       out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: forms(), door: door(), whose: whose(),
       toasts: [...document.querySelectorAll("#toasts .toast")].map(el => squeeze(el.textContent)),
       said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0), flashed: flashed.splice(0),
-      held: secrets ? holds(secrets) : [], text: squeeze(document.body?.innerText ?? "")};
+      held: secrets ? holds(secrets) : [], text: squeeze(see(document.body?.innerText ?? ""))};
     return taken;
   }
 
@@ -562,7 +567,8 @@
       return [answer.status, text];
     },
     isWell: () => !faults.some(one => one.until > now),
-    knows: () => [...knows],
+    seen() { see(document.body?.innerText ?? ""); return [...seen]; },
+    given: () => [...given],
     /* The server is gone, and with it what it hadn't answered. */
     cut() { cuts.forEach(end => end()); cuts.clear(); },
     hide(set) { hidden = set; document.dispatchEvent(new Event("visibilitychange")); },

@@ -89,7 +89,7 @@ class Machine:
         """The world was just set anew, and nothing happened in it."""
         for them in (self.pushed, self.texts, self.stood, self.held_until, self.held_from):
             them.clear()
-        self.version = ""
+        self.version = self.about = ""
         (self.root / "server.log").write_bytes(b"")  # each server only adds to it
 
     def clear(self) -> None:

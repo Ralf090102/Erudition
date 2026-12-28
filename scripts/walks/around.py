@@ -257,7 +257,7 @@ def note_deleted(stage: Stage, n: int) -> Did | None:
 
 def note_written(stage: Stage, n: int) -> Did | None:
     folder = ("01-Projects/Bakery", "01-Projects/Garden")[n % 2]
-    write(stage, f"{folder}/Page-{n}.md", f"# Page {n}{hides(folder, 'page')}\n\nAbout the oven, {word(n, 'page')}{hides(folder, 'about')}.\n")
+    write(stage, f"{folder}/{hides(folder, 'page').strip() or 'Page'}-{n}.md", f"# Page {n}{hides(folder, 'page')}\n\nAbout the oven, {word(n, 'page')}{hides(folder, 'about')}.\n")
     return (word(n, "page"),)
 
 
@@ -543,7 +543,7 @@ def _edited(stage: Stage, log: world.Goes, rel: str, says: str, tokens: int) -> 
 
 def thread_writes(stage: Stage, n: int) -> Did | None:
     """A session changes a note in two places. The note doesn't get the mark
-    of the session's text, as others may read it."""
+    of the session's text, as others may read it, but its own."""
     path = transcript(stage, _thread(stage, n))
     if path is None:
         return None
@@ -553,7 +553,7 @@ def thread_writes(stage: Stage, n: int) -> Did | None:
     log = world.Goes(path, now(stage), n)
     _edited(stage, log, rel, f"{word(n, 'edited')} {_mark(_account(path))}edited", 40_000 + n % 40 * 1000)
     log.go_on()
-    write(stage, rel, f"{text}\nThen {word(n, 'edited')}{hides(rel, 'edited')}.\n")
+    write(stage, rel, f"{text}\nThen {word(n, 'edited')}{hides(rel, 'then')}.\n")
     return (word(n, "edited"),)
 
 
@@ -723,7 +723,7 @@ def memory_written(stage: Stage, n: int) -> Did | None:
     folder = stage.vault.parent / "home" / ((".claude", "-code-garden"), (".claude-acme", "-code-shop"))[n % 2][0] / "projects" / ("-code-garden", "-code-shop")[n % 2] / "memory"
     folder.mkdir(parents=True, exist_ok=True)
     mark = world.HIDDEN if n % 2 == 0 else world.OWN
-    (folder / f"noted-{n}.md").write_text(f"---\nname: Noted {n} {mark}noted\ndescription: {word(n, 'memory')} {mark}memory\n---\n\nKeep {word(n, 'memory')} {mark}keep.\n", encoding="utf-8")
+    (folder / f"{mark}noted-{n}.md").write_text(f"---\nname: Noted {n} {mark}noted\ndescription: {word(n, 'memory')} {mark}memory\n---\n\nKeep {word(n, 'memory')} {mark}keep.\n", encoding="utf-8")
     return (word(n, "memory"),)
 
 
@@ -879,7 +879,7 @@ def another_machine(stage: Stage, n: int) -> Did | None:
     """Another machine pushed a note: the next sync brings it."""
     if (other := _elsewhere(stage)) is None:
         return None
-    path = other / (rel := f"01-Projects/Garden/From-{n}.md")
+    path = other / (rel := f"01-Projects/Garden/{world.HIDDEN}from-{n}.md")
     path.parent.mkdir(parents=True, exist_ok=True)  # all its notes can be gone by a sync, and git leaves no empty folder
     path.write_text(f"# From the desk {world.HIDDEN}from\n\nSeen {word(n, 'desk')} {world.HIDDEN}desk.\n", encoding="utf-8")
     _pushes(stage, other, rel)

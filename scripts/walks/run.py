@@ -489,7 +489,8 @@ def saved(is_server: bool) -> list[Path]:
 
 def is_missing(is_server: bool) -> str:
     """What isn't there of the paths to play, "" when all are: a folder that is
-    gone or empty would pass as one in which every path holds."""
+    gone or empty would pass as one in which every path holds. An open one is
+    called by its failure, one that has to hold by what happens in it."""
     of_all, told = [path.relative_to(PATHS).as_posix() for path in saved(is_server)], json.loads(KNOWN.read_text(encoding="utf-8"))
     own = {name for name in told["open"] if name.startswith("server/") == is_server}
     there = {name for name in of_all if "open/" in name}
@@ -497,7 +498,12 @@ def is_missing(is_server: bool) -> str:
         return f"no path has to hold in {PATHS / 'server' if is_server else PATHS}"
     if gone := (own - there) | {name for name in told["passes_over"] if name.startswith("server/") == is_server and name not in of_all}:
         return f"{KNOWN.name} names what isn't in paths/: {', '.join(sorted(gone))}"
-    return f"{KNOWN.name} doesn't name what is open: {', '.join(sorted(there - own))}" if there - own else ""
+    if there - own:
+        return f"{KNOWN.name} doesn't name what is open: {', '.join(sorted(there - own))}"
+    is_failure = {name: isinstance(json.loads((PATHS / name).read_text(encoding="utf-8"))["name"], list) for name in of_all}
+    if wrong := [name for name in of_all if is_failure[name] != (name in there)]:
+        return f"these stand in the wrong folder, for what they are called: {', '.join(wrong)}"
+    return ""
 
 
 def in_children(given: argparse.Namespace) -> int:

@@ -673,6 +673,16 @@ def _ticks_with_another_day(ui) -> None:
     _after(ui, "/api/objectives", does)
 
 
+def _unticks_and_leaves_the_day(ui) -> None:
+    from erudition import objectives
+
+    def unticked(page, line):
+        item, _ = page.named(line)
+        return objectives._rewritten(page, item, item.with_(" ", item.body)) if item.done else (page, item.line)
+
+    objectives._unticked = unticked
+
+
 def _forgets_the_list(ui) -> None:
     from erudition import memories
 
@@ -791,7 +801,7 @@ BROKEN = {"visitors may do all": _lets_visitors_do_all, "a visit never ends": _k
           "a draft is logged today": _logs_for_today, "a heading goes with a tick": _drops_a_heading, "an objective stands elsewhere": _puts_it_elsewhere,
           "a move leaves what stands below": _leaves_what_stands_below, "two others are kept": _keeps_another, "an approval loses": _approving_loses, "all that was deleted is told": _tells_of_all_that_was_deleted,
           "a line goes to another's inbox": _takes_the_wrong_inbox,
-          "a long line is cut": _cuts_long_lines, "an objective beside it is unticked": _unticks_another, "a tick has another day": _ticks_with_another_day, "a memory isn't listed again": _forgets_the_list, "a memory is listed elsewhere": _puts_the_list_in_another_order, "a sign-out ends each login": _ends_all_logins, "another setting is set": _sets_another,
+          "a long line is cut": _cuts_long_lines, "an objective beside it is unticked": _unticks_another, "a tick has another day": _ticks_with_another_day, "an untick leaves the day": _unticks_and_leaves_the_day, "a memory isn't listed again": _forgets_the_list, "a memory is listed elsewhere": _puts_the_list_in_another_order, "a sign-out ends each login": _ends_all_logins, "another setting is set": _sets_another,
           "reading writes": _writes_as_it_reads, "what others wrote goes": _drops_what_others_wrote, "a login never ends": _keeps_logins, "access stays when it can't be read": _keeps_access, "what is done goes again": _puts_back, "a sync sends nothing": _sends_nothing, "a sync never ends": _syncs_for_good, "nothing tells of a change": _gives_no_tags, "a question hangs": _hangs}
 """Servers with a fault put in on purpose, to test the walker's own rules with.
 After a colon stands where: `what is done goes again: untick`."""
