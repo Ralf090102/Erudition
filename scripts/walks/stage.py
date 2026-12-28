@@ -70,6 +70,8 @@ class Look:
     """When each question that had a good answer was asked last, by its path and what it was about: none that changes something."""
     missed: dict[str, int] = field(default_factory=dict)
     """The same of those that had none."""
+    passed: list[str] = field(default_factory=list)
+    """Those of them that had none before the tab went to another view."""
     waits: list[tuple[str, bool, float | None]] = field(default_factory=list)
     """The questions that it waits for, whether the net will never answer them, and when the page gives each up."""
     mute: list[str] = field(default_factory=list)

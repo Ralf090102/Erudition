@@ -79,6 +79,8 @@
   const sent = [];
   /* When each question was asked last that had a good answer, by its path and what it was about, and when one had none. */
   const known = {}, missed = {}, waits = new Map();
+  let passed = [];
+  addEventListener("hashchange", () => { passed = Object.keys(missed); }, true);
   const pathOf = url => { const at = new URL(url, location.href); return at.origin === location.origin ? at.pathname + at.search : at.href; };
   const wait = ms => new Promise(done => later(done, ms, [], false));
   /* What a person does; of all other questions some only say that the tab is there. */
@@ -155,9 +157,11 @@
     try {
       const answer = await answered(url, options, path, signal, fault, own ?? {});
       if (!own) (answer.status === 200 ? known : missed)[named] = began;
+      passed = passed.filter(one => one !== named);
       return answer;
     } catch (error) {
       if (!own) missed[named] = began;
+      passed = passed.filter(one => one !== named);
       if (own) own.end = fault?.how === "failed" ? "failed" : "lost";
       throw error;
     } finally {
@@ -511,7 +515,7 @@
 
   function look() {
     const gone = document.getElementById("gone"), app = document.getElementById("app");
-    const taken = {at: isNobodys() ? "the browser's own page" : location.hash, born: performance.timeOrigin, title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), stopped: stoppedAt, open, sent, known, missed, waits: [...waits.values()], mute: [...mute], told, barrier: barrier(), rows: [...document.querySelectorAll(".set .said")].map(el => [el.closest(".set").id, squeeze(el.textContent)]), writes: isWriting(),
+    const taken = {at: isNobodys() ? "the browser's own page" : location.hash, born: performance.timeOrigin, title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), stopped: stoppedAt, open, sent, known, missed, passed, waits: [...waits.values()], mute: [...mute], told, barrier: barrier(), rows: [...document.querySelectorAll(".set .said")].map(el => [el.closest(".set").id, squeeze(el.textContent)]), writes: isWriting(),
       out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: forms(), door: door(), whose: whose(),
       toasts: [...document.querySelectorAll("#toasts .toast")].map(el => squeeze(el.textContent)),
       said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0), flashed: flashed.splice(0),

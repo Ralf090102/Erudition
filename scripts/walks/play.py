@@ -254,8 +254,8 @@ class Try:
         look, judge = self.looks[number], self.judge_of(number)
         if look.writes:
             return ""
-        if any(at > look.known.get(name, -1) for name, at in look.missed.items()):
-            why = judge.untold(tab, look) or "after an answer that failed"
+        if missed := {name for name, at in look.missed.items() if at > look.known.get(name, -1)}:
+            why = judge.untold(tab, look) or ("as its view was left while it was asked for" if missed <= {*look.passed} else "after an answer that failed")
         elif judge.was_gone(number):
             why = judge.untold(tab, look) or "after its server was gone"
         else:

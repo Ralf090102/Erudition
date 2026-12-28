@@ -680,8 +680,8 @@ class Judge:
         name = self.stage.name if self.is_visited else ""
         in_title = next((one for one in (world.HERE, world.DESK) if look.title.startswith(f"{one} · ")), "")
         if self.shows_nothing(look):
-            if self.is_visited and not re.search(rf"Go back to {world.HERE} and open {name} again|Open this page from Erudition on your other machine", look.text, re.IGNORECASE):
-                self._say("R4", "another machine's page, over without the way back", "it says where to open it again", look.text[:160])
+            if self.is_visited and not re.search(rf"Go back to {world.HERE} and open {name} again|Open this page from Erudition on your other machine|This account no longer has access on {name}\.", look.text, re.IGNORECASE):
+                self._say("R4", "another machine's page, over without the way back", "it says where to open it again, or that the account may not", look.text[:160])
         elif (look.whose, in_title) != (name, name):
             self._say("R4", "whose page it is", f"the page and its title say {name}" if name else "nothing says that it is another machine's", f"the page says “{look.whose}”, and the title is “{look.title}”")
         if self.is_visited and (offered := [control["k"] for control in look.controls if (one := self.map.find(control["k"])) and one.more.get("here")]):

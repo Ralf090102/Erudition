@@ -221,6 +221,7 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | `R4-36` | 6 | A change of access is applied, and while "Applied" stands there the last other account goes and something waits for approval again: the page lists what waits without "See what changes", so that nobody can approve it until the view is left (`accessPart` in `access.js`). | no |
 
 | `R4-37` | 5 | Settings, "Every machine", stays open in a tab of a work account, and the owner turns the switch: that tab goes on saying "Off." until it is shown again. The owner's own tabs follow it (`machines_mark` stands in their document of Home alone). | – |
+| `R4-38` | 6 | A thread's page lists what a summary leaves out. The list fails to load, and the person goes to another view before the page asks again: from then on nobody asks (`askOthers` in `live.js` forgets what no open view wants, and `askUnnamed` in `story.js` takes the list for asked). Back at the thread it offers "Try again" for good. | – |
 
 ### Errors
 
@@ -274,7 +275,7 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 | `R4-27` | `health-over-a-quiet-night` |
 | `errors-1` | `daily-held-beside-a-thread` |
 
-34 paths are open: 32 of the page and 2 of the server alone.
+35 paths are open: 33 of the page and 2 of the server alone.
 
 ## How the walker is held to its rules
 
