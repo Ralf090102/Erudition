@@ -142,6 +142,11 @@ The map had 262 ways then (158 controls, 14 moves, 90 things around the page).
 | `focus-h`, machines | 6 | 350 | – | 3 | 1 | 0 |
 | `focus-i`, machines | 7 | 1,005 | – | 12 | 1 | 1: `R2-25`, which didn't come on each try: the file is held for exactly as long as the server tries to save it. Its path holds it for longer, and fails each time |
 | `wave-5-g` | 15 | 3,642 (146) | 860 | 50 | 1 | 1: `R3-8` |
+| `wave-5-h` | 15 | 3,280 (131) | 945 | 63 | 2 | 0 |
+| `wave-5-i` | 15 | 3,336 (124) | 944 | 45 | 1 | 0: the open `R2-15` under a second name |
+| `wave-5-j` | 15 | 3,708 (148) | 915 | 39 | 0 | |
+
+The eight hunts of fifteen minutes took 28,592 steps on the page and 6,799 of the server alone. All twelve brought 14 new finds: four true ones, three open faults under a second name, and seven flaws of the walker, all cured, each held by a path that failed before. Five of the seven had to do with what is new in this round. A first hunt, `wave-5-a`, was broken off, since a walk of the server alone drew things that need the other machine. `R2-23` and `R4-37` were found while the claims were built.
 
 A second server takes a sixth of a walk's speed (156 steps a minute beside 188, two walkers side by side for two minutes) and 180 MB for each walker. The map has 289 ways now (171 controls, 14 moves, 104 things around the page).
 
