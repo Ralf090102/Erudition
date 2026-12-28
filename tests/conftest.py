@@ -40,7 +40,7 @@ def far_from_midnight(now: float) -> str:
     """The time zone for a run that begins at `now`, as `TZ` spells it: UTC, or eight hours east of it, where it is morning,
     when the day in UTC ends within four hours. Only these two: tests with a fixed time in UTC fail in some others. The
     name has three letters, since Windows reads no other."""
-    return "EST-08"  # a trial in CI, taken back by the next commit
+    return "UTC0" if now % 86400 < 20 * 3600 else "EST-08"
 
 
 # Tests read the day when they are loaded, and what Erudition writes later has the day of then: a run that crossed midnight
