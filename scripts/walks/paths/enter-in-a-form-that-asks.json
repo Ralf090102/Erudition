@@ -1,5 +1,5 @@
 {
-  "name": "A form asks whether to drop what was typed, and Enter does nothing until that is answered",
+  "name": "A draft's form asks whether to drop what was typed, and Enter does nothing until that is answered: it has two lines to type in, and no button that sends them then",
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": "thread-garden"},

@@ -68,8 +68,10 @@ const VERSION = /^\d+(\.\d+)+\S*$/;
 const currentPlace = () => S.route.name === "project" ? `project ${S.route.arg}` : S.route.name;
 
 /* Drawn again only when what it shows changed; the focus stays on the same
-   control. */
+   control. That this machine's own server was gone said nothing of another
+   machine, and goes once it is there. */
 export function drawRail() {
+  if (O.told?.isGone && !S.gone) O.told = null;
   const data = rail(), appearance = shownAppearance();
   const key = JSON.stringify([data, R.doc?.erudition, currentPlace(), appearance, S.thread, S.elsewhere, O.to, O.told, S.unkept]);
   if (key === R.railKey) return;
@@ -175,7 +177,7 @@ async function openMachine(name) {
   const said = await call("/api/machines/open", {machine: name});
   if (turn !== O.turn || S.out) return;
   if (said.link && new URL(said.link).protocol === "https:") return goThere(said.link);
-  Object.assign(O, {to: null, told: {machine: name, reason: said.reason, detail: said.detail, error: said.error}});
+  Object.assign(O, {to: null, told: {machine: name, reason: said.reason, detail: said.detail, error: said.error, isGone: S.gone}});
   say([whyNot(O.told)].flat().map(part => part.textContent ?? part).join(""));
   if (said.reason === "unpaired") refresh();
   drawRail();
@@ -228,6 +230,7 @@ function shownAppearance() {
   return set === "light" || set === "dark" ? set : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => drawRail());
+addEventListener("serverback", () => drawRail());
 function account(given, appearance) {
   const kind = given?.name ? (/account$/i.test(given.name) ? given.name : `${given.name} account`) : null;
   const reads = isCount(given?.reads) ? `reads ${plural(given.reads, "folder")}` : null;

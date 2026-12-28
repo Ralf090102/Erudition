@@ -1122,8 +1122,7 @@ def check_a_busy_vault_gives_the_draft_back(site: Callable[..., Site]) -> None:
 def check_a_stopped_server_gives_the_draft_back(site: Callable[..., Site]) -> None:
     s = reviewing(site)
     draft(s, "Labelled").get_by_role("button", name="Approve").click()
-    s.process.send_signal(signal.SIGINT)
-    assert s.ended(10)
+    s.stop()
     s.page.get_by_text("Not saved: Erudition has stopped.").wait_for(timeout=12_000)
     assert s.page.locator("#gone").is_visible() and draft(s, "Labelled").count() == 1
     s.trouble[:] = [text for text in s.trouble if "ERR_CONNECTION_REFUSED" not in text]

@@ -114,6 +114,61 @@ def bare(text: str) -> str:
     return plain(re.sub(r"[*`\[\]]", "", text))
 
 
+def _answer(said: tuple[int, str]) -> str:
+    """A server's answer by its status and the names of what it holds: it can hold a code."""
+    try:
+        names = sorted(json.loads(said[1]))
+    except (ValueError, TypeError):
+        names = []
+    return f"the answer is {said[0]}, with {', '.join(names) or 'nothing'}"
+
+
+@dataclass
+class Code:
+    """A code of this machine that a tab was told, and what has to have become
+    of it since: it pairs one machine, within ten minutes, and none after five
+    wrong tries, each of them a proof that was asked for or a code that was sent."""
+
+    tab: int
+    at: float
+    """The date when it was shown first, as `_date` counts."""
+    proofs: int = 0
+    tries: int = 0
+    ended: str = ""
+    """As in `OVER`, or "gone" where nobody can tell: with the server, the
+    switch, or a newer code that no tab was told."""
+    ended_at: float = float("inf")
+    by: str = ""
+
+    def ends(self, why: str, date: float, by: str = "") -> None:
+        self.ended, self.ended_at, self.by = self.ended or why, min(self.ended_at, date), by or self.by
+
+    def over(self, date: float) -> str:
+        """Why it is good no longer, "" while it is. In its last seconds that can't be told."""
+        if not self.ended and date - self.at > CODE_LASTS - 2 * QUIET:
+            self.ends("late", self.at + CODE_LASTS)
+        return "gone" if self.ended == "late" and date <= self.ended_at else self.ended
+
+    def is_typed(self, is_it: bool, one: tailnet.Tried, date: float) -> str:
+        """What this machine has to say to a code that is typed while this one
+        is the newest: why it pairs nobody, "" when it does."""
+        if why := self.over(date):
+            self.ended = why
+            return why
+        if one.asks_first:
+            self.proofs += 1
+            if self.proofs >= CODE_TRIES:
+                self.ends("tries", date)
+                return "tries"
+        if is_it:
+            self.ends("used", date, one.machine)
+            return ""
+        self.tries += 1
+        if self.tries >= CODE_TRIES:
+            self.ends("tries", date)
+        return "wrong"
+
+
 @dataclass
 class Claim:
     """What the page may say is done, and how the disk shows it."""
@@ -239,15 +294,28 @@ NOT_DONE = {
     "restore": r"Not undone", "add": r"Not added", "tick": OBJECTIVE, "move": OBJECTIVE, "reword": OBJECTIVE, "delete": r"Not deleted|can't be changed",
     "save": r"Not saved|changed meanwhile|can't be changed|This is gone", "set": r"Not saved", "apply": r"Changed since|Nothing was approved",
     "add an objective": OBJECTIVE, "keep": r"Not kept", "bring back": r"Not brought back", "mark": r"Couldn't mark",
-    "fold": r"in this tab only", "unpair": r"wasn't removed", "pair": r"isn't the code|shows no code|was used already|has run out|typed wrong too often|can't be reached|Erudition isn't running|Tailscale isn't running|isn't open to other|has no access|couldn't be opened|didn't work|Try again\.",
+    "fold": r"in this tab only", "sign out": r"(?!)", "unpair": r"wasn't removed", "pair": r"isn't the code|shows no code|was used already|has run out|typed wrong too often|can't be reached|Erudition isn't running|Tailscale isn't running|isn't open to other|has no access|couldn't be opened|didn't work|Try again\.",
 }
+"""What the page says when it isn't done; "Not saved" for all else. A sign-out
+that fails says only that no answer came, so that the login itself tells."""
+NOT_PAIRED = {"wrong": "isn't the code that", "none": "shows no code", "used": "That code was used already", "late": "That code has run out", "tries": "That code was typed wrong too often"}
+"""What the page says to each reason of another machine's door to take no code."""
 THE_SWITCH = "the switch"
-CODE_LASTS, UNUSED_FOR = 600, 30
-"""Seconds that a code is good for, and days that a pairing is while nobody uses it."""
+CODE_LASTS, CODE_TRIES, UNUSED_FOR = 600, 5, 30
+"""Seconds that a code is good for, how often it can be typed wrong until it is
+good no longer, and days that a pairing is while nobody uses it."""
+OVER = {"used": "it was used already", "late": "it has run out", "tries": "it was typed wrong too often"}
+"""Why a code is good no longer."""
+IS_OVER = {"used": "{} is paired now.", "late": "The code has run out.", "tries": "The code was typed wrong too often, so it is good no longer."}
+"""How the page says so where the code stood."""
+STILL_GOOD = "A code can still be used that isn't shown here."
+MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sept Oct Nov Dec".split()
 TURNS_FOR = 90.0
 """Seconds after which the page knows how the switch turned, however Tailscale answers."""
 SAVES_FOR = 5.0
 """Seconds: how long the server tries to save a file that another program holds."""
+TELLS_NOTHING = {"mute", "no daemon"}
+"""How Tailscale is when it doesn't say where an entry leads. A slow one says it in time."""
 STILL_TOLD = "the other machines are told that it is at"
 WHILE_UNREAD, LOOKED_ONCE = ", while its access can't be read", ", as the one look that it took went well"
 WHY_SHUT = {"here": "Tailscale isn't running on this machine.", "away": "{} can't be reached. It may be asleep or off.", "stopped": "Erudition isn't running on {}.", "off": "{}'s page isn't open to other machines. Turn it on in Settings there.",
@@ -259,6 +327,9 @@ ONLY_HERE: dict[str, dict[str, Any]] = {
     "/api/sync": {"push_access": "a" * 40}}
 """What a page of the other machine asks in vain, with what it says. A test
 holds it to the page's own list (`ui.ONLY_HERE`)."""
+OWNERS_ALONE = {path: ONLY_HERE[path] for path in ("/api/machines/switch", "/api/machines/code", "/api/machines/remove", "/api/machines/pair")}
+"""What an account's page asks in vain at this machine too, of all that is
+about the machines. A test holds it to the server's own list."""
 SAYS = {"off": "Off", "on": "On", "name-only": "Name only"}
 """How the page says what a server or a skill is set to."""
 BESIDE = "the note beside the view"
@@ -277,6 +348,8 @@ UNAPPLIED = {"access back"}
 """What is there as long as ticks in "Who may do what" wait to be applied: the page waits for them as for a text."""
 WAITS_FOR_TEXT = "reloads once your text is saved"
 IS_GONE = "This is gone. Your text is still here"
+OF_DRAFTS, NO_PAGE = ("what draft ", "outcome draft "), "No such page"
+"""The fields of a draft, and what the title says at an address that has no view (any more)."""
 FORMS = ("draft ", "memory ", "reword ", "add ")
 IS_SO = "it is so on the disk"
 AS_IT_WAS = "it is as it was"
@@ -584,11 +657,20 @@ class Judge:
     unkept: dict[int, set[str]] = field(default_factory=dict)
     """The groups that each tab said it holds open or folded alone, or may, by
     their controls."""
-    codes: dict[str, tuple[int, float]] = field(default_factory=dict)
-    """Each code of this machine that a tab was told: which tab, and when."""
+    codes: dict[str, Code] = field(default_factory=dict)
+    """Each code of this machine that a tab was told, the newest last."""
+    told_at: float = 0.0
+    """When a tab was told a code last, by the walk's clock."""
+    pairs: dict[int, tuple[int, str]] = field(default_factory=dict)
+    """For each tab in which a code was sent that another machine shows: how
+    often that one's door had been asked by then, and what was typed."""
     unmet: dict[int, bool] = field(default_factory=dict)
     """What each tab tried to turn the switch to last, where that failed."""
     shut_at: float = float("-inf")
+    turns: set[int] = field(default_factory=set)
+    """The tabs that turned the switch and haven't shown since that it came to rest."""
+    removes: dict[int, str] = field(default_factory=dict)
+    """The machine that each tab was last told to remove."""
     """When a person last pressed the switch off."""
     visits: dict[int, tuple[str, float]] = field(default_factory=dict)
     """The machine whose page a person asked for in each tab, and when by its clock."""
@@ -653,9 +735,11 @@ class Judge:
     def comes(self, tab: int, is_new: bool) -> None:
         """The tab shows this machine's page from here on, as a page that was
         just loaded; `is_new`: by a login of its own."""
+        turning = self._still_turns(tab)
         for them in (self.pressed, self.refusals, self.no_more, self.mistaken, self.left, self.last, self.shown, self.shown_at, self.stopped, self.ticked, self.ticked_in, self.unkept,
                      self.opening, self.planned, self.syncs, self.unmet, self.visits):
             them.pop(tab, None)  # type: ignore[attr-defined]
+        self.pressed[tab] = set() if is_new else turning
         self.asked_empty = {one for one in self.asked_empty if one[0] != tab}
         for tabs in (self.broken, self.shaken, self.ticks, *([self.ended, self.barred, self.signs_out, self.doubtful] if is_new else [])):
             tabs.discard(tab)
@@ -698,8 +782,15 @@ class Judge:
 
     def refuses(self, path: str, said: tuple[int, str]) -> None:
         """What came of a question that may only be asked at the machine itself."""
+        if said[0] == 0:
+            return
         if said[0] != 403 or json.loads(said[1] or "{}").get("reason") != "elsewhere":
-            self._say("R2", f"only here, done from another machine: {path}", f"it is refused: “Do this at {self.stage.name}.”", f"the answer is {said[0]}: {said[1][:120]}")
+            self._say("R2", f"only here, done from another machine: {path}", f"it is refused: “Do this at {self.stage.name}.”", _answer(said))
+
+    def refuses_an_account(self, path: str, said: tuple[int, str]) -> None:
+        """What came of a question that only the owner may ask, as a tab of another account asks it."""
+        if said[0] not in (0, 403):
+            self._say("R2", f"the owner's alone, done for an account: {path}", "the server refuses it, whatever the page offers", _answer(said))
 
     def _harms(self, now: dict[str, str]) -> None:
         """What changed on the disk since the last look, and nobody asked for."""
@@ -718,6 +809,7 @@ class Judge:
             self.syncs.clear()
         if step["do"] == "server":
             self.before_asked.clear()  # another one doesn't know what the one before did
+            self._codes_go()
         if (step["do"], step.get("what")) == ("server", "is killed"):  # what a tab sent as it went goes with the server that hadn't done it yet
             self.claims = [claim for claim in self.claims if not claim.is_left]
             self.typed = [one for one in self.typed if not one.is_left]
@@ -839,8 +931,8 @@ class Judge:
     def _sent(self, tab: int, edit: str, look: Look) -> None:
         if edit.startswith("compact ") and not any(one["k"] == edit and not one["off"] for one in look.controls):
             return  # T3 Code was asked already, or this view offers no compaction and its text can only be copied: the page says either, and the text stays
-        if edit.startswith(FORMS) and f"save {edit}" not in look.keys():
-            return  # it asks whether to drop what was typed, or its thing is gone or can't be read now: without its Save nothing goes by Enter
+        if edit.startswith(FORMS) and f"save {edit}" not in look.keys() and edit not in look.entered:
+            return  # its thing is gone or can't be read now, or it asks whether to drop what was typed and has more than one line for Enter to send
         if self._is_being_saved(tab, edit, look):
             return
         for one in self.typed:
@@ -904,6 +996,7 @@ class Judge:
             is_off_again = control["says"] == "Turn it off again"
             self._claim_turn(tab, control["on"] is not True if key == "machine pages" else not is_off_again and self.unmet.get(tab, True))
         elif key.startswith("remove yes "):
+            self.removes[tab] = key.removeprefix("remove yes ")
             self._claim_unpairing(tab, key.removeprefix("remove yes "), look)
         elif key.startswith("rail machine "):
             machine = key.removeprefix("rail machine ")
@@ -1467,6 +1560,30 @@ class Judge:
         paired = [one["name"] for one in held.get("pairings", []) if one["used"] > since]
         if door["paired"] != paired if door["may_change"] else not {*door["paired"]} <= {*paired}:
             self._say("R2", "who is paired", f"the page names who is paired: {', '.join(paired) or 'nobody'}", ", ".join(door["paired"]) or "nobody")
+        elif door["may_change"]:
+            for one, row in zip([one for one in held.get("pairings", []) if one["used"] > since], door["rows"], strict=True):
+                day, used = (dt.date.fromisoformat(one[name]) for name in ("paired", "used"))
+                says = "Paired {}, last used {}. Ends {} if it isn't used.".format(*(f"{at.day} {MONTHS[at.month - 1]}" for at in (day, used, used + dt.timedelta(days=UNUSED_FOR))))
+                if row["says"] != says:
+                    self._say("R2", "who is paired, with other days", f"the page says of {one['name']}: “{says}”", f"“{row['says']}”")
+        if door["may_change"]:
+            self._code_is_so(self.tabs.index(tab), door)
+
+    def _code_is_so(self, tab: int, door: dict[str, Any]) -> None:
+        """What a tab that is current says of the last code, beside what became of it."""
+        code, date = next(reversed(self.codes.values()), None), self._date()
+        why = code.over(date) if code else ""
+        told = next((text for text in door["code_says"] if any(re.fullmatch(re.escape(says).replace(r"\{\}", ".*"), text) for says in IS_OVER.values())), "")
+        if code and not why and door["on"] and date - code.at > 2 * QUIET and not door["code"] and not any(text.startswith(STILL_GOOD) for text in door["code_says"]):
+            self._say("R2", "code, said to be over though it is good", f"the page shows it, or says “{STILL_GOOD}”", f"it says “{told}”" if told else "it says nothing of it")
+        if not code or why not in OVER or date - code.ended_at <= 2 * QUIET:
+            return
+        if door["code"] or any(text.startswith(STILL_GOOD) for text in door["code_says"]):
+            self._say("R2", f"code, {'shown' if door['code'] else 'said to be good'} though {OVER[why]}", "a code is good once, for ten minutes and until it was typed wrong five times", "it is shown still" if door["code"] else STILL_GOOD)
+            return
+        ends = {IS_OVER[one.ended].format(one.by) for one in ([code] if code.tab == tab else self.codes.values()) if one.ended in OVER}
+        if told and told not in ends:
+            self._say("R2", "code, said to have ended another way", f"the page says “{IS_OVER[why].format(code.by)}”", f"it says “{told}”")
 
     def _claim_unpairing(self, tab: int, name: str, look: Look) -> None:
         if self._waits([one for one in self.claims if one.tab == tab and one.verb == "unpair"]):
@@ -1484,6 +1601,7 @@ class Judge:
             self.asked_empty.add((tab, machine))
             return
         was = self._held(ledger.PAIRED).get(machine)
+        self.pairs[tab] = len(self.stage.net.codes.said), self.value(tab, f"typed code {machine}")
 
         def holds() -> str | None:
             secret, known = self._held(ledger.PAIRED).get(machine), self.stage.net.codes.paired.values()
@@ -1531,31 +1649,97 @@ class Judge:
         for tab, look in looks.items():
             if look.door and (code := look.door["code"]) and code not in told:
                 told[code] = "a code"
-                self.codes[code] = tab, self.stage.elapsed + self.stage.jumped
+                self.codes[code], self.told_at = Code(tab, self._date()), self.stage.elapsed
+            if any(one["path"] in ("/api/machines/code", "/api/machines/switch") and (one["end"] == "" or one["ended"] > round(self.told_at * 1000)) for one in look.sent):
+                self._codes_go()  # it is on its way to change them, or did since
         told |= {secret: "a secret" for secret in self._held(ledger.PAIRED).values() if secret not in told}
         return len(told) != count
 
+    def _date(self) -> float:
+        """The walk's date in seconds, by which a code gets old."""
+        return self.stage.elapsed + self.stage.jumped
+
+    def _codes_go(self) -> None:
+        """Nobody can tell what becomes of the codes from here on."""
+        for code in self.codes.values():
+            code.ends("gone", self._date())
+
     def _codes(self, tab: int, look: Look) -> None:
         code = look.door["code"] if look.door else ""
-        if code and self.stage.elapsed + self.stage.jumped - self.codes[code][1] > CODE_LASTS + 2 * QUIET and not self.tabs[tab].hidden:  # type: ignore[union-attr]
+        if code and self._date() - self.codes[code].at > CODE_LASTS + 2 * QUIET and not self.tabs[tab].hidden:  # type: ignore[union-attr]
             self._say("R2", "code, shown though it has run out", "a code is shown for ten minutes", "it is shown still")
+        for row in look.door["rows"] if look.door else ():
+            if row["asks"] and not row["asks"].startswith(f"Remove {row['name']}? "):
+                self._say("R2", "remove, asked about another machine", f"the question in the row of {row['name']} is about it", row["asks"])
+        said, name = look.door["removed"] if look.door else "", self.removes.get(tab)
+        if said and name and not re.search(rf"^{re.escape(name)} (is|wasn't) removed|whether {re.escape(name)} was removed\.$", said):
+            self._say("R2", "remove, told of another machine", f"what the page says is about {name}, which was to be removed", f"it says “{said}”")
 
     def _is_its_code(self, tab: int, mark: str, where: str) -> bool:
         """Whether the tab asked for this code, and shows it in its place, or
         a person typed it there who reads it at another machine."""
         code = re.sub(r"\s|<[^>]*>", "", mark)
         if code in self.codes:
-            return self.codes[code][0] == tab and where in ("app/Pair another machine", "the document", "the answer to /api/machines/code")
+            return self.codes[code].tab == tab and where in ("app/Pair another machine", "the document", "the answer to /api/machines/code")
         return self.stage.net.told.get(code) == "the code of another machine" and where in ("a field", "app/Enter a code") and any(one.tab == tab and one.key.startswith("typed code ") for one in self.typed)
 
-    def typed_there(self, looks: dict[int, Look]) -> None:
-        """What came of a code that a person read in a tab and typed at another machine."""
-        typed, refused = self.stage.net.typed_there, self.stage.net.refused
-        if typed not in self.codes:
-            if not refused:
-                self._say("R2", "code, any other one is taken", "only the code that the page shows pairs a machine", "another one did")
-        elif refused not in ("", "closed", "between") and self.codes[typed][0] in self.shown:
-            self._say("R2", "code, refused at another machine", "the code that the page shows pairs the machine where it is typed", f"it is refused: {refused}")
+    def typed_there(self) -> None:
+        """What came of the codes that a person typed at another machine, or a
+        program tried there. This machine's own door wrote what changed
+        meanwhile: the pairing of whoever it let in, and nothing else."""
+        tried, self.stage.net.tried = self.stage.net.tried, []
+        for one in tried:
+            self._is_answered(one)
+        came = {one.machine: one for one in tried if not one.said}
+        self.ledger.may(right := ledger.comes_in(came))
+        self._harms(self.disk())
+        self.ledger.end(lambda each: each is not right)
+        for machine, one in came.items():
+            self._is_written(machine, one)
+
+    def _is_written(self, machine: str, one: tailnet.Tried) -> None:
+        """The file that says who may open this page has the machine that was
+        let in once, by the hash of the secret that it made up, since today."""
+        now = around.now(self.stage).astimezone(dt.timezone.utc)
+        days = {(now - dt.timedelta(seconds=ago)).date().isoformat() for ago in (0, self._date() - one.at)}
+        rows = [each for each in self._held(ledger.SWITCH).get("pairings", []) if each["name"] == machine]
+        if not rows:
+            self._say("R2", "code, taken and nobody is paired", f"{machine} is paired with this machine", "its file doesn't say so")
+            return
+        wrong = [f"it is there {len(rows)} times"] * (len(rows) > 1) + ["the secret that it made up opens nothing"] * (one.hash not in {each["hash"] for each in rows})
+        wrong += [f"it is there since {each['paired']}, used on {each['used']}" for each in rows if not {each["paired"], each["used"]} <= days]
+        if wrong:
+            self._say("R2", "code, taken and its pairing is written wrong", f"{machine} is there once, by its own secret and since {max(days)}", "; ".join(wrong))
+
+    def _is_in_the_way(self) -> bool:
+        """Whether this machine's door has a reason to answer nobody: its server
+        is gone, or Tailscale doesn't tell where the door's entry leads, or
+        leads it elsewhere. Once the switch was pressed no code is judged, and
+        while another program holds its file none is typed."""
+        held, net = self._held(ledger.SWITCH), self.stage.net
+        leads = net.here.entries.get(f"{held.get('name')}:{held.get('port')}")
+        return not self.stage.pid or not TELLS_NOTHING.isdisjoint(net.here.is_now["plays"]) or leads != {"/": f"http://127.0.0.1:{held.get('port')}"}
+
+    def _is_answered(self, one: tailnet.Tried) -> None:
+        """Whether the last code was taken or refused as it had to be."""
+        newest = next(reversed(self.codes), "")
+        if not newest:
+            return
+        if (one.said in ("closed", "between") or one.said.isdigit()) and self._is_in_the_way():
+            self.codes[newest].proofs += one.asks_first and one.said.isdigit()  # it had the proof before
+            return
+        why = self.codes[newest].is_typed(one.code == newest, one, self._date())
+        if why in (one.said, "gone"):
+            return
+        good = "a code pairs one machine, within ten minutes, until it was typed wrong five times or a newer one was shown"
+        if not one.said and why == "wrong":
+            self._say("R2", "code, taken though a newer one was shown" if one.code in self.codes else "code, any other one is taken", good, "another one than the last does")
+        elif not one.said:
+            self._say("R2", f"code, taken though {OVER[why]}", good, f"it pairs {one.machine}")
+        elif not why:
+            self._say("R2", "code, refused at another machine", "the code that the page shows pairs the machine where it is typed", f"it is refused: {one.said}")
+        else:
+            self._say("R2", "code, refused for another reason", f"the other machine is told the reason: {why}", f"it is told: {one.said}")
 
     def _keeps_to_itself(self, now: dict[str, str]) -> None:
         """A code is told to the tab that asked for it and stands in no file.
@@ -1680,6 +1864,9 @@ class Judge:
         be old after another program's or another tab's, and after the net
         failed it, but never after its own person's."""
         mine = step.get("tab", len(self.stage.tabs) - 1 if step["do"] == "open" else None)
+        self.turns -= {tab for tab, look in before.items() if look.door and not look.door["turning"]}
+        if step["do"] == "press" and step["k"].startswith("machine pages"):
+            self.turns.add(step["tab"])
         if step.get("k") == "theme" and self.chosen:
             self.chosen.settle()
             if self.chosen == self.chosen.was:  # the list ends there, so an arrow chooses nothing
@@ -1689,8 +1876,7 @@ class Judge:
         elif step["do"] == "reload":
             self.shaken.discard(step["tab"])
             self.mistaken.pop(step["tab"], None)
-            was = self.last.get(step["tab"])
-            self.pressed[step["tab"]] = {key for key in self.pressed.get(step["tab"], ()) if key.startswith("machine pages") and was and was.door and was.door["turning"]}  # it keeps what it was turning to
+            self.pressed[step["tab"]] = self._still_turns(step["tab"])
             self.ticked_in.pop(step["tab"], None)
             self.unkept.pop(step["tab"], None)
         if step.get("what") == "the vault is being written":
@@ -1702,6 +1888,11 @@ class Judge:
             self.shown = {tab: at for tab, at in self.shown.items() if tab == mine}
             if step["do"] in ("open", "reload", "show") or mine in before and mine in looks and before[mine].at != looks[mine].at:
                 self.is_current(mine, looks[mine].at)
+
+    def _still_turns(self, tab: int) -> set[str]:
+        """What was pressed in this tab that its page still knows of once it is
+        loaded again: that it was turning the switch, until it showed an end."""
+        return {key for key in self.pressed.get(tab, ()) if key.startswith("machine pages") and tab in self.turns}
 
     def was_gone(self, tab: int) -> bool:
         """Whether the tab took its server for gone since it was compared last.
@@ -2136,6 +2327,9 @@ class Judge:
         asked = self.requests(claim, look)[-1:]
         if not asked:
             return
+        if claim.verb == "pair":
+            self._why_not_paired(claim, said)
+            return
         body, seen = json.loads(asked[0]["body"]), ""
         text = now.get(rel := memory_places(now).get(body.get("id", ""), ""))
         line, note = body.get("request", {}).get("line"), now.get(f"my-vault/{body.get('path')}", "")
@@ -2147,6 +2341,19 @@ class Judge:
             seen = "though it is as it was"
         if seen:
             self._say("R2", f"{claim.verb}, {seen}", f"what the page says of it is so: “{said[:80]}”", "the disk has it as the page asked for it to be changed")
+
+    def _why_not_paired(self, claim: Claim, said: str) -> None:
+        """What the page says of a code that another machine didn't take is
+        what that one's door said to it. A code that isn't one of ours in its
+        form is wrong without a question."""
+        says = next((why for why, words in NOT_PAIRED.items() if words in said), "")
+        if claim.about != world.OLD or not says:
+            return
+        since, typed = self.pairs[claim.tab]
+        code = re.sub(r"[\s-]", "", typed).upper()
+        told = [("" if code == good else "wrong") if reason == "proof" else reason for reason, good in self.stage.net.codes.said[since:]]
+        if says not in told and not (says == "wrong" and not told and not re.fullmatch(f"[{tailnet.door.CODE_SIGNS}]{{{tailnet.door.CODE_LENGTH}}}", code)):
+            self._say("R2", "pair, refused for another reason", f"{claim.about} said: {' and '.join(told) or 'nothing'}, and the page says so", f"it says “{said}”")
 
     def _elsewhere(self, claim: Claim, look: Look) -> str:
         """Whether what a press did to an objective was refused in a view
@@ -2294,6 +2501,8 @@ class Judge:
                 continue  # a view is drawn again, with its form, once the server is back
             if one.is_sent and (is_waiting or look.busy or look.open):
                 continue
+            if one.key.startswith(OF_DRAFTS) and NO_PAGE in look.title and one.at == look.at:
+                one.at = "#/"  # its view is gone with the project: a draft and what was typed for it stand on Home too
             if one.where != "any" and one.at != look.at and not one.is_left:
                 one.is_sent = False  # its answer was read elsewhere, or where the view is narrowed: it has to be there when the person comes back
                 continue
@@ -2644,7 +2853,7 @@ def _twice(judge: Judge, tab: Tab, look: Look, late: dict[str, float]) -> tuple[
 
     def asked(one: dict[str, Any], key: str) -> bool:
         path, by = one["asked"], one.get("by", "")
-        if by and by in judge.pressed.get(number, ()):
+        if by and any(pattern(by).fullmatch(one) for one in judge.pressed.get(number, ())):
             return True  # a page that finds no server doesn't get as far as its question
         about = key.partition(" ")[2] if path == "/api/compact" else ""
         return any(name.startswith(path) and about in name for name in (*look.known, *look.missed)) or any(one["path"].startswith(path) and about in one["body"] for one in look.sent)

@@ -184,9 +184,15 @@ class Site:
             raise SystemExit(f"the server didn't start: {''.join(said)}")
         self.link = said[-1].strip()
 
+    def stop(self) -> None:
+        """As Ctrl-C does, which on Windows can't be sent to one program alone."""
+        self.process.kill() if sys.platform == "win32" else self.process.send_signal(signal.SIGINT)
+        assert self.ended(10)
+
     def kill(self) -> None:
         self.process.kill()
         self.process.wait(10)
+        freed(self.link)
 
     def open(self, url: str | None = None) -> Page:
         page = self.context.new_page()
@@ -354,6 +360,30 @@ def until(holds: Callable[[], bool], within: float = 12) -> None:
     while not holds():
         assert time.monotonic() < end, "never happened"
         time.sleep(0.1)
+
+
+def is_free(port: int) -> bool:
+    """Whether a server can take `port`, as Python's own takes one."""
+    with socket.socket() as asked:
+        if sys.platform != "win32":
+            asked.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            asked.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def freed(link: str) -> None:
+    """Waits for the port of a killed server: a program that it was just
+    starting holds it for some milliseconds more."""
+    port = int(link.split("/")[2].rsplit(":", 1)[1])
+    end = time.monotonic() + 5
+    while not is_free(port):
+        if time.monotonic() > end:
+            holds = subprocess.run(["lsof", "-nP", f"-iTCP:{port}"], capture_output=True, text=True).stdout if shutil.which("lsof") else "?"
+            raise AssertionError(f"port {port} is still held after its server was killed, by\n{holds}")
+        time.sleep(0.02)
 
 
 def answered(site: Site) -> None:

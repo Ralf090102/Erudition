@@ -28,24 +28,28 @@ export const say = text => { if (!S.out) $("said").textContent = text; };
 
 /* --- open edits: every text being typed, by what it changes. `from` is what
    it started with, `now` what stands in the fields, `sent` what was saved
-   last, and `isOpen` whether nobody knows yet what came of that. An edit goes
-   only when it is saved or given up. --- */
+   last, and `isUnheard` whether a save was never answered and none was heard
+   since. An edit goes only when it is saved or given up. --- */
 
 export const edits = new Map();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-export const isChanged = edit => !same(edit.now, edit.from);
+/* Whether nobody knows yet what came of a save. */
+export const isOpen = edit => !!(edit.isSending || edit.isUnheard);
+/* Whether a person's words may stand here only: also what looks like the
+   note's own, while the note may have others by a save that nobody heard of. */
+export const isChanged = edit => !same(edit.now, edit.from) || isOpen(edit) && Object.values(edit.now).some(text => text.trim());
 export function open(key, from, more) {
   if (!edits.has(key)) edits.set(key, {key, from, now: {...from}, sent: null, told: null, asking: false, ...more});
   S.focus = `${Object.keys(from)[0]} ${key}`;
   draw();
 }
 /* Until its answer is there an edit isn't sent again (dom.js). */
-export const sending = edit => Object.assign(edit, {sent: {...edit.now}, told: null, asking: false, isSending: true, isOpen: true});
-export const answered = (edit, {isLost}) => Object.assign(edit, {isSending: false, isOpen: !!isLost});
+export const sending = edit => Object.assign(edit, {sent: {...edit.now}, told: null, asking: false, isSending: true});
+export const answered = (edit, {isLost}) => Object.assign(edit, {isSending: false, isUnheard: isLost || edit.isUnheard});
 /* What was typed since it was sent stays open, on top of what was saved. */
 export function saved(edit) {
   if (same(edit.now, edit.sent)) edits.delete(edit.key);
-  else edit.from = edit.sent;
+  else Object.assign(edit, {from: edit.sent, isUnheard: false});
 }
 
 /* --- what would go with the page. A module says of what it holds: `typed`,
