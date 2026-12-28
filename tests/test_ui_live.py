@@ -197,11 +197,13 @@ def runs(vault, tmp_path) -> Callable[[Tab, bool], Callable[[], int]]:  # noqa: 
         page.server.doctor.command = (sys.executable, "-c", f"open({str(noted)!r}, 'a').write('x'); print('{{}}')")
 
         def ran() -> int:
-            for _ in range(500):
-                if not page.server.doctor.running:
-                    break
+            """Once it has ended, however long a busy machine takes to start its programs: one for each account."""
+            while page.server.doctor.running:
                 time.sleep(0.02)
-            return noted.read_text(encoding="utf-8").count("x") // len([None, *page.server.doctor._accounts_here()]) if noted.exists() else 0
+            programs = noted.read_text(encoding="utf-8").count("x") if noted.exists() else 0
+            runs, left_over = divmod(programs, len([None, *page.server.doctor._accounts_here()]))
+            assert not left_over, f"{programs} programs"
+            return runs
 
         return ran
 
