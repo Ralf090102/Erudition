@@ -39,10 +39,12 @@ Each passes three times with the seeds it had fallen for.
 |---|---|---|---|
 | `test_changes.py::test_only_the_thread_that_started_is_looked_up_when_one_does` | 6 | that the two watches over T3 Code, which look every thread up at their own pace, are through before it counts | it counts what the page's question looks up |
 | `test_changes.py::test_what_is_built_again_and_again_without_a_change_doesnt_make_the_server_look_more_often` | 9 | that things stand still 0.6 s later, by its own clock | it asks until the server itself takes them for unchanged |
-| `test_changes.py::test_a_thread_leaves_the_list_when_its_idle_hours_are_over` | 6, 8 | nothing: it is about when a thread leaves the list | `own_clock`: within two seconds after its idle hours |
+| `test_pins.py::test_the_time_limit_is_for_the_whole_request` | 10 | that PyPI's slow answer ends by itself alone, and not because Erudition gave it up | only an answer that came to its own end counts as one |
+| `test_updates.py::test_a_look_that_fails_is_said_in_health_alone` | 10 | that an answer of the page within 1.5 s didn't wait for PyPI, and a slower one did | a test of its own: PyPI is silent until the page has answered |
+| `test_changes.py::test_a_thread_leaves_the_list_when_its_idle_hours_are_over` | 6, 8, 10 | nothing: it is about when a thread leaves the list | `own_clock`: within two seconds after its idle hours |
 | `test_vaultscan.py::test_notes_that_stay_in_use_are_waited_for_together_and_once` | 7 | nothing: it is about how long a look waits | `own_clock`: 0.3 s for all notes in use together |
 
-The two cured ones still fail when each build counts as a change, and when nothing that was looked up is kept. None is left for the backlog, so the mark `falls_when_stalled` that the prd planned for such tests went out again.
+The four cured ones still fail when what they test is broken: each build counts as a change, nothing that was looked up is kept, the limit isn't for the whole request, the page waits for PyPI. None is left for the backlog, so the mark `falls_when_stalled` that the prd planned for such tests went out again.
 
 ## A planted one
 

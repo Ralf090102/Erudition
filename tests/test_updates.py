@@ -729,19 +729,31 @@ STRANGE = {
 
 @pytest.mark.parametrize("answer", STRANGE)
 def test_a_look_that_fails_is_said_in_health_alone(machine, tab, pypi, monkeypatch, answer):
-    """What was found before still counts, and no answer of the page waits."""
+    """What was found before still counts."""
     pypi.answers[PACKAGE] = STRANGE[answer]
     monkeypatch.setattr(pins, "WAIT_SECONDS", 2)
     machine.pins(NOW)
     machine.looked(LATER, hours_ago=50)
     before, page = latest(machine)["looked_at"], tab(version_look=0)
-    began = time.monotonic()
     asks(page, times=1)
-    assert time.monotonic() - began < 1.5 or answer != "no answer in time"
     until(lambda: latest(machine).get("failed"))
     row = row_of(page)
     assert (row["line"], row["looked"]) == (f"{LATER} is out, not pinned yet.", {"at": before})
     assert [item for item in page.ask("/api/home?poll=1")[1]["waiting"]["items"] if item["kind"] == "update"] == []
+
+
+def test_no_answer_of_the_page_waits_for_pypi(machine, tab, pypi, monkeypatch):
+    """PyPI is silent until the page has answered."""
+    answered = threading.Event()
+    pypi.answers[PACKAGE] = lambda handler: answered.wait(20)
+    monkeypatch.setattr(pins, "WAIT_SECONDS", 15)
+    machine.pins(NOW)
+    machine.looked(LATER, hours_ago=50)
+    asks(tab(version_look=0), times=1)
+    is_silent = not latest(machine).get("failed")
+    answered.set()
+    until(lambda: latest(machine).get("failed"))
+    assert is_silent
 
 
 def test_a_first_look_that_fails_has_no_time_to_give(machine, tab, pypi):
