@@ -35,7 +35,7 @@ class Within:
 
     def _holds(self, took: Mapping[str, float], limit: float, passes: str) -> None:
         def said(what: str) -> str:
-            return f"{what!r} took {took[what]:.3f} s, the limit on this machine is {limit:.3f} s{passes}"
+            return f"{what if what == 'it' else repr(what)} took {took[what]:.3f} s, the limit on this machine is {limit:.3f} s{passes}"
 
         self._note(TOOK, said(max(took, key=lambda what: took[what])))
         slow = "; ".join(said(what) for what in took if not took[what] < limit)

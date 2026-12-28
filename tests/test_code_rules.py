@@ -524,6 +524,7 @@ TIMEOUTS = {
     "test_hook_net.py::test_what_the_net_costs": "runs with the wheels; a machine of CI's is held to nothing",
     "test_lint.py::test_many_held_notes_share_one_wait_and_none_keeps_another_from_its_own": "the wait for notes in use",
     "test_lint_scope.py::test_the_run_takes_no_longer_for_what_is_hidden": "what an account learns from the time a run takes",
+    "test_new_tests.py::test_a_test_that_hangs_ends_with_the_time_and_never_counts_as_passed": "the report, which ends a test that hangs",
     "test_page_data.py::test_the_refresh_asks_forty_slow_threads_at_once_and_a_hanging_one_holds_up_none": "forty waits at once; one never ends",
     "test_render_dashboard.py::test_stop_without_changes_does_not_rewrite": "nothing is waited for",
     "test_render_installed.py::test_a_hanging_version_is_cut_at_the_timeout": "the wait for a program's version",
