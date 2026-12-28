@@ -41,7 +41,7 @@ jobs:
           mkdir -p /d/t
           printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
       - name: Old and new in turns
-        run: python -m pytest -q -s --numprocesses=0 --timeout=600 tests/test_zz_turns.py
+        run: python -m pytest -q -s --numprocesses=0 --timeout=600 tests/test_zz_turns.py tests/test_zz_which.py
         env:
           OLD: ${{ github.workspace }}/old
       - name: The speed test, three times
