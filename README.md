@@ -1080,6 +1080,8 @@ pytest
 - A merged update releases nothing, and starts no run on `main`: the next merge's run covers it.
 - GitHub turns the daily run off after 60 days without activity in the repository. `gh workflow enable dependencies.yml` turns it on again.
 
+**macOS.** A pull request runs on Windows and Linux. The Daily Mac workflow runs the whole suite on macOS once a day when `main` changed, and by hand with `gh workflow run daily-mac.yml`; a release PR runs on all three.
+
 ## Releasing
 
 For maintainers. A version is published only from a release PR's merge, by CI; nobody pushes a tag.

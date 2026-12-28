@@ -5,15 +5,22 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # `Daily Mac` calls it (daily-mac.yml), for the macOS cells of `test` and `upgrade` and the summary. An event has no
+  # inputs, so `inputs.only-macos` is null on a push and a PR, and counts as false.
+  workflow_call:
+    inputs:
+      only-macos:
+        type: boolean
+        required: true
 
 # Every job runs the PR's code, so none of them gets a token that can write.
 permissions:
   contents: read
 
 # A new push to a PR cancels that PR's older run. A push to main gets its own group per commit and
-# is never cancelled: Release waits on main's Tests run.
+# is never cancelled: Release waits on main's Tests run. The daily run of the same commit has a group of its own.
 concurrency:
-  group: tests-${{ github.event.pull_request.number || github.sha }}
+  group: tests-${{ inputs.only-macos && 'mac-' || '' }}${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # No job may have a job-level `if` that is false on pull_request: a skipped job leaves a check run
@@ -21,11 +28,11 @@ concurrency:
 
 # Which cells run (every cell runs the whole suite, split into shards):
 #   ordinary PR    Windows 3.11 in 10 shards; Ubuntu 3.11 and 3.15 in 3 shards each.
-#   push to main   Windows and Ubuntu, both Pythons; Windows in 6 shards. No macOS: the PR already
-#                  ran, and macOS runs before every release on its release PR.
+#   push to main   Windows and Ubuntu, both Pythons; Windows in 6 shards. No macOS: the daily run has it.
 #   release PR     push to main's cells plus macOS, both Pythons in 6 shards each, with the
 #                  smoke test in each Python's first shard.
-# On each of the three, `locked` runs the suite once more, from uv.lock's versions.
+#   daily run      macOS alone, as on a release PR, once a day when `main` changed (daily-mac.yml).
+# On the first three, `locked` runs the suite once more, from uv.lock's versions.
 # macOS runs on Intel: GitHub is short of arm64 Macs and cancels a job no machine picks up in ~15
 # minutes (12-2026: 7 of 40 of ours; github.com/orgs/community/discussions/211885). Intel runs the
 # suite at half the speed or less: a shard took 12 to 19 minutes on 2026-12-22, and one on a slower
@@ -78,8 +85,8 @@ jobs:
       # Windows runners); Windows in WINDOWS_SHARDS, Ubuntu in LINUX_SHARDS, macOS in MACOS_SHARDS. `Tests summary`
       # proves each cell's shards ran every test it collected, once.
       matrix:
-        # macOS jobs wait longest for a runner, so macOS runs on release PRs only.
-        os: ${{ fromJSON(startsWith(github.head_ref, 'release/') && '["windows-latest", "macos-26-intel", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
+        # macOS jobs wait longest for a runner, so macOS runs on release PRs and once a day only.
+        os: ${{ fromJSON(inputs.only-macos && '["macos-26-intel"]' || startsWith(github.head_ref, 'release/') && '["windows-latest", "macos-26-intel", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
         python-version: ["3.11", "3.15"]
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
         exclude:
@@ -174,7 +181,8 @@ jobs:
   tests-summary:
     # Every test, smoke, locked, upgrade and walks job passed, and in each cell (OS and Python version) the shards together
     # ran exactly the tests that cell collected: none missing, none twice (scripts/shard_union.py).
-    # `locked`, `upgrade` and `walks` count by their result alone: no shards to add up.
+    # `locked`, `upgrade` and `walks` count by their result alone: no shards to add up. In a daily run `smoke`, `locked`
+    # and `walks` have to be skipped, and nowhere else may anything be.
     # Not on a cancelled run, so a superseded PR run doesn't leave it red.
     name: Tests summary
     needs: [test, smoke, locked, upgrade, walks]
@@ -184,15 +192,19 @@ jobs:
     env:
       # The cells this event runs, as `<runner.os>-<python>`; must match the test matrix above.
       CELLS: >-
-        ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'Windows-3.11' || 'Windows-3.11 Windows-3.15' }}
-        Linux-3.11 Linux-3.15
-        ${{ startsWith(github.head_ref, 'release/') && 'macOS-3.11 macOS-3.15' || '' }}
+        ${{ inputs.only-macos && 'macOS-3.11 macOS-3.15'
+        || startsWith(github.head_ref, 'release/') && 'Windows-3.11 Windows-3.15 Linux-3.11 Linux-3.15 macOS-3.11 macOS-3.15'
+        || github.event_name == 'pull_request' && 'Windows-3.11 Linux-3.11 Linux-3.15'
+        || 'Windows-3.11 Windows-3.15 Linux-3.11 Linux-3.15' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Every test, smoke, locked, upgrade and walks job passed
         env:
-          RESULTS: ${{ needs.test.result }} ${{ needs.smoke.result }} ${{ needs.locked.result }} ${{ needs.upgrade.result }} ${{ needs.walks.result }}
-        run: test "$RESULTS" = "success success success success success"
+          RESULTS: test=${{ needs.test.result }} smoke=${{ needs.smoke.result }} locked=${{ needs.locked.result }} upgrade=${{ needs.upgrade.result }} walks=${{ needs.walks.result }}
+          WANTED: >-
+            ${{ inputs.only-macos && 'test=success smoke=skipped locked=skipped upgrade=success walks=skipped'
+            || 'test=success smoke=success locked=success upgrade=success walks=success' }}
+        run: test "$RESULTS" = "$WANTED" || { echo "wanted $WANTED"; echo "found  $RESULTS"; exit 1; }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: shard-*
@@ -222,6 +234,7 @@ jobs:
   locked:
     # The suite on exactly uv.lock's versions, with the oldest Python. Every other job installs from
     # pyproject.toml's ranges, so this is the one that tests an update of uv.lock.
+    if: ${{ !inputs.only-macos }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -246,6 +259,7 @@ jobs:
   smoke:
     # The installed `erudition` end to end (tests/test_smoke.py): MCP over
     # stdio, lint, the Stop hook's commit + push, doctor. On macOS it is a step of the test job.
+    if: ${{ !inputs.only-macos }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -279,7 +293,7 @@ jobs:
     # (tests/test_versions.py, marker `wheels`): every shell, a hook, the MCP server, the page's
     # server. And the first of them as a uv tool install that moves into folders of its own, goes
     # back and goes forward beside its running server. And the newest release on PyPI, which has to take
-    # this one beside an account it set up. macOS on release PRs only, as in the test matrix, and with
+    # this one beside an account it set up. macOS as in the test matrix, and with
     # more time: its machine is the slowest. The date and the retries below reach the tests' own installs
     # through `among_releases`; while the date didn't, cryptography was compiled for each install that goes past uv's
     # cache, and on 2026-12-28 one of them took more than its five minutes.
@@ -288,7 +302,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(startsWith(github.head_ref, 'release/') && '["windows-latest", "macos-26-intel", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
+        os: ${{ fromJSON(inputs.only-macos && '["macos-26-intel"]' || startsWith(github.head_ref, 'release/') && '["windows-latest", "macos-26-intel", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -328,6 +342,7 @@ jobs:
     # Playwright isn't in the dev group: only this job, the UI check and the walker need it.
     # The walks take 5 to 6 minutes and have a limit of their own: Ubuntu's mirror took 4 minutes for the browser's
     # fonts on 2026-12-28, where it takes seconds, and a limit for both cut off walks that all held.
+    if: ${{ !inputs.only-macos }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -352,6 +367,7 @@ jobs:
         timeout-minutes: 10
 
   lint:
+    if: ${{ !inputs.only-macos }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -373,6 +389,7 @@ jobs:
     # A real install, then bootstrap and doctor against tests/fixtures/vault
     # with a throwaway home folder and a fake `claude` CLI. Stays on pip on
     # purpose: it proves a plain `pip install .`.
+    if: ${{ !inputs.only-macos }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

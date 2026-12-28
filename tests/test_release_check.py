@@ -736,9 +736,12 @@ def runs_json(*runs: dict) -> str:
     ],
 )
 def test_release_pending(rc, runs, pending):
-    """Whatever `Speed` says of the same commit: red, it stops no release, and running, it holds none up."""
+    """Whatever `Speed` or a daily Mac run says of the same commit: red, it stops no release, and running, it holds none up.
+    The daily run plays the jobs of tests.yml, but it is a run of its own file and of no push."""
     speed = [run("Speed", OTHER, status, conclusion="failure", path=".github/workflows/speed.yml") for status in ("completed", "in_progress")]
-    for beside in ([], *([one] for one in speed)):
+    daily = [run("Daily Mac", OTHER, status, conclusion=conclusion, updated=RECENT, event=event, path=".github/workflows/daily-mac.yml")
+             for event in ("schedule", "workflow_dispatch") for status, conclusion in (("completed", "success"), ("completed", "failure"), ("in_progress", None))]
+    for beside in ([], *([one] for one in [*speed, *daily])):
         assert rc.release_pending(runs_json(*beside, *runs), OTHER, own_run_id=99, now=NOW) is pending
 
 

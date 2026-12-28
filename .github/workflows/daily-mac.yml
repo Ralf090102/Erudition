@@ -1,0 +1,43 @@
+name: Daily Mac
+
+# The whole suite on macOS, each day that `main` changed: Tests runs there for a release PR alone, so a fault on macOS
+# would show at the release. It calls tests.yml, whose jobs are named `mac / …` here: a run by hand on a branch puts none
+# of the names that `main` requires on its commit. Release takes no notice of it, since it asks for a run of `Tests`.
+# How to read it stands in CLAUDE.md.
+#
+# GitHub starts this repo's scheduled runs hours late (`Dependencies`, set to 05:23 UTC, began between 11:46 and 14:30 on
+# the days before 2026-12-29), and five Mac jobs asked for between 15:21 and 16:07 UTC on 2026-12-28 never got a machine.
+# This one should begin between 02:00 and 11:00 UTC; its hour is put right by when the first five began (v23/07).
+on:
+  schedule:
+    - cron: "17 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    # Nothing runs again on a commit whose full run was green. Without an answer everything runs.
+    name: anything new
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      covered: ${{ steps.look.outputs.covered }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Was this commit tested in full
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/daily_mac.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --event "$GITHUB_EVENT_NAME"
+
+  mac:
+    needs: [look]
+    if: ${{ !cancelled() && needs.look.outputs.covered != 'true' }}
+    uses: ./.github/workflows/tests.yml
+    with:
+      only-macos: true

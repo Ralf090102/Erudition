@@ -87,9 +87,11 @@ Originally "Mnemos", renamed to "Erudition" on 2026-08-01 after a name check fou
 - A workflow job whose token can write holds `main`'s copy only (`ref: main`), and no `${{ }}` stands inside a `run:` except a matrix value or `env.SHARDS`. `tests/test_release_workflow.py` lists each job's rights; a new job is added there.
 - Actions are pinned to a full commit with the version in a comment. A dev package whose releases name no publisher on PyPI goes into the `no-publisher` group in `.github/dependabot.yml`.
 - `pytest -m wheels tests/test_versions.py` upgrades between releases built from the repo. It needs the network, and the CI job `upgrade` runs it.
+- `Daily Mac` runs the whole suite on macOS each day that `main` changed (`scripts/daily_mac.py` decides) and by hand (`gh workflow run daily-mac.yml`). It calls `tests.yml` with `only-macos`, so a new job there says with an `if` whether it is for the Macs, and `EVENTS` and `JOBS` in `tests/test_release_workflow.py` hold the names of every event's jobs. Read its last run before a ticket that changes `erudition/` or `tests/` begins. A red one is cured at its cause in the next PR; a job whose Mac GitHub lost is no fault, by the three signs above.
 
 ## Releasing
 
+- Before the PR is opened, the last full `Daily Mac` run is green on `main`'s head, or on a commit from which `main` differs in nothing but `specs/`; else start it by hand and wait for it.
 - Before the PR is opened, `pytest -m speed -n 0` passes on the Mac (CI holds no time on macOS), and main's last `Speed` run has been looked at.
 - A release is a PR from `release/<x>` that sets `__version__` to `<x>`, which must be greater than the current version. Other PRs never change `__version__`: `release-check` rejects that.
 - Merging is the release. After Tests passes on `main`, the Release workflow publishes `<x>` to PyPI and creates the tag `v<x>`.
