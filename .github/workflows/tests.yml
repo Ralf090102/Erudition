@@ -280,8 +280,9 @@ jobs:
     # server. And the first of them as a uv tool install that moves into folders of its own, goes
     # back and goes forward beside its running server. And the newest release on PyPI, which has to take
     # this one beside an account it set up. macOS on release PRs only, as in the test matrix, and with
-    # more time: whatever has no wheel for its newest Python is compiled there, some of it for each install
-    # that goes past uv's cache (25 of 30 minutes on 2026-12-28, all passed).
+    # more time: its machine is the slowest. The date below reaches the tests' own installs through
+    # `among_releases`; while it didn't, cryptography was compiled for each install that goes past uv's
+    # cache, and on 2026-12-28 one of them took more than its five minutes.
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 45 || 30 }}
     strategy:

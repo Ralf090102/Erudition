@@ -4096,6 +4096,7 @@ def test_uvs_program_that_a_session_reads_gets_the_bridge_and_the_launcher_after
 # --- three releases of this repo -------------------------------------------
 
 RELEASES = FIRST, SECOND, THIRD = "0.90.1", "0.90.4", "0.90.5"
+UNTIL = os.environ.get("UV_EXCLUDE_NEWER")
 REPO = Path(erudition.__file__).resolve().parent.parent
 BY_THE_VERSION_IN_USE = f"""
 import os, sys
@@ -4138,7 +4139,10 @@ def built(tmp_path_factory) -> dict[str, bytes]:
 def among_releases(real, shelf, built, monkeypatch) -> dict:  # noqa: F811
     """The world of a machine with some of them; all are on the stand-in for
     PyPI, and what they depend on comes from the real one. The programs on the
-    PATH are git, uv and the system's: the doctors find no `claude`."""
+    PATH are git, uv and the system's: the doctors find no `claude`. `real`
+    takes uv's settings away, so the date that CI sets for its Mac (UNTIL) is
+    put back: without it each install that goes past uv's cache compiles, for
+    minutes, what has no wheel for that machine any more."""
     folder = real["tmp"] / "programs"
     only_own_processes(monkeypatch, real["tmp"])
     folder.mkdir()
@@ -4150,6 +4154,8 @@ def among_releases(real, shelf, built, monkeypatch) -> dict:  # noqa: F811
         git = folder
     monkeypatch.setenv("PATH", os.pathsep.join(map(str, (real["bin"], folder, git, *system))))
     monkeypatch.setenv("UV_CACHE_DIR", str(shelf / "uv-cache"))
+    if UNTIL:
+        monkeypatch.setenv("UV_EXCLUDE_NEWER", UNTIL)
     monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
     monkeypatch.setattr(upgrade, "PYPI_INDEX", "https://pypi.org/simple")
     assert shutil.which("claude") is None and Path(shutil.which("uv") or "").parent == folder
