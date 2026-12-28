@@ -453,6 +453,16 @@ def test_the_summary_wants_what_the_event_runs(event):
             assert _filled(passed["env"]["RESULTS"], {**facts, **ended, f"needs.{job}.result": other}) != given["WANTED"], (job, other)
 
 
+def test_the_summary_is_red_when_what_it_checks_is():
+    """It runs also after a job that failed (GitHub takes a required check that was skipped for a passed one), and Tests
+    carries on after one error alone: the first try to hand in what ran, which has a second."""
+    jobs = _yaml(_read("tests"))["jobs"]
+    summary = jobs["tests-summary"]
+    assert summary["if"] == "${{ !cancelled() }}"
+    assert not [step for step in summary["steps"] if "if" in step]
+    assert [(name, one.get("id")) for name, job in jobs.items() for one in (job, *job["steps"]) if "continue-on-error" in one] == [("test", "handed-in")]
+
+
 def test_the_daily_run_neither_waits_for_a_pushs_run_nor_ends_one():
     group = _yaml(_read("tests"))["concurrency"]
     groups = {event: _filled(group["group"], facts) for event, facts in EVENTS.items()}
@@ -468,6 +478,7 @@ def test_the_daily_run_starts_by_the_clock_and_by_hand_and_calls_tests_for_the_m
     assert tests["on"]["workflow_call"] == {"inputs": {"only-macos": {"type": "boolean", "required": True}}}
     look, mac = daily["jobs"]["look"], daily["jobs"]["mac"]
     assert (mac["uses"], mac["with"], mac["needs"]) == ("./.github/workflows/tests.yml", {"only-macos": True}, ["look"])
+    assert not {"name", "secrets"} & mac.keys()
     assert look["outputs"] == {"covered": "${{ steps.look.outputs.covered }}"}
     [asked] = [step["run"] for step in _steps(look) if "run" in step]
     assert asked.startswith(f'python3 scripts/already_tested.py --workflow daily-mac.yml --last-job "mac / {tests["jobs"]["tests-summary"]["name"]}" ')
