@@ -1502,8 +1502,8 @@ class OpenDoor:
         self.visitor = self.visits("desk-pc")
 
     def way(self, machine: ui_world.Tailscale) -> door.Way:
-        return door.Way(tailscale.Tailscale(machine.command), ui_world.dialer(self.tailnet.folder, self.tailnet.port),
-                        lambda: ssl.create_default_context(cafile=self.tailnet.trusted))
+        return door.Way(tailscale.Tailscale(machine.command, answers_in=ui_world.PATIENT), ui_world.dialer(self.tailnet.folder, self.tailnet.port),
+                        lambda: ssl.create_default_context(cafile=self.tailnet.trusted), within=ui_world.PATIENT)
 
     def starts(self, account: str = "personal", **limits: float) -> ui.Server:
         server = ui.Server(ui_world.config(), ui.Limits(**limits), ("true",), range(*OWN_PORTS), started_as=account, way=self.way(self.laptop))

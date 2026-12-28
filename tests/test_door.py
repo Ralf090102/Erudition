@@ -183,7 +183,7 @@ class World:
     def starts(self, **limits: float) -> door.Host:
         """The host of a server that starts on what is there."""
         self.entrance = Entrance(*self.entrance.taken)
-        asked = tailscale.Tailscale(self.tailscale.command, answers_in=5, changes_in=limits.pop("changes_in", 5))
+        asked = tailscale.Tailscale(self.tailscale.command, answers_in=ui_world.PATIENT, changes_in=limits.pop("changes_in", ui_world.PATIENT))
         return door.Host(self.vault, asked, self.entrance, lambda: self.cannot_tell, self.tells, door.Limits(**limits), lambda: self.now)
 
     def tells(self) -> None:
@@ -412,8 +412,8 @@ def test_a_file_that_is_held_through_a_whole_start_opens_the_door_once_it_is_fre
         world.host.begin()
         ui_world.until(lambda: len(tried) >= 12)  # it goes on looking
         assert world.host.state()["trouble"] == door.HELD and world.entrance.port is None
-    ui_world.until(lambda: world.entrance.port == world.book.port, within=5)
-    ui_world.until(lambda: world.host.state()["trouble"] is None, within=5)
+    ui_world.until(lambda: world.entrance.port == world.book.port)
+    ui_world.until(lambda: world.host.state()["trouble"] is None)
     assert None not in world.told, "nobody knew that it is off"
 
 
@@ -427,7 +427,7 @@ def test_a_file_that_is_held_for_a_while_doesnt_end_the_looking(world, monkeypat
         os.utime(world.host.book.path, (1, 1))
         ui_world.until(lambda: len(tried) >= 12)  # it goes on looking
     world.tailscale.becomes(serve={})
-    ui_world.until(lambda: list(world.tailscale.entries) == [world.address], within=5)
+    ui_world.until(lambda: list(world.tailscale.entries) == [world.address])
     assert world.entrance.port == port and world.told == [f"https://{world.address}"]
 
 
@@ -444,8 +444,8 @@ def test_turned_off_while_its_file_is_held_the_other_machines_hear_of_it_once_it
         patched.setattr(door.Book, "forget", is_held)
         assert world.host.turn_off()
         assert world.entrance.port is None and world.book.on
-    ui_world.until(lambda: not world.book.on, within=5)
-    ui_world.until(lambda: world.told[-1] is None, within=5)
+    ui_world.until(lambda: not world.book.on)
+    ui_world.until(lambda: world.told[-1] is None)
 
 
 def test_nor_does_one_that_is_held_just_after_a_look(world, monkeypatch):
@@ -676,8 +676,8 @@ def test_tailscale_that_comes_up_after_the_server_is_heard_of(world):
     ui_world.until(lambda: world.host.trouble)
     assert world.host.is_on and "isn't running" in world.host.trouble
     world.tailscale.plays()
-    ui_world.until(lambda: lets_in(world, headers(world)), within=5)
-    ui_world.until(lambda: world.host.trouble is None, within=5)
+    ui_world.until(lambda: lets_in(world, headers(world)))
+    ui_world.until(lambda: world.host.trouble is None)
 
 
 def test_a_renamed_machine_has_a_new_address_and_no_entry_of_the_old_one(world):
@@ -685,9 +685,9 @@ def test_a_renamed_machine_has_a_new_address_and_no_entry_of_the_old_one(world):
     world.host.turn_on()
     old, name = world.address, f"new-laptop.{ui_world.TAILNET}"
     world.tailscale.becomes(name=name, certs=[name])
-    ui_world.until(lambda: world.book.name == name, within=5)
+    ui_world.until(lambda: world.book.name == name)
     assert world.address.startswith("new-laptop.") and world.address in world.tailscale.entries
-    ui_world.until(lambda: world.told[-1] == f"https://{world.address}", within=5)
+    ui_world.until(lambda: world.told[-1] == f"https://{world.address}")
     assert lets_in(world, headers(world)) and lets_in(world, headers(world, Host=old, Origin=f"https://{old}")) is None
 
 
@@ -698,8 +698,8 @@ def test_an_entry_that_leads_elsewhere_moves_the_door(world):
     world.host.turn_on()
     old = world.book.port
     world.tailscale.entry(old, "http://127.0.0.1:9000")
-    ui_world.until(lambda: world.book.port != old and old not in world.book.entries, within=5)
-    ui_world.until(lambda: world.told[-1] == f"https://{world.address}", within=5)
+    ui_world.until(lambda: world.book.port != old and old not in world.book.entries)
+    ui_world.until(lambda: world.told[-1] == f"https://{world.address}")
     assert world.entrance.port == world.book.port and lets_in(world, headers(world))
     assert world.tailscale.entries[f"my-laptop.{ui_world.TAILNET}:{old}"] == {"/": "http://127.0.0.1:9000"}
 
@@ -988,7 +988,7 @@ class Two:
         self.serving = self.serves(self.answers)
         self.visitor = self.visits()
 
-    def visits(self, within: float = 5, **changed) -> door.Visitor:
+    def visits(self, within: float = ui_world.PATIENT, **changed) -> door.Visitor:
         way = {"tailscale": tailscale.Tailscale(self.desk.command), "dial": ui_world.dialer(self.tailnet.folder, self.tailnet.port),
                "trust": lambda: ssl.create_default_context(cafile=self.tailnet.trusted), "within": within}
         return door.Visitor(self.folder / "desk", door.Way(**{**way, **changed}), "desk-pc")
@@ -1013,6 +1013,10 @@ class Two:
 
     def pairs(self, code: str | None = None, address: str | None = None) -> door.Answer:
         return self.visitor.pair("my-laptop", address or self.address, code or self.world.host.new_code())
+
+    def has_paired(self) -> None:
+        """Where the pairing isn't what the test is about."""
+        assert self.pairs() == door.Answer()
 
     def opens(self, address: str | None = None, account: str = "personal") -> door.Answer:
         return self.visitor.open("my-laptop", address or self.address, account, "http://127.0.0.1:21600/", "my-vault")
@@ -1065,42 +1069,41 @@ def test_a_wrong_code_is_never_sent(two):
 
 
 def test_who_or_what_stands_in_the_way_is_told_apart(two):
-    two.pairs()
-    seen = {}
+    two.has_paired()
+    seen, answers = {}, threading.Event()
 
-    def tries(cause: str, address: str | None = None, account: str = "personal") -> None:
-        begun = time.monotonic()
+    def tries(cause: str, address: str | None = None, account: str = "personal", within: float = ui_world.PATIENT) -> None:
+        two.visitor, begun = two.visits(within), time.monotonic()
         seen[cause] = two.opens(address, account).reason
-        assert time.monotonic() - begun < 6, cause
+        assert time.monotonic() - begun < ui_world.PATIENT / 2, cause
 
-    two.visitor = two.visits(within=1.5)
     laptop, desk = two.world.tailscale, two.desk
     tries("no access there", account="gone")
     desk.becomes(backend="Stopped")
     tries("Tailscale is stopped here")
     desk.becomes(backend="Running")
     desk.plays("mute")
-    tries("Tailscale is silent here")
+    tries("Tailscale is silent here", within=4)
     desk.plays()
     tries("no such name", f"https://attic.{ui_world.TAILNET}:{two.world.book.port}")
     serve = laptop.is_now["serve"]
     laptop.becomes(serve={})
     tries("refused")
     laptop.plays("drops")
-    tries("dropped, though it is online")
+    tries("dropped, though it is online", within=4)
     laptop.becomes(online=False)
-    tries("asleep")
+    tries("asleep", within=4)
     laptop.becomes(online=True, serve=serve, plays=[])
     two.serves(lambda path, body, headers: (500, b"{}"))
     tries("an answer of another kind")
-    two.serves(lambda path, body, headers: time.sleep(3) or (200, {}))
-    tries("no answer once connected")
+    two.serves(lambda path, body, headers: (200, {"waited": answers.wait(ui_world.PATIENT)}))
+    tries("no answer once connected", within=4)
+    answers.set()
     two.serves(two.answers)
     two.world.host.remove(two.world.host.pairings()[0].id)
     tries("removed there")
-    two.pairs()
+    two.has_paired()
     two.serving.closes()
-    two.visitor = two.visits()  # Windows refuses a closed port only after two seconds.
     tries("the page's server is gone")
     two.serves(two.answers)
     assert seen == {"no access there": "account", "Tailscale is stopped here": "here", "Tailscale is silent here": "here", "no such name": "away", "refused": "off",
@@ -1109,7 +1112,7 @@ def test_who_or_what_stands_in_the_way_is_told_apart(two):
 
 
 def test_a_machine_that_knows_the_pairing_no_more_can_be_paired_again(two):
-    two.pairs()
+    two.has_paired()
     two.world.host.remove(two.world.host.pairings()[0].id)
     assert two.opens() == door.Answer("unpaired") and door.paired_with(two.folder / "desk") == frozenset()
     assert two.pairs() == door.Answer() and two.opens().link
@@ -1125,14 +1128,14 @@ def test_it_connects_to_no_other_address(two, address):
     dialed, port = [], str(two.world.book.port)
     if isinstance(address, str):
         address = address.format(port=port, wide="".join(chr(ord(digit) + 0xFEE0) for digit in port))
-    two.pairs()
+    two.has_paired()
     two.visitor = two.visits(dial=lambda *asked: dialed.append(asked))
     assert two.visitor.open("my-laptop", address, "personal", "http://127.0.0.1:21600/", "my-vault").reason == "other"
     assert two.visitor.pair("my-laptop", address, "ABCDEFGH").reason == "other" and dialed == []
 
 
 def test_nothing_is_sent_to_who_has_another_names_certificate(two):
-    two.pairs()
+    two.has_paired()
     two.serving.heard.clear()
     dial = ui_world.dialer(two.tailnet.folder, two.tailnet.port)
     two.tailnet._made_by.contexts[f"my-laptop.{ui_world.TAILNET}"] = two.tailnet._made_by.of(f"desk-pc.{ui_world.TAILNET}")
@@ -1167,7 +1170,7 @@ def test_a_certificate_the_system_trusts_is_good_for_its_own_name_only(two, monk
 
 
 def test_the_environment_changes_neither_whom_it_trusts_nor_its_way(two, monkeypatch, tmp_path):
-    two.pairs()
+    two.has_paired()
     two.serving.heard.clear()
     for name in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
         monkeypatch.setenv(name, str(two.tailnet.trusted))
@@ -1181,7 +1184,7 @@ def test_the_environment_changes_neither_whom_it_trusts_nor_its_way(two, monkeyp
 
 
 def test_a_redirect_is_not_followed(two):
-    two.pairs()
+    two.has_paired()
     elsewhere = Host(0, lambda path, body, headers: (200, {}))
     two.serves(lambda path, body, headers: (307, b"", ("Location", f"http://127.0.0.1:{elsewhere.server.server_address[1]}{path}")))
     assert two.opens().reason == "other" and two.pairs("ABCDEFGH").reason == "other" and elsewhere.heard == []
@@ -1190,7 +1193,7 @@ def test_a_redirect_is_not_followed(two):
 
 @pytest.mark.parametrize("answer", [{}, {"proof": None}, {"proof": "0" * 64}, {"proof": 3}, {"token": "x"}, {"paired": True}, [], b"\xff", b"[" * 60_000, b"x" * 9_000_000])
 def test_a_program_in_its_place_gets_a_nonce_and_no_more(two, answer):
-    two.pairs()
+    two.has_paired()
     program = two.serves(lambda path, body, headers: (200, answer))
     assert two.opens().reason == "other" and two.pairs("ABCDEFGH").reason in ("other", "wrong")
     assert all(body.keys() <= {"id", "nonce"} for _, body in program.heard) and program.heard
@@ -1199,7 +1202,7 @@ def test_a_program_in_its_place_gets_a_nonce_and_no_more(two, answer):
 
 def test_one_that_passes_everything_on_from_another_address_gets_no_secret(two):
     """It holds a machine of the tailnet, and the synced file leads to it."""
-    two.pairs()
+    two.has_paired()
     real, heard = two.serving, []
     attic = two.tailnet.machine("attic")
 
@@ -1218,13 +1221,13 @@ def test_one_that_passes_everything_on_from_another_address_gets_no_secret(two):
 
 
 def test_a_link_is_made_of_a_token_alone(two, monkeypatch):
-    two.pairs()
+    two.has_paired()
     monkeypatch.setitem(globals(), "token_for", lambda account, visit: "x&next=https://example.com")
     assert two.opens().reason == "other"
 
 
 def test_the_hosts_file_alone_opens_nothing(two):
-    two.pairs()
+    two.has_paired()
     [pairing] = two.world.book.pairings
     ui_world.write(two.folder / "desk", f".erudition/{door.PAIRED}", json.dumps({"my-laptop": pairing.hash}))
     assert two.opens().reason in ("unpaired", "other")
@@ -1233,7 +1236,7 @@ def test_the_hosts_file_alone_opens_nothing(two):
 
 @pytest.mark.parametrize("text", ["", "[]", "{", '{"my-laptop": 3}', '{"my-laptop": "short"}'])
 def test_a_visitors_file_that_is_cut_short_pairs_with_nobody(two, text):
-    two.pairs()
+    two.has_paired()
     ui_world.write(two.folder / "desk", f".erudition/{door.PAIRED}", text)
     assert door.paired_with(two.folder / "desk") == frozenset() and two.opens() == door.Answer("unpaired")
     assert two.pairs() == door.Answer() and two.opens().link
@@ -1264,6 +1267,6 @@ def test_a_visitors_file_that_another_program_holds_forgets_no_machine(two, monk
 
 
 def test_it_is_paired_with_nobody_once_a_release_shuts_it(two, monkeypatch):
-    two.pairs()
+    two.has_paired()
     monkeypatch.setattr(door, "RELEASED", False)
     assert door.paired_with(two.folder / "desk") == frozenset()

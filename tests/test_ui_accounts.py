@@ -1110,6 +1110,7 @@ class Browser(Client):
 @pytest.fixture
 def machines(tmp_path, vault, monkeypatch):
     both = ui_world.Machines(tmp_path, vault, range(*OWN_PORTS), _own_doors()[1])
+    both.within = ui_world.PATIENT
     for name, its_vault in both.vaults.items():
         with monkeypatch.context() as its:
             its.setenv("ERUDITION_HOST", name)
@@ -1158,6 +1159,7 @@ def test_each_machine_opens_the_others_page_for_whoever_asks(start, machines):
 def test_why_another_machines_page_didnt_open(start, machines):
     """The seven reasons, each for its cause and in 6 s. A work account is
     told the reason and no word of the system's."""
+    machines.within = 5
     host, visitor = (start(env=machines.environment(name)) for name in ("my-laptop", "desk-pc"))
     host.login(), visitor.login()
     pairs(machines, host, visitor, "my-laptop")
