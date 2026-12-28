@@ -29,6 +29,7 @@ from conftest import approve
 from erudition import commands, sessions
 from erudition.access import AccountView, load_lock
 from erudition.sessions import PROVIDERS, AutoCompaction, Record, Split, compacts_at, known_window, recent, split_for, story
+from lifelines import Lifelines
 from page_world import ends, launched, messaged
 from ui_world import link
 
@@ -662,9 +663,9 @@ with open(here / "runs.jsonl", "a", encoding="utf-8") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "env": env, "cwd": os.getcwd()}) + "\n")
 mode = (here / "mode").read_text(encoding="utf-8")
 if mode == "hang":
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-    (here / "pids").write_text(f"{os.getpid()} {child.pid}", encoding="utf-8")
-    time.sleep(60)
+    hangs = (here / "lifeline").read_text(encoding="utf-8") + "; import time; time.sleep(60)"
+    subprocess.Popen([sys.executable, "-c", hangs])
+    exec(hangs)
 if mode == "junk":
     print("not json")
     sys.exit(0)
@@ -852,29 +853,14 @@ def test_notes_count_from_the_last_compaction(tmp_path):
     assert read(log.data(), tmp_path).note_chars == {"A.md": 3051}
 
 
-def gone(pid: int) -> bool:
-    if os.name == "nt":
-        import subprocess
-
-        found = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True, timeout=30)
-        return str(pid) not in found.stdout
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return True
-    return False
-
-
 def test_a_hanging_claude_is_killed_with_its_child(claude, record, tmp_path):
     claude.set("hang")
+    lifelines = Lifelines()
+    (claude.folder / "lifeline").write_text(lifelines.line, encoding="utf-8")
     begun = time.monotonic()
-    assert split_for(CLAUDE, record, "personal", None, tmp_path / "cache", timeout=5) is None
-    assert time.monotonic() - begun < 20
-    pids = [int(p) for p in (claude.folder / "pids").read_text(encoding="utf-8").split()]
-    deadline = time.monotonic() + 10
-    while not all(gone(p) for p in pids) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert all(gone(p) for p in pids)
+    assert split_for(CLAUDE, record, "personal", None, tmp_path / "cache", timeout=10) is None
+    assert time.monotonic() - begun < 25
+    assert lifelines.told(programs=2) == "2 began, 2 ended"
     assert record.tokens == 60_000
 
 

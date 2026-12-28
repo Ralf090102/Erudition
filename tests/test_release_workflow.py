@@ -8,6 +8,8 @@ Then every workflow, parsed (v21/11): each job's rights, what its shell gets to 
 rule is a function from a file's text to what breaks it, and is shown to catch a broken file."""
 
 import importlib.util
+import itertools
+import json
 import re
 from pathlib import Path
 
@@ -158,6 +160,54 @@ def _uncommented(text: str) -> str:
     return "" if text.startswith("#") else re.sub(r" +#.*$", "", text) if text[:1] not in ("'", '"') else text
 
 
+# What GitHub makes of the expressions in them, as far as these files use them.
+
+SAYS = {"startsWith": lambda text, start: (text or "").lower().startswith(start.lower()), "fromJSON": json.loads, "cancelled": lambda: False}
+
+
+def _said(expression: str, facts: dict[str, object]) -> object:
+    """`&&` and `||` hand on one of their values, as Python's `and` and `or`. A name that `facts` lacks is an error here,
+    where GitHub would take it for null."""
+    def in_python(part: re.Match[str]) -> str:
+        if part["text"]:
+            return repr(part["text"][1:-1].replace("''", "'"))
+        if part["name"]:
+            return f"facts[{part['name']!r}]"
+        return {"&&": " and ", "||": " or ", "!": " not "}[part["sign"]]
+
+    parts = r"(?P<text>'(?:[^']|'')*')|(?P<name>[A-Za-z_][\w-]*(?:\.[\w-]+)+)|(?P<sign>&&|\|\||!(?!=))"
+    return eval(re.sub(parts, in_python, expression.strip()), {**SAYS, "facts": facts})  # noqa: S307
+
+
+def _filled(value: object, facts: dict[str, object]) -> object:
+    """A value of the file with its expressions worked out."""
+    if not isinstance(value, str):
+        return value
+    if whole := re.fullmatch(r"\$\{\{((?:(?!\}\}).)*)\}\}", value.strip()):
+        return _said(whole[1], facts)
+    return re.sub(r"\$\{\{(.*?)\}\}", lambda found: str(_said(found[1], facts) or ""), value)
+
+
+def _cells(job: dict, facts: dict[str, object]) -> list[dict[str, object]]:
+    matrix = {axis: _filled(values, facts) for axis, values in job.get("strategy", {}).get("matrix", {}).items() if axis != "exclude"}
+    left_out = [{axis: _filled(value, facts) for axis, value in one.items()} for one in job.get("strategy", {}).get("matrix", {}).get("exclude", [])]
+    cells = [dict(zip(matrix, cell, strict=True)) for cell in itertools.product(*matrix.values())]
+    return [cell for cell in cells if not any(one.items() <= cell.items() for one in left_out)]
+
+
+def runs(name: str, facts: dict[str, object]) -> list[str]:
+    """The jobs of a workflow that run, under the names that GitHub shows."""
+    shown = []
+    for key, job in _yaml(_read(name))["jobs"].items():
+        condition = job.get("if", True)
+        if not (_said(re.sub(r"^\$\{\{(.*)\}\}$", r"\1", condition), facts) if isinstance(condition, str) else condition):
+            continue
+        for cell in _cells(job, facts):
+            given = _filled(job["name"], {**facts, **{f"matrix.{axis}": value for axis, value in cell.items()}}) if "name" in job else None
+            shown.append(str(given) if given else f"{key} ({', '.join(map(str, cell.values()))})" if cell else key)
+    return shown
+
+
 WORKFLOWS = sorted((GITHUB / "workflows").glob("*.yml"))
 
 
@@ -172,6 +222,7 @@ def _steps(job: dict) -> list[dict]:
 READ = {"contents": "read"}
 MAIN_ONLY = {"ref": "main", "persist-credentials": False}
 RIGHTS = {
+    "daily-mac": {"look": {"contents": "read", "actions": "read"}, "mac": READ},
     "dependencies": {"judge": {"contents": "read", "pull-requests": "read", "checks": "read"},
                      "act": {"contents": "write", "pull-requests": "write"}},
     "mutation": {"mutmut": READ},
@@ -208,11 +259,11 @@ def shell_gets_text(text: str) -> list[str]:
 
 
 def unpinned(text: str) -> list[str]:
-    """Actions that aren't pinned to a full commit with the version beside it."""
+    """Actions that aren't pinned to a full commit with the version beside it. A file of this repo is of the same commit."""
     used = [step["uses"] for job in _yaml(text)["jobs"].values() for step in _steps(job) if "uses" in step]
     used += [job["uses"] for job in _yaml(text)["jobs"].values() if "uses" in job]
     pinned = re.findall(r"^ *(?:- )?uses: ([\w./-]+@[0-9a-f]{40}) # v\d+\.\d+\.\d+$", text, flags=re.MULTILINE)
-    return [action for action in used if action not in pinned]
+    return [action for action in used if action not in pinned and not action.startswith("./")]
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.stem)
@@ -257,6 +308,7 @@ jobs:
     (unpinned, " # v4.4.0", " # v4"),
     (unpinned, "11d5960a326750d5838078e36cf38b85af677262", "11d5960"),
     (unpinned, "11d5960a326750d5838078e36cf38b85af677262", "main"),
+    (unpinned, "    runs-on: ubuntu-latest\n", "    uses: someone/else/.github/workflows/tests.yml@main\n"),
 ])
 def test_each_rule_catches_a_file_that_breaks_it(rule, before, after):
     assert rule(GOOD) == []
@@ -342,6 +394,102 @@ def test_the_packages_without_a_publisher_are_ones_this_repo_asks_for():
         assert f'"{name}>=' in project, name
 
 
+NOT_DAILY = "${{ !inputs.only-macos }}"
+
+
+def _event(name: str, head_ref: str = "", only_macos: bool | None = None) -> dict[str, object]:
+    return {"github.event_name": name, "github.head_ref": head_ref, "github.sha": "a" * 40, "github.event.pull_request.number": 7 if head_ref else None,
+            "inputs.only-macos": only_macos}
+
+
+EVENTS = {"an ordinary PR": _event("pull_request", "fix/a-thing"), "a release PR": _event("pull_request", "release/1.0.0"), "a push to main": _event("push"),
+          "the daily Mac run": _event("schedule", only_macos=True), "the daily Mac run, by hand": _event("workflow_dispatch", only_macos=True)}
+
+
+def _shards(os: str, *pythons: str, of: int) -> list[str]:
+    return [f"test ({os}, {python}, {shard})" for python in pythons for shard in range(1, of + 1)]
+
+
+LINUX, BOTH = _shards("ubuntu-latest", "3.11", "3.15", of=3), ("windows-latest", "ubuntu-latest")
+ALWAYS = [*LINUX, *(f"{job} ({os})" for job in ("smoke", "upgrade") for os in BOTH), *(f"walks ({what}, {part})" for what in ("teeth", "saved") for part in (1, 2)),
+          "locked", "lint", "bootstrap-smoke", "Tests summary"]
+ON_MACS = [*_shards("macos-26-intel", "3.11", "3.15", of=6), "upgrade (macos-26-intel)"]
+JOBS = {"an ordinary PR": [*ALWAYS, *_shards("windows-latest", "3.11", of=10), "release-check"],
+        "a release PR": [*ALWAYS, *_shards("windows-latest", "3.11", "3.15", of=6), *ON_MACS, "release-check"],
+        "a push to main": [*ALWAYS, *_shards("windows-latest", "3.11", "3.15", of=6)],
+        "the daily Mac run": [*ON_MACS, "Tests summary"], "the daily Mac run, by hand": [*ON_MACS, "Tests summary"]}
+
+
+@pytest.mark.parametrize("event", EVENTS)
+def test_each_event_runs_these_jobs_of_tests(event):
+    """By the names that GitHub shows, which `main` requires and Dependabot's check reads."""
+    assert sorted(runs("tests", EVENTS[event])) == sorted(JOBS[event])
+
+
+SYSTEMS = {"windows-latest": "Windows", "ubuntu-latest": "Linux", "macos-26-intel": "macOS"}
+
+
+@pytest.mark.parametrize("event", EVENTS)
+def test_the_summary_wants_what_the_event_runs(event):
+    """Its list of cells, how many shards each has, and which jobs may be left out: only the daily run's. A cell's own
+    job and the summary count the shards each for itself."""
+    facts, workflow = EVENTS[event], _yaml(_read("tests"))
+    test, summary = workflow["jobs"]["test"], workflow["jobs"]["tests-summary"]
+    shards = {}
+    for cell in _cells(test, facts):
+        said = _filled(test["env"]["SHARDS"], {**facts, **{f"matrix.{axis}": value for axis, value in cell.items()}})
+        shards.setdefault((SYSTEMS[cell["os"]], cell["python-version"], said), []).append(cell["shard"])
+    assert all(ran == list(range(1, of + 1)) for (_, _, of), ran in shards.items())
+    assert {of for (_, _, of) in shards} <= {_filled(workflow["env"][f"{system.upper()}_SHARDS"], facts) for system in ("Windows", "Linux", "macOS")}
+    assert sorted(_filled(summary["env"]["CELLS"], facts).split()) == sorted(f"{system}-{python}" for system, python, _ in shards)
+    ended = {f"needs.{job}.result": "success" if any(name.split(" (")[0] == job for name in JOBS[event]) else "skipped" for job in summary["needs"]}
+    passed = _step(summary, "Every test, smoke, locked, upgrade and walks job passed")
+    given = {name: _filled(value, {**facts, **ended}) for name, value in passed["env"].items()}
+    assert given["RESULTS"] == given["WANTED"]
+    assert passed["run"].startswith('test "$RESULTS" = "$WANTED" || {') and passed["run"].endswith("exit 1; }")
+    for job in summary["needs"]:
+        for other in {"success", "skipped", "failure", "cancelled"} - {ended[f"needs.{job}.result"]}:
+            assert _filled(passed["env"]["RESULTS"], {**facts, **ended, f"needs.{job}.result": other}) != given["WANTED"], (job, other)
+
+
+def test_the_summary_is_red_when_what_it_checks_is():
+    """It runs also after a job that failed (GitHub takes a required check that was skipped for a passed one), and Tests
+    carries on after one error alone: the first try to hand in what ran, which has a second."""
+    jobs = _yaml(_read("tests"))["jobs"]
+    summary = jobs["tests-summary"]
+    assert summary["if"] == "${{ !cancelled() }}"
+    assert not [step for step in summary["steps"] if "if" in step]
+    assert [(name, one.get("id")) for name, job in jobs.items() for one in (job, *job["steps"]) if "continue-on-error" in one] == [("test", "handed-in")]
+
+
+def test_the_daily_run_neither_waits_for_a_pushs_run_nor_ends_one():
+    group = _yaml(_read("tests"))["concurrency"]
+    groups = {event: _filled(group["group"], facts) for event, facts in EVENTS.items()}
+    assert groups["a push to main"] == f"tests-{'a' * 40}" != groups["the daily Mac run"]
+    assert [event for event, facts in EVENTS.items() if _filled(group["cancel-in-progress"], facts)] == ["an ordinary PR", "a release PR"]
+
+
+def test_the_daily_run_starts_by_the_clock_and_by_hand_and_calls_tests_for_the_macs_alone():
+    """No push starts it: on `main` each would take a dozen Macs."""
+    daily, tests = _yaml(_read("daily-mac")), _yaml(_read("tests"))
+    assert (daily["name"], set(daily["on"]), len(daily["on"]["schedule"])) == ("Daily Mac", {"schedule", "workflow_dispatch"}, 1)
+    assert set(tests["on"]) == {"push", "pull_request", "workflow_call"}
+    assert tests["on"]["workflow_call"] == {"inputs": {"only-macos": {"type": "boolean", "required": True}}}
+    look, mac = daily["jobs"]["look"], daily["jobs"]["mac"]
+    assert (mac["uses"], mac["with"], mac["needs"]) == ("./.github/workflows/tests.yml", {"only-macos": True}, ["look"])
+    assert not {"name", "secrets"} & mac.keys()
+    assert look["outputs"] == {"covered": "${{ steps.look.outputs.covered }}"}
+    [asked] = [step["run"] for step in _steps(look) if "run" in step]
+    assert asked.startswith(f'python3 scripts/already_tested.py --workflow daily-mac.yml --last-job "mac / {tests["jobs"]["tests-summary"]["name"]}" ')
+
+
+@pytest.mark.parametrize("covered, goes_on", [("true", False), ("false", True), ("", True)])
+def test_the_macs_are_left_out_only_when_the_look_says_so(covered, goes_on):
+    """`""`: the look failed, or its machine was lost."""
+    condition = _yaml(_read("daily-mac"))["jobs"]["mac"]["if"]
+    assert bool(_filled(condition, {"needs.look.outputs.covered": covered})) is goes_on and "!cancelled()" in condition
+
+
 def test_the_job_from_the_lock_runs_on_the_oldest_python_and_the_summary_needs_it():
     jobs = _yaml(_read("tests"))["jobs"]
     locked, summary = jobs["locked"], jobs["tests-summary"]
@@ -354,8 +502,7 @@ def test_the_job_from_the_lock_runs_on_the_oldest_python_and_the_summary_needs_i
     assert runs[-1].startswith("uv run --no-sync pytest ")
     assert summary["needs"] == ["test", "smoke", "locked", "upgrade", "walks"]
     passed = _step(summary, "Every test, smoke, locked, upgrade and walks job passed")
-    assert passed["env"]["RESULTS"] == " ".join(f"${{{{ needs.{job}.result }}}}" for job in summary["needs"])
-    assert passed["run"] == 'test "$RESULTS" = "success success success success success"'
+    assert passed["env"]["RESULTS"] == " ".join(f"{job}=${{{{ needs.{job}.result }}}}" for job in summary["needs"])
 
 
 def test_the_names_that_main_requires_are_jobs_of_tests_and_speed():
@@ -375,7 +522,7 @@ def test_speed_reports_on_every_pull_request_and_is_green_only_when_each_system_
     """A job that an `if` of its own leaves out is no success to the merge gate, and GitHub lets it pass as one."""
     tests, speed = _yaml(_read("tests")), _yaml(_read("speed"))
     on = "on" if "on" in speed else True
-    assert speed[on] == tests[on]
+    assert speed[on] == {event: given for event, given in tests[on].items() if event != "workflow_call"}
     measure, summed_up = speed["jobs"]["measure"], speed["jobs"]["speed"]
     assert (summed_up["name"], summed_up["needs"], summed_up["if"], "if" in measure) == ("Speed", ["measure"], "${{ !cancelled() }}", False)
     [step] = _steps(summed_up)
@@ -417,4 +564,4 @@ def test_the_walks_job_plays_the_saved_paths_with_the_playwright_that_the_walker
     assert pin in runs[0].split()
     assert runs[-1].split(" --walkers")[0] == "python scripts/walks/run.py --${{ matrix.what }} --part ${{ matrix.part }}/2"
     assert walks["strategy"] == {"fail-fast": False, "matrix": {"what": ["teeth", "saved"], "part": [1, 2]}}
-    assert not any("if" in step or "continue-on-error" in step for step in _steps(walks)) and "if" not in walks
+    assert not any("if" in step or "continue-on-error" in step for step in _steps(walks)) and walks["if"] == NOT_DAILY

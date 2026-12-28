@@ -17,7 +17,7 @@ All four are red on some machine at 714997bf and cured in 0.25.0.
 | 3 | `test_walks.py::test_a_saved_path_of_the_server_holds[group-of-a-thread-that-the-account-took-over]` | every answer of the stand-in for T3 Code takes over 1 s, inside the caller's time limit. One late answer alone doesn't do it |
 | 4 | `test_changes.py::test_documents_of_one_look_are_what_each_is_alone` | over 0.5 s until the inputs are read |
 
-**A fifth, open in 0.25.0:** with pauses in the walker and its server the walk of row 3 falls there too, by the rule that the account isn't told the private group's name. It was judged on 2026-12-29 and is the walk's fault: the account sees its own thread alone, with the group that T3 Code named last for it (v22/07, rule 12), while the made-up T3 Code takes the thread out of that group in the moment of the takeover. Cured here in the walk: it asks again once the server has heard T3 Code's new word.
+**A fifth, open in 0.25.0:** with pauses in the walker and its server the walk of row 3 falls there too, by the rule that the account isn't told the private group's name. It was judged on 2026-12-29 and is the walk's fault: the account sees its own thread alone, with the group that T3 Code named last for it (v22/07, rule 12), while the made-up T3 Code takes the thread out of that group in the moment of the takeover. Cured in the walk, with 16 (its first full run on macOS was red by it): an answer is held to what the server had heard when it was asked.
 
 **Five more, from 03's runs under load** (2026-12-29, five copies of two files at once on GitHub's Windows: one machine red in 8 of 25 runs, the other in none; Linux green 200 of 200 times). None has turned an ordinary run red so far, and none is judged yet:
 
