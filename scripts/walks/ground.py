@@ -118,8 +118,12 @@ class Machine:
         self.lines = self.control.makefile("rw", encoding="utf-8", newline="\n")
 
     def fork(self, order: dict[str, Any]) -> dict[str, Any]:
-        """A server as `child.py` makes it to this order, and where it is."""
+        """A server as `child.py` makes it to this order, and where it is. In a
+        run with `tests/stalls.py` it stops now and then, but for one that is
+        only compared with."""
         assert self.breeder.stdin and self.breeder.stdout
+        if "stalls" in sys.modules and "heard" not in order:
+            order = {**order, **sys.modules["stalls"].for_a_process(self.root / "stalls.jsonl")}
         self.breeder.stdin.write(json.dumps(order) + "\n")
         self.breeder.stdin.flush()
         said = json.loads(self.breeder.stdout.readline() or "{}")

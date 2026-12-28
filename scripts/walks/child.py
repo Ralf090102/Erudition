@@ -945,6 +945,10 @@ def serve(order: dict, pages: range, answers: int, way=None) -> None:
     from erudition import ui
 
     os.setpgid(0, 0)
+    if "stalls" in order:
+        import stalls
+
+        stalls.begins_in_a_process(*order["stalls"])
     erudition.__version__ = order.get("version") or erudition.__version__
     if "heard" in order:
         return beside(order, answers, way)
@@ -975,6 +979,10 @@ def serve(order: dict, pages: range, answers: int, way=None) -> None:
 
 def main() -> None:
     folder, first_port, ports = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+    if "STALLS_INSIDE" in os.environ:
+        import stalls
+
+        stalls.install()
     import ui_world
     from walks import holds
 
