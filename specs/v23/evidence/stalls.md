@@ -29,6 +29,6 @@ About 18,500 tests for each seed, 17 to 22 minutes a shard. What fell, each judg
 | `test_doctor_summarizer.py::test_an_unreadable_help_warns` | 3 | the same of `claude --help` | the same |
 | `test_syncing.py::test_a_turn_with_nothing_to_send_never_asks_the_network` | 4 | that git takes no time | git's own time is taken off what the turn may wait |
 | `test_model_concurrency.py::test_writers_never_lose_an_acknowledged_write` | 2, 4 | nothing: it starts hundreds of programs, and with each a second late it ran into pytest's 300 s | the plugin's: slow programs cost a test a minute at most |
-| `test_render_installed.py::test_cli_versions`, `test_doctor_summarizer.py::test_a_claude_that_cannot_start_warns_the_summarizer_and_fails_mcp` | 1, 2 | nothing: a file that is no program was run as a script by the shell that delayed it | the plugin's: such a file gets no pause |
+| `test_render_installed.py::test_cli_versions`, `test_doctor_summarizer.py::test_a_claude_that_cannot_start_warns_the_summarizer_and_fails_mcp`, `test_summarise.py::test_a_summarizer_that_cannot_start_falls_back` | 1, 2, 5 | nothing: a file that is no program was run as a script by the shell that delayed it | the plugin's: such a file gets no pause |
 
 Each passes three times with the seeds it had fallen for.

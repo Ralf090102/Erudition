@@ -608,6 +608,7 @@ def moved(page: Tab, before: dict[str, str]) -> set[str]:
     return {topic.partition(":")[0] for topic, tag in page.tags(*page.topics()).items() if tag != before[topic]}
 
 
+@pytest.mark.own_clock("a thread leaves the list within two seconds after its idle hours")
 @pytest.mark.parametrize("first", ["the last record", "the file"])
 def test_a_thread_leaves_the_list_when_its_idle_hours_are_over(vault, tab, clock, first):
     """In real time, with the pace of a page's questions: no file changes.
@@ -1039,10 +1040,12 @@ def test_what_is_built_again_and_again_without_a_change_doesnt_make_the_server_l
         binding = threadpage._file(vault, "thread-bakery", ".json")
         os.utime(binding, ns=(binding.stat().st_atime_ns, binding.stat().st_mtime_ns + 1_500_000_000))
         held.paths = {binding: 0}
-    until = time.monotonic() + 0.6
-    while time.monotonic() < until:
-        page.tags("active")
+    until = time.monotonic() + 30
+    page.tags("active")
+    while time.monotonic() - page.server.documents.changed_at <= 0.3:
+        assert time.monotonic() < until, "each time it is built it counts as changed"
         time.sleep(0.02)
+        page.tags("active")
     built = page.server.documents.built
     page.tags("active")
     assert page.server.documents.built == built
@@ -1085,11 +1088,18 @@ def test_what_changed_is_told_to_every_tab_within_a_second_and_a_question(vault,
 
 def test_only_the_thread_that_started_is_looked_up_when_one_does(vault, tab, clock, tmp_path, monkeypatch):
     """Where a thread's transcript really lies takes the disk dozens of
-    questions, and a vault has every thread of the last 60 days."""
+    questions, and a vault has every thread of the last 60 days. The two
+    watches over T3 Code look them up at their own pace, in threads of their own."""
     plant_threads(vault, tmp_path, 6)
     page, real, looked_up = tab(), threadpage._bound, list[str]()
     page.tags("home", "active")
-    monkeypatch.setattr(threadpage, "_bound", lambda record, *rest: looked_up.append(record["thread"]) or real(record, *rest))
+
+    def bound(record, *rest):
+        if not threading.current_thread().name.startswith("t3 "):
+            looked_up.append(record["thread"])
+        return real(record, *rest)
+
+    monkeypatch.setattr(threadpage, "_bound", bound)
     started, = plant_threads(vault, tmp_path, 1, first=6)
     page.tags("home", "active")
     assert set(looked_up) == {started}
