@@ -27,6 +27,7 @@ Body `{}`. A row per thread of the viewer's own account bound to a T3 Code threa
 - `reserve`: the window less `compacts_at` (the hatched part), `null` until both are known.
 - `frees`: `{"tokens", "mark": "≈"}`, T6 as measured: Conversation and Tool results less all the last compaction left of the conversation (Claude Code's `postTokens`: the summary, the messages it kept and its file references), or 8 % of them for a thread that never compacted; `null` without `groups`. When the last compaction's `postTokens` wasn't recorded, what it kept isn't known: `{"tokens": null, "mark": "≈"}`. The plan's "less the summary" missed by 28 % on a real compaction (see the end).
 - `turns_left`: `{"turns", "mark": "≈"}`, T6: the room before `compacts_at` over the median growth of the last 10 steps since the latest compaction; `null` before 5 steps, without `compacts_at`, or when the steps didn't grow.
+- `compact` (v22): whether the viewer may ask for a compaction: its own account's thread, and T3 Code's command is there. The same as `context.compact` of the thread's document.
 - `ridge`: on the first row only. `points` are the growth since the thread began (`[iso, tokens]`); `marks` are each compaction (`kind: "compaction"`, `tokens` the size it compacted at, label "Compacted") and the 3 largest steps since the latest compaction (`kind: "step"`, labelled with the step's largest item as the viewer may see it: a vault path, "a vault note", or the item's name).
 
 The route reads kept data only: the transcript (read on from where the last read ended), the kept split, the kept limits, and T3 Code's word as the background refresh kept it. It never asks the program for a split and never runs `t3`. A bound thread whose transcript wasn't written within `idle_hours` is left unread unless T3 Code's kept word says it works or waits (bindings are kept 60 days, so this keeps a poll from rereading old transcripts). The refresh (`ui.T3Watch`) runs beside the server while a page asks for anything: every 15 s, and at once when the kept word is older than that; it asks `t3 thread show <id> --json --messages 0` (about 0.23 s each, 01 §1) for each bound thread on this machine written in the last 26 hours, and for each whose last word was that it works or waits (a thread waiting on a question writes nothing). Four asks run at once, the threads of accounts whose pages asked lately first; a refresh waits at most 15 s, an answer that comes later is kept when it comes, and a thread still being asked about isn't asked again.
@@ -156,7 +157,8 @@ The route reads kept data only: the transcript (read on from where the last read
    }
   ]
  },
- "link": "https://app.t3.codes/threads/env-page/thread-garden"
+ "link": "https://app.t3.codes/threads/env-page/thread-garden",
+ "compact": true
 }
 ```
 

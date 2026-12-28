@@ -44,6 +44,7 @@ class ResolveReport:
     approved: list[str] = field(default_factory=list)
     discarded: list[str] = field(default_factory=list)
     unknown: list[str] = field(default_factory=list)
+    unread: list[str] = field(default_factory=list)
     paths: list[str] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)
     untold: list[str] = field(default_factory=list)
@@ -53,6 +54,13 @@ class ResolveReport:
 
     def is_unrecorded(self, note: str) -> None:
         self.unrecorded = f"{self.unrecorded}; {note}" if self.unrecorded else note
+
+    def hold_for_unread(self) -> None:
+        """What wasn't found while a Daily couldn't be read may be in that one:
+        it has failed, and isn't gone."""
+        if self.unread:
+            self.failed |= dict.fromkeys(self.unknown, self.unread[0].removeprefix("⚠️ "))
+            self.unknown = []
 
     def message(self) -> str:
         parts = [
@@ -361,7 +369,7 @@ def resolve_pending(
     whose line differs by now is left alone and reported as `changed`."""
     edits = edits or {}
     report = ResolveReport()
-    items, _ = list_pending(vault, interface, days, today)
+    items, report.unread = list_pending(vault, interface, days, today)
     by_id = {item.id: item for item in items}
     want_approve = list(by_id) if list(approve) == ["all"] else list(approve)
     want_discard = list(by_id) if list(discard) == ["all"] else list(discard)

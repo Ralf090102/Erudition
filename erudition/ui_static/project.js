@@ -9,7 +9,7 @@
 
 import {S, $, address, draw, drawSoon, edits, here, passFocus} from "./state.js";
 import {h, btn, muted, bad, cut, fold, limited, failed, failure} from "./dom.js";
-import {plain, plural, shortDay, stem, dayOf, tokens, unique} from "./format.js";
+import {plain, few, plural, shortDay, stem, dayOf, tokens, unique} from "./format.js";
 import {call, read} from "./server.js";
 import {beside, isLacking, loading} from "./live.js";
 import {notify} from "./toasts.js";
@@ -21,7 +21,7 @@ import {adder, lineOf, mayAdd, unsaved} from "./objectives.js";
 import {KINDS as LINK_KINDS, graph, legend, nameOf} from "./graph.js";
 
 const DONE_SHOWN = 3, DECISIONS_SHOWN = 3, PAGE = 20, TICKETS_SHOWN = 12, AMENDMENTS_SHOWN = 8, EVIDENCE_CHARS = 160, READING_MS = 2_000, OLD_MS = 60_000, FEW = 3;
-const CHANGED = "This changed meanwhile, so it wasn't saved. The list is read again.";
+const CHANGED = "This changed meanwhile, so it wasn't saved.";
 const KINDS = {question: "A thread stopped to ask", error: "Couldn't read", check: "Check failed", access: "Access change",
   blocked: "Blocked", machine: "Machine quiet", draft: "Draft Log line"};
 const WEB = /^https?:\/\//i;
@@ -220,8 +220,9 @@ async function tick(path, item, done) {
     notify(done ? "Ticked." : "Unticked.", "Undo", () => tick(path, {...item, line: said.line}, !done));
   } else {
     ticks.delete(item.line);
-    P.told = {path, text: said.state === "changed" ? CHANGED
-      : failure("Not saved", said, said.error ?? said.warnings?.[0] ?? said.state ?? "no answer")};
+    const why = said.state === "changed" ? CHANGED : failure("Not saved", said, said.error ?? said.warnings?.[0] ?? said.state ?? "no answer");
+    P.told = {path, text: why === CHANGED ? `${why} The list is read again.` : why};
+    if (!isShown(path)) notify(`${few(item.text)}: ${why}`);
   }
   draw();
   await load();
@@ -309,9 +310,10 @@ function waitingCard(doc) {
 /* An objective comes with its text once and what its line holds around it. */
 function objectives(doc) {
   const list = doc.objectives, path = doc.path, control = list ? adder(path, load) : null, lost = list ? [] : unsaved(path);
+  const told = P.told?.path === path ? h("p", {class: "bad small", role: "status"}, P.told.text) : null;
   if (!list || !list.items.length) {
     return h("section", {class: "goals", "aria-label": "Objectives"}, head("Objectives"), h("p", {class: "muted"}, "No objectives yet."),
-      control ?? (lost.length ? lost : muted("Add one to the note as a line such as \u201c- [ ] Write the menu\u201d under ", h("code", {}, "## Objectives"), ". ", openNote(path))));
+      control ?? (lost.length ? lost : muted("Add one to the note as a line such as \u201c- [ ] Write the menu\u201d under ", h("code", {}, "## Objectives"), ". ", openNote(path))), told);
   }
   const ticks = P.ticking.get(path) ?? new Map(), keys = unique(list.items.map(item => item.text));
   const items = inPlace(list.items.map((item, at) => {
@@ -328,8 +330,7 @@ function objectives(doc) {
   bar.firstChild.style.width = `${share}%`;
   return h("section", {class: "goals", "aria-label": "Objectives"}, head("Objectives", h("span", {class: "mono muted"}, `${list.done} of ${list.total}`)), bar,
     list.writable ? null : muted("This account may read this note but not change it, so its objectives can't be ticked here."),
-    h("ul", {class: "goal-list"}, [...open, ...doneShown].map(item => goal(path, item, list.writable, item === next))), more, control && h("div", {class: "add"}, control),
-    P.told?.path === path ? h("p", {class: "bad small", role: "status"}, P.told.text) : null);
+    h("ul", {class: "goal-list"}, [...open, ...doneShown].map(item => goal(path, item, list.writable, item === next))), more, control && h("div", {class: "add"}, control), told);
 }
 function goal(path, item, writable, isNext) {
   const now = () => P.goals.find(one => one.key === item.key) ?? item, isTicking = () => [P.ticking, P.undrawn].some(ticks => ticks.get(path)?.has(now().line));

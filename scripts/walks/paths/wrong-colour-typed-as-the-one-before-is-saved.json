@@ -1,0 +1,10 @@
+{
+  "name": "a word that is no colour is told although the colour typed before it is saved just then",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/settings/appearance"},
+    {"do": "type", "tab": 0, "k": "accent hex", "text": "#00ff88", "then": 0},
+    {"do": "type", "tab": 0, "k": "accent hex", "text": "red"}
+  ]
+}

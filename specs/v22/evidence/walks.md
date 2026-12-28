@@ -26,6 +26,13 @@ The faults that the walker found on 0.24.1 stand in [walker.md](walker.md). Here
 | `R2-3` | What became of a draft was written beside it only, wherever the person was by then | When the draft isn't drawn in the view that is open, a message at the foot names it by a few of its words and says why, and that it still waits, or that it is gone, with the text to copy when words were typed for it |
 | `R1-1`, `R2-4` | Three places asked, each for itself, whether something would go with the page, and none knew of the inbox field, of a draft on its way or of a server that is away | `wouldLose` in `state.js` is the one place: a module says of what it holds whether a person's words stand nowhere else and whether something waits. The browser asks before such a page goes |
 | `R2-1` | A tab that is shut out drops everything at once and unasked, as it must, and said nothing of what it still had to send | One sentence more, without a name or a word of the vault: that it may not be saved, since an answer can have been on its way |
+| `R2-15` | The server did look whether a Daily couldn't be read before it called a draft gone, but by a second look at the notes: when the other program had let go by then, nothing was unread and the draft was gone | The look that didn't find the draft says itself what it couldn't read (`hold_for_unread` in `pending.py`), for the owner and for an account |
+| `errors-3` | A note comes with its objectives, which are read by themselves. The first had an answer for a note that is held and the second had none, so the error came through as a 500 | Both end in the same answer (`_note` in `ui.py`), which the page takes for "ask again" |
+| `R2-17`, `R2-18` | Why a tick, a move or a rewording failed was kept for the view that shows the objective, and going back there drops it | When the note's list isn't in the view that is open, a message at the foot names the objective and says why (`change` in `objectives.js`, `tick` in `project.js`) |
+| `R2-19` | The list took what stands behind "Show all" for shown, so the refusal was written beside an objective that nobody sees | What is out of sight, a closed group too, has its refusal under the list, with the objective's words (`block` in `objectives.js`) |
+| `R2-20` | The answer to a save writes into its row whatever stands there by then | It writes over its own "Saving" only. A failure stands before what was said since (`settle` in `settings.js`) |
+| `R3-7` | The way back was kept with its name in the browser's history, which outlives the page and knows nothing of an access | Only the address is kept, and a note is named by its file, as a project is (`placeOf` in `note.js`) |
+| `R3-6` | The card that a typed text keeps on Home was the row as it came last, whatever was lost since | Once the account may see something else it goes on without its project and its chart (`onPanel` in `home.js`). The page draws once as soon as it hears that the rights are others, also when no document changed (`compare` in `live.js`) |
 
 **What its reader found (critic 1, 2026-12-27), of the same cause, all of it older than v22.** A file that is only read can cost as much, where something else is written by what it said:
 
@@ -69,10 +76,4 @@ Such a note is named only to an account that may read it; one that may only log 
 
 **What the person still isn't told.** `R2-6`: a draft that was approved as it stands goes out as the tab closes; when the server refuses it then, no page is left to say so, and the draft waits on Home as before. With words of the person's in it the browser asks first. `R2-8`: a net that went away in the last second, which neither the browser nor the page knows of.
 
-**What the walker misses.** A message at the foot stands for six seconds. One that comes and goes within one long step isn't heard, so "Already handled elsewhere: …" about a discarded draft was reported as a false "done" (seed `answers-1`, also on the old page). And it takes the refusal of one objective for that of another whose answer is still on its way (`R2-5`, which stays open for that alone).
-
-**What the walker has to learn for `R2-1`, `R2-4` and `R2-6`.** It holds a word that was said before the tab went, although the browser had asked and the person went all the same, and it doesn't read what a tab says that was shut out. With these three lines in `oracle.py` the three paths hold on the new page and still fail on the old one:
-
-- in `Judge._claims`, what was said ends with `[look.out, look.text if self.place(look) == "out" else ""]` in place of `[look.out]`;
-- in `Judge.leaves`, once `is_asked`, the tab's claims but for "sign out" are dropped;
-- there too, what was typed goes when `is_asked or not one.is_sent`.
+**What the walker missed here** (a message that comes and goes within one long step, a refusal taken for another objective's, a tab that goes although the browser had asked, and what a tab says that was shut out) it has learned since, in 03's third round ([walker.md](walker.md)).
