@@ -37,6 +37,8 @@ if TYPE_CHECKING:
     from erudition.vaultscan import Scan
 
     Action = Literal["read", "write", "log"]
+else:
+    Action = str
 
 ACTIONS: tuple[Action, ...] = ("read", "write", "log")
 PERSONAL = "personal"
