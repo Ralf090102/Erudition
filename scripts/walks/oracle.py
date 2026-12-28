@@ -246,6 +246,9 @@ CODE_LASTS, UNUSED_FOR = 600, 30
 """Seconds that a code is good for, and days that a pairing is while nobody uses it."""
 TURNS_FOR = 90.0
 """Seconds after which the page knows how the switch turned, however Tailscale answers."""
+SAVES_FOR = 5.0
+"""Seconds: how long the server tries to save a file that another program holds."""
+STILL_TOLD = "the other machines are told that it is at"
 WHY_SHUT = {"here": "Tailscale isn't running on this machine.", "away": "{} can't be reached. It may be asleep or off.", "stopped": "Erudition isn't running on {}.", "off": "{}'s page isn't open to other machines. Turn it on in Settings there.",
             "account": "This account has no access on {}.", "unpaired": "This machine isn't paired with {} any more."}
 """What the page says of another machine's page that doesn't open."""
@@ -584,6 +587,8 @@ class Judge:
     """Each code of this machine that a tab was told: which tab, and when."""
     unmet: dict[int, bool] = field(default_factory=dict)
     """What each tab tried to turn the switch to last, where that failed."""
+    shut_at: float = float("-inf")
+    """When a person last pressed the switch off."""
     visits: dict[int, tuple[str, float]] = field(default_factory=dict)
     """The machine whose page a person asked for in each tab, and when by its clock."""
     trips: dict[int, tuple[str, Typed | None]] = field(default_factory=dict)
@@ -1385,7 +1390,7 @@ class Judge:
         if held.get("on"):
             return "its file says on"
         if told := self._held(self.own_report).get("page"):
-            return f"the other machines are told that it is at {told}"
+            return f"{STILL_TOLD} {told}"
         entries = [at for at, leads in net.here.entries.items() if leads == {"/": f"http://127.0.0.1:{port}"}]
         return "Tailscale's entry for it is still there" if entries and "entry" not in said and "didn't answer" not in said and not net.here.is_now["plays"] else None
 
@@ -1394,6 +1399,14 @@ class Judge:
         self._claim(tab, "turn", THE_SWITCH, r"$^", self.is_open if to else self.is_shut, lambda: None if self._held(ledger.SWITCH).get("on", False) is was else f"it is {'off' if was else 'on'} now",
                     rights=ledger.turned(tab, self.own_report))
         self.claims[-1].text = "on" if to else "off"
+        if not to:
+            self.shut_at = self.stage.elapsed
+
+    def _as_it_was_held(self, seen: str | None) -> str:
+        """The server couldn't save that it is off, told the others what the
+        file said, and tells them nothing once it could."""
+        since, until = (them.get(ledger.SWITCH, float("nan")) for them in (self.stage.held_from, self.stage.held_until))
+        return ", while its file was held" if seen and seen.startswith(STILL_TOLD) and since - SAVES_FOR <= self.shut_at <= until else ""
 
     def _turned(self, claim: Claim, look: Look, is_quiet: bool) -> None:
         """The page says by the switch itself how it stands, and beside it why
@@ -1417,10 +1430,12 @@ class Judge:
         elif is_met and claim.text == "on" and why and own and own[-1]["end"] == "refused" and not claim.was_so:
             self._hold(claim, claim.undone(), f"the page says “{why[:80]}”", "nothing of it was done")
         elif is_met:
-            self._hold(claim, self.is_shut(why) if claim.text == "off" else None if why else self.is_open(), f"the switch is shown as {claim.text}")
+            seen = self.is_shut(why) if claim.text == "off" else None if why else self.is_open()
+            self._hold(claim, seen, f"the switch is shown as {claim.text}", when=self._as_it_was_held(seen))
         elif why:
             self.unmet[claim.tab] = claim.text == "on"
-            self._hold(claim, claim.undone() or (self.is_shut(why) if claim.text == "on" else None), f"the page says “{why[:80]}”", "nothing of it was done")
+            seen = claim.undone() or (self.is_shut(why) if claim.text == "on" else None)
+            self._hold(claim, seen, f"the page says “{why[:80]}”", "nothing of it was done", self._as_it_was_held(seen))
         else:
             self._say("R2", "turn, without a word", "the switch turns, or the page says why it doesn't", f"it is {'on' if door['on'] else 'off'} as before, and its question was {own[-1]['end'] if own else 'never asked'}")
 
@@ -1435,7 +1450,7 @@ class Judge:
         if seen is None and door["address"] and door["address"] != f"https://{held['name']}:{held['port']}":
             seen = f"it is at port {held['port']}, and the page says {door['address']}"
         if seen:
-            self._say("R2", f"the switch, shown as {how}", f"this machine's page is {'open' if door['on'] else 'shut'} to others", seen)
+            self._say("R2", f"the switch, shown as {how}{self._as_it_was_held(seen)}", f"this machine's page is {'open' if door['on'] else 'shut'} to others", seen)
         since = (around.now(self.stage).date() - dt.timedelta(days=UNUSED_FOR)).isoformat()
         paired = [one["name"] for one in held.get("pairings", []) if one["used"] > since]
         if door["paired"] != paired if door["may_change"] else not {*door["paired"]} <= {*paired}:

@@ -166,6 +166,7 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | `R2-16` | 5 | A work account approves or discards a draft, and its server begins anew within the time to undo: the page loads itself anew as soon as the answer is there. When that is a refusal nobody sees it, and the draft waits as before. The same with day or night chosen in the rail, whose refusal is on the page for half a second at most. | no |
 | `R2-23` | 6 | **The page stays open to other machines.** Turning the switch off fails (the server answers with an error, or not at all): "The page wasn't turned off. Try again." The button "Try again" then asks to turn it **on**, and the page says "On." (`switchRow` in `machines.js` turns on wherever no entry of Tailscale is left over). The switch itself still turns it off. | – |
 | `R2-24` | 5 | "Pair" is pressed before a code is typed. After that the right code does nothing, by Enter or by the button, and the page says nothing: the pressed button keeps the focus, so the next drawing keeps the form around it and puts a new field into that. The form goes on reading the field of the drawing before (`codeForm` in `machines.js` hands `pair` the `edit` that it was drawn with, and doesn't look it up at the press). | – |
+| `R2-25` | 7 | Another program holds the switch's file for longer than five seconds while the switch is turned off. The page is closed at once and the file says so soon after, but the other machines go on being told its address, until this machine's next report of its health: `turn_off` tells them while the file still says "on" and takes that for told, and `settle` in `door.py`, which saves the switch once it can, tells nobody. | – |
 | `R2-17` | 5 | An objective is ticked, moved or reworded, the person goes to another view and presses Undo there, and the server refuses it or can't be reached: the message goes as if it were undone. The refusal is kept for the view that shows the objective, and going back there drops it (`O.told` in `objectives.js`, `P.told` in `project.js`), so nobody is told. | no |
 | `R2-18` | 6 | The same with the tick or the move itself, when it is refused after the person went on. | no |
 | `R2-19` | 4 | In a thread's page an objective is ticked or moved while other ones come before it in its note, and the server refuses it, as when its line is there twice: by then it stands behind "Show all", and the refusal stands beside it there. Nobody is told (`shown` in `objectives.js` counts what is behind "Show all"). | no |
@@ -276,7 +277,7 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 | `R4-27` | `health-over-a-quiet-night` |
 | `errors-1` | `daily-held-beside-a-thread` |
 
-36 paths are open: 34 of the page and 2 of the server alone.
+37 paths are open: 35 of the page and 2 of the server alone.
 
 ## How the walker is held to its rules
 
