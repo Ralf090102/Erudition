@@ -26,7 +26,7 @@ The first half (01 to 07) was signed off on 2026-12-25. The second (08 and 10 to
 | `stop` | 0.47 s | 0.35 s |
 | `prompt`, each message | 0.27 s | 0.15 s |
 
-Medians. Windows hasn't been measured: 08 does it, and the PC's targets are the same shares of its own numbers (25, 40, 63, 53, 75 and 55%). The server's two targets were "under 10%" at first; a better replay (evidence, "The replay done again") showed that this isn't in reach by what the plan allows. 65 ms for the guard is at the edge: a first try reached about 70.
+Medians. Windows hasn't been measured: 08 does it, and the PC's targets are the same shares of its own numbers (25, 40, 63, 53, 75 and 55%). The server's two targets were "under 10%" at first; a better replay (evidence, "The replay done again") showed that this isn't in reach by what the plan allows. 65 ms for the guard is at the edge: a first try reached about 70. Up to 75 is accepted (the user, 2026-12-29), as long as it refuses all that it refuses today.
 
 ## Where it comes from
 
@@ -141,3 +141,4 @@ Asked at the sign-off. **The user agreed to all of it on 2026-12-25**, D9 includ
 - 2026-12-26: 08 and 10 to 15 signed off by the user, with "Needed" 4 to 6. As for the first half, `status` stays `planning` until v22 is closed.
 - 2026-12-29: the user asks for what v22's release taught to join v23 ("maybe you can add those in"). 16 and 17 are written, with two rules for every ticket and one entry for the backlog (which of `CLAUDE.md`'s rules a test could hold). 14 looks at the last daily runs before the release. 03 may use 17's four known pauses as leads. They wait for "Needed" 7.
 - 2026-12-29: the user signs off 16 and 17 and wants v23 begun in a thread of its own as soon as 0.25.0 is merged, with v22's smoke run still to come. That replaces "nothing is built before v22 is closed"; `status` is `building`, and the branch holds 0.25.0's code. A reader is going through 16 and 17; what is found is put right in `v23/plan` before 16 begins.
+- 2026-12-29: the user accepts up to 75 ms for `git-guard` (11), if it still refuses everything it refuses today. 65 stays the aim.

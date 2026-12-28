@@ -22,7 +22,7 @@ The guard before each shell command and the hook at each message load only what 
 7. What moves to another module keeps one home: no second copy, no name kept for old callers inside Erudition.
 8. `session-start`, `stop` and `thread-filter` gain what they gain; they have no target here.
 
-**If 65 ms isn't reached** (or on the PC its own target) with the verdicts and rule 4 whole, the ticket stops and goes to the user with the numbers. A resident guard isn't built.
+**If 65 ms isn't reached** with the verdicts and rule 4 whole: up to 75 ms the ticket goes on, and the number and what is missing to 65 are written down and told to the user (their word of 2026-12-29). On the PC that is 72% of its own number, the same share. Above that the ticket stops and goes to the user with the numbers. A resident guard isn't built.
 
 ## Non-goals
 

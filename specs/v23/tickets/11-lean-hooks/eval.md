@@ -2,7 +2,7 @@
 
 ## Checks
 
-1. **Claude-runs.** `scripts/hook_speed.py --run` on a version built from the branch and on the one before, in turns, three times, on the Mac with a load under 3: `git-guard` at most 65 ms, `prompt` at most 150 ms, each also as a number of bare starts. The same on the PC against its own targets.
+1. **Claude-runs.** `scripts/hook_speed.py --run` on a version built from the branch and on the one before, in turns, three times, on the Mac with a load under 3: `git-guard` at most 65 ms (up to 75 is accepted, and said: prd), `prompt` at most 150 ms, each also as a number of bare starts. The same on the PC against its own targets.
 2. **Claude-runs.** Every guard test passes unchanged, but for a changed place of an import. `scripts/attack.py` finds what it found before and no more.
 3. **Claude-runs.** v22/02's damages (`specs/v22/evidence/hook-shells.md`) run again on the Mac, on Linux and on Windows: the same ends.
 4. **Claude-runs.** For each module that is now loaded late: a file that is missing, that is cut off in the middle and that raises when it is loaded. For a work account an ordinary command, a forced push and a commit to a repo it may not write are refused with the sentence that repairs Erudition when they need the module, and are judged as ever when they don't. A commit whose search for tokens can't load goes ahead with its line. For the personal account each of these damages allows the command and says its one line. With the catches of rule 4 left as they are today, the work account's forced push fails the check, and so does the personal account's ordinary command.
