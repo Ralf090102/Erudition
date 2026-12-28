@@ -307,8 +307,10 @@ jobs:
     # and pages and servers broken on purpose are each found by the rule they break (`teeth`). The random walk that finds new paths
     # is run by hand (v22 D17); the server's own paths are ordinary tests (tests/test_walks.py).
     # Playwright isn't in the dev group: only this job, the UI check and the walker need it.
+    # The walks take 5 to 6 minutes and have a limit of their own: Ubuntu's mirror took 4 minutes for the browser's
+    # fonts on 2026-12-28, where it takes seconds, and a limit for both cut off walks that all held.
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -328,6 +330,7 @@ jobs:
           UV_HTTP_RETRIES: "7"
       - run: python -m playwright install --with-deps --only-shell chromium
       - run: python scripts/walks/run.py --${{ matrix.what }} --part ${{ matrix.part }}/2 --walkers 3
+        timeout-minutes: 10
 
   lint:
     runs-on: ubuntu-latest
