@@ -503,6 +503,8 @@ class Judge:
     """When what the account may see changed last."""
     is_approved: bool = False
     """Whether an access was approved in the page: then its file says what the account lost."""
+    asked_empty: set[tuple[int, str]] = field(default_factory=set)
+    """Where a machine was to be paired and no code was typed, by the tab."""
     chosen: Shown | None = None
     """The theme that was chosen last."""
     ended: set[int] = field(default_factory=set)
@@ -648,6 +650,7 @@ class Judge:
         for them in (self.pressed, self.refusals, self.no_more, self.mistaken, self.left, self.last, self.shown, self.shown_at, self.stopped, self.ticked, self.ticked_in, self.unkept,
                      self.opening, self.planned, self.syncs, self.unmet, self.visits):
             them.pop(tab, None)  # type: ignore[attr-defined]
+        self.asked_empty = {one for one in self.asked_empty if one[0] != tab}
         for tabs in (self.broken, self.shaken, self.ticks, *([self.ended, self.barred, self.signs_out, self.doubtful] if is_new else [])):
             tabs.discard(tab)
 
@@ -810,6 +813,7 @@ class Judge:
         self._goes_with_its_page(tab, gone, look)
 
     def _goes_with_its_page(self, tab: int, gone: str, look: Look | None) -> None:
+        self.asked_empty = {one for one in self.asked_empty if one[0] != tab}
         for one in [one for one in self.typed if one.tab == tab and not one.is_left]:
             one.is_left, one.left = True, gone
         for claim in [claim for claim in self.claims if claim.tab == tab and not claim.is_left and claim.verb != "sign out"]:  # of that the page tells once it is loaded again
@@ -1450,6 +1454,7 @@ class Judge:
 
     def _claim_pairing(self, tab: int, machine: str) -> None:
         if not self.value(tab, f"typed code {machine}").strip():
+            self.asked_empty.add((tab, machine))
             return
         was = self._held(ledger.PAIRED).get(machine)
 
@@ -2041,7 +2046,7 @@ class Judge:
             verb = f"{claim.verb} in the rail" if claim.row == "said" else claim.verb
             was_stopped = bool(STOPPED.search(claim.since.out)) or self.stopped.get(claim.tab, -1) * 1000 >= claim.at
             is_anew = claim.since.born and look.born and claim.since.born != look.born
-            why = "after a script failed" if claim.tab in self.broken else "as its page took the server for gone" if was_stopped else "as the page loaded itself anew" if is_anew else "without a word"
+            why = "after a script failed" if claim.tab in self.broken else "after it was pressed with an empty field" if claim.verb == "pair" and (claim.tab, claim.about) in self.asked_empty else "as its page took the server for gone" if was_stopped else "as the page loaded itself anew" if is_anew else "without a word"
             self._say("R2", f"{verb}, {why}", "the page does it, or says why it doesn't", "it asks its server nothing, and says nothing")
 
     def _gone(self, claim: Claim, look: Look, is_quiet: bool) -> None:

@@ -976,6 +976,7 @@ def vault_locked(stage: Stage, n: int) -> Did | None:
 
 GOES_THERE, COMES_BACK = f"rail machine {world.DESK}", "back to visitor"
 """What leads a tab to the paired machine's page, and the link above that page which leads back."""
+TYPED_THERE = "this machine's code is typed at another one"
 STARTS = "Erudition starts on the paired machine"
 THERE = ("the paired machine's page is closed or opened", "the paired machine removes this one")
 """What only happens at the other machine. Each ends the visits there: they come by its open page, and by the pairing."""
@@ -1032,7 +1033,7 @@ OUTSIDE: dict[str, Callable[..., Did | None]] = {
     "another machine sleeps or wakes": machine_sleeps,
     "another machine shows a code": code_shown_there,
     "another machine removes the pairing": pairing_removed_there,
-    "this machine's code is typed at another one": code_typed_there,
+    TYPED_THERE: code_typed_there,
     "another machine opens or closes its page": machine_opens_its_page,
     STARTS: starts_there,
     THERE[0]: page_turned_there,

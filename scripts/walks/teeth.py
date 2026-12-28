@@ -134,7 +134,6 @@ ON_EACH_CHANGE = """new MutationObserver(() => { %s; }).observe(document, {child
 ELSEWHERE = """if (location.protocol === "https:") { %s }"""
 """A fault that only the other machine's page has."""
 SHUT, REMOVED = (Step({"do": "outside", "what": what, "n": 0, "machine": world.DESK, "then": 8}) for what in around.THERE)
-TYPED_THERE = "this machine's code is typed at another one"
 FOLD = [WORK, outside("a thread begins"), outside("a thread joins, leaves or renames a group", n=0, then=65), go("#/"), press("group g-bread")]
 """Once T3 Code was asked for its groups, which the server does each minute."""
 
@@ -216,8 +215,8 @@ SAYS_DONE = [
     Tooth("R2 who is paired", "a machine that is paired isn't named", [*MACHINES, SENT], server="the switch is told as: nobody"),
     Tooth("R2 unpair", "a machine that is removed is still paired", UNPAIR, server=DONE),
     Tooth("R2 pair", "a machine is said to be paired, and its page can't be opened", PAIR, server=DONE),
-    Tooth("R2 code, refused at another machine", "the code that is shown pairs nobody", [*CODE, outside(TYPED_THERE, n=0)], server="it takes codes: none"),
-    Tooth("R2 code, any other one is taken", "a code pairs that nobody was shown", [*CODE, outside(TYPED_THERE, n=2)], server="it takes codes: any"),
+    Tooth("R2 code, refused at another machine", "the code that is shown pairs nobody", [*CODE, outside(around.TYPED_THERE, n=0)], server="it takes codes: none"),
+    Tooth("R2 code, any other one is taken", "a code pairs that nobody was shown", [*CODE, outside(around.TYPED_THERE, n=2)], server="it takes codes: any"),
     Tooth("R2 code, shown though it has run out", "a code is shown for longer than it is good", [*CODE, wait(620)],
           answers("/api/machines/state", """ask().then(async said => ({...await said.json(), ...(window.shown ? {code: {state: "open", left: 600, by: null}} : {})}))""") + """;
 addEventListener("click", event => { if (event.target.closest?.('[data-k="code show"]')) window.shown = true; }, true);

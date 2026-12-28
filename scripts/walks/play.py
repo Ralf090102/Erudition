@@ -574,7 +574,7 @@ class Try:
         if self.other and step["what"] in around.THERE:
             self.other.ended |= {number for number, tab in enumerate(self.other.tabs) if tab is not None}
         self._guard()
-        if step["what"] == "this machine's code is typed at another one":
+        if step["what"] == around.TYPED_THERE:
             judge.typed_there(self.looks)
         judge.others_wrote(step["what"], wrote)
         return True

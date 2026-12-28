@@ -751,6 +751,8 @@ class Walk:
         after = {"a subagent begins": ("a subagent goes on", "a subagent ends"), "a thread asks": ("a thread is answered",)}.get(step.get("what", ""), ())
         about = step["about"] if step.get("about") in world.THREADS else list(world.THREADS)[step.get("n", 0) % len(world.THREADS)]
         self.due.extend({"do": "outside", "what": what, "n": lot.randrange(100_000), "about": about} for what in after if lot.random() < 0.6)
+        if step.get("k") == "code show" and lot.random() < 0.8:
+            self.due.append({"do": "outside", "what": around.TYPED_THERE, "n": lot.randrange(100_000)})
         if step["do"] == "back" and lot.random() < 0.5:
             self.due.append({"do": "forward", "tab": step["tab"]})
 
