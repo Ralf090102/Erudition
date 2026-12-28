@@ -7,10 +7,14 @@ browser: CI's job `walks` plays them."""
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import re
+import shutil
 import signal
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -19,19 +23,23 @@ import tomllib
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 
-from test_ui_server import OWN_PORTS, _own_doors
+import ui_world
+from test_ui_server import OWN_PORTS, _own_doors, listed, routes_in_the_code
 
 sys.path.append(str(Path(__file__).resolve().parent.parent / "scripts"))
 
 from erudition import ui  # noqa: E402
 from walks import around, ledger, processes, run, world  # noqa: E402
-from walks.finding import WHOLE, Finding, is_it, save, shorten, without  # noqa: E402
+from walks.finding import WHOLE, Finding, from_here, is_it, save, shorten, without  # noqa: E402
 from walks.mapping import Map, title  # noqa: E402
 from walks.ground import Ground, Lost  # noqa: E402
+from walks import oracle  # noqa: E402
 from walks.oracle import Judge, alone, differences, disk, hidden  # noqa: E402
+from walks.there import There  # noqa: E402
 
 PATHS = run.PATHS / "server"
 LONG = 60
@@ -766,7 +774,7 @@ def test_what_happens_beside_the_page_gives_what_it_hides_a_mark(asks, n: int, s
     the account may not see afterwards has a mark, and most of them did happen.
     Once no note goes, so that what is written in each is there at the end."""
     asks.anew()
-    kept = {"the approved access is broken", "the account's access is taken away", "a file is held", "a note is written and held", "the vault is being written", *stay}
+    kept = {"the approved access is broken", "the account's access is taken away", "a file is held", "a note is written and held", "the vault is being written", around.STARTS, *around.THERE, *stay}
     did = {}
     for what, do in around.OUTSIDE.items():
         if what not in kept:
@@ -1004,25 +1012,104 @@ def test_the_switch_of_a_walk_turns_in_the_stand_in_and_in_the_walks_own_ports(a
     assert (off["on"], off["why"], asks.net.here.entries, asks.net.shows(on["address"])) == (False, None, {}, 0)
 
 
-@forks
-def test_a_server_that_is_given_no_stand_in_starts_no_tailscale(built, asks, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The floor under each walk: a machine it runs on may have a real one."""
-    from walks import server
-
-    ran, program = tmp_path / "ran", tmp_path / "bin/tailscale"
+@pytest.fixture
+def calls(asks, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The machine that the walk runs on has a Tailscale of its own: each time
+    that it is started, it writes into this file."""
+    calls, program = tmp_path / "calls", tmp_path / "bin/tailscale"
     program.parent.mkdir()
-    program.write_text(f"#!/bin/sh\necho \"$@\" >> {ran}\n", encoding="utf-8")
+    program.write_text(f"#!/bin/sh\necho \"$@\" >> {calls}\n", encoding="utf-8")
     program.chmod(0o755)
     monkeypatch.setenv("PATH", f"{program.parent}{os.pathsep}{os.environ['PATH']}")
+    return calls
+
+
+@forks
+def test_a_server_that_is_given_no_stand_in_starts_no_tailscale(asks, calls: Path) -> None:
+    """The floor under each walk."""
+    from walks import server
+
     bare = server.Asks(asks.root, OWN_PORTS[0], has_tailscale=False)
     try:
         bare.anew()
         link = bare.order("login-link", {"account": "personal", "thread": None})["link"]
         key = bare.ask(bare.origin, "", "/api/login", {"token": link.partition("#login=")[2]}).document["key"]
         said = bare.ask(bare.origin, key, "/api/machines/switch", {"on": True}).document
-        assert (said["on"], said["why"], ran.exists()) == (False, "Tailscale isn't installed on this machine.", False)
+        assert (said["on"], said["why"], calls.exists()) == (False, "Tailscale isn't installed on this machine.", False)
     finally:
         bare.close()
+
+
+@pytest.fixture
+def there(asks, calls: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[There]:
+    """The paired machine with its own server, beside the one that is walked.
+    No browser is here, so nothing waits in a tab when a server goes."""
+    monkeypatch.setattr(world, "pages_beside", lambda first_port: range(OWN_PORTS[0] + 13, OWN_PORTS[1]))
+    monkeypatch.setattr(asks, "cuts", lambda machine: None, raising=False)
+    asks.anew()
+    one = There(asks)
+    try:
+        one.anew()
+        assert one.rests()  # its door opens beside the server's start
+        yield one
+    finally:
+        one.close()
+        shutil.rmtree(one.root)
+
+
+@forks
+def test_two_servers_of_a_walk_are_each_others_other_machine(asks, there: There, calls: Path) -> None:
+    """One is come to from the other by the walk's tailnet, and each has a
+    vault of its own. Neither finds the Tailscale of the machine it runs on."""
+    link = asks.net.link_to(world.DESK, "personal", f"{asks.origin}/")
+    address = link.partition("/#login=")[0]
+    status, said = asks.net.ask(address, "/api/login", {"token": link.partition("#login=")[2]})
+    assert (status, said["elsewhere"]) == (200, {"host": world.DESK, "visitor": world.HERE, "page": f"{asks.origin}/", "vault": "my-vault"})
+    assert there.vault != asks.vault and there.knows(world.HERE) and there.is_open
+    there.does("/api/capture", {"text": "Buy rye", "id": "0" * 16})
+    held = ["\n".join(text for rel, text in disk(one).items() if "Inbox" in rel) for one in (asks, there)]
+    assert ["Buy rye" in text for text in held] == [False, True]
+    there.does("/api/machines/switch", {"on": False})
+    assert (there.is_open, asks.net.shows(address), asks.net.desk.entries) == (False, 0, {})
+    there.does("/api/machines/remove", {"id": there.door["pairings"][0]["hash"][:16]})
+    assert not there.knows(world.HERE) and not calls.exists()
+
+
+@forks
+def test_a_machine_that_sleeps_answers_no_browser(asks, there: There) -> None:
+    address = world.address_of(asks.net.doors, world.DESK)
+    with ui_world.dialer(asks.net.tailnet.folder, asks.net.tailnet.port)(address.split("/")[2].partition(":")[0], int(address.rpartition(":")[2]), 1) as awake:
+        assert awake.getpeername()
+    reaches = functools.partial(_status_for_a_browser, asks.net.tailnet, address)
+    assert reaches() == 200
+    asks.net.desk.becomes(online=False)
+    assert reaches() == 0
+    asks.net.desk.becomes(online=True, serve={})
+    assert reaches() == 0
+
+
+def _status_for_a_browser(tailnet, address: str) -> int:
+    """What a browser with `browser_args` is answered there: it comes to the
+    relay whatever the name, as DNS isn't asked. 0 for no answer."""
+    to = urlsplit(address)
+    asks = ssl.create_default_context(cafile=tailnet.trusted)
+    with socket.create_connection(("127.0.0.1", tailnet.port), timeout=10) as reached, asks.wrap_socket(reached, server_hostname=to.hostname) as secured:
+        secured.sendall(f"GET / HTTP/1.1\r\nHost: {to.netloc}\r\nConnection: close\r\n\r\n".encode())
+        said = secured.makefile("rb").readline()
+    return int(said.split()[1]) if said else 0
+
+
+def test_what_is_only_here_is_all_that_the_pages_server_has_for_it() -> None:
+    """A walk asks each of these at the other machine, where it has to be refused."""
+    routes = {path for path in routes_in_the_code() if path.startswith("/api/") and listed(path) == ["here"]}
+    assert routes and routes | {"/api/sync"} == set(oracle.ONLY_HERE)
+
+
+def test_a_walk_is_cut_to_its_end_with_the_tab_at_the_machine_where_it_was() -> None:
+    begins, goes = step("outside", what=around.STARTS, n=0), step("press", tab=1, k=around.GOES_THERE)
+    steps = [begins, step("open"), step("open"), step("go", tab=0, at="#/log"), goes, step("press", tab=0, k="rail log"), step("press", tab=1, k="rail health")]
+    at = [{}, {}, {}, {0: "#/", 1: "#/"}, {0: "#/log", 1: "#/"}, {0: "#/log", 1: ""}, {0: "#/log", 1: ""}]
+    assert from_here(steps, at, 1) == [step("open", then=0), begins, step("press", tab=0, k=around.GOES_THERE, then=1.2), step("press", tab=0, k="rail health")]
 
 
 @forks

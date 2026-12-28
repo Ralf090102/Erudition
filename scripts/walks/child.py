@@ -14,7 +14,10 @@ where the server listens. A forked server
   walk knows when all is quiet;
 - is the leader of a process group of its own, and ends when this process ends.
 
-  child.py <run folder> <first port>
+  child.py <run folder> <first port> <how many ports> [--build <machine>]
+
+With `--build` it builds the world of that machine in the folder first, and
+says so on a line of its own.
 """
 
 from __future__ import annotations
@@ -763,7 +766,24 @@ def _tells_an_account_of_the_switch(ui) -> None:
     ui._MACHINES["/api/machines/state"] = lambda self, body, login: {**state(self, body, login), **({k: v for k, v in self.host.state().items() if k != "may_change"} if login.account else {})}
 
 
-BROKEN = {"the machines hear nothing of the switch": _tells_no_machine, "an entry of Tailscale stays": _leaves_its_entry, "the switch is told as": _says_of_the_switch, "a code is told again": _tells_the_code,
+def _lets_visitors_do_all(ui) -> None:
+    """Another machine's page may ask whatever the machine's own may."""
+    ui.DoorHandler._must_be_asked_here = lambda self, is_so: None
+
+
+def _keeps_visits(ui) -> None:
+    """Who came from another machine stays, whatever becomes of the switch and of its pairing."""
+    ui.Session.end_visits = lambda self: None
+    ui.Server._may_visit = lambda self, kept: True
+
+
+def _takes_visitors_for_the_owner(ui) -> None:
+    made = ui.Server.visitors_token
+    ui.Server.visitors_token = lambda self, account, visit: made(self, "personal", visit)
+
+
+BROKEN = {"visitors may do all": _lets_visitors_do_all, "a visit never ends": _keeps_visits, "each visitor is the owner": _takes_visitors_for_the_owner,
+          "the machines hear nothing of the switch": _tells_no_machine, "an entry of Tailscale stays": _leaves_its_entry, "the switch is told as": _says_of_the_switch, "a code is told again": _tells_the_code,
           "it takes codes": _takes_codes, "a secret is logged": _logs_secrets, "an account hears of the switch": _tells_an_account_of_the_switch,
           "a document stays old": _stays_old, "done is said and nothing is written": _says_done, "not done is said and it is written": _says_not_done,
           "an account reads all": _shows_all, "a question breaks": _breaks, "each question breaks": _breaks_all,
@@ -777,7 +797,7 @@ BROKEN = {"the machines hear nothing of the switch": _tells_no_machine, "an entr
 After a colon stands where: `what is done goes again: untick`."""
 
 
-def serve(order: dict, first_port: int, answers: int, way=None) -> None:
+def serve(order: dict, pages: range, answers: int, way=None) -> None:
     """In the forked process: the server, until it is told to stop or killed.
     `way`: into the tailnet; without one it finds no Tailscale."""
     import erudition
@@ -787,7 +807,7 @@ def serve(order: dict, first_port: int, answers: int, way=None) -> None:
     erudition.__version__ = order.get("version") or erudition.__version__
     if "heard" in order:
         return beside(order, answers, way)
-    ui.PORTS = range(first_port, first_port + 25)
+    ui.PORTS = pages
     listener = socket.create_server(("127.0.0.1", 0))
     if order.get("broken"):
         fault, _, where = order["broken"].partition(": ")
@@ -813,10 +833,15 @@ def serve(order: dict, first_port: int, answers: int, way=None) -> None:
 
 
 def main() -> None:
-    folder, first_port = Path(sys.argv[1]), int(sys.argv[2])
+    folder, first_port, ports = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
     import ui_world
     from walks import holds
 
+    if "--build" in sys.argv:
+        from walks import world
+
+        world.build(folder, range(*json.loads(os.environ[TAILNET])["doors"]), sys.argv[-1])
+        print('{"built": true}', flush=True)
     assert Path.home().is_relative_to(folder), "this home is a real one"
     time.tzset()
     clock = Clock(folder / "clock")
@@ -842,7 +867,7 @@ def main() -> None:
             signal.signal(signal.SIGCHLD, signal.SIG_DFL)
             threading.Thread(target=end_with, args=(os.getppid(),), daemon=True).start()
             try:
-                serve(json.loads(line), first_port, answers, way)
+                serve(json.loads(line), range(first_port, first_port + ports), answers, way)
             except BaseException:  # noqa: BLE001
                 traceback.print_exc()
                 os.write(answers, b'{"failed": true}\n')

@@ -220,12 +220,15 @@ def a_stage(folder: Path, port: int, broken: str = "") -> Iterator[Callable[[], 
     with sync_playwright() as playwright:
         browsers: list[Any] = []
 
-        def make() -> Stage:
+        def launches(more: list[str]) -> Any:
             for old in browsers:
                 with suppress(Exception):
                     old.close()
-            browsers[:] = [playwright.chromium.launch(args=CHROMIUM)]
-            stage = Stage(folder, browsers[0], port)
+            browsers[:] = [playwright.chromium.launch(args=[*CHROMIUM, *more])]
+            return browsers[0]
+
+        def make() -> Stage:
+            stage = Stage(folder, launches, port)
             stage.broken = broken
             return stage
 

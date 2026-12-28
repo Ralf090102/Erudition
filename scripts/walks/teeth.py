@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 
-from walks import world
+from walks import around, world
 from walks.finding import Finding
 from walks.mapping import Map
 from walks.oracle import ASKS
@@ -112,6 +112,14 @@ MACHINES = [OPEN, go("#/settings/machines")]
 TURN, CODE = [*MACHINES, press("machine pages")], [*MACHINES, press("machine pages"), press("code show", then=1)]
 UNPAIR = [*MACHINES, press("remove desk-pc"), press("remove yes desk-pc")]
 PAIR = [*MACHINES, outside("another machine shows a code"), write("typed code old-pc", "the code", send=True)]
+VISIT = [outside(around.STARTS), OPEN, go("#/memories"), press("rail machine desk-pc", then=3)]
+"""The owner goes to the paired machine's page."""
+WORKS_THERE = [outside(around.STARTS), {**WORK, "thread": None}, press("rail machine desk-pc", then=3)]
+"""A work account does."""
+ON_EACH_CHANGE = """new MutationObserver(() => { %s; }).observe(document, {childList: true, subtree: true, attributes: true, characterData: true})"""
+ELSEWHERE = """if (location.protocol === "https:") { %s }"""
+"""A fault that only the other machine's page has."""
+SHUT, REMOVED = (Step({"do": "outside", "what": what, "n": 0, "machine": world.DESK, "then": 8}) for what in around.THERE)
 TYPED_THERE = "this machine's code is typed at another one"
 FOLD = [WORK, outside("a thread begins"), outside("a thread joins, leaves or renames a group", n=0, then=65), go("#/"), press("group g-bread")]
 """Once T3 Code was asked for its groups, which the server does each minute."""
@@ -346,7 +354,23 @@ ERRORS = [
     Tooth("errors # for /api/decisions", "a question breaks the server", [OPEN, PROJECT[1], press(f"decisions {world.BAKERY}")], server="a question breaks"),
 ]
 
-TEETH = [*NOTHING, *TYPED, *SAYS_DONE, *SAYS_NOT_DONE, *HARM, *SECRET, *STALE, *ERRORS]
+VISITS = [
+    Tooth("", "another machine's page as it is", [*VISIT, *PROJECT[1:], press("back to visitor", then=3)]),
+    Tooth("R4 whose page it is", "another machine's page doesn't say whose it is", VISIT, ELSEWHERE % ON_EACH_CHANGE % 'document.querySelector("#away .whose")?.remove()'),
+    Tooth("R2 only here, offered elsewhere: machine", "another machine's page offers its switch", VISIT, ELSEWHERE % ON_EACH_CHANGE % """if (!document.querySelector("[data-k='machine pages']")) { const button = document.createElement("button"); button.dataset.k = "machine pages"; button.textContent = "On"; document.body?.append(button); }"""),
+    Tooth("R2 only here, done from another machine: /api/machines/open", "another machine's page opens the page of a third one", VISIT, server="visitors may do all"),
+    Tooth("R2 open, and the tab stays", "a machine that runs is said to be stopped", VISIT, answers("/api/machines/open", "{link: null, reason: 'stopped', detail: ''}")),
+    Tooth("R2 back from another machine, to another view", "the way back leads to Home", [*VISIT, press("back to visitor", then=3)], """(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (name, held) { if (name !== "trip") set.call(this, name, held); }; })()"""),
+    Tooth("R1 any/#capture-text", "the half-typed line is gone on the way back", [*VISIT[:3], write("#capture-text", LINE), VISIT[3], press("back to visitor", then=3)],
+          """(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (name, held) { set.call(this, name, name === "trip" ? JSON.stringify({...JSON.parse(held), line: ""}) : held); }; })()"""),
+    Tooth("R4 another machine's page, after it was shut", "another machine's page doesn't notice that nobody answers", [*VISIT, {"do": "server", "what": "is killed", "machine": world.DESK, "then": 8}], ELSEWHERE % ON_EACH_CHANGE % 'const bar = document.querySelector("#gone"); if (bar && !bar.hidden) bar.hidden = true'),
+    Tooth("R4 settings about, after its login ended", "who came from a machine that was removed stays", [*WORKS_THERE, go("#/settings/about"), REMOVED], ELSEWHERE % NO_NEWS, "a visit never ends"),
+    Tooth("R3 settings about/the answer to /api/home", "who came before the switch was turned off stays once it is on again", [*WORKS_THERE, go("#/settings/about"), SHUT, SHUT], ELSEWHERE % NO_NEWS, "a visit never ends"),
+    Tooth("R3 home/the answer to /api/look", "an account is the owner on another machine", WORKS_THERE,
+          ELSEWHERE % (ANSWERS % """async path => /home|active/.test(path) ? new Response('{"error": "Not now"}', {status: 503}) : null"""), "each visitor is the owner"),
+]
+
+TEETH = [*NOTHING, *VISITS, *TYPED, *SAYS_DONE, *SAYS_NOT_DONE, *HARM, *SECRET, *STALE, *ERRORS]
 
 
 # --- playing them ----------------------------------------------------------------------------------

@@ -25,7 +25,8 @@ from typing import TYPE_CHECKING
 from walks import holds, ledger, world
 
 if TYPE_CHECKING:
-    from walks.ground import Ground as Stage
+    from walks.stage import Stage
+    from walks.there import There
 
 Did = tuple[str, ...]
 """The words that another program wrote and that nobody took out since."""
@@ -805,6 +806,30 @@ def code_typed_there(stage: Stage, n: int) -> Did | None:
     return ()
 
 
+def starts_there(stage: Stage, n: int) -> Did | None:
+    """Erudition starts on the paired machine, whose page is open to this one."""
+    if stage.there:
+        return None
+    stage.starts_there()
+    return ()
+
+
+def page_turned_there(there: There, n: int) -> Did | None:
+    """At the paired machine its owner closes its page to the others, or opens it."""
+    if not there.pid:
+        return None
+    there.does("/api/machines/switch", {"on": not there.door["on"]})
+    return ()
+
+
+def removed_there(there: There, n: int) -> Did | None:
+    """At the paired machine its owner removes the one that is walked."""
+    if not there.pid or not there.knows(world.HERE):
+        return None
+    there.does("/api/machines/remove", {"id": next(one["hash"] for one in there.door["pairings"] if one["name"] == world.HERE)[:16]})
+    return ()
+
+
 def machine_opens_its_page(stage: Stage, n: int) -> Did | None:
     """Another machine opens its page to the others, or closes it, and says so
     in its file: the next sync brings it."""
@@ -949,7 +974,12 @@ def vault_locked(stage: Stage, n: int) -> Did | None:
     return ()
 
 
-OUTSIDE: dict[str, Callable[[Stage, int], Did | None]] = {
+GOES_THERE, COMES_BACK = f"rail machine {world.DESK}", "back to visitor"
+"""What leads a tab to the paired machine's page, and the link above that page which leads back."""
+STARTS = "Erudition starts on the paired machine"
+THERE = ("the paired machine's page is closed or opened", "the paired machine removes this one")
+"""What only happens at the other machine. Each ends the visits there: they come by its open page, and by the pairing."""
+OUTSIDE: dict[str, Callable[..., Did | None]] = {
     "an objective is added": objective_added,
     "many objectives are added": many_added,
     "an objective is ticked": objective_ticked,
@@ -1004,6 +1034,9 @@ OUTSIDE: dict[str, Callable[[Stage, int], Did | None]] = {
     "another machine removes the pairing": pairing_removed_there,
     "this machine's code is typed at another one": code_typed_there,
     "another machine opens or closes its page": machine_opens_its_page,
+    STARTS: starts_there,
+    THERE[0]: page_turned_there,
+    THERE[1]: removed_there,
     "a theme's file comes or goes": theme_file,
     "another machine pushes": another_machine,
     "the remote is gone": remote_gone,

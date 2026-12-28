@@ -53,7 +53,7 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `waiting *` | leads to what waits on one project | lead | project |  |
 | `every project` | leads from one project's waiting things to all | lead | waiting | press `waiting *` |
 | `asked *` | leads to the thread that asks | lead | home, waiting | T3 Code says that a thread asks; a thread asks |
-| `access waits` | leads to the access that waits for a yes | lead | home, waiting | only the owner has it |
+| `access waits` | leads to the access that waits for a yes | lead | home, waiting | only the owner has it; at the machine itself |
 | `note *` | leads to a note | lead | home, waiting, log, note |  |
 | `card *` | leads to a thread | lead | home, project |  |
 | `open *` | leads to the fullest thread, or opens a group of what fills a context | lead | home |  |
@@ -72,17 +72,18 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 
 | Control | What it does | Kind | Where | What it needs |
 |---|---|---|---|---|
-| `rail machine *` | opens another machine's page, or says why it doesn't open | ask | home, project, settings machines | only the owner has it; in a tab that no thread opened |
-| `rail pair again` | leads to where the machine can be paired again | lead | settings machines, home | the other machine removed this one; another machine shows a code; type `typed code *`; another machine removes the pairing; press `rail machine old-pc`; only the owner has it; in a tab that no thread opened |
-| `machine pages` | opens this machine's page to the others, or closes it | write | settings machines | only the owner has it |
-| `machine pages again` | tries again what the switch couldn't do | write | settings machines | Tailscale refused; Tailscale refuses a change; press `machine pages`; only the owner has it |
-| `code show` | shows a code that pairs another machine | ask | settings machines | the switch is on; press `machine pages`; only the owner has it |
-| `remove *` | asks whether a machine is to be removed | edit | settings machines | only the owner has it |
-| `remove yes *` | removes a machine, which can't open this page any more | write | settings machines | open `remove *`; only the owner has it |
-| `remove no *` | leaves the machine paired | drop | settings machines | open `remove *`; only the owner has it |
-| `typed code *` | holds the code that another machine shows | field | settings machines | only the owner has it |
-| `pair code *` | pairs this machine with the one that shows the code | write | settings machines | another machine shows a code; type `typed code *`; only the owner has it |
-| `look for pages` | syncs, and looks whether another machine's page is open by now | ask | settings machines | only the owner has it |
+| `rail machine *` | opens another machine's page, or says why it doesn't open | ask | home, project, settings machines | in a tab that no thread opened; at the machine itself |
+| `back to visitor` | leads back from another machine's page to this one's | lead | home, project, note, settings about | the other machine's page is open; Erudition starts on the paired machine; press `rail machine desk-pc`; in a tab that no thread opened; in a walk with the paired machine |
+| `rail pair again` | leads to where the machine can be paired again | lead | settings machines, home | the other machine removed this one; another machine shows a code; type `typed code *`; another machine removes the pairing; press `rail machine old-pc`; only the owner has it; in a tab that no thread opened; at the machine itself |
+| `machine pages` | opens this machine's page to the others, or closes it | write | settings machines | only the owner has it; at the machine itself |
+| `machine pages again` | tries again what the switch couldn't do | write | settings machines | Tailscale refused; Tailscale refuses a change; press `machine pages`; only the owner has it; at the machine itself |
+| `code show` | shows a code that pairs another machine | ask | settings machines | the switch is on; press `machine pages`; only the owner has it; at the machine itself |
+| `remove *` | asks whether a machine is to be removed | edit | settings machines | only the owner has it; at the machine itself |
+| `remove yes *` | removes a machine, which can't open this page any more | write | settings machines | open `remove *`; only the owner has it; at the machine itself |
+| `remove no *` | leaves the machine paired | drop | settings machines | open `remove *`; only the owner has it; at the machine itself |
+| `typed code *` | holds the code that another machine shows | field | settings machines | only the owner has it; at the machine itself |
+| `pair code *` | pairs this machine with the one that shows the code | write | settings machines | another machine shows a code; type `typed code *`; only the owner has it; at the machine itself |
+| `look for pages` | syncs, and looks whether another machine's page is open by now | ask | settings machines | only the owner has it; at the machine itself |
 
 ## Controls: memories
 
@@ -174,11 +175,11 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `near_limit` | sets when a thread is near its limit | field | settings context |  |
 | `about health` | leads to Health | lead | settings about |  |
 | `sign out` | ends this tab's login | leave | settings about |  |
-| `tick * * *` | ticks what an account may do with a zone | show | settings access | only the owner has it |
-| `access look` | shows what the ticks, or what waits, would change | ask | settings access | only the owner has it |
-| `access back` | takes the ticks back | drop | settings access | press `tick acme *`; only the owner has it |
-| `access apply` | approves the access that is shown | write | settings access | press `access look`; only the owner has it |
-| `access not now` | leaves access as it is | show | settings access | press `access look`; only the owner has it |
+| `tick * * *` | ticks what an account may do with a zone | show | settings access | only the owner has it; at the machine itself |
+| `access look` | shows what the ticks, or what waits, would change | ask | settings access | only the owner has it; at the machine itself |
+| `access back` | takes the ticks back | drop | settings access | press `tick acme *`; only the owner has it; at the machine itself |
+| `access apply` | approves the access that is shown | write | settings access | press `access look`; only the owner has it; at the machine itself |
+| `access not now` | leaves access as it is | show | settings access | press `access look`; only the owner has it; at the machine itself |
 
 ## Controls: shell
 
@@ -205,8 +206,8 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `again` | loads a view or a part again that couldn't be loaded | ask | home, note, memories, settings appearance, search | an answer that failed; a question for read failed |
 | `copy *` | copies a command | show | home, waiting, health | only the owner has it |
 | `sync` | syncs the vault now | ask | home, thread |  |
-| `access sync` | syncs the access that was just approved | ask | settings access | a sync that failed; a change of access waits; go `#/`; go `#/settings/access`; press `access look`; press `access apply`; only the owner has it |
-| `sync *` | sends changed access files | ask | home | a sync that found changed access files; a change of access waits; press `sync`; only the owner has it |
+| `access sync` | syncs the access that was just approved | ask | settings access | a sync that failed; a change of access waits; go `#/`; go `#/settings/access`; press `access look`; press `access apply`; only the owner has it; at the machine itself |
+| `sync *` | sends changed access files | ask | home | a sync that found changed access files; a change of access waits; press `sync`; only the owner has it; at the machine itself |
 
 ## Controls: thread
 
@@ -258,7 +259,7 @@ Each is pressed with the mouse and with the keyboard; a field is typed in, sent 
 | unselect | selects nothing any more |
 | wait | does nothing for a while |
 
-Up to three tabs are open, of the owner and of a work account.
+Up to three tabs are open, of the owner and of a work account. In every second walk Erudition runs on the paired machine as well, and a tab goes to its page and back; there it may do all of the above but what is marked *at the machine itself*, and most of what happens beside the page happens on that machine.
 
 ## What happens beside the page
 
@@ -318,6 +319,9 @@ Up to three tabs are open, of the owner and of a work account.
 | another machine removes the pairing | this machine is removed at the one that a code paired it with | settings machines | machines |
 | this machine's code is typed at another one | a person types the code that the page shows at another machine, or a wrong one | settings machines | machines |
 | another machine opens or closes its page | another machine's file says that its page is open, or isn't any more, which the next sync brings | settings machines | machines |
+| Erudition starts on the paired machine | the paired machine's page can be opened from here on, which every second walk begins with |  |  |
+| the paired machine's page is closed or opened | the owner turns the switch at the paired machine | settings machines | machines |
+| the paired machine removes this one | the owner removes this machine at the paired one | settings machines | machines |
 | a theme's file comes or goes | a theme is added to the vault, or taken out | settings appearance |  |
 | another machine pushes | another machine pushes a note, which the next sync brings | home, project |  |
 | the remote is gone | the vault's remote can't be reached, or can again | home, settings access |  |
@@ -378,7 +382,6 @@ Up to three tabs are open, of the owner and of a work account.
 | `access waiting` | a heading that only holds the focus |
 | `all offers *` | `all *` over more than twenty offers: the same control over a longer list |
 | `all zones *` | `all *` over more than ten zones: the same control over a longer list |
-| `back to visitor` | it stands on another machine's page only |
 | `code` | a heading that only holds the focus |
 | `enter` | a heading that only holds the focus |
 | `fix *` | `stateText` draws it for a part that gives a command, and no part of the page's document gives one: home.py says None in each |

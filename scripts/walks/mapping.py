@@ -334,6 +334,10 @@ def _seen_when(one: Control) -> str:
         said.append("only the owner has it")
     if one.more.get("tab") == "free":
         said.append("in a tab that no thread opened")
+    if one.more.get("here"):
+        said.append("at the machine itself")
+    if one.more.get("there"):
+        said.append("in a walk with the paired machine")
     if one.more.get("narrow"):
         said.append("in a narrow window")
     return "; ".join(dict.fromkeys(said))
@@ -374,7 +378,8 @@ def render(whole: Map) -> str:
     lines += ["Kinds: " + "; ".join(f"*{name}* {what}" for name, what in KINDS.items()) + ".", "",
               "Each is pressed with the mouse and with the keyboard; a field is typed in, sent and left unsent.", "", "## What a person does with the tab", ""]
     lines += _table(("Step", "What it is"), [(one["do"] if one["do"] != "key" else f"key {one['key']}", one["does"]) for one in whole.moves])
-    lines += ["Up to three tabs are open, of the owner and of a work account.", "", "## What happens beside the page", ""]
+    lines += ["Up to three tabs are open, of the owner and of a work account. In every second walk Erudition runs on the paired machine as well, and a tab goes to its page and back; "
+              "there it may do all of the above but what is marked *at the machine itself*, and most of what happens beside the page happens on that machine.", "", "## What happens beside the page", ""]
     lines += _table(("What", "In other words", "Matters most to", "Aimed at"), [
         (title(one), _cell(one["does"]), ", ".join(one.get("on", ())), ", ".join(one.get("aims", ()))) for one in whole.around])
     lines += ["## Left out", ""]

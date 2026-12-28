@@ -1,20 +1,20 @@
 {
   "controls": [
-    {"k": "rail machine *", "does": "opens another machine's page, or says why it doesn't open", "kind": "ask", "on": ["home", "project", "settings machines"], "who": "owner", "tab": "free"},
-    {"k": "rail pair again", "does": "leads to where the machine can be paired again", "kind": "lead", "on": ["settings machines", "home"], "who": "owner", "tab": "free", "after": "the other machine removed this one", "at": "#/settings/machines", "first": [{"do": "outside", "what": "another machine shows a code"}, {"do": "type", "k": "typed code *", "text": "the code", "send": true, "then": 3}, {"do": "outside", "what": "another machine removes the pairing"}, {"do": "press", "k": "rail machine old-pc"}]},
-    {"k": "machine pages", "does": "opens this machine's page to the others, or closes it", "kind": "write", "on": ["settings machines"], "who": "owner"},
-    {"k": "machine pages again", "does": "tries again what the switch couldn't do", "kind": "write", "on": ["settings machines"], "who": "owner", "after": "Tailscale refused", "at": "#/settings/machines", "first": [{"do": "outside", "what": "Tailscale refuses a change"}, {"do": "press", "k": "machine pages"}]},
-    {"k": "code show", "does": "shows a code that pairs another machine", "kind": "ask", "on": ["settings machines"], "who": "owner", "after": "the switch is on", "at": "#/settings/machines", "first": [{"do": "press", "k": "machine pages", "unless": "code show"}]},
-    {"k": "remove *", "does": "asks whether a machine is to be removed", "kind": "edit", "on": ["settings machines"], "who": "owner"},
-    {"k": "remove yes *", "does": "removes a machine, which can't open this page any more", "kind": "write", "on": ["settings machines"], "who": "owner", "open": "remove *"},
-    {"k": "remove no *", "does": "leaves the machine paired", "kind": "drop", "on": ["settings machines"], "who": "owner", "open": "remove *"},
-    {"k": "typed code *", "of": "typed *", "does": "holds the code that another machine shows", "kind": "field", "on": ["settings machines"], "who": "owner", "fills": "code"},
+    {"k": "rail machine *", "does": "opens another machine's page, or says why it doesn't open", "kind": "ask", "on": ["home", "project", "settings machines"], "tab": "free", "here": true},
+    {"k": "back to visitor", "does": "leads back from another machine's page to this one's", "kind": "lead", "on": ["home", "project", "note", "settings about"], "tab": "free", "there": true, "after": "the other machine's page is open", "at": "#/", "first": [{"do": "outside", "what": "Erudition starts on the paired machine"}, {"do": "press", "k": "rail machine desk-pc", "unless": "back to visitor", "then": 3}]},
+    {"k": "rail pair again", "does": "leads to where the machine can be paired again", "kind": "lead", "on": ["settings machines", "home"], "who": "owner", "here": true, "tab": "free", "after": "the other machine removed this one", "at": "#/settings/machines", "first": [{"do": "outside", "what": "another machine shows a code"}, {"do": "type", "k": "typed code *", "text": "the code", "send": true, "then": 3}, {"do": "outside", "what": "another machine removes the pairing"}, {"do": "press", "k": "rail machine old-pc"}]},
+    {"k": "machine pages", "does": "opens this machine's page to the others, or closes it", "kind": "write", "on": ["settings machines"], "who": "owner", "here": true},
+    {"k": "machine pages again", "does": "tries again what the switch couldn't do", "kind": "write", "on": ["settings machines"], "who": "owner", "here": true, "after": "Tailscale refused", "at": "#/settings/machines", "first": [{"do": "outside", "what": "Tailscale refuses a change"}, {"do": "press", "k": "machine pages"}]},
+    {"k": "code show", "does": "shows a code that pairs another machine", "kind": "ask", "on": ["settings machines"], "who": "owner", "here": true, "after": "the switch is on", "at": "#/settings/machines", "first": [{"do": "press", "k": "machine pages", "unless": "code show"}]},
+    {"k": "remove *", "does": "asks whether a machine is to be removed", "kind": "edit", "on": ["settings machines"], "who": "owner", "here": true},
+    {"k": "remove yes *", "does": "removes a machine, which can't open this page any more", "kind": "write", "on": ["settings machines"], "who": "owner", "here": true, "open": "remove *"},
+    {"k": "remove no *", "does": "leaves the machine paired", "kind": "drop", "on": ["settings machines"], "who": "owner", "here": true, "open": "remove *"},
+    {"k": "typed code *", "of": "typed *", "does": "holds the code that another machine shows", "kind": "field", "on": ["settings machines"], "who": "owner", "here": true, "fills": "code"},
     {"k": "typed *", "does": "holds what is typed for another machine", "kind": "field", "on": ["settings machines"], "generic": true},
-    {"k": "pair code *", "does": "pairs this machine with the one that shows the code", "kind": "write", "on": ["settings machines"], "who": "owner", "at": "#/settings/machines", "first": [{"do": "outside", "what": "another machine shows a code"}, {"do": "type", "k": "typed code *", "text": "the code"}]},
-    {"k": "look for pages", "does": "syncs, and looks whether another machine's page is open by now", "kind": "ask", "on": ["settings machines"], "who": "owner"}
+    {"k": "pair code *", "does": "pairs this machine with the one that shows the code", "kind": "write", "on": ["settings machines"], "who": "owner", "here": true, "at": "#/settings/machines", "first": [{"do": "outside", "what": "another machine shows a code"}, {"do": "type", "k": "typed code *", "text": "the code"}]},
+    {"k": "look for pages", "does": "syncs, and looks whether another machine's page is open by now", "kind": "ask", "on": ["settings machines"], "who": "owner", "here": true}
   ],
   "left_out": [
-    {"k": "back to visitor", "why": "it stands on another machine's page only"},
     {"k": "code", "why": "a heading that only holds the focus"},
     {"k": "paired", "why": "a heading that only holds the focus"},
     {"k": "enter", "why": "a heading that only holds the focus"}

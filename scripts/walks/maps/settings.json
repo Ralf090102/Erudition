@@ -23,11 +23,11 @@
     {"k": "near_limit", "does": "sets when a thread is near its limit", "kind": "field", "on": ["settings context"], "fills": "percent"},
     {"k": "about health", "does": "leads to Health", "kind": "lead", "on": ["settings about"]},
     {"k": "sign out", "does": "ends this tab's login", "kind": "leave", "on": ["settings about"]},
-    {"k": "tick * * *", "does": "ticks what an account may do with a zone", "kind": "show", "on": ["settings access"], "who": "owner"},
-    {"k": "access look", "does": "shows what the ticks, or what waits, would change", "kind": "ask", "on": ["settings access"], "who": "owner"},
-    {"k": "access back", "does": "takes the ticks back", "kind": "drop", "on": ["settings access"], "who": "owner", "first": [{"do": "press", "k": "tick acme *"}]},
-    {"k": "access apply", "does": "approves the access that is shown", "kind": "write", "on": ["settings access"], "who": "owner", "first": [{"do": "press", "k": "access look"}]},
-    {"k": "access not now", "does": "leaves access as it is", "kind": "show", "on": ["settings access"], "who": "owner", "first": [{"do": "press", "k": "access look"}]}
+    {"k": "tick * * *", "does": "ticks what an account may do with a zone", "kind": "show", "on": ["settings access"], "who": "owner", "here": true},
+    {"k": "access look", "does": "shows what the ticks, or what waits, would change", "kind": "ask", "on": ["settings access"], "who": "owner", "here": true},
+    {"k": "access back", "does": "takes the ticks back", "kind": "drop", "on": ["settings access"], "who": "owner", "here": true, "first": [{"do": "press", "k": "tick acme *"}]},
+    {"k": "access apply", "does": "approves the access that is shown", "kind": "write", "on": ["settings access"], "who": "owner", "here": true, "first": [{"do": "press", "k": "access look"}]},
+    {"k": "access not now", "does": "leaves access as it is", "kind": "show", "on": ["settings access"], "who": "owner", "here": true, "first": [{"do": "press", "k": "access look"}]}
   ],
   "left_out": [
     {"k": "access of", "why": "a heading that only holds the focus"},

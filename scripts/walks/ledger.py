@@ -102,6 +102,11 @@ SWITCH, PAIRED = "my-vault/.erudition/ui-machines.json", "my-vault/.erudition/ui
 OWN_REPORT = "my-vault/System/health/my-laptop.json"
 
 
+def report_of(machine: str) -> str:
+    """Where this machine says how it is, and where its page is open."""
+    return f"my-vault/System/health/{machine}.json"
+
+
 def _machines(rel: str, text: str) -> Lines:
     """Whether the page is open, and who is paired. The port, the name,
     Tailscale's entries and the day of the last use are the door's own. No
@@ -115,12 +120,12 @@ def _machines(rel: str, text: str) -> Lines:
         return ["it can't be read"]
 
 
-def lines(rel: str, text: str) -> Lines:
-    """The text as this module compares it."""
+def lines(rel: str, text: str, own_report: str = OWN_REPORT) -> Lines:
+    """The text as this module compares it, on the machine whose report this is."""
     if rel in (SWITCH, PAIRED) and text:
         return _machines(rel, text)
-    if rel == OWN_REPORT:  # where its page is open goes with the switch, and is held against that
-        return [line for line in lines("report.json", text) if not line.startswith("/page: ")]
+    if rel == own_report:  # where its page is open goes with the switch, and is held against that
+        return [line for line in lines(".json", text) if not line.startswith("/page: ")]
     if rel.endswith((".json", ".toml", ".lock")) and text:
         try:
             if rel.endswith(".json"):
@@ -216,6 +221,7 @@ class Ledger:
     files: Files = field(default_factory=dict)
     """The disk as it stood at the last look."""
     rights: list[Right] = field(default_factory=list)
+    own_report: str = OWN_REPORT
 
     def may(self, right: Right) -> None:
         self.rights.append(right)
@@ -234,18 +240,21 @@ class Ledger:
         self.files = dict(now)
         return found
 
+    def _lines(self, rel: str, text: str) -> Lines:
+        return lines(rel, text, self.own_report)
+
     def _harm(self, rel: str, files: Files, pushed: Files) -> Harm | None:
         was, now = self.files.get(rel), files.get(rel)
         if now is not None and pushed.get(rel) == now:
             return None
         if was is not None and now is None and rel.startswith("my-vault/.erudition/memory-keep/") and is_over(was, files):
             return None
-        if rel in (SWITCH, OWN_REPORT) and was and now and lines(rel, was) == lines(rel, now):  # the door keeps its own books in them
+        if rel in (SWITCH, self.own_report) and was and now and self._lines(rel, was) == self._lines(rel, now):  # the door keeps its own books in them
             return None
         rights = [one for one in self.rights if one.files.fullmatch(rel) and not (one.is_new and was is not None)]
         if now is not None and any(one.whole(now, files) for one in rights if one.whole):
             return None
-        before, after = _left(lines(rel, was or ""), lines(rel, now or ""), rights)
+        before, after = _left(self._lines(rel, was or ""), self._lines(rel, now or ""), rights)
         if rights and len(before) == len(after) and all(one == other or any(right.turns(one, other) for right in rights) for one, other in zip(before, after, strict=True)):
             return None
         verb = (rights or self.rights)[-1].verb if self.rights else ""
@@ -548,14 +557,14 @@ def access(tab: int, here: str) -> list[Right]:
             Right(tab, "apply", _files(r"home/\.claude-[\w-]+/settings\.json"), lambda line, after: line == "/permissions/deny: []" or line in own, is_a_rule)]
 
 
-def turned(tab: int) -> list[Right]:
+def turned(tab: int, own_report: str = OWN_REPORT) -> list[Right]:
     """Whether this machine's page is open to its owner's other machines. They
     hear it by this machine's report, which says with it what its last checks
     came to."""
     def is_it(line: str, beside: Lines) -> bool:
         return line.startswith("/on: ")
 
-    return [Right(tab, "turn", _files(re.escape(SWITCH)), is_it, is_it), Right(tab, "turn", _files(re.escape(OWN_REPORT)), _any, _any)]
+    return [Right(tab, "turn", _files(re.escape(SWITCH)), is_it, is_it), Right(tab, "turn", _files(re.escape(own_report)), _any, _any)]
 
 
 def unpaired(tab: int, name: str) -> list[Right]:

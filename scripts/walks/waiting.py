@@ -148,7 +148,7 @@ def way(said: str, waits: Waits, door: ModuleType, tailscale: ModuleType, ui: Mo
 
     def host(self: Any, *args: Any, **more: Any) -> None:
         made(self, *args, **more)
-        self.clock = today
+        self.clock, self.pages = today, range(1024, 65536)  # each machine's server has ports of its own here, and all have the same ones in the product
 
     def asked(self: Any, path: str) -> None:
         with waits.works():

@@ -1,0 +1,11 @@
+{
+  "name": "A work account goes to the paired machine's page and sees there what it may.",
+  "walker": "page",
+  "steps": [
+    {"do": "outside", "what": "Erudition starts on the paired machine", "n": 0},
+    {"do": "open", "account": "acme"},
+    {"do": "press", "tab": 0, "k": "rail machine desk-pc", "then": 3},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"do": "press", "tab": 0, "k": "back to visitor", "then": 3}
+  ]
+}

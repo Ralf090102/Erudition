@@ -26,7 +26,7 @@
   const before = JSON.parse(real.get(KEPT) ?? "null");
   if (before) [wall, now, seed, hides, goal, said] = before;
   said = said.filter(([at]) => at <= now - 2000);
-  const born = now;
+  const born = now, stoodAt = before ? now : -1;
   class Moved extends real.Date {
     constructor(...given) { if (given.length) super(...given); else super(wall); }
     static now() { return wall; }
@@ -309,14 +309,20 @@
       try { next.run(); } catch (error) { trouble.push(`an error: ${error.message}${whereOf(error)}`); }
       await quiet(patience);
       const bar = document.getElementById("gone");
-      if (bar && !bar.hidden && bar.textContent.includes("has stopped")) stoppedAt = Math.round(now);
+      if (bar && !bar.hidden && /has stopped|doesn't answer/.test(bar.textContent)) stoppedAt = Math.round(now);
     }
   }
 
   /* --- eyes --- */
+  /* Whether it is a page of Erudition's: this machine's own, or another one's by its name. */
+  const isOurs = /^https?:$/.test(location.protocol);
+  // Tailscale answers with an empty page of its own when nothing runs on the machine that it asked.
+  const isNobodys = () => !isOurs || document.readyState === "complete" && !document.querySelector("#app");
   const isDrawn = el => el.checkVisibility({visibilityProperty: true}) && el.getClientRects().length > 0;
   /* What stands behind a dialog is drawn, and can't be pressed. */
   const isSeen = el => isDrawn(el) && !el.closest("[inert]");
+  /* Whose page it says it is, above all else: "" on this machine's own. */
+  const whose = () => { const name = document.querySelector("#away .whose"); return name && isSeen(name) ? squeeze(name.textContent) : ""; };
   const FIELD = "input:not([type=checkbox], [type=radio], [type=button]), textarea";
   const nameOf = el => el.dataset.k ?? (el.id ? `#${el.id}` : null);
   const labelOf = el => squeeze(el.getAttribute("aria-label") || el.innerText || el.title || el.value).slice(0, 80);
@@ -469,7 +475,7 @@
       whole = whole.replace(beside.outerHTML, "");
     }
     for (const one of new Set(whole.match(pattern) ?? [])) for (const where of partsWith(one)) found.push([where, one]);
-    if (location.protocol !== "http:") return found;
+    if (!isOurs) return found;
     look("a field", typed([...document.querySelectorAll("input, textarea")].filter(el => !el.closest("form.edit"))));
     look("the tab's title or address", `${document.title} ${decodeURIComponent(location.href.replace(/%(?![0-9a-f]{2})/gi, "%25"))}`);
     look("the history entry", JSON.stringify(history.state));
@@ -500,8 +506,8 @@
 
   function look() {
     const gone = document.getElementById("gone"), app = document.getElementById("app");
-    const taken = {at: location.protocol === "http:" ? location.hash : "the browser's own page", born: performance.timeOrigin, title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), stopped: stoppedAt, open, sent, known, missed, waits: [...waits.values()], mute: [...mute], told, barrier: barrier(), rows: [...document.querySelectorAll(".set .said")].map(el => [el.closest(".set").id, squeeze(el.textContent)]), writes: isWriting(),
-      out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: forms(), door: door(),
+    const taken = {at: isNobodys() ? "the browser's own page" : location.hash, born: performance.timeOrigin, title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), stopped: stoppedAt, open, sent, known, missed, waits: [...waits.values()], mute: [...mute], told, barrier: barrier(), rows: [...document.querySelectorAll(".set .said")].map(el => [el.closest(".set").id, squeeze(el.textContent)]), writes: isWriting(),
+      out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: forms(), door: door(), whose: whose(),
       toasts: [...document.querySelectorAll("#toasts .toast")].map(el => squeeze(el.textContent)),
       said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0), flashed: flashed.splice(0),
       held: secrets ? holds(secrets) : [], text: squeeze(document.body?.innerText ?? "")};
@@ -511,10 +517,10 @@
   /* Whether the page drew its view and waits for no answer. */
   const isThere = () => open === 0 && document.getElementById("app")?.getAttribute("aria-busy") === "false" && !!document.querySelector("#rail [data-k]");
 
-  /* What leads out of the page stays unopened; the page still hears the press. */
+  /* What leads out of the page stays unopened; the page still hears the press. From another machine's page the way back leads to this one's. */
   addEventListener("click", event => {
     const link = event.target.closest?.("a[href]");
-    if (link && new URL(link.href, location.href).origin !== location.origin) event.preventDefault();
+    if (link && new URL(link.href, location.href).origin !== location.origin && link.dataset.k !== "back to visitor") event.preventDefault();
   });
 
   let hidden = false;
@@ -543,8 +549,18 @@
       getSelection().removeAllRanges();
       return key;
     },
-    /* A tab that stood on the browser's own page has no clock of the walk's: it goes on from now. */
-    catchUp(at, elapsed) { if (elapsed > now) { wall = at; now = elapsed; keep(); } },
+    /* A tab that stood on the browser's own page, or on another machine's, has no clock of the walk's: it goes on from now.
+       `source`: what it may not show at the address where it was not since then. */
+    catchUp(at, elapsed, source) {
+      if (elapsed > now) { wall = at; now = elapsed; keep(); }
+      if (source !== null && elapsed > stoodAt) this.secrets(source);
+    },
+    /* What the server says to a question that no control of the page asks: its status, and the reason for a no. */
+    async asks(path, body) {
+      const answer = await real.fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Erudition-Key": sessionStorage.getItem("key") ?? ""}, body: JSON.stringify(body)}), text = await answer.text();
+      note(path, answer.status, text, secrets);
+      return [answer.status, text];
+    },
     isWell: () => !faults.some(one => one.until > now),
     knows: () => [...knows],
     /* The server is gone, and with it what it hadn't answered. */

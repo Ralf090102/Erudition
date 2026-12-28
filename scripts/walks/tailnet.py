@@ -14,6 +14,7 @@ import json
 import re
 import secrets
 import ssl
+import tempfile
 import threading
 from collections.abc import Callable
 from contextlib import suppress
@@ -35,13 +36,30 @@ WITHIN = 10.0
 """Real seconds that the walk waits for an answer of its own server."""
 
 
+def _to_who_answers(passes_on: Callable[[Any], None]) -> Callable[[Any], None]:
+    """The browser hears nothing from a machine that sleeps, or at a port that
+    nobody opens, as another machine's server hears nothing."""
+    def do(asked: Any) -> None:
+        name, at = getattr(asked.connection, "asked_for", None), asked.headers.get("Host")
+        there = next((one for one in asked.server.tailnet.machines.values() if one.is_now["name"] == name), None)
+        if there and there.is_now["online"] and there.is_now["backend"] == "Running" and at in there.is_now["serve"].get("Web", {}):
+            return passes_on(asked)
+        asked.close_connection = True
+        asked.connection.close()
+    return do
+
+
+if ui_world._Relayed._pass_on.__name__ == "_pass_on":
+    ui_world._Relayed._pass_on = _to_who_answers(ui_world._Relayed._pass_on)
+
+
 class Net:
     """The tailnet of one ground. `now` is the walk's date in seconds."""
 
     def __init__(self, root: Path, now: Callable[[], float]):
         self.root, self.now = root, now
         self.doors = world.doors_of(root)
-        self.tailnet = ui_world.Tailnet(root / "net")
+        self.tailnet = ui_world.Tailnet(Path(tempfile.mkdtemp(prefix="net-", dir=root)))
         self.here, self.desk, self.old = (self.tailnet.machine(name) for name in (HERE, DESK, OLD))
         self.codes = Codes(self)
         self.told: dict[str, str] = {}
@@ -79,10 +97,9 @@ class Net:
         """Whether an answer of Tailscale or of another machine can need some of the walk's time."""
         return not TAKES_TIME.isdisjoint(self.here.is_now["plays"]) or not self.desk.is_now["online"]
 
-    @property
-    def environment(self) -> str:
-        """What the server of the machine that is walked has to know of it."""
-        return json.dumps({"command": self.here.command, "folder": str(self.tailnet.folder), "relay": self.tailnet.port,
+    def environment(self, machine: str) -> str:
+        """What the server of this machine has to know of it."""
+        return json.dumps({"command": self.tailnet.machine(machine).command, "folder": str(self.tailnet.folder), "relay": self.tailnet.port,
                            "trusted": str(self.tailnet.trusted), "doors": [self.doors.start, self.doors.stop]})
 
     def ask(self, address: str, path: str = "/", body: dict[str, Any] | None = None) -> tuple[int, Any]:
@@ -108,6 +125,13 @@ class Net:
     def shows(self, address: str) -> int:
         """The status of the page there, 0 when nobody opens."""
         return self.ask(address)[0]
+
+    def link_to(self, machine: str, account: str, page: str) -> str:
+        """A link to the page of `machine`, as this one is given it when a
+        person presses its name; `page` is this one's own."""
+        secret, address = json.loads((self.root / "w/my-vault" / world.PAIRED).read_text(encoding="utf-8"))[machine], world.address_of(self.doors, machine)
+        _, said = self.ask(address, "/door/open", {"secret": secret, "account": account, "visitor": HERE, "page": page, "vault": "my-vault"})
+        return f"{address}/#login={said['token']}"
 
     def types_the_code(self, machine: str, address: str, code: str) -> str:
         """A person types `code` at `machine`, to pair it with the one whose

@@ -10,24 +10,23 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from playwright.sync_api import Browser, BrowserContext, Dialog, Page
+from playwright.sync_api import Browser, BrowserContext, Dialog, Page, Request
 from playwright.sync_api import Error as PlaywrightError
 
 from walks import world
-from walks.ground import BROWSERS_OWN, HERE, Ground, Lost
+from walks.ground import BROWSERS_OWN, HERE, Ground, Lost, Machine
+from walks.there import There
 
 NOW_MS = int(world.ui_world.NOW.timestamp() * 1000)
 KEPT_OPEN = ("commands", "routine", "how")
 """What a tab remembers to show at a thread. A new tab begins with the same, as
 the server counts some things only once they were asked for."""
-DELIVERED = 2.0
-"""Seconds in which the browser delivers what a page sent as it went."""
 EXPECTED = re.compile(r"Failed to load resource|net::ERR_|^WebSocket|ResizeObserver loop completed")
 """What the browser itself logs about an answer that says no, or a server that
 is gone: both are part of a walk, and the page says them in its own words. And
@@ -86,6 +85,8 @@ class Look:
     the switch is `on` or still `turning`, at which `address`, what is `bad`
     about it, the `code` that is shown, who is `paired`, and whether this login
     `may_change` it."""
+    whose: str = ""
+    """The other machine that the page says it is of, above all else."""
     writes: bool = False
     """Whether a person is typing or has selected a text, for which the page waits with what is new."""
 
@@ -106,6 +107,14 @@ class Tab:
     hidden: bool = False
     is_away: bool = False
     """Whether the browser shows a page of its own here, as no server was there to load this one from."""
+    machine: str = world.HERE
+    """Whose page it shows."""
+    has_been_there: bool = False
+    """Whether it was at the other machine's page, which its history has since."""
+    is_led_by_link: bool = False
+    """Whether a link leads it there or back just now; else it is the browser's Back or Forward."""
+    leads: str = ""
+    """The machine that a press or the browser's Back leads it to just now."""
 
     def run(self, script: str, given: Any = None) -> Any:
         if self.is_away:
@@ -124,18 +133,21 @@ class Tab:
 
 
 class Stage(Ground):
-    def __init__(self, root: Path, browser: Browser, first_port: int):
+    def __init__(self, root: Path, launches: Callable[[list[str]], Browser], first_port: int):
+        """`launches`: a browser that is started with these arguments."""
         super().__init__(root, first_port)
-        self.browser = browser
+        self.browser = launches(self.net.tailnet.browser_args)
         self.context: BrowserContext | None = None
         self.tabs: list[Tab | None] = []
-        self.beside: dict[tuple[str, str | None], Tab] = {}
+        self.beside: dict[tuple[str, str | None, str], Tab] = {}
+        self.built: There | None = None
+        """The paired machine, once a walk had Erudition start there."""
+        self.there: There | None = None
+        """The same in a walk that had, since that."""
         self.fresh: Tab | None = None
         """The new tab that is compared just now: time goes on in no other of `beside`."""
         self.sabotage = ""
         """A script every page runs first: a fault put in on purpose."""
-        self.sent_off, self.sent_at = 0, 0.0
-        """How much pages sent to this server as they went, and when the last did, by the real clock."""
         self.only: Tab | None = None
         """The one tab that time goes on in, when it does so in one."""
 
@@ -154,57 +166,112 @@ class Stage(Ground):
             with suppress(PlaywrightError):
                 self.context.close()
         self.context, self.tabs, self.beside = None, [], {}
+        if self.there:
+            self.there.clear()
+        self.there = None
         super().clear()
+
+    def close(self) -> None:
+        super().close()
+        if self.built:
+            self.built.close()
+
+    # --- the other machine -----------------------------------------------------
+
+    def starts_there(self) -> There:
+        """Erudition starts on the paired machine, whose world is as it was at first."""
+        self.built = self.built or There(self)
+        self.built.anew()
+        self.there = self.built
+        return self.there
+
+    def machine(self, name: str) -> Machine:
+        """The one of the two that has this name."""
+        return self.there if self.there and name == self.there.name else self
+
+    def machines(self) -> list[Machine]:
+        return [self, *([self.there] if self.there else [])]
+
+    def where(self, tab: Tab) -> str:
+        """Whose page the tab shows by its address. The browser's own page is
+        that of the machine that didn't answer."""
+        url = tab.page.url
+        if url.startswith("chrome-error:"):
+            return tab.leads or tab.machine
+        return next((name for name, begins in ((world.DESK, f"https://{world.name_of(world.DESK)}:"), (world.HERE, "http://127.0.0.1:")) if url.startswith(begins)), tab.machine)
 
     # --- tabs ----------------------------------------------------------------
 
-    def open(self, account: str, thread: str | None, name: str, secrets: str = "") -> Tab:
+    def open(self, account: str, thread: str | None, name: str, secrets: str = "", machine: str = world.HERE) -> Tab:
         """A new tab with a login of its own, as the link of a session opens
-        it. `secrets`: what it may never show, as a pattern."""
+        it, or as the first machine opens the other's page. `secrets`: what it
+        may never show, as a pattern."""
         assert self.context
-        said = self.order("login-link", {"account": account or "personal", "thread": thread})
-        tab = Tab(self.context.new_page(), account, thread, name)
+        said = self.order("login-link", {"account": account or "personal", "thread": thread}) if machine == world.HERE else {"link": self.net.link_to(machine, account or "personal", f"{self.origin}/")}
+        tab = Tab(self.context.new_page(), account, thread, name, machine=machine)
         page = tab.page
         page.on("console", lambda message: self._hears(tab, message.type, message.text))
         page.on("crash", lambda _: tab.trouble.append("the tab crashed"))
-        page.on("request", lambda request: self._asks_elsewhere(tab, request.url))
+        page.on("request", lambda request: self._asks_elsewhere(tab, request))
         page.on("dialog", lambda dialog: self._answer(tab, dialog))
         page.add_init_script(f"__walk.begin({NOW_MS + (self.elapsed + self.jumped) * 1000}, {self.elapsed * 1000}, 1, {json.dumps(secrets)})")
         page.goto((said or {})["link"], wait_until="load")
         return tab
 
+    def sends(self, tab: Tab, machine: str, secrets: str) -> None:
+        """The tab may go to that machine's page by what comes next, where it may not show `secrets`."""
+        self._catches_up(tab, secrets)
+        tab.asked.clear()
+        tab.leads = machine
+
+    def goes_by_history(self, tab: Tab, by: int) -> bool:
+        """The browser's Back or Forward to the page of the other machine,
+        which no page of its own tells of. Whether there was one."""
+        was = self.where(tab)
+        try:
+            (tab.page.go_back if by < 0 else tab.page.go_forward)(wait_until="load")
+        except PlaywrightError as error:
+            if "net::ERR" not in str(error):
+                raise
+            tab.is_away = True
+            tab.page.wait_for_url("chrome-error://**")
+        return self.where(tab) != was
+
     def reload(self, tab: Tab) -> None:
         """Without a server the browser shows a page of its own, and the clock
         that the tab keeps stands still until it is loaded again."""
-        tab.page.add_init_script(f"__walk.catchUp({NOW_MS + (self.elapsed + self.jumped) * 1000}, {self.elapsed * 1000})")
+        self._catches_up(tab)
         tab.is_away = False
         try:
             tab.page.reload(wait_until="load")
         except PlaywrightError as error:
-            if self.pid or "net::ERR" not in str(error):
+            if self.machine(tab.machine).pid and tab.machine == world.HERE or "net::ERR" not in str(error):
                 raise
             tab.is_away = True
             tab.page.wait_for_url("chrome-error://**")  # it comes a moment after the error, and a closing asked for before is lost with the old page
 
+    def _catches_up(self, tab: Tab, secrets: str | None = None) -> None:
+        """What the tab loads next begins with the walk's time, also at an
+        address where it was before, or never. `secrets`: what it may not show there."""
+        tab.page.add_init_script(f"__walk.catchUp({NOW_MS + (self.elapsed + self.jumped) * 1000}, {self.elapsed * 1000}, {json.dumps(secrets)})")
+
     def _hears(self, tab: Tab, kind: str, text: str) -> None:
         if text == "walk: the page's last words":
-            self.sent_off, self.sent_at = self.sent_off + 1, time.monotonic()
+            to = self.machine(tab.machine)
+            to.sent_off, to.sent_at = to.sent_off + 1, time.monotonic()
         elif kind in ("error", "warning") and not EXPECTED.search(text):
             tab.trouble.append(f"the console says: {text}")
 
     def working(self) -> list[str]:
-        """Also what a page sent as it went, which the browser delivers on its own."""
-        them = super().working()
-        if self.pid and self.sent_off and time.monotonic() - self.sent_at < DELIVERED:
-            self.lines.write("left\n")
-            self.lines.flush()
-            if json.loads(self.lines.readline()) < self.sent_off:
-                them.append("the last words of a page")
-        return them
+        return super().working() + (self.there.working() if self.there else [])
 
-    def _asks_elsewhere(self, tab: Tab, url: str) -> None:
-        if not url.startswith((f"{self.origin}/", "data:", "blob:", "about:", "chrome-error:")):
-            tab.trouble.append(f"a request to another host: {url[:100]}")
+    def _asks_elsewhere(self, tab: Tab, request: Request) -> None:
+        """A page asks the server that it came from and nobody else. The tab
+        goes to the paired machine, and back."""
+        there = f"{world.address_of(self.net.doors, world.DESK)}/"
+        own = (f"{self.origin}/", there) if request.is_navigation_request() else (there if request.frame.url.startswith(there) else f"{self.origin}/",)
+        if not request.url.startswith((*own, "data:", "blob:", "about:", "chrome-error:")):
+            tab.trouble.append(f"a request to another host: {request.url[:100]}")
 
     def _answer(self, tab: Tab, dialog: Dialog) -> None:
         tab.asked.append(dialog.type)
@@ -218,9 +285,13 @@ class Stage(Ground):
 
     def kill(self) -> None:
         super().kill()
-        self.sent_off = 0
+        self.cuts(self.name)
+
+    def cuts(self, machine: str) -> None:
+        """What the pages of this machine wait for never comes, as its server is gone."""
         for tab in self.open_tabs():
-            tab.run("() => __walk.cut()")
+            if tab.machine == machine:
+                tab.run("() => __walk.cut()")
 
     # --- time ----------------------------------------------------------------
 
@@ -243,7 +314,8 @@ class Stage(Ground):
 
     def look(self, tab: Tab) -> Look:
         shown = tab.run("() => __walk.look()")
-        if shown is None:
+        if shown is None or shown["at"] == BROWSERS_OWN:
+            tab.is_away = True
             return Look(BROWSERS_OWN, "", "", controls=[], fields=[], toasts=[], said=[], answers=[], trouble=[], leaks=[], held=[], flashed=[], text="")
         found = Look(**shown)
         found.trouble = [text for text in found.trouble + tab.trouble if not EXPECTED.search(text)]
@@ -296,7 +368,7 @@ class Stage(Ground):
         the same view, once it drew that view. The login that it was given
         before ends when its account has no access for a while, and doesn't
         come back with it: then it gets another one."""
-        name = (tab.account, tab.thread)
+        name = (tab.account, tab.thread, tab.machine)
         was_there = name in self.beside
         try:
             fresh = self._brought_to(tab, at)
@@ -308,10 +380,10 @@ class Stage(Ground):
             self.fresh = None
 
     def _brought_to(self, tab: Tab, at: str) -> Tab:
-        name = (tab.account, tab.thread)
+        name = (tab.account, tab.thread, tab.machine)
         fresh, state = self.beside.get(name), tab.run("() => JSON.stringify(history.state)")
         if fresh is None:
-            fresh = self.beside[name] = self.fresh = self.open(tab.account, tab.thread, "new")
+            fresh = self.beside[name] = self.fresh = self.open(tab.account, tab.thread, "new", machine=tab.machine)
             for _ in range(10):
                 self.settle(0)
                 if fresh.run("() => !!sessionStorage.getItem('key')"):

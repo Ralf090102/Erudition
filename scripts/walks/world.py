@@ -20,7 +20,6 @@ import json
 import os
 import secrets
 import shutil
-import struct
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -265,6 +264,7 @@ enabled = true
 [hosts.my-laptop]
 projects_root = "@code@"
 [hosts.desk-pc]
+projects_root = "@code@"
 [hosts.old-pc]
 [hosts.attic]
 
@@ -489,9 +489,19 @@ def _bind(vault: Path, thread: str, transcript: Path) -> None:
     page_world.threadpage.bind(vault, thread, str(transcript))
 
 
+def pages_of(first_port: int) -> range:
+    """Where the server of the machine that is walked has its port."""
+    return range(first_port, first_port + 25)
+
+
 def doors_beside(first_port: int) -> range:
     """Where the doors of a walk have their ports, whose servers begin at this one."""
-    return range(first_port + 500, first_port + 525)
+    return range(first_port + 500, first_port + 512)
+
+
+def pages_beside(first_port: int) -> range:
+    """Where the server of the paired machine has its own port."""
+    return range(first_port + 512, first_port + 525)
 
 
 def doors_of(root: Path) -> range:
@@ -512,23 +522,30 @@ def address_of(doors: range, machine: str) -> str:
     return f"https://{name_of(machine)}:{door_of(doors, machine)}"
 
 
-def with_machines(root: Path, vault: Path, doors: range) -> None:
-    """The switch is off, and was on before: it has its port. One machine is
-    paired in both directions, by secrets that are made now."""
+def with_machines(root: Path, vault: Path, doors: range, host: str) -> None:
+    """One machine is paired in both directions, by secrets that are made now.
+    The switch is off, and was on before: it has its port. At the paired one,
+    whose world is built below that of the first, it is on."""
+    is_here = host == HERE
     (root / "doors.json").write_text(json.dumps([doors.start, doors.stop]), encoding="utf-8")
-    comes, goes = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-    (root / SECRETS).write_text(json.dumps([comes, goes]), encoding="utf-8")
-    pairing = {"name": DESK, "hash": hashlib.sha256(comes.encode()).hexdigest(), "paired": "2026-03-01", "used": "2026-03-09"}
-    ui_world.write(vault, SWITCH, json.dumps({"on": False, "port": door_of(doors, HERE), "name": name_of(HERE), "entries": [], "pairings": [pairing]}, indent=1) + "\n")
-    ui_world.write(vault, PAIRED, json.dumps({DESK: goes}, indent=1) + "\n")
+    if is_here:
+        (root / SECRETS).write_text(json.dumps([secrets.token_urlsafe(32), secrets.token_urlsafe(32)]), encoding="utf-8")
+    both = json.loads(((root if is_here else root.parent) / SECRETS).read_text(encoding="utf-8"))
+    (comes, goes), other = both if is_here else both[::-1], DESK if is_here else HERE
+    pairing = {"name": other, "hash": hashlib.sha256(comes.encode()).hexdigest(), "paired": "2026-03-01", "used": "2026-03-09"}
+    ui_world.write(vault, SWITCH, json.dumps({"on": not is_here, "port": door_of(doors, host), "name": name_of(host), "entries": [], "pairings": [pairing]}, indent=1) + "\n")
+    ui_world.write(vault, PAIRED, json.dumps({other: goes}, indent=1) + "\n")
+    if not is_here:
+        ui_world.machine(vault, HERE, "2026-03-09T20:00:00Z", [], [], **{ACCOUNT: []})
     for machine in (DESK, OLD):
         ui_world.with_page(vault, machine, address_of(doors, machine))
 
 
-def build(root: Path, doors: range) -> None:
+def build(root: Path, doors: range, host: str = HERE) -> None:
     """Build the world at `root / "w"` and keep a copy of it to begin from.
     Sets this process's home to the one in it. `doors`: the ports at which its
-    machines may open their pages to each other."""
+    machines may open their pages to each other. `host`: which of them it is."""
+    ui_world.HOST = host
     here = root / "w"
     here.mkdir()
     no_samples = root / "git-template"
@@ -580,7 +597,7 @@ def build(root: Path, doors: range) -> None:
     for path in [*vault.rglob("*.md"), *home.rglob("*.md")]:
         os.utime(path, (page_world.NOTES_AT, page_world.NOTES_AT))
     _stand_ins(here / "bin")
-    with_machines(root, vault, doors)
+    with_machines(root, vault, doors, host)
     page_world.git(vault, "add", "-A")
     page_world.git(vault, "commit", "-qm", "more notes", at=page_world.NOTES_AT)
     page_world.git(vault, "push", "-q")
@@ -611,5 +628,4 @@ def again(root: Path) -> Path:
                 path.chmod(0o700)
         shutil.rmtree(here)
     shutil.copytree(root / "w0", here, symlinks=True)
-    (root / "clock").write_bytes(struct.pack("ddd", 0.0, 0.0, 0.0))
     return here / "my-vault"
