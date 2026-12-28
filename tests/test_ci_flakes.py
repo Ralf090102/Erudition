@@ -9,10 +9,12 @@ import gc
 import os
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
 
+import ui_world
 from conftest import far_from_midnight, with_git_background_off
 
 
@@ -209,3 +211,19 @@ def test_the_run_and_what_it_starts_are_in_one_zone(tmp_path):
     by_python = dt.datetime.fromisoformat(subprocess.run(
         [sys.executable, "-c", "import datetime as d; print(d.datetime.now().astimezone().isoformat())"], capture_output=True, text=True, check=True).stdout.strip())
     assert here.utcoffset() == by_git.utcoffset() == by_python.utcoffset() == {"UTC0": dt.timedelta(0), "EST-08": dt.timedelta(hours=8)}[os.environ["TZ"]]
+
+
+def test_the_stand_in_for_tailscale_waits_until_its_file_is_free(tmp_path):
+    """Windows opens no file in the moment in which another process puts a new
+    one in its place. A file without rights plays that moment elsewhere."""
+    host = ui_world.Tailscale(tmp_path, "my-laptop")
+
+    def taken_for_a_moment() -> None:
+        host.path.chmod(0)
+        threading.Timer(0.3, host.path.chmod, (0o600,)).start()
+
+    taken_for_a_moment()
+    assert host.is_now["backend"] == "Running"
+    taken_for_a_moment()
+    assert subprocess.run([*host.command, "serve", "--bg", "--https=443", "http://127.0.0.1:1"], capture_output=True, timeout=30).returncode == 0
+    assert list(host.entries) == [f"my-laptop.{ui_world.TAILNET}:443"]
