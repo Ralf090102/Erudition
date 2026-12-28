@@ -34,7 +34,7 @@ import ui_world
 from erudition import access, changes, dailynote, hook_start, memories, memoryuse, sessions, threadpage, vaultscan
 from erudition.access import AccountView
 from erudition.memoryuse import Tidying
-from pace import a_pass, passes, seconds
+from pace import a_pass, seconds
 
 GARDEN, SHOP = "-code-garden", "-code-shop"
 WORDS = [f"{a}{b}{c}" for a, b, c in itertools.product("bdfgklmnprst", "aeiou", "dgklmnrst")]
@@ -278,22 +278,32 @@ def test_the_groups_are_those_of_comparing_every_pair():
     assert sorted(sorted(int(id, 16) for id in group) for group in found) == sorted(sorted(group) for group in groups if len(group) > 1)
 
 
-def test_two_thousand_memories_are_compared_in_a_moment():
-    """That is two million pairs, and comparing each took 450 passes. The
-    second kind is the worst found, and half as many: a template that all
-    share, and each filled in twice, so that every pair is nearly alike
-    enough. They took 5 and 8 passes on 2026-12-24."""
+def many_alike(memories: int) -> list[tuple[list[memoryuse.Held], int]]:
+    """As many that share nothing but words, and half as many of the worst kind found: a template that all share, and each
+    filled in twice, so that every pair is nearly alike enough. With how many groups repeat one another."""
     chance = random.Random(15)
 
     def text(words: int) -> str:
         return " ".join(chance.choices(WORDS, k=words))
 
     template = text(210)
-    filled = [f"{template} {text(100)}" for _ in range(500)]
-    for texts, groups in ((held([text(300) for _ in range(2000)]), 0), (held(filled + filled), 500)):
-        found: list[list[list[str]]] = []
-        assert passes(lambda texts=texts, found=found: found.append(memoryuse.repeating(texts))) < 60
-        assert len(found[0]) == groups
+    filled = [f"{template} {text(100)}" for _ in range(memories // 4)]
+    return [(held([text(300) for _ in range(memories)]), 0), (held(filled + filled), memories // 4)]
+
+
+def test_two_thousand_memories_are_compared_in_a_moment():
+    """And only those that are alike are told, of two hundred here. The time is the next test's."""
+    for texts, groups in many_alike(200):
+        assert len(memoryuse.repeating(texts)) == groups
+
+
+@pytest.mark.speed
+def test_every_two_of_two_thousand_memories_are_compared_in_no_time(within):
+    """That is two million pairs, and comparing each took 450 passes. The two
+    kinds took 5 and 8 passes on 2026-12-24."""
+    for texts, groups in many_alike(2_000):
+        found = within.passes(lambda texts=texts: memoryuse.repeating(texts), 60, f"{groups} groups")
+        assert len(found) == groups
 
 
 # --- not opened (eval 2) -----------------------------------------------------------------------
@@ -842,14 +852,12 @@ def test_a_link_with_a_space_in_its_name_is_the_folder_on_a_windows_drive(many, 
         assert {(os.path.realpath(place), file) for place, file in named} == {(os.path.realpath(folder(many)), name)}, command
 
 
-def test_a_long_or_wild_command_takes_no_time(many, tidying):
-    """And counts when it names the folder: for it alone, or for all when it
-    would take too long to tell which."""
-    place, wild, code = folder(many).as_posix(), "$A*" * 400, many / "code"
+def long_or_wild(place: str) -> dict[str, set[str]]:
+    """Each command, and the memories it opens."""
+    wild = "$A*" * 400
     script = "\n".join(f'line{n} = "words {n}" + memory[{n}] / "{WORDS[n % len(WORDS)]}"' for n in range(2000))
     joins = "\n".join(f"p{n} = os.path.join(root{n}, 'a{n}', 'memory')" for n in range(800))
-    limit = 5 * a_pass()
-    for command, opened in {
+    return {
         f"cat {place}/{wild}": GARDENS, f"cat {wild}/memory/{wild}": PROJECTS | VAULTS, "(" * 5000 + place: GARDENS,
         f"python - <<'E'\n{script}\nE": set[str](), f"python - <<'E'\n{script}\nx = '{place}'\nE": GARDENS,
         f"A=x; {'A=$A$A; ' * 60} cat {place}/$A": GARDENS, f"A=xx; {'A+=$A; ' * 60} cat {place}/$A": GARDENS,
@@ -863,11 +871,28 @@ def test_a_long_or_wild_command_takes_no_time(many, tidying):
         "gci a | " + "? { $_ -match 'x' } | " * 880 + "? { $_ -match 'memory' } | gc": PROJECTS | VAULTS, '"' + "$(a) " * 3900 + 'memory"': set[str](),
         "@'\n" + _CODE + "\n'@ | Set-Content x.ts": set[str](), "node -e '" + _CODE + "'": set[str](),
         "gc $a" + "[" * 19_000 + "memory": set[str](), "gci x | % { " * 700 + f"gc {place}/*.md" + " }" * 700: GARDENS,
-    }.items():
-        tool = "PowerShell" if command.startswith(("$x", "@", "gc", "<#", '"')) else "Bash"
-        ran = sessions.Ran(tool, {"command": command}, str(code))
-        assert seconds(lambda ran=ran: memoryuse.named_by(ran, {"memory"})) < limit, command[:80]
-        assert opened_by(many, tidying, code, tool, {"command": command}) == opened, command[:80]
+    }
+
+
+def shell_of(command: str) -> str:
+    return "PowerShell" if command.startswith(("$x", "@", "gc", "<#", '"')) else "Bash"
+
+
+def test_a_long_or_wild_command_takes_no_time(many, tidying):
+    """And counts when it names the folder: for it alone, or for all when it
+    would take too long to tell which. The time is the next test's."""
+    for command, opened in long_or_wild(folder(many).as_posix()).items():
+        assert opened_by(many, tidying, many / "code", shell_of(command), {"command": command}) == opened, command[:80]
+
+
+@pytest.mark.speed
+def test_no_command_is_long_or_wild_enough_to_take_time(many, within):
+    """What each opens, at this length too, is the test's above."""
+    took = []
+    for command in long_or_wild(folder(many).as_posix()):
+        ran = sessions.Ran(shell_of(command), {"command": command}, str(many / "code"))
+        took.append((f"{command[:80]} … {command[-40:]}", seconds(lambda ran=ran: memoryuse.named_by(ran, {"memory"}))))
+    within.each(took, 5 * a_pass())
 
 
 def test_a_project_memory_is_opened_in_its_own_folder_alone(world, tidying):

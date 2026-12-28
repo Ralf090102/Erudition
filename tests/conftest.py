@@ -30,6 +30,7 @@ import pace
 from erudition import dailynote, lint, tailscale
 from erudition.access import write_lock
 from erudition.manifest import load_manifest
+from within import Within
 
 # The model test (test_model_concurrency.py): `ci` by default, `deep` for a
 # long local run (HYPOTHESIS_PROFILE=deep).
@@ -68,6 +69,11 @@ def in_zone() -> Iterator[Callable[[str], None]]:
     of_the_run = os.environ["TZ"]
     yield take_zone
     take_zone(of_the_run)
+
+
+@pytest.fixture
+def within(record_property) -> Within:
+    return Within(record_property)
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -239,6 +245,13 @@ def _no_real_thread(monkeypatch):
     would start the page's server and bind that thread."""
     for name in THREAD_VARS:
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_options_of_this_run(monkeypatch):
+    """A test may start a pytest of its own. CI's Windows jobs name this run's
+    temp folder here, which that one refuses, or empties."""
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
 
 
 @pytest.fixture(autouse=True)

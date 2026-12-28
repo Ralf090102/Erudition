@@ -21,6 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from within import in_short
 from erudition import dailynote, logline, memories, memory_sync, search_index
 from erudition.access import AccountView
 from erudition.config import load_config
@@ -460,20 +461,45 @@ def test_the_trash_is_listed_without_what_is_held(world, held):
     assert [entry["title"] for entry in world.open().trash()] == ["seeds", "writing"]
 
 
-@pytest.mark.parametrize("line", ["](< " * 50_000, "](" * 100_000, "[[" * 100_000, "](" + " " * 200_000, "](<" + "a" * 200_000])
+HOSTILE = ["](< " * 50_000, "](" * 100_000, "[[" * 100_000, "](" + " " * 200_000, "](<" + "a" * 200_000]
+
+
+@pytest.mark.parametrize("line", HOSTILE)
 def test_a_hostile_index_line_does_not_hold_the_lock(world, line):
+    """And is kept, while the memory's own line goes. The time is the next test's."""
+    line = in_short(line)
     put(world.memory / "MEMORY.md", f"{line}\n- [s](<feedback_style.md>)\n")
-    start = time.perf_counter()
     assert world.delete("short-commits")["state"] == "done"
-    assert time.perf_counter() - start < 5
     assert (world.memory / "MEMORY.md").read_text(encoding="utf-8") == f"{line}\n"
 
 
-def test_a_hostile_memory_does_not_hold_up_the_list(world):
-    put(world.project("acme", APP) / "slow.md", "---\nname:" + " " * 100_000 + "x\nname:\n---\nbody\n")
+@pytest.mark.speed
+@pytest.mark.parametrize("line", HOSTILE)
+def test_a_long_hostile_index_line_does_not_hold_the_lock(world, within, line):
+    put(world.memory / "MEMORY.md", f"{line}\n- [s](<feedback_style.md>)\n")
     start = time.perf_counter()
+    said = world.delete("short-commits")
+    within(time.perf_counter() - start, 5)
+    assert said["state"] == "done" and (world.memory / "MEMORY.md").read_text(encoding="utf-8") == f"{line}\n"
+
+
+def put_a_hostile_memory(world, blanks: int) -> None:
+    put(world.project("acme", APP) / "slow.md", "---\nname:" + " " * blanks + "x\nname:\n---\nbody\n")
+
+
+def test_a_hostile_memory_does_not_hold_up_the_list(world):
+    """And is in it. The time is the next test's."""
+    put_a_hostile_memory(world, 1_000)
     assert len(world.open().listing()) == 7
-    assert time.perf_counter() - start < 5
+
+
+@pytest.mark.speed
+def test_a_long_hostile_memory_does_not_hold_up_the_list(world, within):
+    put_a_hostile_memory(world, 100_000)
+    start = time.perf_counter()
+    listed = world.open().listing()
+    within(time.perf_counter() - start, 5)
+    assert len(listed) == 7
 
 
 def test_a_forged_mirror_record_costs_no_one_the_list(world):

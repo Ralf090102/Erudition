@@ -426,15 +426,16 @@ def a_second():
     return max(1.0, A_SECOND * a_pass())
 
 
+@pytest.mark.speed
 @pytest.mark.parametrize(("command", "who"), [
     *((command, "work") for command in LONG.values()),
     *((command, "personal") for name, command in LONG.items() if name not in ("git words", "pushes in one segment")),
 ], ids=[*LONG, *(f"{name}, personal" for name in LONG if name not in ("git words", "pushes in one segment"))])
-def test_a_long_command_is_judged_or_refused_within_a_second(world, capsys, a_second, command, who):
+def test_a_long_command_is_judged_or_refused_within_a_second(world, capsys, a_second, within, command, who):
     """Not among them: thousands of pushes without a `;` between them, for the personal account. 0.20.0 reads each to the
     end of the command, 20 seconds long, and what it refuses is refused still."""
     transcript = world.work_transcript if who == "work" else world.personal_transcript
-    assert _takes(lambda: _judged(world, capsys, command, transcript)) < a_second
+    within(_takes(lambda: _judged(world, capsys, command, transcript)), a_second)
 
 
 REPEATED = [
@@ -444,13 +445,13 @@ REPEATED = [
 ]
 
 
+@pytest.mark.speed
 @pytest.mark.parametrize("around", ["{}", "echo '{}", 'bash -c "$X git {}"', "cat {}x", "git clean -{}1"])
-def test_a_long_run_of_anything_is_judged_within_a_second(world, capsys, monkeypatch, a_second, around):
+def test_a_long_run_of_anything_is_judged_within_a_second(world, capsys, monkeypatch, a_second, within, around):
     """Nothing can end a regular expression at work, so each has to be linear. Half the limit leaves room to see one."""
     monkeypatch.setattr(hook_guard, "SECONDS", hook_guard.SECONDS / 2)
-    slow = {piece: spent for piece in REPEATED if (spent := _takes(
-        lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece)))))) > a_second}
-    assert slow == {}
+    within.each([(piece, _takes(lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece))))))
+                 for piece in REPEATED], a_second)
 
 
 def _works(over: threading.Event) -> None:

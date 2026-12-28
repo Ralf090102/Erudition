@@ -421,65 +421,85 @@ def clock(vault, monkeypatch):
     monkeypatch.setattr(dt, "datetime", Shifted)
 
 
-def on_cpu(call: Callable[[], T]) -> tuple[T, float]:
-    """`call`'s answer and the CPU time this process spent on it, in every
-    thread. Unlike the wall clock it doesn't grow while other programs keep
-    the machine busy (a parallel run in another session), and what the spies
-    don't see, work, still shows in it. A wait (a lock, a sleep, a program
-    run) costs no CPU, so the wall clock still has a loose bound."""
-    started, wall = time.process_time(), time.perf_counter()
-    answer = call()
-    took = time.process_time() - started
-    assert time.perf_counter() - wall < WAITED, f"waited {time.perf_counter() - wall:.1f} s"
-    return answer, took
-
-
 WAITED = 3.0
 """Seconds an answer may take by the wall clock, however busy the machine."""
 
 
+def an_answer_costs_little(within, server: Page) -> None:
+    """The CPU time this process spends on it, in every thread. Unlike the
+    wall clock it doesn't grow while other programs keep the machine busy (a
+    parallel run in another session), and what the spies don't see, work,
+    still shows in it. A wait (a lock, a sleep, a program run) costs no CPU,
+    so the wall clock still has a loose bound."""
+    assert server.ask("/api/active", {})[0] == 200
+    started, wall = time.process_time(), time.perf_counter()
+    server.ask("/api/active", {})
+    took, waited = time.process_time() - started, time.perf_counter() - wall
+    within(took, 8 * pace.a_pass(), "the processor")
+    within(waited, WAITED, "the answer")
+
+
+def left_alone(page: Callable[..., Page]) -> Page:
+    """A server that nothing but a question keeps busy."""
+    server = page(t3_every=3600)
+    server.server.t3.stop()
+    server.server.warmer.stop()
+    return server
+
+
 def test_active_answers_fast_and_asks_neither_the_program_nor_t3_code(vault, tmp_path, page, monkeypatch, clock):
     """Spies on every way out: `summarise.run` (T3 Code and the program's
-    `/context`) and the program's split."""
+    `/context`) and the program's split. How fast is the next test's."""
     plant_threads(vault, tmp_path, 10)
     calls: list[str] = []
     real_run, real_split = summarise_run(), sessions.ClaudeCode.split
     monkeypatch.setattr("erudition.summarise.run", lambda *a, **k: calls.append(threading.current_thread().name) or real_run(*a, **k))
     monkeypatch.setattr(sessions.ClaudeCode, "split", lambda *a, **k: calls.append("split") or real_split(*a, **k))
-    server = page(t3_every=3600)
-    server.server.t3.stop()
-    server.server.warmer.stop()
+    server = left_alone(page)
     status, first = server.ask("/api/active", {})
     assert status == 200 and len(first["threads"]) == 12
-    (status, again), took = on_cpu(lambda: server.ask("/api/active", {}))
-    assert status == 200 and took < 8 * pace.a_pass(), f"{took:.3f} s of CPU"
-    assert calls == []
+    status, again = server.ask("/api/active", {})
+    assert status == 200 and calls == []
     assert {row["waiting_known"] for row in again["threads"]} == {False}
 
 
-def test_active_reads_no_transcript_idle_past_idle_hours_with_sixty_threads_bound(vault, tmp_path, page, monkeypatch, clock):
-    """Bindings are kept 60 days: one whose transcript wasn't written within
-    `idle_hours` is left unread unless T3 Code's kept word says it works or
-    waits, so a poll never rereads old transcripts from their start."""
-    old = plant_threads(vault, tmp_path, 60)
+@pytest.mark.speed
+def test_active_with_ten_threads_more_is_answered_in_no_time(vault, tmp_path, page, within, clock):
+    plant_threads(vault, tmp_path, 10)
+    an_answer_costs_little(within, left_alone(page))
+
+
+def bind_sixty_old_threads(vault: Path, tmp_path: Path) -> None:
     long_ago = (last_write(vault, "thread-garden") - dt.timedelta(days=3)).timestamp()
-    for thread in old:
+    for thread in plant_threads(vault, tmp_path, 60):
         bound = threadpage.lookup(vault, thread)
         assert bound is not None
         bound.transcript.write_text(bound.transcript.read_text(encoding="utf-8").replace('"2026-03-10T', '"2026-03-07T'),
                                     encoding="utf-8", newline="\n")
         os.utime(bound.transcript, (long_ago, long_ago))
+
+
+def test_active_reads_no_transcript_idle_past_idle_hours_with_sixty_threads_bound(vault, tmp_path, page, monkeypatch, clock):
+    """Bindings are kept 60 days: one whose transcript wasn't written within
+    `idle_hours` is left unread unless T3 Code's kept word says it works or
+    waits, so a poll never rereads old transcripts from their start. The time
+    is the next test's."""
+    bind_sixty_old_threads(vault, tmp_path)
     read: list[str] = []
     real_read = sessions.ClaudeReader.read
     monkeypatch.setattr(sessions.ClaudeReader, "read", lambda self: read.append(self.path.name) or real_read(self))
-    server = page(t3_every=3600)
-    server.server.t3.stop()
-    server.server.warmer.stop()
+    server = left_alone(page)
     assert sorted(row["thread"] for row in server.ask("/api/active", {})[1]["threads"]) == ["thread-bakery", "thread-garden"]
     read.clear()
-    (status, again), took = on_cpu(lambda: server.ask("/api/active", {}))
-    assert status == 200 and len(again["threads"]) == 2 and took < 8 * pace.a_pass(), f"{took:.3f} s of CPU"
+    status, again = server.ask("/api/active", {})
+    assert status == 200 and len(again["threads"]) == 2
     assert sorted(read) == sorted(f"{session}.jsonl" for session in (page_world.GARDEN, page_world.BAKERY))
+
+
+@pytest.mark.speed
+def test_active_with_sixty_old_threads_bound_is_answered_in_no_time(vault, tmp_path, page, within, clock):
+    bind_sixty_old_threads(vault, tmp_path)
+    an_answer_costs_little(within, left_alone(page))
 
 
 def summarise_run():

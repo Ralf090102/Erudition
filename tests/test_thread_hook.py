@@ -368,7 +368,8 @@ def test_a_server_that_hangs_hears_of_a_work_session_when_it_wakes(thread):
     assert status == 403
 
 
-def test_the_server_is_up_in_a_few_times_what_importing_it_takes(thread, record_property):
+@pytest.mark.speed
+def test_the_server_is_up_in_a_few_times_what_importing_it_takes(thread, within):
     """A session's start waits `OPEN_SECONDS` for it, and most tests here
     allow it more. Against the import, since seconds are the machine's."""
     def seconds(work: Callable[[], object]) -> float:
@@ -385,8 +386,7 @@ def test_the_server_is_up_in_a_few_times_what_importing_it_takes(thread, record_
         up.append(seconds(lambda: thread.run("ui", "--link")))
         thread.stop()
         assert thread.state() == {}, "the next round would find this one's server"
-    record_property("server over import", round(min(up) / min(imported), 2))
-    assert min(up) < 8 * min(imported), (imported, up)
+    within(min(up), 8 * min(imported))
 
 
 def test_the_slack_is_below_the_next_wait_the_page_step_has():

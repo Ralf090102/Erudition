@@ -106,16 +106,20 @@ def slower() -> float:
     return ROOM * max(pace.a_pass() / REFERENCE_PASS, walk / REFERENCE_WALK)
 
 
-def run(capsys, *argv: object, seconds: int = 1) -> tuple[int, list[str]]:
+NO_LIMIT = 1_000
+"""`slower` for a run whose answers count and whose times don't."""
+
+
+def run(capsys, *argv: object, seconds: int = 1, slower: Callable[[], float] = slower) -> tuple[int, list[str]]:
     code = page_speed.main([*map(str, argv), "--seconds", str(seconds), "--slower", f"{slower():.2f}"], ERUDITION, time.process_time)
     return code, capsys.readouterr().out.splitlines()
 
 
 SAID = {
     "questions": r"\d s of questions: vault files read \d+, documents sent \d+",
-    "home": r"Home after one note's change: (\d+) ms, under \d+ ms",
+    "home": r"Home after one note's change: (\d+) ms, under (\d+) ms",
     "project": r"The largest of \d+ project pages: [\d.]+ KB, under 45 KB",
-    "inputs": r"Inputs of the project with most sessions \(\d+\), asked again: (\d+) ms, under \d+ ms",
+    "inputs": r"Inputs of the project with most sessions \(\d+\), asked again: (\d+) ms, under (\d+) ms",
 }
 AGAIN = r"  Something changed in these \d s: vault files read \d+, documents sent \d+\. Asking again\."
 
@@ -126,14 +130,25 @@ def notes(vault: Path) -> dict[str, bytes]:
 
 
 def test_a_built_vault_meets_the_four_targets(built, server, capsys):
-    """And what it says names nothing of the vault, which is as it was."""
+    """And what it says names nothing of the vault, which is as it was. The
+    two that are times have no limit here: they are the next test's."""
     before, logins = notes(built), dict(server.session.logins)
-    code, said = run(capsys, "--built", built, seconds=3)
+    code, said = run(capsys, "--built", built, seconds=3, slower=lambda: NO_LIMIT)
     said = [line for line in said if not re.fullmatch(AGAIN, line)]
     assert (code, [line.partition(" ")[0] for line in said]) == (0, ["met"] * 4), said
     assert all(re.fullmatch(rf"met +{pattern}", line) for line, pattern in zip(said, SAID.values(), strict=True)), said
     assert said[0].endswith("read 0, documents sent 0") and "(60)" in said[3]
     assert notes(built) == before and server.session.logins == logins
+
+
+@pytest.mark.speed
+@pytest.mark.parametrize("target", ["home", "inputs"])
+def test_a_built_vault_meets_the_targets_in_time(built, server, capsys, within, target):
+    said = run(capsys, "--built", built, "--only", target)[1]
+    found = re.fullmatch(rf"(?:met|missed) +{SAID[target]}", said[-1])
+    assert found, said
+    took, limit = map(int, found.groups())
+    within(took / 1000, limit / 1000, target)
 
 
 def keeps_its_ticked_objectives(vault: Path) -> None:
@@ -209,8 +224,9 @@ SLOWER_WITHOUT: dict[str, tuple[str, Broken]] = {
 }
 
 
+@pytest.mark.speed
 @pytest.mark.parametrize("improvement", list(SLOWER_WITHOUT))
-def test_a_target_in_time_takes_much_longer_without_what_it_was_reached_by(built, server, capsys, monkeypatch, improvement):
+def test_a_target_in_time_takes_much_longer_without_what_it_was_reached_by(built, server, capsys, monkeypatch, within, improvement):
     """Held to the time with it, here and now. The target's own limit doesn't
     tell the two apart on every machine: a Linux runner that takes half as
     long again over a text opens files so fast that Home had read all notes
@@ -225,7 +241,7 @@ def test_a_target_in_time_takes_much_longer_without_what_it_was_reached_by(built
 
     with_it = took()
     take_out(monkeypatch)
-    assert took() > 1.5 * with_it
+    within(1.5 * with_it / 1000, took() / 1000, "half as long again with it")
 
 
 @pytest.mark.parametrize("improvement", list(WITHOUT))
@@ -412,15 +428,14 @@ def test_no_later_signal_breaks_into_the_way_out(built, server, capsys, monkeypa
     assert len(sent) >= 2 and note.read_bytes() == whole and server.session.logins == logins
 
 
-@pytest.mark.parametrize("read_on", [True, False])
-def test_a_long_session_that_goes_on_costs_what_it_added(built, monkeypatch, read_on):
-    """What took the most of an answer from within a running session: all it
-    held, 12 MB here, was read again at each question."""
+def asked_five_times_more(built: Path, monkeypatch, read_on: bool, size: int) -> tuple[float, list[float]]:
+    """What a session of `size` bytes takes to read, and what each question
+    took after it went on by one turn."""
     log = page_world.Transcript(str(uuid.uuid4()), built.parent / "code/Shop-Site")
     log.prompt("Go on")
     log.tool("Bash", {"command": "cat README.md"}, "z" * 4000, 1000)
     turn = "".join(line + "\n" for line in log.lines[1:])
-    log.lines += (turn * (12_000_000 // len(turn))).splitlines()
+    log.lines += (turn * (size // len(turn))).splitlines()
     path = log.save(built.parent / "home/.claude")
     if not read_on:
         monkeypatch.setattr(inputsread, "READ_ON", 0)
@@ -436,4 +451,21 @@ def test_a_long_session_that_goes_on_costs_what_it_added(built, monkeypatch, rea
         took.append(time.process_time() - began)
     asked.stop()
     assert first and said and first["sessions"] == said["sessions"] == 61
-    assert (sorted(took)[2] < whole / 2) is read_on, (took, whole)
+    return whole, took
+
+
+@pytest.mark.parametrize("read_on", [True, False])
+def test_a_long_session_that_goes_on_costs_what_it_added(built, monkeypatch, read_on):
+    """It counts once, however often it goes on. The time is the next test's."""
+    asked_five_times_more(built, monkeypatch, read_on, 60_000)
+
+
+@pytest.mark.speed
+@pytest.mark.parametrize("read_on", [True, False])
+def test_a_question_after_a_long_session_went_on_takes_no_time(built, monkeypatch, within, read_on):
+    """What took the most of an answer from within a running session: all it
+    held, 12 MB here, was read again at each question. Without `READ_ON` it
+    still is, or the limit would tell nothing."""
+    whole, took = asked_five_times_more(built, monkeypatch, read_on, 12_000_000)
+    usual = sorted(took)[2]
+    within(*((usual, whole / 2, "a question") if read_on else (whole / 2, usual, "half a reading")))

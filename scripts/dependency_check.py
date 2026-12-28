@@ -45,7 +45,7 @@ DEPENDABOT = ("dependabot[bot]", 49699333)
 OWN_LOGIN = "github-actions[bot]"
 CHECKS_APP = "github-actions"
 REQUIRED_CHECKS = (
-    "lint", "bootstrap-smoke", "smoke (ubuntu-latest)", "smoke (windows-latest)", "release-check", "Tests summary",
+    "lint", "bootstrap-smoke", "smoke (ubuntu-latest)", "smoke (windows-latest)", "release-check", "Tests summary", "Speed",
 )
 PACKAGE_KEYS = {
     "name", "version", "source", "resolution-markers", "dependencies", "optional-dependencies", "sdist", "wheels",

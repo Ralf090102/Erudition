@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from erudition.redact import redact, scan, token_in
-from pace import SLOW, passes
+from pace import SLOW
 
 FIXTURES = Path(__file__).parent / "fixtures" / "redact"
 
@@ -143,13 +143,21 @@ UNBROKEN = {"hex": "a1b2c3d4", "percent": "%20ab%2F", "dotted": "ab.cd.", "token
 (assignment, email, url-credentials, jwt), and one full of short words."""
 
 
-@pytest.mark.timeout(60)
 @pytest.mark.parametrize("piece", UNBROKEN.values(), ids=UNBROKEN)
 def test_a_megabyte_without_a_blank_takes_a_few_passes(piece):
+    """And holds no secret, as long as three thousand signs tell. The time is the next test's."""
+    line = piece * (3_000 // len(piece))
+    assert redact(line).text == line
+
+
+@pytest.mark.speed
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("piece", UNBROKEN.values(), ids=UNBROKEN)
+def test_a_megabyte_without_a_blank_takes_no_time(within, piece):
     """The assignment rule read a word again from each of its characters:
     20 s for 60,000 hex digits (v19/04's review)."""
     line = piece * (1_000_000 // len(piece))
-    assert passes(lambda: redact(line)) < SLOW
+    assert within.passes(lambda: redact(line), SLOW).text == line
 
 
 @pytest.mark.parametrize("start", ["sk_live_", "sk_test_", "rk_live_", "rk_test_", "sk_", "sk_prod_"])

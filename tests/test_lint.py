@@ -1308,12 +1308,27 @@ def test_headings_are_read_as_before():
         assert lint.parse_note("a.md", line, 1).headings == ([(0, len(old[1]), old[2])] if old else []), repr(line)
 
 
-@pytest.mark.parametrize("piece", ["![", "![](", "![](<", "![]( ", '![](a "', '![](a "b"', "![](a>", '![](a> "', "![a]", "](", "![]()", "[[", "`", "#", "# ", " "])
+HOSTILE = ["![", "![](", "![](<", "![]( ", '![](a "', '![](a "b"', "![](a>", '![](a> "', "![a]", "](", "![]()", "[[", "`", "#", "# ", " "]
+
+
+def _after(piece: str, times: int) -> lint.Note:
+    text = "# a" + piece * times + "x\n" + piece * times + "\n\n[[Plan]]\n"
+    return lint.parse_note("a.md", text, len(text))
+
+
+@pytest.mark.parametrize("piece", HOSTILE)
 def test_a_hostile_line_takes_no_time(piece):
-    text = "# a" + piece * (200_000 // len(piece)) + "x\n" + piece * (200_000 // len(piece))
+    """And what stands after it is read, but for what an open fence takes in. The time is the next test's."""
+    assert _after(piece, 200).links == ([] if piece == "`" else [(False, "Plan")])
+
+
+@pytest.mark.speed
+@pytest.mark.parametrize("piece", HOSTILE)
+def test_a_long_hostile_line_takes_no_time(within, piece):
     begun = time.process_time()
-    lint.parse_note("a.md", text, len(text))
-    assert time.process_time() - begun < 5
+    note = _after(piece, 200_000 // len(piece))
+    within(time.process_time() - begun, 5)
+    assert note.links == ([] if piece == "`" else [(False, "Plan")])
 
 
 # --- L17: client terms -----------------------------------------------------------------------
@@ -1399,14 +1414,29 @@ def test_l17_leaves_a_projects_name_alone_as_it_would_find_it(vault, capsys, ter
     assert _l17(vault, capsys, f"{term} and [[{folder}]]\n", f"{term}\n") == (ONE_LINE if is_found else [])
 
 
-@pytest.mark.parametrize("term", ["{a} {b}", "{a} - {b}", "{a} - _ - {b}"])
-@pytest.mark.parametrize("piece", ["-", " ", "_ ", " -", "{a} "])
+TWO_WORDS = pytest.mark.parametrize("term", ["{a} {b}", "{a} - {b}", "{a} - _ - {b}"])
+DASHES = pytest.mark.parametrize("piece", ["-", " ", "_ ", " -", "{a} "])
+
+
+@TWO_WORDS
+@DASHES
 def test_a_long_row_of_dashes_after_a_terms_first_word_takes_no_time(term, piece):
+    """And is no term. The time is the next test's."""
+    terms = lint.ClientTerms([term.format(a=FIRST, b=SECOND)])
+    text = f"{SECOND}\n{FIRST} " + piece.format(a=FIRST) * (1_000 // len(piece))
+    assert terms.lines(text) == ({}, False) and terms.masked(text) == text
+
+
+@pytest.mark.speed
+@TWO_WORDS
+@DASHES
+def test_a_longer_row_of_dashes_takes_no_time(within, term, piece):
     terms = lint.ClientTerms([term.format(a=FIRST, b=SECOND)])
     text = f"{SECOND}\n{FIRST} " + piece.format(a=FIRST) * (100_000 // len(piece))
     begun = time.process_time()
-    assert terms.lines(text) == ({}, False) and terms.masked(text) == text
-    assert time.process_time() - begun < 5
+    found, masked = terms.lines(text), terms.masked(text)
+    within(time.process_time() - begun, 5)
+    assert found == ({}, False) and masked == text
 
 
 def test_l17_is_an_error_of_the_note_that_names_its_lines(vault, capsys):
@@ -1913,15 +1943,27 @@ MANY = {
 }
 
 
+def a_note_with_no_term() -> str:
+    return "\n".join(f"- the note [[n{n}]] is a note \u2014 of {_made_up()} and a {_made_up()}, `x{n}`" for n in range(60))
+
+
 @pytest.mark.parametrize("terms", MANY)
 def test_no_file_of_terms_makes_a_run_much_longer(terms):
+    """Nor finds what isn't there: only the one letter is in the note. The time is the next test's."""
+    found, _ = lint.ClientTerms([MANY[terms]()]).lines(a_note_with_no_term())
+    assert bool(found) is (terms == "one letter")
+
+
+@pytest.mark.speed
+@pytest.mark.parametrize("terms", MANY)
+def test_a_file_of_many_terms_is_searched_for_in_no_time(within, terms):
     """Held against the reading of the same notes, which is most of a run. What
     each file costs a whole run is in `specs/v21/evidence/rules.md`."""
-    text = "\n".join(f"- the note [[n{n}]] is a note \u2014 of {_made_up()} and a {_made_up()}, `x{n}`" for n in range(60))
+    text = a_note_with_no_term()
     notes = [f"{text}\n{n}\n" for n in range(100)]
     client_terms = lint.ClientTerms([MANY[terms]()])
     searched = pace.seconds(lambda: [client_terms.lines(note) for note in notes])
-    assert searched < pace.seconds(lambda: [lint.parse_note("a.md", note, 1) for note in notes]) / 2
+    within(searched, pace.seconds(lambda: [lint.parse_note("a.md", note, 1) for note in notes]) / 2)
 
 
 # --- L18: rules without a check ----------------------------------------------------------------

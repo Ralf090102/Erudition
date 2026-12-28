@@ -53,9 +53,10 @@ version = { attr = "erudition.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not smoke and not wheels'"
+addopts = "-m 'not smoke and not wheels and not speed'"
 markers = [
     "stress: real processes and real git, ~10 s (tests/test_stress.py); runs by default",
+    "speed: held to a time, one at a time (.github/workflows/speed.yml); pytest -m speed -n 0",
     "smoke: the installed erudition end to end (tests/test_smoke.py); pytest -m smoke",
     "wheels: three releases built from this repo, each upgraded to the next (tests/test_versions.py), needs the network; pytest -m wheels",
 ]
@@ -68,7 +69,7 @@ markers = [
 source_paths = ["erudition/"]
 also_copy = ["scripts", "README.md", ".github", "pyproject.toml", "erudition.example.toml"]
 pytest_add_cli_args = [
-    "-m", "not stress and not smoke and not wheels",
+    "-m", "not stress and not smoke and not wheels and not speed",
     "--deselect", "tests/test_model_concurrency.py",
     "--deselect", "tests/test_code_rules.py",
     "--deselect", "tests/test_canary.py::test_tools_over_stdio_never_output_a_canary",

@@ -594,54 +594,99 @@ def test_a_redirect_needs_no_space():
     assert read_by("cat<a.md; cat>b.md c.md; cat &>log.txt d.md; cat\\\n e.md", HERE) == at("a.md", "c.md", "d.md", "e.md")
 
 
-@pytest.mark.parametrize("piece, powershell", [
+LONG = pytest.mark.parametrize("piece, powershell", [
     ("@'\n", True), ("> a ", False), ("then ", False), ("A=1 ", False), ("git -C a ", False), ("$(", False), ("`", False)])
-def test_a_command_past_the_limit_is_not_read(piece, powershell):
-    def both() -> None:
-        assert read_by("cat a.md; " + piece * (LONGEST_COMMAND // len(piece)), HERE, powershell) == []
-        read_by("cat a.md; " + piece * ((LONGEST_COMMAND - 10) // len(piece)), HERE, powershell)
 
-    assert pace.passes(both) < pace.SLOW
+
+@LONG
+def test_a_command_past_the_limit_is_not_read(piece, powershell):
+    assert read_by("cat a.md; " + piece * (LONGEST_COMMAND // len(piece)), HERE, powershell) == []
+
+
+@pytest.mark.speed
+@LONG
+def test_a_command_at_the_limit_takes_no_time(within, piece, powershell):
+    def both() -> tuple[list[str], list[str]]:
+        return (read_by("cat a.md; " + piece * (LONGEST_COMMAND // len(piece)), HERE, powershell),
+                read_by("cat a.md; " + piece * ((LONGEST_COMMAND - 10) // len(piece)), HERE, powershell))
+
+    past, at_it = within.passes(both, pace.SLOW)
+    assert (past, at_it) == ([], [] if piece in ("@'\n", "$(") else at("a.md")), "what never ends takes in the file before it"
+
+
+def a_heredoc_and_a_path(size: int) -> str:
+    return "python3 - <<EOF\n" + "x = '$y' + \"it\"\n" * size + "EOF\ncat " + "a/" * size + "b.md"
 
 
 def test_a_long_command_is_read_in_time_that_grows_with_it():
-    """Ten times the command may take at most forty times as long: a
-    quadratic reading would take a hundred times."""
+    """And its file is found. The time is the next test's."""
+    assert len(read_by(a_heredoc_and_a_path(100), HERE)) == 1
+
+
+@pytest.mark.speed
+def test_ten_times_the_command_takes_forty_times_as_long_at_most(within):
+    """A quadratic reading would take a hundred times."""
+    found: dict[int, int] = {}
+
     def seconds(size: int) -> float:
-        command = "python3 - <<EOF\n" + "x = '$y' + \"it\"\n" * size + "EOF\ncat " + "a/" * size + "b.md"
+        command = a_heredoc_and_a_path(size)
         begun = time.process_time()
-        assert len(read_by(command, HERE)) == 1
+        found[size] = len(read_by(command, HERE))
         return time.process_time() - begun
 
     seconds(10)
-    assert seconds(1_000) < 40 * max(seconds(100), 0.005)
+    within(seconds(1_000), 40 * max(seconds(100), 0.005))
+    assert found == {10: 1, 100: 1, 1_000: 1}
 
 
 PRINTED = "".join(f"    x{n} = 'cat a{n}.md' if y[{n}] else None  # it's one of [{n} files]\n" for n in range(16_000))
 ALL_GONE = "".join(f"cat: {n}.md: No such file or directory\n" for n in range(2_000))
 
 
-@pytest.mark.parametrize("piece, powershell", [
+CHAIN = pytest.mark.parametrize("piece, powershell", [
     ("cd a && ", False), ("cd a && ", True), ("cd a; ", True), ("pushd a; ", False), ("cat a.md && ", False), ("cat a.md && ", True),
     ("cat a.md && cd a && ", False), ("(cat a.md && ", False), ("if cat a.md; then cd a; ", False), ("exit 3; ", False),
     ("alias a=b; ", False), ("cat $(cat a.md) && ", False), ("ls && ", False), ("exit; ", True)])
+
+
+@CHAIN
 def test_a_long_chain_is_followed_in_time(piece, powershell):
+    """To its last command, where it can be followed: a bracket or an `if` that never ends, an alias and an `exit` that
+    PowerShell obeys leave nothing. The time is the next test's."""
+    ends = piece in ("(cat a.md && ", "if cat a.md; then cd a; ", "alias a=b; ", "exit; ")
+    folders = "a/" * (30 if "cd a" in piece or "pushd" in piece else 0)
+    assert [read.path for read in reading(piece * 30 + "cat a.md", HERE, powershell).told()][-1:] == ([] if ends else [f"{HERE}/{folders}a.md"])
+
+
+@pytest.mark.speed
+@CHAIN
+def test_a_long_chain_takes_no_time(within, piece, powershell):
     """What a file was read after is part of whether it was: each command of
-    a chain asks after all before it."""
+    a chain asks after all before it. Of one with as many parts as this nothing
+    is told, but where they are no more than a listing."""
     command = piece * ((LONGEST_COMMAND - 10) // len(piece)) + "cat a.md"
-    assert pace.passes(lambda: reading(command, HERE, powershell).told(ALL_GONE)) < 8
+    said = within.passes(lambda: reading(command, HERE, powershell).told(ALL_GONE), 8)
+    assert [one.path for one in said] == (at("a.md") if piece == "ls && " else [])
 
 
 @pytest.mark.parametrize("powershell", [False, True])
 def test_a_large_result_is_hardly_looked_at(powershell):
+    """And doesn't change what was read. The time is the next test's."""
+    read = reading("cd specs && cat a.md | head -n 50", HERE, powershell)
+    assert [one.path for one in read.told(PRINTED)] == list(read.placed(PRINTED)) == [f"{HERE}/specs/a.md"]
+
+
+@pytest.mark.speed
+@pytest.mark.parametrize("powershell", [False, True])
+def test_a_large_result_takes_no_time(within, powershell):
     """A thread has read thousands of files, and loading a megabyte of
     results takes a tenth of a second as it is."""
     def read() -> Reading:
         return reading("cd specs && cat a.md | head -n 50", HERE, powershell)
 
     assert len(PRINTED) > 1_000_000
-    assert pace.passes(lambda: read().told(PRINTED)) < 0.3
-    assert pace.passes(lambda: read().placed(PRINTED)) < 0.3
+    within.passes(lambda: read().told(PRINTED), 0.3, "told")
+    within.passes(lambda: read().placed(PRINTED), 0.3, "placed")
 
 
 @pytest.mark.parametrize("powershell", [False, True])

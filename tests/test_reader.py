@@ -16,7 +16,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-import pace
+from within import in_short
 from erudition import reader, search_index
 from erudition.access import AccountView
 from erudition.interface import load_interface
@@ -303,17 +303,25 @@ def paragraphs(piece: str) -> str:
     return (piece * (49_000 // len(piece)) + "\n\n") * 8
 
 
-@pytest.mark.parametrize("source", [
+HOSTILE = pytest.mark.parametrize("source", [
     *(paragraphs(piece) for piece in ("[", "![", "[[", "![[a", "[a](", "==", "==a ", "*a_ ", "`a ", "%%`", "https://a")),
     "[" * 400_000, "![[a" * 100_000, "[[" + "#" * 200_000 + "]]", "> " * 50_000, "- " * 50_000, "- a\n" * 80_000,
     "|a|b|\n|-|-|\n" + "|\n" * 100_000,
 ], ids=lambda source: source[:6].strip())
+
+
+@HOSTILE
 def test_a_hostile_note_neither_hangs_nor_crashes(vault, source):
+    """How long it takes is the next test's."""
+    check_tree(blocks(vault, in_short(source)))
+
+
+@pytest.mark.speed
+@HOSTILE
+def test_a_long_hostile_note_neither_hangs_nor_crashes(vault, within, source):
     """The slowest takes 35 passes over a megabyte of text (`pace`); without
     `MAX_SCAN` four of them take 210 or more."""
-    start = time.process_time()
-    check_tree(blocks(vault, source))
-    assert time.process_time() - start < 150 * pace.a_pass()
+    check_tree(within.passes(lambda: blocks(vault, source), 150))
 
 
 # What an account may not learn
@@ -553,7 +561,8 @@ def test_a_search_while_another_writer_holds_the_index(vault):
         other.rollback()
 
 
-def test_timings_on_two_thousand_notes(vault, acme, capsys):
+@pytest.mark.speed
+def test_timings_on_two_thousand_notes(vault, acme, capsys, within):
     """Prints them; a shared runner's clock gates nothing finer than a hang."""
     filler = "The organization met about bread and other things. " * 60
     for n in range(2000):
@@ -572,4 +581,4 @@ def test_timings_on_two_thousand_notes(vault, acme, capsys):
             timings[f"{name}, {view.account if view else 'personal'}"] = time.perf_counter() - start
     with capsys.disabled():
         print("\n" + "\n".join(f"{name}: {seconds * 1000:.0f} ms" for name, seconds in timings.items()))
-    assert max(timings.values()) < 10
+    within.each(timings.items(), 10)

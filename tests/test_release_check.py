@@ -736,7 +736,10 @@ def runs_json(*runs: dict) -> str:
     ],
 )
 def test_release_pending(rc, runs, pending):
-    assert rc.release_pending(runs_json(*runs), OTHER, own_run_id=99, now=NOW) is pending
+    """Whatever `Speed` says of the same commit: red, it stops no release, and running, it holds none up."""
+    speed = [run("Speed", OTHER, status, conclusion="failure", path=".github/workflows/speed.yml") for status in ("completed", "in_progress")]
+    for beside in ([], *([one] for one in speed)):
+        assert rc.release_pending(runs_json(*beside, *runs), OTHER, own_run_id=99, now=NOW) is pending
 
 
 @pytest.mark.parametrize("text", ["", "[]", "{}", '{"workflow_runs": [{"name": "Tests"}]}'])

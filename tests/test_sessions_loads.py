@@ -16,6 +16,7 @@ from hypothesis import strategies as st
 import pace
 from test_sessions import CLAUDE, SESSION, SETUP, Log, StepsToy, Toy, at, attached, call, read, result, said
 from test_transcript import T3_NOTICES, TYPED_LIKE_A_NOTICE
+from within import in_short
 
 from erudition import inputs, sessions
 from erudition.sessions import loads, message_items
@@ -402,12 +403,29 @@ def test_names_no_answer_has_seen_are_bounded_too(tmp_path):
     assert [by and by.get("hint", False) for by in found] == [None, None, False, True]
 
 
-@pytest.mark.parametrize("text", ["a/" * 200_000, "a.b " * 100_000, "x" * 400_000, "\\" * 400_000, "[[" * 200_000, "[[a" * 130_000,
-                                  "../" * 700_000, "~/" * 700_000])
-def test_a_long_text_is_searched_for_names_in_time_that_grows_with_it(tmp_path, text):
+LONG = pytest.mark.parametrize("text", ["a/" * 200_000, "a.b " * 100_000, "x" * 400_000, "\\" * 400_000, "[[" * 200_000, "[[a" * 130_000,
+                                        "../" * 700_000, "~/" * 700_000])
+
+
+def naming_a_file_after(text: str) -> bytes:
     log = Log()
-    listing(log, text)
-    assert pace.passes(lambda: read(log.data(), tmp_path)) < pace.SLOW
+    listing(log, text + "\nplan.md")
+    log.tool("Read", {"file_path": "/code/widget/plan.md"}, "x")
+    return log.data()
+
+
+@LONG
+def test_a_long_text_is_searched_for_names_in_time_that_grows_with_it(tmp_path, text):
+    """And a name that stands after it is found. The time is the next test's."""
+    assert [found and found["kind"] for found in named(read(naming_a_file_after(in_short(text)), tmp_path))] == ["tool"]
+
+
+@pytest.mark.speed
+@LONG
+def test_a_long_text_is_searched_for_names_in_no_time(tmp_path, within, text):
+    data = naming_a_file_after(text)
+    record = within.passes(lambda: read(data, tmp_path), pace.SLOW)
+    assert [found and found["kind"] for found in named(record)] == ["tool"]
 
 
 def test_a_result_is_in_the_turn_that_called_for_it(tmp_path):
