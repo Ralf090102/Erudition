@@ -8,21 +8,25 @@ Stop), wired up as a companion to their MCP server, not a capability of MCP
 itself. This module is Erudition's equivalent, dispatched by
 `erudition hook <subcommand>`:
 
-- `session-start` (the vault's own settings): pull, render CURRENT.md /
-  Dashboard.md / Installed.md, inject CURRENT.md, and with the transcript
+- `session-start` (the vault's own settings): merge what was fetched before
+  and leave the fetch to `catch-up`, render CURRENT.md / Dashboard.md /
+  Installed.md, inject CURRENT.md, and with the transcript
   digest on, launch its backfill and add nudge lines. In a T3 Code thread
   this hook, `repo-start` and the scoped one also have the agent open the
   thread's page (erudition/threadpage.py).
 - `stop` (vault): mirror memory, lint, re-render the Dashboard, scan new
   automated Daily lines, commit and push. Stop, not SessionEnd, carries the
   memory mirror because it fires after every turn.
+- `catch-up` (in no settings: a session's start launches it): fetch what other
+  machines pushed and merge it behind the start (erudition/catchup.py).
 - `repo-start`, `repo-stop` (user level, personal account, every repo but the
-  vault): pull the vault when a session starts, sync it after each turn
-  (erudition/syncing.py). `repo-start` and the scoped `session-start` also
+  vault): the same for the vault when a session starts, sync it after each
+  turn (erudition/syncing.py). `repo-start` and the scoped `session-start` also
   name the inputs the project's note declares for every session.
-- `prompt` (UserPromptSubmit, user level, every repo but the vault): name the
-  inputs the project's note declares for a word of the prompt, each once a
-  session (erudition/hook_inputs.py).
+- `prompt` (UserPromptSubmit, user level): say once what came in from other
+  machines since the session began, and name the inputs the project's note
+  declares for a word of the prompt, each once a session
+  (erudition/hook_inputs.py).
 - `session-end` (user level, every repo): launch the digest for the session
   that just ended.
 - `thread-filter` (PostToolUse, scoped only): cut what an account that isn't
@@ -47,8 +51,8 @@ Claude Code also runs a repo's project hooks (the vault's own, unscoped)
 in a work session opened in the vault.
 
 This module dispatches; each hook's steps are in `hook_start`, `hook_stop`,
-`hook_digest`, `hook_repo`, `hook_inputs` and `hook_guard`, and what they
-share in `hook_account`.
+`hook_digest`, `hook_repo`, `hook_inputs`, `hook_guard` and `catchup`, and what
+they share in `hook_account`.
 
 This is deliberately Claude-Code-specific and optional, layered on top of
 the core MCP server, not a change to the client-agnostic MCP surface. See
@@ -150,6 +154,7 @@ _SESSION_HOOKS: dict[str | None, tuple[str, str, str]] = {
     "repo-start": ("hook_repo", "repo_start", "scope_repo_hook"),
     "repo-stop": ("hook_repo", "repo_stop", "scope_repo_hook"),
     "prompt": ("hook_inputs", "prompt", "scope_prompt"),
+    "catch-up": ("catchup", "catch_up", "scope_catch_up"),
 }
 """The module of each, and its functions for the personal account and for another one."""
 

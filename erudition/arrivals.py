@@ -1,0 +1,147 @@
+"""What came into the vault from the other machines, and what kept it out, for
+the sessions that began before (v23 D14).
+
+Whoever merges writes the merge down here (`syncing.merge_fetched`), under the
+sync lock; the next message of each session is told of it once, by how far the
+count has gone on since that session last looked. What a fetch or a merge
+behind a start failed with is kept until the same step works again.
+
+`prompt` loads this at every message, so it loads little itself.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import secrets
+import time
+from pathlib import Path
+
+from erudition import access, dailynote
+from erudition.records import record
+
+FOLDER = "arrivals"
+KEPT_MERGES = 50
+READ_WAIT_SECONDS = 0.5
+STEPS = ("cut-off", "fetch", "merge")
+Mark = tuple[str, int]
+"""How far a session has been told: the book that counts, and its count then."""
+NOTHING: Mark = ("", 0)
+"""Where no merge was ever written down."""
+
+
+def folder(vault: Path) -> Path:
+    return Path(vault) / dailynote.WORKDIR / FOLDER
+
+
+def _book(vault: Path) -> Path:
+    return folder(vault) / "merges.json"
+
+
+def write_down(vault: Path, before: str, taken: str, commits: int) -> None:
+    """One merge: what `taken` had that `before` lacked. Raises OSError. The
+    caller holds the sync lock, so nobody else counts meanwhile."""
+    book = dailynote.json_to_change(_book(vault))
+    readers = _readers(vault, before, taken)
+    told = book.get("for")
+    counts = {name: _number(count) for name, count in told.items()} if isinstance(told, dict) else {}
+    merges = kept if isinstance(kept := book.get("merges"), list) else []
+    latest = {"from": before, "to": taken, "commits": commits, "at": int(time.time()), "for": readers}
+    dailynote.write_atomic(vault, _book(vault), json.dumps({
+        "book": book["book"] if isinstance(book.get("book"), str) else secrets.token_hex(8),
+        "commits": _number(book.get("commits")) + commits,
+        "for": {**counts, **{name: counts.get(name, 0) + 1 for name in readers}},
+        "merges": [*merges, latest][-KEPT_MERGES:],
+    }) + "\n", newline="\n")
+
+
+def _readers(vault: Path, before: str, taken: str) -> list[str]:
+    """The accounts for which a note came in that they may read, by the lock
+    as it is after the merge."""
+    from erudition import git_utils
+
+    lock = access.load_lock(vault)
+    if not isinstance(lock, access.AccessTable):
+        return []
+    views = [access.AccountView(name, lock, vault) for name in lock.accounts if name != access.PERSONAL]
+    if not views:
+        return []
+    changed = git_utils.git_output(vault, "diff", "--name-only", "-z", "--relative", "--no-renames", "--no-ext-diff",
+                                   "--diff-filter=d", f"{before}...{taken}")
+    if changed is None:
+        raise OSError("git can't tell which notes came in")
+    notes = [rel for rel in changed.split("\0") if rel.lower().endswith(".md")]
+    return [view.account for view in views if any(view.may(rel, "read") for rel in notes)]
+
+
+def now(vault: Path, account: str | None) -> Mark | None:
+    """How far the count is: of commits for the personal account, else of the
+    merges that brought a note `account` may read. None while another program
+    holds the file: what it counts isn't known then."""
+    try:
+        book = dailynote.json_to_change(_book(vault), READ_WAIT_SECONDS)
+    except OSError:
+        return None
+    told = book.get("for")
+    count = book.get("commits") if account is None else told.get(account) if isinstance(told, dict) else 0
+    return (book["book"] if isinstance(book.get("book"), str) else "", _number(count))
+
+
+def _number(count: object) -> int:
+    return count if isinstance(count, int) and not isinstance(count, bool) and count > 0 else 0
+
+
+def between(seen: Mark, mark: Mark) -> int:
+    """How many came from `seen` to `mark`: all that a book counted which was
+    begun since, as after its file was lost."""
+    return max(mark[1] - seen[1], 0) if seen[0] == mark[0] else mark[1]
+
+
+def news(count: int, account: str | None, is_first: bool) -> str:
+    if account is not None:
+        return "Newer notes arrived: read again what you rely on."
+    return f"Pulled {count} commit{'s' if count != 1 else ''} since {'this session began' if is_first else 'your last message'}."
+
+
+@record
+class Trouble:
+    """What a step failed with, in the words for a session in the vault; `id`
+    is another once it failed for another reason, or again after it worked.
+    `was_told`: by the message of some session."""
+
+    step: str
+    id: str
+    said: str
+    was_told: bool
+
+
+def keep(vault: Path, step: str, said: str | None) -> None:
+    """`step` failed with `said`, or worked."""
+    path = folder(vault) / f"{step}.json"
+    with contextlib.suppress(OSError):
+        if said is None:
+            path.unlink(missing_ok=True)
+        elif dailynote.read_json(path).get("said") != said:
+            dailynote.write_atomic(vault, path, json.dumps({"id": secrets.token_hex(8), "said": said}) + "\n", newline="\n")
+
+
+def troubles(vault: Path) -> list[Trouble]:
+    found = []
+    for step in STEPS:
+        held = dailynote.read_json(folder(vault) / f"{step}.json")
+        id, said = held.get("id"), held.get("said")
+        if isinstance(id, str) and isinstance(said, str):
+            told = dailynote.read_json(folder(vault) / f"{step}-told.json").get("id")
+            found.append(Trouble(step, id, said, told == id))
+    return found
+
+
+def was_told(vault: Path, trouble: Trouble) -> None:
+    """A session was told of `trouble`. One of a merge that was cut off is
+    over with that: nothing that works later says so."""
+    if trouble.step == "cut-off":
+        keep(vault, trouble.step, None)
+    elif not trouble.was_told:
+        with contextlib.suppress(OSError):
+            dailynote.write_atomic(vault, folder(vault) / f"{trouble.step}-told.json", json.dumps({"id": trouble.id}) + "\n",
+                                   newline="\n")

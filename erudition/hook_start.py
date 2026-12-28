@@ -1,19 +1,19 @@
 """`session-start`: what a session in the vault, or a work account's session in
-any repo, is told first. The pull comes before the note is rendered and the pin
-is read; the manifest read before it says whether to pull, and judges the host."""
+any repo, is told first. What was fetched before is merged first, and
+everything is then read as it is after that; what is newer comes in behind the
+start (`catchup`), and the session's next message says so."""
 
 from __future__ import annotations
 
 import json
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 import erudition
-from erudition import access, brief, git_utils, hook_account, hook_digest, hook_inputs
-from erudition.config import from_project_folder
-from erudition.hook_account import (
-    err, load_scope, one_at_a_time, refresh_deny_rules, scope_sync_status, scoped_error, session_context,
-)
+from erudition import access, arrivals, brief, catchup, git_utils, hook_account, hook_digest, hook_inputs
+from erudition.config import EruditionConfig, configured_vault_path, from_project_folder
+from erudition.hook_account import err, load_scope, one_at_a_time, refresh_deny_rules, scoped_error, session_context
 from erudition.manifest import ManifestError, host_key, text_in
 from erudition.pins import older
 from erudition.vault import Vault
@@ -96,16 +96,68 @@ def _pin_now(config) -> str | None:
         return None
 
 
+@dataclass(frozen=True)
+class Arrived:
+    """What a start says of the other machines' notes, and whether its own
+    merge brought any: whatever was read before counts for nothing then."""
+
+    lines: list[str]
+    came_in: bool = False
+
+
+def arrived(config: EruditionConfig, hook_input: dict, view: access.AccountView | None = None, is_for_a_repo: bool = False) -> Arrived:
+    """Merge what was fetched before and leave the network to the program
+    behind the start, or, in a vault that has to wait for it, pull. A session
+    that goes on, resumed or compacted, is told all that came in since its
+    last message; a new one in the vault what this start brought."""
+    vault, account = config.vault_path, view.account if view else None
+    if not Vault.of(config).manifest.git_sync_enabled:
+        return Arrived([])
+    is_own = _is_the_machines(vault)
+    if waits := not is_own or (view is None and not is_for_a_repo and _tracks_a_render(config)):
+        if not git_utils.is_git_repo(vault):
+            return Arrived([])
+        said = one_at_a_time(vault, git_utils.sync_at_session_start, vault, account)
+    elif git_utils.has_upstream(vault) and (not is_for_a_repo or git_utils.is_top_folder(vault)):
+        said = catchup.at_start(vault, account)
+    else:
+        return Arrived([])
+    warnings = [line for line in said if line.startswith("⚠️")]
+    if waits and not warnings:
+        for step in ("fetch", "merge"):
+            arrivals.keep(vault, step, None)
+    here = hook_inputs.at_arrival(vault, hook_input if is_own else {}, view, warnings)
+    pulled = here.news if here.goes_on else [] if view or is_for_a_repo else [line for line in said if line not in warnings]
+    return Arrived([*pulled, *hook_inputs.said_of(here.troubles, view, not is_for_a_repo)], len(warnings) < len(said))
+
+
+def _is_the_machines(vault: Path) -> bool:
+    """Whether the vault is the one this machine is set up for: a session's
+    messages ask that one, so in another its start has to bring the notes."""
+    own = configured_vault_path()
+    return own is not None and access.same_folder(own, vault)
+
+
+def _tracks_a_render(config: EruditionConfig) -> bool:
+    """Whether git tracks a file that the start renders. Its first line holds
+    the minute and the machine, so one rendered before the merge conflicts
+    each time another machine was first."""
+    try:
+        interface = Vault.of(config).interface
+    except Exception:  # noqa: BLE001
+        return False
+    if interface is None:
+        return False
+    renders = [interface.render.current, interface.render.dashboard, interface.render.installed]
+    return bool(git_utils.git_output(config.vault_path, "ls-files", "--", *filter(None, renders)))
+
+
 def _status_lines(config, manifest, scoped: bool) -> list[str]:
-    """The git sync result, then the version pin and unknown host warnings.
-    The pull runs first, so the note injected after it is the pulled one.
-    Only a manifest that lists hosts can be missing this one: a vault with
-    no [hosts.*] doesn't nag every session. A scoped session gets the fixed
-    SCOPE_STATUS strings instead of the details."""
+    """The version pin and unknown host warnings. Only a manifest that lists
+    hosts can be missing this one: a vault with no [hosts.*] doesn't nag
+    every session. A scoped session gets the fixed SCOPE_STATUS strings
+    instead of the details."""
     lines = []
-    if manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path):
-        pulled = one_at_a_time(config.vault_path, git_utils.sync_at_session_start, config.vault_path)
-        lines.extend(scope_sync_status(pulled) if scoped else pulled)
     installed, pinned = erudition.__version__, _pin_now(config)
     if pinned and older(installed, pinned):
         from erudition.doctor import UPGRADE
@@ -137,16 +189,18 @@ def _status_lines(config, manifest, scoped: bool) -> list[str]:
     return lines
 
 
-def _session_lines(config) -> list[str]:
-    """Lines to append after the session-start note, from the vault's
-    manifest: `_status_lines`, then the doctor line. Never raises: a broken
-    manifest becomes a warning itself.
+def _session_lines(config, hook_input: dict) -> list[str]:
+    """Lines to append after the session-start note: what the start's merge
+    says, then `_status_lines` by the manifest as it is after it, then the
+    doctor line. Never raises: a broken manifest becomes a warning itself.
     """
+    lines: list[str] = []
     try:
+        lines += arrived(config, hook_input).lines
         manifest = Vault.of(config).manifest
     except ManifestError as exc:
-        return [f"⚠️ {exc}"]
-    lines = _status_lines(config, manifest, scoped=False)
+        return [*lines, f"⚠️ {exc}"]
+    lines += _status_lines(config, manifest, scoped=False)
     from erudition import doctor
 
     line = doctor.doctor_line_for(config.vault_path, None, quiet_when_missing=not manifest.hosts)
@@ -154,9 +208,9 @@ def _session_lines(config) -> list[str]:
 
 
 def session_start(hook_input: dict) -> dict:
-    """The session-start lines come before the note, since they may pull."""
+    """The session-start lines come before the note, since they may merge."""
     config = from_project_folder()
-    lines = _session_lines(config)
+    lines = _session_lines(config, hook_input)
     refresh_deny_rules(config.vault_path)
     note = _render_session_note(config, lines)
     hook_digest.automation_at_start(config, lines)
@@ -177,7 +231,10 @@ def page_line(vault: Path, hook_input: dict, account: str = access.PERSONAL) -> 
 
 def scope_session_start(name: str, hook_input: dict) -> dict:
     config, manifest, view = load_scope(name, "session-start")
-    lines = _status_lines(config, manifest, scoped=True)
+    said = arrived(config, hook_input, view)
+    if said.came_in:
+        config, manifest, view = load_scope(name, "session-start")
+    lines = [*said.lines, *_status_lines(config, manifest, scoped=True)]
     refresh_deny_rules(config.vault_path, name)
     _learn_t3_project(config.vault_path, name, hook_input)
     if _hooks_out_of_date(view):
@@ -187,13 +244,13 @@ def scope_session_start(name: str, hook_input: dict) -> dict:
         lines.append("CLAUDE.md re-rendered for the approved access")
     try:
         interface = Vault.with_manifest(config.vault_path, manifest).interface
-        said = brief.scope_brief(config.vault_path, interface, manifest, view, hook_input.get("cwd") or os.getcwd())
+        told = brief.scope_brief(config.vault_path, interface, manifest, view, hook_input.get("cwd") or os.getcwd())
     except Exception as exc:  # noqa: BLE001
         err(f"scope brief skipped: {scoped_error(exc, name, 'session-start', config.vault_path)}")
-        said = f"Scope {name}"
+        told = f"Scope {name}"
     lines += page_line(config.vault_path, hook_input, name)
     lines += hook_inputs.at_start(config, hook_input, view)
-    return session_context(said + "".join(f"\n{line}" for line in lines) + "\n")
+    return session_context(told + "".join(f"\n{line}" for line in lines) + "\n")
 
 
 def _learn_t3_project(vault: Path, name: str, hook_input: dict) -> None:

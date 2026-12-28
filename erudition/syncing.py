@@ -1,10 +1,16 @@
 """One sync of the vault: commit, pull, push, one at a time per vault.
 
-`sync` is what the page and the repo hooks (`erudition hook repo-stop`) call;
-`pull` is the half a session in a repo starts with. The vault's own hooks keep
-their git steps (git_utils.sync_at_stop, sync_at_session_start) and share the
-lock, so no two of them ever touch the repo at once: one that ran `git add -A`
-while another's merge had conflicted would commit the markers.
+`sync` is what the page and the repo hooks (`erudition hook repo-stop`) call.
+The vault's own hooks keep their git steps (git_utils.sync_at_stop,
+sync_at_session_start), as does the program behind a start (`catchup`), and
+share the lock, so no two of them ever touch the tree at once: one that ran
+`git add -A` while another's merge had conflicted would commit the markers.
+Only that program fetches without the lock, so what the upstream's name stands
+for can change at any moment.
+
+Whoever merges does it with `merge_fetched`: what a merge brought is written
+down for the sessions that run (`arrivals`), and a change of access holds from
+then on.
 
 The order in `sync` is fixed. Notes written over MCP sit uncommitted, and git
 refuses to merge over them, so the commit comes before the merge. What can't
@@ -15,8 +21,9 @@ or aborted until they finish it. A merge of ours that was cut off half-way is
 undone before anything is committed. What is pushed is the one commit that was
 checked, whatever another program commits meanwhile.
 
-Locks nest one way only: `lock`, then `logline.vault_lock` around the merge.
-Nothing that holds the vault lock asks for this one.
+Locks nest one way only: the one of the program behind a start, which nobody
+else takes, then `lock`, then `logline.vault_lock` around the merge. Nothing
+that holds the vault lock asks for the others.
 """
 
 from __future__ import annotations
@@ -33,16 +40,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, get_args
 
-from erudition import access, git_utils, logline
+from erudition import access, arrivals, git_utils, logline
 from erudition.config import EruditionConfig
-from erudition.dailynote import WORKDIR, read_json, read_text, write_atomic
+from erudition.dailynote import WORKDIR, json_to_change, read_json, read_text, write_atomic
 from erudition.manifest import Manifest
 from erudition.vault import Vault
 
 State = Literal["synced", "failed", "conflict", "held", "off"]
 BUSY = "another sync is running"
 NO_UPSTREAM = "The vault's branch has no upstream"
+SYNC_LOCK = "sync.lock"
 _POLL_SECONDS = 0.05
+_TURN_SECONDS = 0.2
 
 
 @dataclass(frozen=True)
@@ -71,21 +80,26 @@ class SyncBusy(TimeoutError):
     """Another process or thread is syncing this vault."""
 
 
+def is_held(vault: Path, name: str = SYNC_LOCK) -> bool:
+    path = Path(vault) / WORKDIR / name
+    return path.exists() and not logline._abandoned(path)
+
+
 @contextlib.contextmanager
-def lock(vault: Path, wait: float) -> Iterator[None]:
-    """Hold the vault's sync lock. Raises SyncBusy when it isn't free within
-    `wait` seconds. `file_lock` waits for its own fixed time, so it is asked
-    only once the lock looks free; losing that race can cost its wait too."""
-    path = Path(vault) / WORKDIR / "sync.lock"
+def lock(vault: Path, wait: float, name: str = SYNC_LOCK) -> Iterator[None]:
+    """Hold the vault's sync lock, or the one called `name`. Raises SyncBusy
+    when it isn't free within `wait` seconds. `file_lock` is asked only once
+    the lock looks free, and long enough to take over one whose holder died."""
+    path = Path(vault) / WORKDIR / name
     deadline = time.monotonic() + wait
     with contextlib.ExitStack() as held:
         while True:
-            while path.exists() and not logline._abandoned(path):
+            while is_held(vault, name):
                 if time.monotonic() >= deadline:
                     raise SyncBusy(BUSY)
                 time.sleep(_POLL_SECONDS)
             try:
-                held.enter_context(logline.file_lock(path))
+                held.enter_context(logline.file_lock(path, max(deadline - time.monotonic(), _TURN_SECONDS)))
                 break
             except TimeoutError:
                 if time.monotonic() >= deadline:
@@ -113,37 +127,6 @@ def sync(
         return _result("failed", [BUSY])
     except Exception as exc:  # noqa: BLE001
         return _keep(vault, _result("failed", [_failure(exc)]))
-
-
-def pull(config: EruditionConfig, *, wait: float = 5, back_off: bool = False) -> str | None:
-    """Merge what other machines pushed, for a session that starts; commits
-    nothing of its own and pushes nothing. Returns what the user should know.
-    Never raises. `back_off` as for `sync`.
-
-    None also when another sync is running (it pulls too) and when git refused
-    to merge over uncommitted notes: the sync after the turn commits them
-    first, then merges, and reports what still fails."""
-    vault = config.vault_path
-    try:
-        manifest = Vault.of(config).manifest
-        if not (manifest.git_sync_enabled and git_utils.is_top_folder(vault)):
-            return None
-        with lock(vault, wait):
-            left = "; ".join(map(_plain, git_utils.undo_cut_off_merge(vault))) or None
-            if marked := git_utils.conflicted_files(vault):
-                return _markers(marked)
-            if operation := git_utils.operation_in_progress(vault):
-                return _plain(git_utils.unfinished(operation))
-            if not git_utils.has_upstream(vault):
-                return left
-            if warning := _fetch(vault, ("fetch",) if back_off else ()):
-                return _plain(warning)
-            merge = _merge(vault)
-            return _plain(merge.detail) if merge.detail and not merge.uncommitted else left
-    except SyncBusy:
-        return None
-    except Exception as exc:  # noqa: BLE001
-        return _failure(exc)
 
 
 def last(vault: Path) -> SyncResult | None:
@@ -184,38 +167,41 @@ def _hung_path(vault: Path) -> Path:
     return Path(vault) / WORKDIR / "sync-hung.json"
 
 
-def _hung(vault: Path) -> dict[str, float]:
+def _hung(stored: dict) -> dict[str, float]:
     """When each network step last hung on this machine, for those that did
     within HUNG_SECONDS. A time that can't be one, or lies ahead, is none.
     Compared without arithmetic on it: a huge whole number fits no float."""
     now = time.time()
-    stored = read_json(_hung_path(vault))
     times = {step: at for step in _HUNG if isinstance(at := stored.get(step), (int, float)) and not isinstance(at, bool)}
     return {step: at for step, at in times.items() if now - HUNG_SECONDS < at <= now}
 
 
 def _tell_hung(vault: Path, step: str, warning: str | None) -> None:
-    """Keep whether `step` hung just now, for the syncs that back off."""
-    before = _hung(vault)
-    after = {name: at for name, at in before.items() if name != step}
-    if warning == _HUNG[step]:
-        after[step] = time.time()
-    with contextlib.suppress(OSError):
-        if after:
-            write_atomic(vault, _hung_path(vault), json.dumps(after) + "\n", newline="\n")
-        elif before:
-            _hung_path(vault).unlink()
+    """Keep whether `step` hung just now, for the syncs that back off. One at
+    a time: a fetch that holds no lock may end while a push does."""
+    path = _hung_path(vault)
+    is_hung = warning == _HUNG[step]
+    if not is_hung and step not in read_json(path):
+        return
+    with contextlib.suppress(OSError), logline.file_lock(path.with_suffix(".lock"), _TURN_SECONDS):
+        others = {name: at for name, at in _hung(json_to_change(path)).items() if name != step}
+        if kept := others | ({step: time.time()} if is_hung else {}):
+            write_atomic(vault, path, json.dumps(kept) + "\n", newline="\n")
+        else:
+            path.unlink()
 
 
-def _fetch(vault: Path, back_off: Iterable[str]) -> str | None:
+def fetch(vault: Path, back_off: Iterable[str] = ()) -> str | None:
     """Fetch, unless one of the steps in `back_off` hung lately: then its
     warning again."""
-    lately = _hung(vault) if back_off else {}
+    lately = _hung(read_json(_hung_path(vault))) if back_off else {}
     for step in back_off:
         if step in lately:
             return _HUNG[step]
     warning = git_utils.fetch_upstream(vault)
     _tell_hung(vault, "fetch", warning)
+    if warning is None:
+        arrivals.keep(vault, "fetch", None)
     return warning
 
 
@@ -236,8 +222,8 @@ def _sync(config: EruditionConfig, manifest: Manifest, push_access: str | None, 
         if warning:
             return _result("failed", [warning])
 
-    problem = _fetch(vault, _HUNG if back_off else ())
-    merge = git_utils.Merge("current") if problem else _merge(vault)
+    problem = fetch(vault, _HUNG if back_off else ())
+    merge = git_utils.Merge("current") if problem else merge_fetched(vault)
     if merge.outcome in ("conflict", "unfinished"):
         return _result("conflict", [merge.detail])
     problem = problem or (merge.detail if merge.outcome == "refused" else None)
@@ -259,13 +245,31 @@ def _sync(config: EruditionConfig, manifest: Manifest, push_access: str | None, 
     return _result("synced", notes + ([f"Pushed {_commits(pushed)}"] if pushed else []))
 
 
-def _merge(vault: Path) -> git_utils.Merge:
+def merge_fetched(vault: Path, account: str | None = None) -> git_utils.Merge:
     """Merge the fetched upstream while no note writer is between its read and
-    its write: a note read before the merge and written after it would undo it."""
+    its write: a note read before the merge and written after it would undo it.
+    What came in is written down for the sessions that run, and the work
+    accounts' deny rules follow the lock that may have come with it.
+
+    The one way to merge, for whoever holds the sync lock: a start, the program
+    behind it, a Stop and the page's Sync, run as `account` when it isn't the
+    personal one."""
+    from erudition import hook_account
+
     if git_utils.commits_behind(vault) == 0:
+        arrivals.keep(vault, "merge", None)
         return git_utils.Merge("current")
     with logline.vault_lock(vault):
-        return git_utils.merge_upstream(vault)
+        merge = git_utils.merge_upstream(vault)
+    if merge.outcome in ("current", "merged"):
+        arrivals.keep(vault, "merge", None)
+    if merge.outcome == "merged":
+        try:
+            arrivals.write_down(vault, merge.before, merge.taken, merge.commits)
+        except (OSError, access.AccessRefused) as exc:
+            hook_account.err(f"what the merge brought wasn't written down: {type(exc).__name__}")
+        hook_account.refresh_deny_rules(vault, account)
+    return merge
 
 
 def _daily_hold(config: EruditionConfig, manifest: Manifest) -> list[str]:

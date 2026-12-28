@@ -1,0 +1,110 @@
+"""`catch-up`, the program behind a session's start: it fetches what the other
+machines pushed and merges it, so that no start waits for the network (v23 D14).
+
+A start merges what was fetched before, writes down its wish and only then
+looks whether a program runs (`at_start`). The program serves every wish that
+it finds with a fetch that begins after it looked, and looks again once it has
+let go of its lock, until there is none: so no start goes without a fetch that
+began after it, and one program at a time is enough. Its lock is the outermost,
+and nobody waits for it.
+
+It outlives the session and is started once for any number of them. A wish
+whose program was killed is served by the next one.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import secrets
+import subprocess
+from pathlib import Path
+
+from erudition import arrivals, dailynote, git_utils, launch, syncing
+from erudition.config import EruditionConfig, from_machine
+from erudition.vault import Vault
+
+LOCK = "catch-up.lock"
+START_WAIT_SECONDS = 1.0
+WAIT_SECONDS = 120.0
+_WISH = "wish-"
+
+
+def at_start(vault: Path, account: str | None = None) -> list[str]:
+    """What the merge of what was fetched before says, in the words for a
+    session in the vault; the rest is left to the program. Nothing when
+    another sync holds the vault for longer than a moment: then the program
+    merges that too."""
+    lines = _merged(vault, account, START_WAIT_SECONDS)
+    try:
+        _wish(vault)
+        if not syncing.is_held(vault, LOCK):
+            launch.launch_catch_up(vault, account)
+    except OSError as exc:
+        arrivals.keep(vault, "fetch", f"⚠️ git fetch failed: it couldn't be started ({exc})")
+    return lines
+
+
+def catch_up(hook_input: dict) -> dict:
+    return _serve(from_machine(), None)
+
+
+def scope_catch_up(name: str, hook_input: dict) -> dict:
+    return _serve(from_machine(), name)
+
+
+def _wish(vault: Path) -> None:
+    folder = arrivals.folder(vault)
+    dailynote.ensure_workdir(folder.parent)
+    folder.mkdir(exist_ok=True)
+    (folder / f"{_WISH}{secrets.token_hex(8)}").touch()
+
+
+def _wishes(vault: Path) -> set[Path]:
+    return set(arrivals.folder(vault).glob(f"{_WISH}*"))
+
+
+def _serve(config: EruditionConfig, account: str | None) -> dict:
+    """Until no wish is left. One that can't be deleted is served once."""
+    vault = config.vault_path
+    served: set[Path] = set()
+    with contextlib.suppress(syncing.SyncBusy):
+        while _wishes(vault) - served:
+            with syncing.lock(vault, 0, LOCK):
+                while wishes := _wishes(vault) - served:
+                    _pull(config, account)
+                    served |= wishes
+                    for wish in wishes:
+                        with contextlib.suppress(OSError):
+                            wish.unlink()
+    return {}
+
+
+def _pull(config: EruditionConfig, account: str | None) -> None:
+    """One fetch, which holds no lock, and the merge of what is there then."""
+    vault = config.vault_path
+    if not Vault.of(config).manifest.git_sync_enabled:
+        return
+    arrivals.keep(vault, "fetch", syncing.fetch(vault))
+    _merged(vault, account, WAIT_SECONDS)
+
+
+def _merged(vault: Path, account: str | None, wait: float) -> list[str]:
+    """Merge what was fetched and keep what stood in the way for the sessions
+    to come. Notes that nobody has committed yet are no news: the Stop that
+    commits them merges too."""
+    said: list[str] = []
+    try:
+        with syncing.lock(vault, wait):
+            said = git_utils.undo_cut_off_merge(vault)
+            for line in said:
+                arrivals.keep(vault, "cut-off", line)
+            merge = git_utils.merge_for_a_session(vault, account)
+    except syncing.SyncBusy:
+        return said
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        merge = git_utils.Merge("refused", f"⚠️ git sync skipped: {git_utils._not_run(exc, 'a git command timed out')}")
+    if merge.uncommitted:
+        return said
+    if merge.detail:
+        arrivals.keep(vault, "merge", merge.detail)
+    return said + merge.lines

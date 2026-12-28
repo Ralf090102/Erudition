@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
 
 from erudition import access
-from erudition.config import configured_vault_path, from_machine, from_project_folder
+from erudition.config import EruditionConfig, configured_vault_path, from_machine, from_project_folder
 from erudition.manifest import ManifestError
 
 
@@ -73,6 +74,27 @@ def inside(child: str, parent: Path) -> bool:
         return Path(child).resolve().is_relative_to(Path(parent).resolve())
     except (OSError, ValueError):
         return False
+
+
+def is_in_the_vault(hook_input: dict, vault: Path) -> bool:
+    """Whether the session's project is the vault, whose own hooks then sync
+    it. The project folder decides, not where the session has since gone:
+    Claude Code loads a project's hooks once."""
+    return inside(os.environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or os.getcwd(), vault)
+
+
+def rights_mark(config: EruditionConfig) -> str:
+    """A hash of what judges an account, as it is on the disk now: the
+    approved lock and the manifest. Empty when one of them can't be read."""
+    import hashlib
+
+    from erudition import dailynote
+
+    try:
+        parts = [hashlib.sha256(dailynote.bytes_in(config.vault_path / path)).digest() for path in (access.LOCK_PATH, config.manifest_path)]
+    except OSError:
+        return ""
+    return hashlib.sha256(b"".join(parts)).hexdigest()
 
 
 SCOPE_STATUS = {
