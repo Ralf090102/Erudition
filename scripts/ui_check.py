@@ -185,8 +185,11 @@ class Site:
         self.link = said[-1].strip()
 
     def kill(self) -> None:
+        """Ends the server. A program that it was just starting holds its port
+        for some milliseconds more."""
         self.process.kill()
         self.process.wait(10)
+        until(lambda: is_free(int(self.link.split("/")[2].rsplit(":", 1)[1])), 2)
 
     def open(self, url: str | None = None) -> Page:
         page = self.context.new_page()
@@ -354,6 +357,18 @@ def until(holds: Callable[[], bool], within: float = 12) -> None:
     while not holds():
         assert time.monotonic() < end, "never happened"
         time.sleep(0.1)
+
+
+def is_free(port: int) -> bool:
+    """Whether a server can take `port`, as Python's own takes one."""
+    with socket.socket() as asked:
+        if sys.platform != "win32":
+            asked.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            asked.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
 
 
 def answered(site: Site) -> None:

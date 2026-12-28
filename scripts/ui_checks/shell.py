@@ -147,7 +147,7 @@ class StandIn:
 
         try:
             self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-        except OSError as error:  # seen twice, on 2026-12-27, and never when it was looked for
+        except OSError as error:
             holds = subprocess.run(["lsof", "-nP", f"-iTCP:{port}"], capture_output=True, text=True).stdout
             raise AssertionError(f"port {port} is still held after its server was killed, by\n{holds or 'nobody any more'}") from error
         threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
