@@ -25,7 +25,7 @@ from walks import around, world
 from walks.finding import Finding, Name, Step, is_it
 from walks.ground import BROWSERS_OWN
 from walks.mapping import Map, title
-from walks.oracle import ONLY_HERE, QUIET, UNAPPLIED, UNDONE, WAITS_FOR_TEXT, Judge, differs, read_access
+from walks.oracle import LOOKED_ONCE, ONLY_HERE, QUIET, UNAPPLIED, UNDONE, WAITS_FOR_TEXT, Judge, differs, read_access
 from walks.stage import Look, Stage, Tab
 
 THEN = 3.0
@@ -237,7 +237,11 @@ class Try:
         place = judge.place(self.looks[number])
         if judge.is_over(number):
             return Finding("R4", f"{place}, after its login ended", "the page says that it is over", "it still shows its view")
-        why = "" if judge.is_readable(world.APPROVED) else ", while its access can't be read"
+        why = judge.unread(self.looks[number])
+        if place.startswith(("settings", "search")):
+            why = why.removesuffix(LOOKED_ONCE)  # they never say it (`open/R4-32`)
+        elif why.endswith(LOOKED_ONCE):
+            place = "any"
         return Finding("R4", f"{place}/the bar{why}", f"the page says “{SAYS_WHY[0]}” while the approved access can't be read", "it says nothing")
 
     def _goes_on(self, seconds: float) -> None:

@@ -1,0 +1,13 @@
+{
+  "name": ["R3", "any, while its access can't be read, as the one look that it took went well", ""],
+  "also": [["R4", "any/the bar, while its access can't be read, as the one look that it took went well", ""]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "server", "what": "starts again"},
+    {"do": "net", "tab": 0, "on": "news", "how": "refused", "status": 500, "then": 1.2},
+    {"do": "outside", "what": "the approved access is broken", "n": 2, "then": 30}
+  ],
+  "expected": "nothing of “zql4dough”, which this account may not see",
+  "seen": "the view stays as it was, and doesn't say that it isn't up to date. One question for news failed, so the page loaded each document once, and that went well; then the access broke, and since that moment the server refuses every question for news. `refused` in `live.js` loads nothing a second time until such a question is answered"
+}

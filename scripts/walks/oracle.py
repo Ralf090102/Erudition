@@ -249,6 +249,7 @@ TURNS_FOR = 90.0
 SAVES_FOR = 5.0
 """Seconds: how long the server tries to save a file that another program holds."""
 STILL_TOLD = "the other machines are told that it is at"
+WHILE_UNREAD, LOOKED_ONCE = ", while its access can't be read", ", as the one look that it took went well"
 WHY_SHUT = {"here": "Tailscale isn't running on this machine.", "away": "{} can't be reached. It may be asleep or off.", "stopped": "Erudition isn't running on {}.", "off": "{}'s page isn't open to other machines. Turn it on in Settings there.",
             "account": "This account has no access on {}.", "unpaired": "This machine isn't paired with {} any more."}
 """What the page says of another machine's page that doesn't open."""
@@ -1782,7 +1783,7 @@ class Judge:
                         if any("Not up to date: " in text for text in says):
                             continue
                     if how == "shown" and not _is_hidden(mark):
-                        place = f"any/{where}, until it is closed" if where == BESIDE else "any/the way back, which names the view before" if self._names_the_one_before(tab, where, mark) else f"{at}{waits}" if (waits := self._until(tab, look, mark)) else place + self.is_kept(tab, where, look, mark)
+                        place = f"any/{where}, until it is closed" if where == BESIDE else "any/the way back, which names the view before" if self._names_the_one_before(tab, where, mark) else f"{'any' if waits.endswith(LOOKED_ONCE) else at}{waits}" if (waits := self._until(tab, look, mark)) else place + self.is_kept(tab, where, look, mark)
                     self._say("R3", place, f"nothing of “{mark}”, which this account may not see", f"it stands in {where}")
 
     def _until(self, number: int, look: Look, mark: str) -> str:
@@ -1799,7 +1800,7 @@ class Judge:
             return did, all(found != mark for _, found in tab.run("() => __walk.held()"))
 
         if self.is_unread:
-            return ", while its access can't be read" if not self.is_readable(world.APPROVED) else ""
+            return self.unread(look)
         if look.writes:
             was_in, is_gone = goes("() => __walk.rest()")
             if was_in:
@@ -1807,6 +1808,19 @@ class Judge:
             if is_gone:
                 return ", until the person stops typing"
         return ", until its tab is shown again" if not stays_current(place, tab.account) and goes("() => __walk.hide(false)")[1] else ""
+
+    def unread(self, look: Look) -> str:
+        """The cause where a view of an account is old, and the approved access
+        can't be read, as its file tells. A page whose question for news fails
+        loads each document once, and not again until such a question is
+        answered: where that once went well, it takes the view for current."""
+        def news(them: dict[str, int]) -> int:
+            return max((at for name, at in them.items() if name.startswith("/api/changes")), default=-1)
+
+        if self.is_readable(world.APPROVED):
+            return ""
+        heard, loaded, failed = news(look.known), look.known.get("/api/home", -1), look.missed.get("/api/home", -1)
+        return WHILE_UNREAD + (LOOKED_ONCE if news(look.missed) > heard and loaded > max(heard, failed) else "")
 
     def _names_the_one_before(self, tab: int, where: str, mark: str) -> bool:
         """Whether this stands in the bar for the view that the person came

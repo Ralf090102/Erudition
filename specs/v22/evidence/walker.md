@@ -129,6 +129,20 @@ The map had 262 ways then (158 controls, 14 moves, 90 things around the page).
 | Once its switch is off, or this machine is removed there, the visit is over: the page says so, says where to open it again and shows nothing more, also after the switch is on again | a visit never ends (twice); the way back isn't named |
 | Once no server answers there, the page says that it doesn't | it says nothing |
 
+**The hunts of this round** (`--walkers 2`), each with a new seed and with every flaw of the one before cured. "Machines" stands for hunts that draw from the machines' controls alone.
+
+| Seed | Minutes | Steps on the page (a minute for each walker) | Steps of the server alone | Known faults met | New | Of these true |
+|---|---|---|---|---|---|---|
+| `wave-5-b` | 15 | 2,923 (116) | 654 | 47 | 3 | 1: `R4-38` |
+| `wave-5-c` | 15 | 3,008 (120) | 613 | 36 | 2 | 0: a flaw, and the open `R4-35` under a second name |
+| `wave-5-d` | 15 | 4,391 (176) | 923 | 39 | 1 | 0: the open `R2-6` under a second name |
+| `wave-5-e` | 15 | 4,304 (172) | 945 | 84 | 0 | |
+| `focus-f`, machines | 6 | 1,180 | – | not noted | 1 | 1: `R2-24` |
+| `focus-g`, machines | 5 | 273 | – | 7 | 1 | 0 |
+| `focus-h`, machines | 6 | 350 | – | 3 | 1 | 0 |
+| `focus-i`, machines | 7 | 1,005 | – | 12 | 1 | 1: `R2-25`, which didn't come on each try: the file is held for exactly as long as the server tries to save it. Its path holds it for longer, and fails each time |
+| `wave-5-g` | 15 | 3,642 (146) | 860 | 50 | 1 | 1: `R3-8` |
+
 A second server takes a sixth of a walk's speed (156 steps a minute beside 188, two walkers side by side for two minutes) and 180 MB for each walker. The map has 289 ways now (171 controls, 14 moves, 104 things around the page).
 
 ## The faults
@@ -185,6 +199,7 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | `R3-5` | 3 | "How it got here" is open, and the account loses a folder: the list keeps the names of that folder's notes, since it isn't asked for again. | no |
 | `R3-6` | 5 | What a person typed for a compaction isn't sent, the thread leaves Home's list over the night, and the account loses a folder: Home keeps the thread's card as it was last, and its chart names a note of that folder (`onPanel` in `home.js`). It goes once the text is sent or dropped. | no |
 | `R3-7` | 4 | A note is opened from another one, and the account loses the folder of the first: the bar still leads back to it by its title, also after the page loaded itself anew, since the way back lies in the browser's history. Its text isn't there. | no |
+| `R3-8` | 4 | The server began anew, one question for news fails, and within the second after it the approved access can't be read any more: the account's view stays as it was, with all that it showed, and never says that it isn't up to date. After a question that failed the page loads each document once and then waits until one is answered (`refused` in `live.js`); that once went well, and from then on every question is refused. Nothing new is told to the account. | – |
 
 ### An open tab that is old (R4)
 
@@ -277,7 +292,7 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 | `R4-27` | `health-over-a-quiet-night` |
 | `errors-1` | `daily-held-beside-a-thread` |
 
-37 paths are open: 35 of the page and 2 of the server alone.
+38 paths are open: 36 of the page and 2 of the server alone.
 
 ## How the walker is held to its rules
 
@@ -464,7 +479,7 @@ Bombadil 0.9.0, tried once on the same built vault, in a sandbox without a netwo
 | Can tell R2 | no: it sees the page and not the disk | yes |
 | Can tell R3 | only by words that are given to it | yes, also in storage, history and answers |
 | Can tell R4 | no: it has one tab and no new server to compare with | yes |
-| Things beside the page (another program, a second account, the clock, the net) | no | 90 kinds (76 when it was compared) |
+| Things beside the page (another program, a second account, the clock, the net) | no | 104 kinds (76 when it was compared) |
 | The way to a fault | the whole run | cut to its shortest, played again from a new world |
 
 It is five to ten times as fast because it waits for nothing and compares nothing. It can't put the vault back between two tries, and the page's login is good once, so a run can't be repeated or shortened. It joins nothing of ours.
