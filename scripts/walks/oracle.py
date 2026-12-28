@@ -2495,12 +2495,16 @@ class Compared:
         return any(line[0].startswith("approve ") for line in self.new["app"])
 
     def draft_is_taken_for_handled(self) -> str:
-        around = all(part == "bar" or region([(part, whose, text)], self.own, self.new).partition("/")[2].startswith(("Waiting", "Draft Log lines")) for part, whose, text in self.found)
+        def section(part: str, whose: str, text: str) -> str:
+            return region([(part, whose, text)], self.own, self.new).partition("/")[2]
+
+        around = all(one[0] == "bar" or section(*one).startswith(("Waiting", "Draft Log lines")) for one in self.found)
         own, new = ({line[0] for line in side["app"]} for side in (self.own, self.new))
         mistaken = self.judge.mistaken.get(self.number, set())
         is_left_out = any(f"approve {id}" in new - own for id in mistaken)
         if not is_left_out:  # it is behind "Show all", or the view has no drafts: only the numbers tell
-            mine, its = ([int(number) for _, whose, text in self.found if whose == side for number in re.findall(r"\d+", text)] for side in ("the open tab", "a new tab"))
+            counts = [one for one in self.found if one[0] == "bar" or not one[2].removeprefix(section(*one)).strip().isdigit()]  # each thing that waits has a number of its own
+            mine, its = ([int(number) for _, whose, text in counts if whose == side for number in re.findall(r"\d+", text)] for side in ("the open tab", "a new tab"))
             wait = sum(draft_stands(self.judge.disk(), id)[1] > 0 for id in mistaken)
             is_left_out = bool(wait and mine) and [number + wait for number in mine] == its
         return "as its draft was taken for handled" if around and is_left_out else ""

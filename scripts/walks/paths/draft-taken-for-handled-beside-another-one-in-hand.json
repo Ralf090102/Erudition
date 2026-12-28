@@ -1,0 +1,15 @@
+{
+  "name": "a draft whose Daily was held is taken for handled, and another one is in hand: the page of what waits differs by the count alone",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "go", "tab": 0, "at": "#/waiting"},
+    {"do": "press", "k": "edit d3", "tab": 0, "how": "Enter"},
+    {"do": "type", "k": "what draft d3", "tab": 0, "text": "typedx1x"},
+    {"do": "press", "tab": 0, "k": "save draft d3", "how": "click"},
+    {"do": "outside", "what": "a file is held", "n": 2879, "about": "d3", "then": 9.0},
+    {"do": "go", "tab": 0, "at": "#/thread/thread-garden"},
+    {"do": "press", "k": "edit d9", "tab": 0, "how": "click"},
+    {"do": "go", "tab": 0, "at": "#/waiting"}
+  ]
+}
