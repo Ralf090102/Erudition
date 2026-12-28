@@ -145,7 +145,7 @@ def move_the_clock(clock: Clock, start: dt.datetime) -> None:
 
 
 def is_split_under_way(server) -> bool:
-    return server.walk_splits["asked"] != server.walk_splits["done"] or not server.warmer.queue.empty()
+    return server.warmer.queue.asked != server.warmer.queue.done
 
 
 def busy(server) -> list[str]:
@@ -180,9 +180,11 @@ waits for no answer. Both can stand still until another program lets go."""
 
 def heard(server) -> dict:
     """What a server knows that stands in no file: T3 Code's words that hold,
-    what was wrong with the last doctor, and the guess it salts its marks with."""
+    the name of the group that each thread is in by the last of them, what was
+    wrong with the last doctor, and the guess it salts its marks with."""
     words = {thread: vars(said) for thread in list(server.t3.kept) if (said := server.t3.said(thread))}
-    return {"words": words, "problem": server.doctor.problem, "salt": server.salt.hex()}
+    named = {one.thread: one.name for one in server.t3.groups.known(list(server.t3.groups._words), time.monotonic())}
+    return {"words": words, "named": named, "problem": server.doctor.problem, "salt": server.salt.hex()}
 
 
 def tell(listener: socket.socket, server) -> None:
@@ -228,17 +230,32 @@ def beside(order: dict, answers: int, way) -> None:
     threading.Event().wait()
 
 
+class Questions:
+    """The threads that wait for their split, counted as they come in: one that
+    was taken out and isn't being split yet is neither here nor there."""
+
+    def __init__(self, queue):
+        self.get, self._put = queue.get, queue.put
+        self.asked = self.done = 0
+
+    def put(self, one) -> None:
+        self.asked += 1
+        self._put(one)
+
+    def empty(self) -> bool:
+        return self.asked == self.done
+
+
 def counted(server) -> None:
     """Counts the splits that are asked for in the background, and those made."""
-    server.walk_splits = {"asked": 0, "done": 0}
+    questions = server.warmer.queue = Questions(server.warmer.queue)
     split = server.warmer.split
 
     def one(thread, view):
-        server.walk_splits["asked"] += 1
         try:
             return split(thread, view)
         finally:
-            server.walk_splits["done"] += 1
+            questions.done += 1
 
     server.warmer.split = one
 
@@ -923,7 +940,12 @@ def _takes_visitors_for_the_owner(ui) -> None:
     ui.Server.visitors_token = lambda self, account, visit: made(self, "personal", visit)
 
 
-BROKEN = {"visitors may do all": _lets_visitors_do_all, "a visit never ends": _keeps_visits, "each visitor is the owner": _takes_visitors_for_the_owner,
+def _keeps_the_first_group(ui) -> None:
+    keep = ui.threadgroups.Groups._keep
+    ui.threadgroups.Groups._keep = lambda self, thread, word, at: None if (kept := self._words.get(thread)) and kept.word.group else keep(self, thread, word, at)
+
+
+BROKEN = {"a thread's first group stays": _keeps_the_first_group, "visitors may do all": _lets_visitors_do_all, "a visit never ends": _keeps_visits, "each visitor is the owner": _takes_visitors_for_the_owner,
           "the machines hear nothing of the switch": _tells_no_machine, "an entry of Tailscale stays": _leaves_its_entry, "the switch is told as": _says_of_the_switch, "a code is told again": _tells_the_code,
           "it takes codes": _takes_codes, "it refuses the right code": _refuses_the_right_code, "a code ends early": _ends_a_code_early, "an old code is taken": _takes_old_codes, "a code may be typed at will": _counts_no_tries, "a used code is told as": _tells_a_code_as, "a code pairs": _pairs_badly, "an account may ask": _lets_an_account_ask, "a secret is logged": _logs_secrets, "an account hears of the switch": _tells_an_account_of_the_switch,
           "a document stays old": _stays_old, "done is said and nothing is written": _says_done, "not done is said and it is written": _says_not_done,

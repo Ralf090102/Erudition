@@ -18,6 +18,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 from collections.abc import Callable, Iterator
@@ -636,6 +637,31 @@ def test_a_server_that_breaks_a_rule_is_found_out_by_that_rule(asks, broken: str
     for each in steps:
         one.take(each)
     assert {found.rule for found in one.found} == {rule}
+
+
+@forks
+def test_a_group_that_a_thread_left_is_told_no_longer_than_until_the_server_heard_so(asks) -> None:
+    """The account is told of the thread that it took over with the group that
+    T3 Code named last. A server that never takes in the next word is found out."""
+    steps = json.loads((PATHS / "group-that-the-server-knew-as-the-account-took-the-thread-over.json").read_text(encoding="utf-8"))["steps"]
+    asks.broken = "a thread's first group stays"
+    found, taken = played(asks, steps)
+    assert found is not None and (found.rule, taken) == ("R4", len(steps)), found
+
+
+def test_a_split_is_under_way_until_it_is_made_also_while_its_question_was_only_just_taken() -> None:
+    from walks import child
+
+    server = SimpleNamespace(warmer=ui.SplitWarmer(lambda thread, view: None, ui.Limits(split_after=0)))
+    server.warmer.worker = threading.current_thread()
+    child.counted(server)
+    seen = [child.is_split_under_way(server)]
+    server.warmer.want([{"thread": "t-1", "groups": None}], None)
+    seen.append(child.is_split_under_way(server))
+    question = server.warmer.queue.get()
+    seen.append(child.is_split_under_way(server))
+    server.warmer.split(*question)
+    assert [*seen, child.is_split_under_way(server)] == [False, True, True, False]
 
 
 @forks

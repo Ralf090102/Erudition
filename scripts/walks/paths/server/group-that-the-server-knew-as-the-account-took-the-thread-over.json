@@ -1,0 +1,14 @@
+{
+  "name": "the account begins a session in a thread whose group T3 Code named long before: the account is told the group that was named last until the server hears another word",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "bind", "thread": "thread-shop", "account": "acme"},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 8821},
+    {"do": "bind", "thread": "thread-shop", "account": ""},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 0, "about": "thread-shop"},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 8821, "about": "thread-shop"},
+    {"do": "wait", "then": 61.0},
+    {"do": "bind", "thread": "thread-shop", "account": "acme"}
+  ]
+}
