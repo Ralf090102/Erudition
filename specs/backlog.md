@@ -70,6 +70,8 @@ Each has its path in `scripts/walks/paths/open/`, and why it waits stands in v22
 - **`R4-33`, `R4-35`**: a thread, a note or a project without a tag whose first answer failed isn't asked for again by itself.
 - **`R4-34`**: an Undo whose answers were lost twice was done, and the list of objectives goes on without it.
 - **`R4-36`**: what waits for approval has no "See what changes" once the last other account went while "Applied" stands there.
+- **`R4-37`**: Settings, "Every machine", open in a work account's tab goes on saying "Off." after the owner turned the switch on, until the tab is shown again.
+- **`R4-38`**: a thread's list of what a summary leaves out that failed to load as the thread was left offers "Try again" and isn't asked for by itself.
 - **`R2-6`, `R2-8`, `R2-9`**: what is sent as its tab closes, and is refused, or meets a net or a server that went away seconds before: no page is left to say so. A draft waits on Home as before.
 - **`R4-4`**: a search doesn't follow what changes until its tab is shown again.
 - **`R4-6`**: a thread whose transcript was deleted by hand goes on as it was until the server begins anew.
@@ -83,6 +85,7 @@ Each has its path in `scripts/walks/paths/open/`, and why it waits stands in v22
 
 From the security review of v22/01 and 06 and from 06's critic. None of them shows an account more than it may see.
 
+- A switch whose file can be read and not written says so in the system's own words ("The process cannot access the file because it is being used by another process").
 - **A pairing can be ended by a stranger's "no".** A program that stands in the place of the other machine's stopped page and answers "not paired" makes this machine forget the pairing; it has to be paired again. Keeping it isn't enough: Settings offers "Enter a code" only for a machine that isn't paired, and after a real removal there the other machine can't prove itself any more.
 - **A program on the same machine can use up a pairing code**, by guessing or by asking for its proofs. The person makes a new code.
 - With a stolen copy of the host's file and a changed address in the synced vault, a program can catch the visitor's secret. It opens nothing without the owner's own Tailscale login.

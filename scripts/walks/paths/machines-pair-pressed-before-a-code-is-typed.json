@@ -1,0 +1,11 @@
+{
+  "name": "Pair is pressed before a code is typed, and then the right one is",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "outside", "what": "another machine shows a code", "n": 0},
+    {"do": "press", "tab": 0, "k": "pair code old-pc", "how": "Enter"},
+    {"do": "type", "tab": 0, "k": "typed code old-pc", "text": "the code", "send": true, "then": 8}
+  ]
+}

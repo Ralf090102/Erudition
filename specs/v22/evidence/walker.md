@@ -277,6 +277,9 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 | `R2-18` | `tick-refused-in-another-view` |
 | `R2-19` | `tick-refused-behind-show-all` |
 | `R2-20` | `wrong-colour-typed-as-the-one-before-is-saved` |
+| `R2-23` | `machines-turning-off-fails-and-is-tried-again` |
+| `R2-24` | `machines-pair-pressed-before-a-code-is-typed` |
+| `R2-25` | `machines-turned-off-while-its-file-stays-held` |
 | `R3-1` | `part-of-the-access-goes-while-a-draft-is-edited` |
 | `R3-2` | `objectives-of-a-project-no-longer-lent` |
 | `R3-3` | `access-that-cannot-be-read-after-a-restart` |
@@ -284,6 +287,7 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 | `R3-5` | `access-goes-while-how-it-got-here-is-open` |
 | `R3-6` | `access-goes-while-a-text-keeps-a-card-on-home` |
 | `R3-7` | `access-goes-to-the-note-before` |
+| `R3-8` | `access-breaks-after-a-question-that-failed` |
 | `R4-1` | `state-changes-in-an-open-note` |
 | `R4-2` | `objective-reworded-by-a-program` |
 | `R4-3` | `memory-written-while-the-list-is-open` |
@@ -305,7 +309,7 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 | `errors-1` | `daily-held-beside-a-thread` |
 | `errors-3` | `note-opened-while-it-is-held` |
 
-30 paths are open: 28 of the page and 2 of the server alone.
+26 paths are open: 24 of the page and 2 of the server alone.
 
 ## How the walker is held to its rules
 

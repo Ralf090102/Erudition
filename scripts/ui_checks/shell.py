@@ -2971,6 +2971,26 @@ def check_a_question_that_is_refused_loads_each_document_once(site: Callable[...
     expected_trouble(s, "500")
 
 
+def check_another_refusal_loads_each_document_once_more(site: Callable[..., Site]) -> None:
+    """One question fails and the documents load well. Then the account can't
+    be served any more, before a question was answered: each view says so, and
+    doesn't stay as it was."""
+    s = site(shop, page_world)
+    page, says = s.page, ["The disk is full"]
+    settled(page)
+    page.route("**/api/changes", lambda route: route.fulfill(status=500, json={"error": says[0]}))
+    asked = requests_of(page)
+    loads_of = lambda: [path for _, path in asked].count("/api/home?poll=1")  # noqa: E731
+    soon(page, lambda: loads_of() == 1)
+    settled(page)
+    says[0] = "The access can't be read"
+    page.route(POLLED, lambda route: route.fulfill(status=503, json={"error": says[0]}))
+    page.get_by_text("Not up to date: The access can't be read.").wait_for(timeout=2 * WITHIN)
+    page.wait_for_timeout(4_000)
+    assert loads_of() == 2, loads_of()
+    expected_trouble(s, "500", "503")
+
+
 def check_an_address_that_names_nothing_asks_for_nothing(site: Callable[..., Site]) -> None:
     """A project's address without a project. The sidebar beside it goes on
     following the vault."""

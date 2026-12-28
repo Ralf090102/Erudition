@@ -431,6 +431,23 @@ def test_a_file_that_is_held_for_a_while_doesnt_end_the_looking(world, monkeypat
     assert world.entrance.port == port and world.told == [f"https://{world.address}"]
 
 
+def test_turned_off_while_its_file_is_held_the_other_machines_hear_of_it_once_it_is_free(world, monkeypatch):
+    """The file still says "on" as they are told for the first time."""
+    world.host = world.starts(look=0.1)
+    world.host.turn_on()
+
+    def is_held(*args) -> None:
+        raise PermissionError(13, "held")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(door, "write_private", is_held)
+        patched.setattr(door.Book, "forget", is_held)
+        assert world.host.turn_off()
+        assert world.entrance.port is None and world.book.on
+    ui_world.until(lambda: not world.book.on, within=5)
+    ui_world.until(lambda: world.told[-1] is None, within=5)
+
+
 def test_nor_does_one_that_is_held_just_after_a_look(world, monkeypatch):
     world.host = world.starts(look=0.1)
     looks, settle, real = [], world.host.settle, door.read_text
