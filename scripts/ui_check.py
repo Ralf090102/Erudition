@@ -185,11 +185,9 @@ class Site:
         self.link = said[-1].strip()
 
     def kill(self) -> None:
-        """Ends the server. A program that it was just starting holds its port
-        for some milliseconds more."""
         self.process.kill()
         self.process.wait(10)
-        until(lambda: is_free(int(self.link.split("/")[2].rsplit(":", 1)[1])), 2)
+        freed(self.link)
 
     def open(self, url: str | None = None) -> Page:
         page = self.context.new_page()
@@ -369,6 +367,18 @@ def is_free(port: int) -> bool:
         except OSError:
             return False
     return True
+
+
+def freed(link: str) -> None:
+    """Waits for the port of a killed server: a program that it was just
+    starting holds it for some milliseconds more."""
+    port = int(link.split("/")[2].rsplit(":", 1)[1])
+    end = time.monotonic() + 5
+    while not is_free(port):
+        if time.monotonic() > end:
+            holds = subprocess.run(["lsof", "-nP", f"-iTCP:{port}"], capture_output=True, text=True).stdout if shutil.which("lsof") else "?"
+            raise AssertionError(f"port {port} is still held after its server was killed, by\n{holds}")
+        time.sleep(0.02)
 
 
 def answered(site: Site) -> None:

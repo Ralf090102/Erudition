@@ -94,6 +94,7 @@ class Two:
     def kill(self, name: str) -> None:
         self.processes[name].kill()
         self.processes[name].wait(10)
+        freed(self.links[name])
 
     def new_link(self, name: str, account: str = "", thread: str = "") -> str:
         """What `erudition ui` prints there as `account`, beside `thread` if one is given."""

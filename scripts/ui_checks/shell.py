@@ -145,11 +145,7 @@ class StandIn:
             def do_POST(self) -> None:
                 stand_in.answer(self, self.rfile.read(int(self.headers["Content-Length"])))
 
-        try:
-            self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-        except OSError as error:
-            holds = subprocess.run(["lsof", "-nP", f"-iTCP:{port}"], capture_output=True, text=True).stdout
-            raise AssertionError(f"port {port} is still held after its server was killed, by\n{holds or 'nobody any more'}") from error
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
         threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
 
     def answer(self, handler: BaseHTTPRequestHandler, body: bytes) -> None:
@@ -3068,7 +3064,8 @@ def check_a_slow_server_is_given_the_time_it_needs(site: Callable[..., Site]) ->
 
 def check_the_third_question_nobody_answers_brings_the_bar(site: Callable[..., Site]) -> None:
     """Another request says at once whether the server is there, so the one
-    look of the page beside its questions is held here."""
+    look of the page beside its questions is held here. From the third one on
+    nobody says that the server is there, or the page would soon ask again."""
     s = site(shop, page_world)
     page = s.page
     settled(page)
@@ -3076,11 +3073,11 @@ def check_the_third_question_nobody_answers_brings_the_bar(site: Callable[..., S
     page.route("**/api/look", lambda route: None)
     page.route("**/api/changes", lambda route: refused.append(route) or route.abort())
     questions = lambda: len(refused)  # noqa: E731
+    page.route("**/api/hello", lambda route: route.abort() if questions() >= 3 else route.fallback())
     soon(page, lambda: questions() == 2)
     page.wait_for_timeout(500)
     assert not page.locator("#gone").is_visible(), "one question that fails is no news"
     bar(page, STOPPED).wait_for(timeout=2_000)
-    page.route("**/api/hello", lambda route: route.abort())
     assert questions() == 3
     page.wait_for_timeout(2_500)
     assert questions() == 3, "it goes on asking while the server is gone"
@@ -3229,19 +3226,29 @@ def check_a_change_whose_answer_is_lost_is_asked_again_by_itself(site: Callable[
     expected_trouble(s, "ERR_FAILED")
 
 
-def check_a_text_that_another_program_took_out_again_is_only_in_its_field(site: Callable[..., Site]) -> None:
-    """Nobody heard that the reworded line was saved. The page saw it in the
-    note, and then it went: from there on the text counts as typed, so the
-    page doesn't load another version over it."""
-    s, page = working(site)
-    asked_changes(page, "/api/objectives", "lost", "failed")
-    objective(page, "Second").get_by_role("button", name="Change").click()
-    page.get_by_role("button", name="Reword").click()
-    page.keyboard.press("ControlOrMeta+a")
-    page.keyboard.type("In my words")
+def reworded_unheard(site: Callable[..., Site], at: str = "", ends: tuple[str, ...] = ("lost", "failed")) -> tuple[Site, Page]:
+    """The answers to saving "In my words" over Second ended as `ends` says."""
+    s, page = working(site, at=at)
+    asked_changes(page, "/api/objectives", *ends)
+    reword(page, "Second", "In my words")
     page.get_by_role("button", name="Save").click()
     page.locator("form.edit").get_by_text(UNKNOWN).wait_for()
-    objective(page, "In my words").wait_for()
+    if "lost" in ends:
+        objective(page, "In my words").wait_for()
+        until(lambda: page.locator("form.edit input").count() == 1)
+    return s, page
+
+
+def would_ask(page: Page) -> bool:
+    """Whether the browser asks before this tab goes."""
+    return page.evaluate("!dispatchEvent(new Event('beforeunload', {cancelable: true}))")
+
+
+def check_a_text_that_another_program_took_out_again_is_only_in_its_field(site: Callable[..., Site]) -> None:
+    """Nobody heard that the reworded line was saved. The page saw it in the
+    note, and then it went: the text counts as typed all along, so the page
+    doesn't load another version over it."""
+    s, page = reworded_unheard(site)
     write_objectives(s.vault, "- [ ] In my words\n", "")
     page.get_by_role("button", name="Add as a new objective").wait_for()
     reloads = loads(page)
@@ -3254,6 +3261,50 @@ def check_a_text_that_another_program_took_out_again_is_only_in_its_field(site: 
     reloads_once(page, reloads)
     expected_trouble(s, "ERR_FAILED")
     without_a_server(s)
+
+
+def check_it_is_only_there_too_when_its_whole_note_went(site: Callable[..., Site]) -> None:
+    for at in ("", f"#/note/{BAKERY}"):
+        s, page = reworded_unheard(site, at)
+        (s.vault / BAKERY).unlink()
+        page.get_by_text("This is gone. Your text is still here to copy.").wait_for()
+        assert page.locator("form.edit input").input_value() == "In my words" and would_ask(page), at
+        expected_trouble(s, "ERR_FAILED")
+
+
+def check_it_is_only_there_too_when_nobody_saw_the_line_go(site: Callable[..., Site]) -> None:
+    """The person is in another view, or the server was gone meanwhile."""
+    for is_elsewhere in (True, False):
+        s, page = reworded_unheard(site)
+        if is_elsewhere:
+            go(page, "#/search")
+            assert would_ask(page)
+        reloads = loads(page)
+        s.kill()
+        write_objectives(s.vault, "- [ ] In my words\n", "")
+        s.start("99.0.0")
+        bar(page, UPDATED).wait_for()
+        page.wait_for_timeout(2_500)
+        assert not reloads and would_ask(page), is_elsewhere
+        if not is_elsewhere:
+            assert page.locator("form.edit input").input_value() == "In my words"
+        expected_trouble(s, "ERR_FAILED")
+        without_a_server(s)
+
+
+def check_a_form_whose_line_comes_back_another_way_finds_it_again(site: Callable[..., Site]) -> None:
+    """The save never got there. The line is cut out and pasted back ticked,
+    or under another one: the form is in its row again, to be saved."""
+    for back in ("- [x] Second\n", "  - [ ] Second\n"):
+        s, page = reworded_unheard(site, ends=("failed", "failed"))
+        write_objectives(s.vault, "- [ ] Second\n", "")
+        page.get_by_role("button", name="Add as a new objective").wait_for()
+        write_objectives(s.vault, "- [ ] First\n", f"- [ ] First\n{back}")
+        page.get_by_role("button", name="Add as a new objective").wait_for(state="detached")
+        page.locator("form.edit").get_by_role("button", name="Save").click()
+        page.locator("form.edit").wait_for(state="detached")
+        assert back.replace("Second", "In my words") in note_of(s)
+        expected_trouble(s, "ERR_FAILED")
 
 
 def check_a_change_that_stays_without_an_answer_may_be_saved(site: Callable[..., Site]) -> None:

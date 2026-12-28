@@ -344,7 +344,7 @@ function isTyping() {
 }
 /* A message with a button offers to undo what isn't sent yet, or was just done. */
 onReturn(() => {
-  rail.isBack();
+  rail.drawRail();
   readAgain();
   live.askNow();
 }, () => wouldLose() || held() > 0 || !!$("toasts").querySelector("button") || isTyping());

@@ -68,8 +68,10 @@ const VERSION = /^\d+(\.\d+)+\S*$/;
 const currentPlace = () => S.route.name === "project" ? `project ${S.route.arg}` : S.route.name;
 
 /* Drawn again only when what it shows changed; the focus stays on the same
-   control. */
+   control. That this machine's own server was gone said nothing of another
+   machine, and goes once it is there. */
 export function drawRail() {
+  if (O.told?.isGone && !S.gone) O.told = null;
   const data = rail(), appearance = shownAppearance();
   const key = JSON.stringify([data, R.doc?.erudition, currentPlace(), appearance, S.thread, S.elsewhere, O.to, O.told, S.unkept]);
   if (key === R.railKey) return;
@@ -192,13 +194,6 @@ function isPairedByNow() {
   if (!machine) return;
   if (!machine.paired) O.told.wasUnpaired = true;
   else if (O.told.wasUnpaired) pairedAgain(machine.name);
-}
-/* This machine's own server is there again: that it was gone said nothing of
-   the other machine. */
-export function isBack() {
-  if (!O.told?.isGone) return;
-  O.told = null;
-  drawRail();
 }
 /* The link opens the page once, so it is followed and kept nowhere. */
 function goThere(link) {

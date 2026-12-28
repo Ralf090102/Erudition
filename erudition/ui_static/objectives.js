@@ -58,9 +58,11 @@ function itemOf(edit, all) {
   const own = [all.filter(item => item.line === edit.line), saying(edit.from.text), edit.isOpen ? saying(edit.sent.text.trim()) : []].find(some => some.length);
   return own?.length === 1 ? own[0] : null;
 }
-/* What an edit that was sent goes by while its note has no such line: its
-   words may have been there, unheard, and were taken out again. */
-const NOWHERE = {text: null};
+/* A form follows its item. The words that it sent itself aren't what it began
+   with, wherever they are seen, unless their save was heard (`saved`): they
+   are the person's, and what it began with finds the item again. */
+const isOwn = (edit, item) => item.text === edit.sent?.text.trim();
+const follow = (edit, item) => Object.assign(edit, {line: item.line}, isOwn(edit, item) ? {} : {from: {text: item.text}});
 export const lineOf = ({line, before, text, after}) => line ?? `${before}${text}${after}`;
 /* `sections` are the names of the note's headings. */
 export const mayAdd = (path, {writable, sections}) => { O.adds.set(path, {writable, sections}); };
@@ -70,8 +72,7 @@ function take(path, {sections, writable}) {
   const all = items(path);
   for (const edit of rewords(path)) {
     const item = itemOf(edit, all);
-    if (item) Object.assign(edit, {line: item.line, from: {text: item.text}});
-    else if (edit.sent) edit.from = NOWHERE;
+    if (item) follow(edit, item);
   }
 }
 
