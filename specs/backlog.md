@@ -70,6 +70,13 @@ Each has its path in `scripts/walks/paths/open/`, and why it waits stands in v22
 - **`R4-33`, `R4-35`**: a thread, a note or a project without a tag whose first answer failed isn't asked for again by itself.
 - **`R4-34`**: an Undo whose answers were lost twice was done, and the list of objectives goes on without it.
 - **`R4-36`**: what waits for approval has no "See what changes" once the last other account went while "Applied" stands there.
+- **`R2-6`, `R2-8`, `R2-9`**: what is sent as its tab closes, and is refused, or meets a net or a server that went away seconds before: no page is left to say so. A draft waits on Home as before.
+- **`R4-4`**: a search doesn't follow what changes until its tab is shown again.
+- **`R4-6`**: a thread whose transcript was deleted by hand goes on as it was until the server begins anew.
+- **`R4-10`, `R4-14`, `R4-17`**: one word or number of "How it got here" is old until the thread is opened again.
+- **`R4-12`, `R4-25`**: the server doesn't tell the open page of a thread that something changed when the thread's account lost its access, or when no session has begun in it; the latter looks every ten seconds.
+- **`R4-13`**: "1 selected" stands beside a draft whose neighbour went.
+- **`R4-28`**: "See what changes", pressed in the very second in which what waits is taken back and comes again, says "Nothing: access is this way already" and stays so.
 
 ## Another machine's page
 
