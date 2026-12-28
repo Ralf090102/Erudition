@@ -154,8 +154,9 @@ def loops_in_loops() -> str:
 
 
 def test_loops_in_loops_that_would_make_words_without_end_are_judged_at_once(judged):
-    """The time is the next test's."""
-    assert judged(loops_in_loops())[0] in (0, 2)
+    """Or refused, and not because the guard broke over them. The time is the next test's."""
+    code, said = judged(loops_in_loops())
+    assert code in (0, 2) and "couldn't check" not in said
 
 
 @pytest.mark.speed
