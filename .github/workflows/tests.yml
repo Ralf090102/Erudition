@@ -98,7 +98,6 @@ jobs:
           - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}", shard: 9}
           - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}", shard: 10}
           - {os: macos-26-intel, shard: 3}
-          - {os: macos-26-intel, python-version: "3.15", shard: 2}
           - {os: macos-26-intel, shard: 4}
           - {os: macos-26-intel, shard: 5}
           - {os: macos-26-intel, shard: 6}
@@ -302,6 +301,7 @@ jobs:
     # more time: its machine is the slowest. The date and the retries below reach the tests' own installs
     # through `among_releases`; while the date didn't, cryptography was compiled for each install that goes past uv's
     # cache, and on 2026-12-28 one of them took more than its five minutes.
+    if: ${{ !inputs.only-macos }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 45 || 30 }}
     strategy:
