@@ -796,13 +796,47 @@ def pairing_removed_there(stage: Stage, n: int) -> Did | None:
 
 def code_typed_there(stage: Stage, n: int) -> Did | None:
     """A person reads the code that a tab shows, and types it at another
-    machine: as it stands there, or in one case of three another one."""
-    code, held = stage.code_shown(), json.loads(note(stage, world.SWITCH) or "{}")
-    if not code or not held.get("on"):
+    machine: as it stands there, or in one case of three another one, which
+    can be nearly right."""
+    code, address = stage.code_shown(), _own_door(stage)
+    if not code or not address:
         return None
-    machine, typed = (world.OLD, world.DESK)[n // 3 % 2], code[1:] + code[0] if n % 3 == 2 else code
-    stage.net.refused = stage.lets_time_go_on(lambda: stage.net.types_the_code(machine, f"https://{held['name']}:{held['port']}", typed))
-    stage.net.typed_there = typed
+    typed = _another_one(code, n // 6) if n % 3 == 2 else code
+    stage.lets_time_go_on(lambda: stage.net.types_the_code((world.OLD, world.DESK)[n // 3 % 2], address, typed))
+    return ()
+
+
+def _own_door(stage: Stage) -> str:
+    """Where the machine that is walked is open to others, "" while it isn't."""
+    held = json.loads(note(stage, world.SWITCH) or "{}")
+    return f"https://{held['name']}:{held['port']}" if held.get("on") else ""
+
+
+def _another_one(code: str, n: int = 0) -> str:
+    """Its signs in another order, its first half, or all but the last sign."""
+    return (code[1:] + code[0], code[:4], code[:-1] + ("A" if code[-1] != "A" else "B"))[n % 3]
+
+
+def old_code_typed_there(stage: Stage, n: int) -> Did | None:
+    """A person types a code at another machine that a tab showed before, and
+    shows no more: the last such one, or the one before it."""
+    shown, address = stage.code_shown(), _own_door(stage)
+    old = [code for code, what in stage.net.told.items() if what == "a code" and code != shown]
+    if not old or not address:
+        return None
+    stage.lets_time_go_on(lambda: stage.net.types_the_code((world.OLD, world.DESK)[n % 2], address, old[-1 - n // 2 % min(len(old), 2)]))
+    return ()
+
+
+def codes_tried(stage: Stage, n: int) -> Did | None:
+    """A program sends codes to this machine's door, wrong ones five times
+    and in every second case the right one after them, and asks for no proof
+    that would tell it which is right."""
+    code, address = stage.code_shown(), _own_door(stage)
+    if not code or not address:
+        return None
+    for one in [*(_another_one(code, at) for at in range(5)), *[code] * (n % 2)]:
+        stage.lets_time_go_on(lambda one=one: stage.net.types_the_code(world.OLD, address, one, asks_first=False))
     return ()
 
 
@@ -977,6 +1011,10 @@ def vault_locked(stage: Stage, n: int) -> Did | None:
 GOES_THERE, COMES_BACK = f"rail machine {world.DESK}", "back to visitor"
 """What leads a tab to the paired machine's page, and the link above that page which leads back."""
 TYPED_THERE = "this machine's code is typed at another one"
+TYPED_AGAIN = "a code from before is typed at another machine"
+TRIED = "a program tries codes at this machine's door"
+AT_THE_DOOR = (TYPED_THERE, TYPED_AGAIN, TRIED)
+"""What comes to this machine's own door: what is written then is its server's doing."""
 STARTS = "Erudition starts on the paired machine"
 THERE = ("the paired machine's page is closed or opened", "the paired machine removes this one")
 """What only happens at the other machine. Each ends the visits there: they come by its open page, and by the pairing."""
@@ -1034,6 +1072,8 @@ OUTSIDE: dict[str, Callable[..., Did | None]] = {
     "another machine shows a code": code_shown_there,
     "another machine removes the pairing": pairing_removed_there,
     TYPED_THERE: code_typed_there,
+    TYPED_AGAIN: old_code_typed_there,
+    TRIED: codes_tried,
     "another machine opens or closes its page": machine_opens_its_page,
     STARTS: starts_there,
     THERE[0]: page_turned_there,

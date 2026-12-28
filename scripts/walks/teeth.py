@@ -17,7 +17,7 @@ from fnmatch import fnmatchcase
 from walks import around, world
 from walks.finding import Finding
 from walks.mapping import Map
-from walks.oracle import ASKS
+from walks.oracle import ASKS, OWNERS_ALONE
 from walks.play import Step, Try, name_of, play
 from walks.stage import Stage
 
@@ -126,6 +126,12 @@ MACHINES = [OPEN, go("#/settings/machines")]
 TURN, CODE = [*MACHINES, press("machine pages")], [*MACHINES, press("machine pages"), press("code show", then=1)]
 UNPAIR = [*MACHINES, press("remove desk-pc"), press("remove yes desk-pc")]
 PAIR = [*MACHINES, outside("another machine shows a code"), write("typed code old-pc", "the code", send=True)]
+USED = [*CODE, outside(around.TYPED_THERE, n=0, then=8)]
+"""The code that a tab shows pairs another machine, and that tab has heard of it."""
+RENAMED = [{**WORK, "thread": None}, press("edit d6"), PROJECT[1], write("what draft d6", "[[Bakery]] typedx1x **now**", send=True), outside("a note is renamed", about="01-Projects/Bakery/Bakery.md", then=8)]
+"""A draft's words are refused once the project's page is gone where they were typed."""
+MACHINES_SAY = "ask().then(async said => { const state = await said.json(); return %s; })"
+"""The page is told something else of the switch, the code and who is paired."""
 VISIT = [outside(around.STARTS), OPEN, go("#/memories"), press("rail machine desk-pc", then=3)]
 """The owner goes to the paired machine's page."""
 WORKS_THERE = [outside(around.STARTS), {**WORK, "thread": None}, press("rail machine desk-pc", then=3)]
@@ -165,6 +171,9 @@ TYPED = [
           """addEventListener("input", event => { if (event.target.dataset.k === "filter") Promise.resolve().then(() => { event.target.value = ""; }); }, true)"""),
     Tooth("R1 home/what", "a form's text goes with the next drawing", NOTHING[0].steps,
           """addEventListener("input", event => { if (event.target.dataset.k?.startsWith("what draft")) event.stopImmediatePropagation(); }, true)"""),
+    Tooth("", "a draft's words stand on Home once their project's page is gone", RENAMED),
+    Tooth("R1 project/what", "a draft's words go with their project's page", RENAMED,
+          ON_EACH_CHANGE % """window.isGone ||= document.title.includes("No such page"); if (window.isGone) document.querySelectorAll("form.edit").forEach(form => form.remove())"""),
     Tooth("R1 thread/compact", "a text goes with the view that it was typed in", [*COMPACT[:2], go("#/memories")],
           """addEventListener("input", event => { if (event.target.dataset.k?.startsWith("compact text")) event.stopImmediatePropagation(); }, true)"""),
     Tooth("R1 any/#capture-text", "the page goes without asking", [OPEN, write("#capture-text", LINE), {"do": "reload", "tab": 0}],
@@ -218,10 +227,46 @@ SAYS_DONE = [
     Tooth("R2 pair", "a machine is said to be paired, and its page can't be opened", PAIR, server=DONE),
     Tooth("R2 code, refused at another machine", "the code that is shown pairs nobody", [*CODE, outside(around.TYPED_THERE, n=0)], server="it takes codes: none"),
     Tooth("R2 code, any other one is taken", "a code pairs that nobody was shown", [*CODE, outside(around.TYPED_THERE, n=2)], server="it takes codes: any"),
+    Tooth("R2 code, any other one is taken", "the first half of a code pairs", [*CODE, outside(around.TYPED_THERE, n=8)], server="it takes codes: by their first half"),
+    Tooth("R2 code, any other one is taken", "a code pairs whatever its last sign is", [*CODE, outside(around.TYPED_THERE, n=14)], server="it takes codes: but for the last sign"),
+    Tooth("R2 code, refused at another machine", "the door says to the right code that something is between", [*CODE, outside("Tailscale refuses a change"), outside(around.TYPED_THERE, n=0)], server="it refuses the right code: between"),
+    Tooth("R2 code, refused at another machine", "the door breaks at the right code", [*CODE, outside(around.TYPED_THERE, n=0)], server="it refuses the right code: broken"),
+    Tooth("R2 code, refused at another machine", "the door breaks before it proves the code", [*CODE, outside(around.TYPED_THERE, n=0)], server="it refuses the right code: no proof"),
+    Tooth("R2 code, said to be over though it is good", "a code has run out after five minutes", [*CODE, wait(400)], server="a code ends early: by half"),
+    Tooth("R2 code, said to be over though it is good", "one wrong code ends the one that is shown", [*CODE, outside(around.TYPED_THERE, n=2, then=8)], server="a code ends early: by one try"),
+    Tooth("R2 code, taken and its pairing is written wrong", "whoever knows the name of a paired machine gets in", USED, server="a code pairs: by its name"),
+    Tooth("R2 code, taken and its pairing is written wrong", "the secret that a machine had stays good when it is paired again", [*CODE, outside(around.TYPED_THERE, n=3)], server="a code pairs: twice"),
+    Tooth("R2 code, taken and its pairing is written wrong", "a machine is paired since three days ago", USED, server="a code pairs: since before"),
     Tooth("R2 code, shown though it has run out", "a code is shown for longer than it is good", [*CODE, wait(620)],
           answers("/api/machines/state", """ask().then(async said => ({...await said.json(), ...(window.shown ? {code: {state: "open", left: 600, by: null}} : {})}))""") + """;
 addEventListener("click", event => { if (event.target.closest?.('[data-k="code show"]')) window.shown = true; }, true);
 (() => { const now = Date.now; let at = 0; Date.now = () => window.shown ? (at ||= now()) : now(); })()"""),
+    Tooth("R2 a code typed there, with harm to the switch and who is paired", "a machine that is paired by a code puts the others out", USED, server="a code pairs: alone"),
+    Tooth("R2 code, taken and nobody is paired", "a machine is told that it is paired, and isn't", USED, server="a code pairs: nobody"),
+    Tooth("R2 code, taken though it was used already", "a code pairs a second machine", [*USED, outside(around.TYPED_AGAIN, n=1)], server="an old code is taken: used"),
+    Tooth("R2 code, taken though it has run out", "a code pairs after its ten minutes", [*CODE, wait(620), outside(around.TYPED_AGAIN, n=0)], server="an old code is taken: late"),
+    Tooth("R2 code, taken though a newer one was shown", "a code pairs once a newer one took its place", [*CODE, {"do": "reload", "tab": 0}, press("code show"), outside(around.TYPED_AGAIN, n=0)], server="an old code is taken: newer"),
+    Tooth("R2 code, taken though it was typed wrong too often", "a code pairs after five wrong ones", [*CODE, outside(around.TRIED, n=1)], server="a code may be typed at will"),
+    Tooth("R2 code, refused for another reason", "five wrong ones don't end a code", [*CODE, *[outside(around.TYPED_THERE, n=2)] * 5], server="a code may be typed at will"),
+    Tooth("R2 code, shown though it was typed wrong too often", "a code is shown after five wrong ones", [*CODE, outside(around.TRIED, n=0, then=8)], server="a code may be typed at will"),
+    Tooth("R2 code, shown though it was used already", "a code is shown after it paired a machine", USED, server="a used code is told as: open"),
+    Tooth("R2 code, said to be good though it was used already", "a new tab says that a code can still be used", [*CODE, {"do": "reload", "tab": 0}, outside(around.TYPED_AGAIN, n=0, then=8)], server="a used code is told as: open"),
+    Tooth("R2 code, said to have ended another way", "a code that paired a machine is said to have run out", USED, server="a used code is told as: late"),
+    Tooth("R2 pair, refused for another reason", "a wrong code is said to have run out", [*MACHINES, outside("another machine shows a code"), write("typed code old-pc", "another code", send=True)],
+          answers("/api/machines/pair", "{reason: 'late', detail: ''}")),
+    Tooth("R2 remove, asked about another machine", "the question in one machine's row names another", [*MACHINES, press("remove desk-pc")],
+          ON_EACH_CHANGE % """const asks = document.querySelector("ul.paired .question p"); if (asks?.textContent.startsWith("Remove desk-pc?")) asks.textContent = asks.textContent.replace("desk-pc", "old-pc")"""),
+    Tooth("R2 remove, told of another machine", "another machine is said to be removed", UNPAIR,
+          ON_EACH_CHANGE % """const told = document.querySelector("[data-k='paired']")?.closest("section").querySelector("p:not(.question p)"); if (told?.textContent === "desk-pc is removed.") told.textContent = "old-pc is removed.\""""),
+    Tooth("R4 settings machines/app/Paired machines", "a removal that nobody confirmed is said to be unknown", [*MACHINES, press("remove desk-pc"), press("remove no desk-pc", then=8)],
+          """addEventListener("click", event => { if (event.target.closest?.('[data-k="remove no desk-pc"]')) window.let_be = true; }, true);
+""" + ON_EACH_CHANGE % """const list = document.querySelector("ul.paired"); if (window.let_be && list && list.previousElementSibling.tagName !== "P") list.before(Object.assign(document.createElement("p"), {className: "bad", textContent: "No answer came, so it isn't known whether desk-pc was removed."}))"""),
+    Tooth("R4 settings machines/app/Machines", "a switch that Tailscale refused is said to have failed again once the tab is reloaded", [*MACHINES, outside("Tailscale refuses a change"), press("machine pages", then=8), {"do": "reload", "tab": 0, "then": 8}],
+          """const drop = Storage.prototype.removeItem; Storage.prototype.removeItem = function (key) { if (key !== "turning") drop.call(this, key); }"""),
+    Tooth("R2 who is paired, with other days", "a machine is said to be paired since another day", [*MACHINES, SENT], answers("/api/machines/state", MACHINES_SAY % "{...state, paired: state.paired.map(one => ({...one, since: '2026-01-02'}))}")),
+    Tooth("R2 who is paired, with other days", "a machine is said to be used on another day", [*MACHINES, SENT], answers("/api/machines/state", MACHINES_SAY % "{...state, paired: state.paired.map(one => ({...one, used: one.since}))}")),
+    *(Tooth(f"R2 the owner's alone, done for an account: {path}", f"the server does it for an account: {path}", [WORK, *[wait(3)] * len(OWNERS_ALONE)], server=f"an account may ask: {path}")
+      for path in OWNERS_ALONE),
     Tooth("R2 sign out", "a login that is over opens the page", [OPEN, go("#/settings/about"), press("sign out")], answers("/api/bye", "{ok: true}")),
     Tooth("R2 sign out", "a page says that it signed out while its server was gone", [OPEN, go("#/settings/about"), {"do": "server", "what": "is killed"}, press("sign out"), press("sign out"), {"do": "server", "what": "starts"}, {"do": "reload", "tab": 0}],
           "(() => { const put = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) { return put.call(this, key, value.startsWith('You left this page') ? 'You signed out of this page.' : value); }; })()"),
@@ -377,6 +422,7 @@ ERRORS = [
 
 VISITS = [
     Tooth("", "another machine's page as it is", [*VISIT, *PROJECT[1:], press("back to visitor", then=3)]),
+    Tooth("R2 sign out", "a login that is over opens another machine's page", [*VISIT, go("#/settings/about"), press("sign out")], answers("/api/bye", "{ok: true}")),
     Tooth("R4 whose page it is", "another machine's page doesn't say whose it is", VISIT, ELSEWHERE % ON_EACH_CHANGE % 'document.querySelector("#away .whose")?.remove()'),
     Tooth("R2 only here, offered elsewhere: machine", "another machine's page offers its switch", VISIT, ELSEWHERE % ON_EACH_CHANGE % """if (!document.querySelector("[data-k='machine pages']")) { const button = document.createElement("button"); button.dataset.k = "machine pages"; button.textContent = "On"; document.body?.append(button); }"""),
     Tooth("R2 only here, done from another machine: /api/machines/open", "another machine's page opens the page of a third one", VISIT, server="visitors may do all"),

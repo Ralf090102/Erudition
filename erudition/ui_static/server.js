@@ -79,7 +79,9 @@ function tell(text) {
   if ($("gone").hidden !== !text) $("gone").hidden = !text;
 }
 function setGone(why, isCalm = !why) {
+  const isBack = S.gone && !why;
   S.gone = !!why;
+  if (isBack) dispatchEvent(new Event("serverback"));
   $("gone").classList.toggle("calm", isCalm);
   tell(why || RELOADS[old] || "");
 }

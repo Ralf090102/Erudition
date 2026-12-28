@@ -57,6 +57,8 @@ class Look:
     busy: bool = False
     forms: int = 0
     """How many forms are open, also behind what lies over the view."""
+    entered: list[str] = field(default_factory=list)
+    """Those that Enter sends though they show no Save."""
     now: int = 0
     stopped: int | None = None
     """When it said last that its server has stopped."""

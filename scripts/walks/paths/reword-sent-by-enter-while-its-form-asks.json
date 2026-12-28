@@ -1,0 +1,14 @@
+{
+  "name": "The form of an objective's new words asks whether to drop them, and Enter saves them all the same, though its note is held by another program then.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md"},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click"},
+    {"do": "press", "tab": 0, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click"},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "typedx1x"},
+    {"do": "outside", "what": "a note is written and held", "n": 0, "about": "01-Projects/Bakery/Bakery.md", "then": 0.6},
+    {"do": "key", "key": "Escape", "tab": 0},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "typedx2x flour", "send": true}
+  ]
+}

@@ -788,9 +788,11 @@ def test_two_visitors_with_one_code_at_the_same_moment(opened):
 
 
 def test_five_wrong_tries_end_a_code(opened):
+    """However near they come."""
     code = opened.host.new_code()
-    wrong = "".join("A" if sign != "A" else "B" for sign in code)
-    assert [pairs(opened, wrong) for _ in range(5)] == [{"reason": "wrong"}] * 5
+    first, last = ("A" if sign != "A" else "B" for sign in (code[0], code[-1]))
+    wrong = (code[:4], code[4:], code[:-1] + last, first + code[1:], code + code[-1])
+    assert [pairs(opened, one) for one in wrong] == [{"reason": "wrong"}] * 5
     assert pairs(opened, code) == {"reason": "tries"} and opened.book.pairings == () and opened.host.code["state"] == "tries"
 
 

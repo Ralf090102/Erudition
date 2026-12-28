@@ -6,6 +6,7 @@
   python scripts/walks/run.py --teeth                      pages broken on purpose: each rule has to find its own
   python scripts/walks/run.py --saved --part 1/2           the first half of them, or of the broken pages
   python scripts/walks/run.py --server --minutes 5         a random walk of the server alone, without a browser
+  python scripts/walks/run.py --at machines --minutes 10   a random walk that presses only what `maps/machines.json` lists
 
 A sixth of a random walk's time goes to the server alone (`--page` leaves it
 out): a document that it keeps too long looks the same in each tab, and only a
@@ -279,7 +280,7 @@ def as_walker(given: argparse.Namespace) -> None:
     from walks.walker import Walker
 
     with a_stage(folder, port, given.broken) as make:
-        walker = Walker(make, *rest, walks=given.walks, share=(given.share, given.walkers))
+        walker = Walker(make, *rest, walks=given.walks, share=(given.share, given.walkers), part=given.at)
         walker.run()
 
 
@@ -393,7 +394,7 @@ def ways(is_server: bool) -> list[tuple[str, str, bool]]:
 def server_share(given: argparse.Namespace) -> float:
     """How many minutes the last walker begins with the server alone: a sixth
     of all there are. What a server keeps too long shows in no other tab of it."""
-    return 0.0 if given.page or given.walks else min(given.minutes * given.walkers / 6, given.minutes / 2, 15)
+    return 0.0 if given.page or given.walks or given.at else min(given.minutes * given.walkers / 6, given.minutes / 2, 15)
 
 
 def walk(given: argparse.Namespace) -> int:
@@ -412,7 +413,7 @@ def walk(given: argparse.Namespace) -> int:
             is_server = given.server or bool(share) and number == given.walkers - 1 and time.monotonic() < until - (given.minutes - share) * 60 - 10
             report = reports.setdefault(is_server, Report(is_server))
             words = ["--as-walker", "--folder", str(own), "--port", str(port + 2 * PORTS * number + PORTS * (turn % 2)), "--seed", f"{seed}/{number}/{turn}", "--share", str(number), "--walkers", str(given.walkers)]
-            words += [*(["--server"] if is_server else []), *(["--paths", given.paths] if given.paths else []), *(["--broken", given.broken] if given.broken else [])]
+            words += [*(["--server"] if is_server else []), *(["--paths", given.paths] if given.paths else []), *(["--broken", given.broken] if given.broken else []), *(["--at", given.at] if given.at else [])]
             words += ["--walks", str(given.walks)] if given.walks else ["--minutes", str((until - time.monotonic()) / 60 - (given.minutes - share if is_server and not given.server else 0))]
             errors = open(own / "errors.log", "w", encoding="utf-8")
             process = subprocess.Popen([sys.executable, str(HERE / "run.py"), *words], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
@@ -637,6 +638,7 @@ def main() -> int:
     told.add_argument("--paths", default="", help="another folder of paths than the walker's own")
     told.add_argument("--part", default="1/1", help="of the saved paths or the broken pages, the second of three parts: 2/3")
     told.add_argument("--only", default="", help="of the pages broken on purpose, those that say this of themselves")
+    told.add_argument("--at", default="", choices=["", *sorted({one.part for one in Map.load().controls})], help="of a random walk: press only the controls of this part of the map, and whatever a person does after them")
     told.add_argument("--broken", default="", help="a server with this fault, as child.py names it, to test the walker with")
     told.add_argument("--sweep", default="", help=argparse.SUPPRESS)
     told.add_argument("--folder", default="", help=argparse.SUPPRESS)

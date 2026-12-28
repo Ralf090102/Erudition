@@ -1159,6 +1159,11 @@ def test_what_is_only_here_is_all_that_the_pages_server_has_for_it() -> None:
     assert routes and routes | {"/api/sync"} == set(oracle.ONLY_HERE)
 
 
+def test_what_an_account_asks_in_vain_of_the_machines_is_all_that_the_server_keeps_for_the_owner() -> None:
+    kept = {path for path in ui._MACHINES if path not in ui._MACHINES_FOR_EACH}
+    assert kept and kept == set(oracle.OWNERS_ALONE)
+
+
 def test_a_walk_is_cut_to_its_end_with_the_tab_at_the_machine_where_it_was() -> None:
     begins, goes = step("outside", what=around.STARTS, n=0), step("press", tab=1, k=around.GOES_THERE)
     steps = [begins, step("open"), step("open"), step("go", tab=0, at="#/log"), goes, step("press", tab=0, k="rail log"), step("press", tab=1, k="rail health")]
@@ -1197,3 +1202,30 @@ def test_a_silent_tailscale_is_waited_for_by_the_walks_clock(asks, owner) -> Non
     began, real = asks.elapsed, time.monotonic()
     said = owner("switch", on=True)
     assert "didn't answer" in said["why"] and asks.elapsed - began >= 5 and time.monotonic() - real < 10
+
+
+@forks
+def test_files_written_at_the_same_moment_dont_sweep_each_other_away(tmp_path) -> None:
+    """A walk dates each file by its own clock just before the rename. Months
+    lie between that and the disk's, by which a write tells what a killed one
+    left. The process stands in for the walk's server."""
+    writes = """
+import datetime as dt, sys, threading
+from pathlib import Path
+from walks import child
+from erudition import dailynote
+folder = Path(sys.argv[1])
+(folder / "clock").write_bytes(child.CLOCK.pack(0, 0, 0))
+child.move_the_clock(child.Clock(folder / "clock"), dt.datetime(2026, 3, 10, tzinfo=dt.timezone.utc))
+failed = []
+def write(name):
+    for n in range(300):
+        try: dailynote.write_atomic(folder, folder / name, str(n))
+        except OSError as error: failed.append(repr(error))
+threads = [threading.Thread(target=write, args=(name,)) for name in "abcd"]
+[one.start() for one in threads], [one.join() for one in threads]
+print(len(failed), failed[:1])
+"""
+    ran = subprocess.run([sys.executable, "-c", writes, str(tmp_path)], capture_output=True, text=True, timeout=120,
+                         env={**os.environ, "PYTHONPATH": os.pathsep.join(part for part in sys.path if part)})
+    assert ran.stdout.strip() == "0 []", ran.stdout + ran.stderr[-600:]

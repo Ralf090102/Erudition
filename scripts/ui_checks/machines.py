@@ -80,9 +80,11 @@ class Two:
     def _environment(self, name: str, account: str) -> dict[str, str]:
         return {**self.machines.environment(name, f".claude-{account}" if account else None), "UI_WORLD_CLOCK": "1"}
 
-    def start(self, name: str, account: str = "") -> str:
-        """Starts the server of a machine; the link it prints."""
-        self.processes[name] = subprocess.Popen([sys.executable, "-c", ui_world.SERVES, "--no-open"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    def start(self, name: str, account: str = "", version: str = "") -> str:
+        """Starts the server of a machine, as another `version` when one is
+        given; the link it prints."""
+        serves = f"import erudition\nerudition.__version__ = {version!r}\n{ui_world.SERVES}" if version else ui_world.SERVES
+        self.processes[name] = subprocess.Popen([sys.executable, "-c", serves, "--no-open"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                                 text=True, env=self._environment(name, account))
         said = []
         for line in self.processes[name].stdout or []:
@@ -94,6 +96,7 @@ class Two:
     def kill(self, name: str) -> None:
         self.processes[name].kill()
         self.processes[name].wait(10)
+        freed(self.links[name])
 
     def new_link(self, name: str, account: str = "", thread: str = "") -> str:
         """What `erudition ui` prints there as `account`, beside `thread` if one is given."""
@@ -402,6 +405,48 @@ def check_why_another_machines_page_didnt_open(site: Callable[..., Site]) -> Non
     of_row(page, LAPTOP).get_by_role("link", name="Pair it again in Settings").click()
     page.locator(".settings-tab.tab-machines").wait_for()
     page.wait_for_function("name => ![...document.querySelectorAll('#rail .machines [role=link]')].some(el => el.textContent.includes(name))", arg=LAPTOP)
+
+
+def check_that_this_machines_server_was_gone_isnt_said_of_another_one(site: Callable[..., Site]) -> None:
+    """Pressed while it was gone. It stands there until the server is back,
+    also when it is back as another version while the cursor is in a field."""
+    s = two(site)
+    s.pair()
+    for version in ("", "99.0.0"):
+        page = s.open(DESK, at=f"#/note/{BAKERY}")
+        s.kill(DESK)
+        page.locator("#gone").wait_for()
+        machine_link(page, LAPTOP).click()
+        said = of_row(page, LAPTOP).locator(".bad")
+        said.wait_for()
+        assert squeeze(said.inner_text()) == "Erudition has stopped."
+        if version:
+            page.get_by_role("button", name="Add an objective").first.click()
+            page.keyboard.type("half a line")
+        s.start(DESK, version=version)
+        page.locator("#gone", has_text="Erudition was updated").wait_for() if version else page.locator("#gone").wait_for(state="hidden")
+        said.wait_for(state="detached", timeout=1_000)
+        page.close(run_before_unload=False)
+    s.expects_no_answers()
+
+
+def check_nor_when_an_older_question_is_answered_after_all(site: Callable[..., Site]) -> None:
+    """Nobody said that the server is there when the machine was pressed."""
+    s = two(site)
+    s.pair()
+    page, held = s.open(DESK, at="#/log"), []
+    page.wait_for_timeout(2_000)
+    page.context.route("**/api/changes", lambda route: held.append(route) if not held else route.fallback())
+    soon(page, lambda: held)
+    page.context.route("**/api/hello", lambda route: route.abort())
+    machine_link(page, LAPTOP).click()
+    said = of_row(page, LAPTOP).locator(".bad")
+    said.wait_for()
+    page.context.unroute("**/api/hello")
+    held[0].continue_()
+    page.locator("#gone").wait_for(state="hidden")
+    said.wait_for(state="detached", timeout=1_000)
+    s.expects_no_answers()
 
 
 def home_comes_again(page: Page) -> None:
@@ -1111,7 +1156,8 @@ def check_why_the_page_isnt_open_is_said_by_the_switch(site: Callable[..., Site]
 
 
 def check_what_is_tried_again_is_what_failed(site: Callable[..., Site]) -> None:
-    """Turning it off fails: "Try again" turns it off, not on."""
+    """Turning it off fails: "Try again" turns it off, not on. The same when
+    a reload lost the answer, and with it what the page remembers."""
     s = two(site)
     page = s.open(LAPTOP, at=MACHINES_TAB)
     row = page.locator("#set-pages")
@@ -1119,18 +1165,25 @@ def check_what_is_tried_again_is_what_failed(site: Callable[..., Site]) -> None:
     row.get_by_text("On, at https://").wait_for()
     asked: list[dict] = []
 
-    def fails_once(one: ThroughTheTailnet) -> None:
+    def fails_twice(one: ThroughTheTailnet) -> None:
         asked.append(one.request.post_data_json)
-        one.fulfill(SimpleNamespace(status=500), {"error": "The disk is full"}) if len(asked) == 1 else one.fallback()
+        if len(asked) == 2:
+            one.fulfill(SimpleNamespace(status=500), {"error": "The disk is full"})
+        elif len(asked) > 2:
+            one.fallback()
 
-    page.route("**/api/machines/switch", fails_once)
+    page.route("**/api/machines/switch", fails_twice)
     its_switch(page).click()
+    soon(page, lambda: len(asked) == 1)
+    page.reload()
+    row.get_by_text("The page wasn't turned off. Try again.").wait_for()
+    row.get_by_role("button", name="Try again").click()
     row.get_by_text("The disk is full.").wait_for()
     assert its_switch(page).is_checked()
     row.get_by_role("button", name="Try again").click()
     row.locator(".bad, [role=status]").wait_for(state="hidden")
     row.get_by_text("On, at https://").wait_for(state="hidden")
-    assert [one["on"] for one in asked] == [False, False]
+    assert [one["on"] for one in asked] == [False, False, False]
     assert not s.asks(page, "state")["on"] and not its_switch(page).is_checked()
     s.expects_no_answers()
 

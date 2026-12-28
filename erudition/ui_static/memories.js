@@ -2,7 +2,7 @@
    goes out with the version it was made from, so a newer text is shown and
    never overwritten unseen. */
 
-import {S, address, answered, draw, drawSoon, say, edits, inOrder, open, sending, saved, passFocus, drawAnswer, here} from "./state.js";
+import {S, address, answered, draw, drawSoon, say, edits, inOrder, isOpen, open, sending, saved, passFocus, drawAnswer, here} from "./state.js";
 import {h, btn, title, muted, bad, fold, row, tag, failed, failure, field, editForm, stateText, GONE} from "./dom.js";
 import {dayOf, shortDay, moment, plural} from "./format.js";
 import {call, read} from "./server.js";
@@ -123,7 +123,7 @@ const remove = (memory, at) => act("delete", {id: memory.id, version: memory.ver
 /* Text typed since the save is for the version it made, if that is still the
    one that stands there. */
 const isOwn = (memory, edit) => memory.text.trim() === edit.sent?.text.trim();
-const save = (memory, edit) => act("change", {id: memory.id, version: edit.changed || edit.isOpen && isOwn(memory, edit) ? memory.version : edit.version, text: edit.now.text}, {id: memory.id, not: "Not saved", edit, at: edit.at}, () => {
+const save = (memory, edit) => act("change", {id: memory.id, version: edit.changed || isOpen(edit) && isOwn(memory, edit) ? memory.version : edit.version, text: edit.now.text}, {id: memory.id, not: "Not saved", edit, at: edit.at}, () => {
   const now = M.list.find(other => other.id === memory.id);
   if (now && isOwn(now, edit)) edit.version = now.version;
   edit.changed = false;
