@@ -208,16 +208,27 @@ def _begins_late(start: Callable[[threading.Thread], None]) -> Callable[[threadi
 
 
 def _late_by(argv: Sequence[Any], named: dict[str, Any]) -> float:
-    """How late a program begins. One that isn't there fails as ever, so it is looked for first."""
+    """How late a program begins. One that isn't there fails as ever, so it is looked for first, and so does a file that
+    the system doesn't start: a shell takes such a one for a script."""
     if _now.test is None or os.name == "nt" or named.get("shell") or named.get("executable") not in (None, argv[0]):
         return 0.0
     program, path = os.fsdecode(argv[0]), (named.get("env") or os.environ).get("PATH", os.defpath)
     if os.sep in program:
         program = os.path.join(os.fsdecode(named.get("cwd") or ""), program)
-    place = _place()
-    if place is None or not shutil.which(program, path=path):
+    place, found = _place(), shutil.which(program, path=path)
+    if place is None or not found or not _is_started_by_the_system(found):
         return 0.0
     return _now.draw("slow program", place) or _now.draw("program", place)
+
+
+def _is_started_by_the_system(program: str) -> bool:
+    """Whether its first bytes are a script's that names its program, or those of a program of Linux or macOS."""
+    try:
+        with open(program, "rb") as file:
+            begins = file.read(4)
+    except OSError:
+        return False
+    return begins[:2] == b"#!" or begins in (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 
 
 def _program_begins_late(init: Callable[..., None]) -> Callable[..., None]:

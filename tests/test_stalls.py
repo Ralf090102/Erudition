@@ -128,8 +128,16 @@ def test_one_that_is_ended_leaves_no_pipe_open():
 def test_one_that_isnt_there():
     with pytest.raises(FileNotFoundError):
         subprocess.run(["no-such-program-anywhere"])
+
+
+def test_one_that_the_system_doesnt_start(tmp_path):
+    for name, begins in (("no-program", b"not a program\\n"), ("empty", b"")):
+        (tmp_path / name).write_bytes(begins)
+        (tmp_path / name).chmod(0o755)
+        with pytest.raises(OSError, match="Exec format error"):
+            subprocess.run([tmp_path / name])
 ''', often=1, long=1.0)
-    assert (said.code, "4 passed" in said.text) == (0, True), said.text
+    assert (said.code, "5 passed" in said.text) == (0, True), said.text
 
 
 def test_a_program_that_is_slow_is_so_at_each_start_from_one_line_and_costs_none_of_the_tests_seconds(run):
