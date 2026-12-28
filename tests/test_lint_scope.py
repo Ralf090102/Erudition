@@ -726,17 +726,24 @@ def longer_than_any_file_has(vault, folders: int) -> list[str]:
     return ["a/" * folders, "05-Self/" + "a/" * folders, f"{vault}/01-Projects/Acme/{'x' * 5_000}/../Plan.md"]
 
 
+def as_a_path_to_nothing(given: str) -> tuple[int, str, str]:
+    return 0, f"{given}: not a note this account can lint\nas acme: 0 notes\n0 errors, 0 warnings\n", ""
+
+
 def test_a_path_longer_than_any_file_has_is_answered_at_once(linked, capsys):
     """And as a path to nothing is. The time is the next test's."""
     for given in longer_than_any_file_has(linked.vault, 2_500):
-        assert command(capsys, given) == (0, f"{given}: not a note this account can lint\nas acme: 0 notes\n0 errors, 0 warnings\n", "")
+        assert command(capsys, given) == as_a_path_to_nothing(given)
 
 
 @pytest.mark.speed
 def test_a_very_long_path_is_answered_in_no_time(linked, capsys, within):
     """Each folder on the way is compared with the vault, so the time grew
     with the square of the length: 100 kB took a minute."""
-    within.each({given[-20:]: pace.seconds(lambda given=given: command(capsys, given)) for given in longer_than_any_file_has(linked.vault, 25_000)}, 1)
+    told: dict[str, tuple[int, str, str]] = {}
+    paths = longer_than_any_file_has(linked.vault, 25_000)
+    within.each([(given[:20], pace.seconds(lambda given=given: told.update({given: command(capsys, given)}))) for given in paths], 1)
+    assert told == {given: as_a_path_to_nothing(given) for given in paths}
 
 
 def test_the_line_comes_first_in_the_order_given_and_changes_no_exit_code(linked, capsys):

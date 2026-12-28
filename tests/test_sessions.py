@@ -563,6 +563,7 @@ def test_a_story_told_again_takes_a_tenth_of_the_first(tmp_path, within):
     asking = time.process_time() - begun
     within(reading, asking, "the reading")
     within(pace.seconds(told), asking / 10, "the second Story")
+    assert [event["kind"] for event in told()] == ["started", *["command", "read"] * 30]
 
 
 def test_a_powershell_command_is_never_routine(tmp_path):
@@ -1474,7 +1475,8 @@ def test_a_long_transcript_reads_in_a_few_times_what_its_json_takes_and_again_at
         parsed.append(seconds(parse))
         first.append(seconds(reader.read))
         second.append(seconds(reader.read))
-    assert len(reader.read().steps) > 7_000
+    record = reader.read()
+    assert len(record.steps) > 7_000 and record == CLAUDE.open(path).read()
     alone = subprocess.run([sys.executable, "-c", FIRST_READ, str(path)], capture_output=True, text=True, timeout=120, check=True)
     read, json_alone = min(zip(first, parsed, strict=True), key=lambda both: both[0] / both[1])
     within(float(alone.stdout), 10 * min(parsed), "the first read of a new process")

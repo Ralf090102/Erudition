@@ -450,8 +450,8 @@ REPEATED = [
 def test_a_long_run_of_anything_is_judged_within_a_second(world, capsys, monkeypatch, a_second, within, around):
     """Nothing can end a regular expression at work, so each has to be linear. Half the limit leaves room to see one."""
     monkeypatch.setattr(hook_guard, "SECONDS", hook_guard.SECONDS / 2)
-    within.each({piece: _takes(lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece)))))
-                 for piece in REPEATED}, a_second)
+    within.each([(piece, _takes(lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece))))))
+                 for piece in REPEATED], a_second)
 
 
 def _works(over: threading.Event) -> None:

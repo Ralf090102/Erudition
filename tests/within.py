@@ -4,9 +4,12 @@ is noted in the test's report, where `scripts/speed_run.py` finds it for every t
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable
+from typing import TypeVar
 
 import pace
+
+Answer = TypeVar("Answer")
 
 TOOK, MISSED = "took", "missed"
 
@@ -22,23 +25,31 @@ class Within:
 
     def __call__(self, took: float, limit: float, what: str = "it") -> None:
         """`took` is less than `limit`, both in seconds."""
-        self._holds({what: took}, limit, "")
+        self._holds([(what, took)], limit, "")
 
-    def passes(self, work: Callable[[], object], limit: float, what: str = "it") -> None:
-        """`work` takes less than `limit` passes of this machine over a megabyte of text."""
-        took, a_pass = pace.seconds(work), pace.a_pass()
-        self._holds({what: took}, limit * a_pass, f" ({took / a_pass:.3g} passes of {limit:g})")
+    def passes(self, work: Callable[[], Answer], limit: float, what: str = "it") -> Answer:
+        """`work` takes less than `limit` passes of this machine over a megabyte of text. Gives back what it answered: one
+        that gives up early is quick too, so the test says what the answer to all of the text is."""
+        last: list[Answer] = []
 
-    def each(self, took: Mapping[str, float], limit: float) -> None:
-        """Every one of `took` is less than `limit`. A miss names all that aren't, the note the slowest."""
-        self._holds(took, limit, "")
+        def answered() -> None:
+            last[:] = [work()]
 
-    def _holds(self, took: Mapping[str, float], limit: float, passes: str) -> None:
-        def said(what: str) -> str:
-            return f"{what if what == 'it' else repr(what)} took {took[what]:.3f} s, the limit on this machine is {limit:.3f} s{passes}"
+        took, a_pass = pace.seconds(answered), pace.a_pass()
+        self._holds([(what, took)], limit * a_pass, f" ({took / a_pass:.3g} passes of {limit:g})")
+        return last[0]
 
-        self._note(TOOK, said(max(took, key=lambda what: took[what])))
-        slow = "; ".join(said(what) for what in took if not took[what] < limit)
+    def each(self, took: Iterable[tuple[str, float]], limit: float) -> None:
+        """Every time is less than `limit`. A miss names all that aren't, the note the slowest. In pairs: of two with one
+        name in a dict, one time would be lost."""
+        self._holds(list(took), limit, "")
+
+    def _holds(self, took: list[tuple[str, float]], limit: float, passes: str) -> None:
+        def said(what: str, seconds: float) -> str:
+            return f"{what if what == 'it' else repr(what)} took {seconds:.3f} s, the limit on this machine is {limit:.3f} s{passes}"
+
+        self._note(TOOK, said(*max(took, key=lambda one: one[1])))
+        slow = "; ".join(said(what, seconds) for what, seconds in took if not seconds < limit)
         if slow:
             self._note(MISSED, slow)
         assert not slow, slow

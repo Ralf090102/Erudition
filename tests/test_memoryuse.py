@@ -302,7 +302,8 @@ def test_every_two_of_two_thousand_memories_are_compared_in_no_time(within):
     """That is two million pairs, and comparing each took 450 passes. The two
     kinds took 5 and 8 passes on 2026-12-24."""
     for texts, groups in many_alike(2_000):
-        within.passes(lambda texts=texts: memoryuse.repeating(texts), 60, f"{groups} groups")
+        found = within.passes(lambda texts=texts: memoryuse.repeating(texts), 60, f"{groups} groups")
+        assert len(found) == groups
 
 
 # --- not opened (eval 2) -----------------------------------------------------------------------
@@ -886,10 +887,11 @@ def test_a_long_or_wild_command_takes_no_time(many, tidying):
 
 @pytest.mark.speed
 def test_no_command_is_long_or_wild_enough_to_take_time(many, within):
-    took = {}
+    """What each opens, at this length too, is the test's above."""
+    took = []
     for command in long_or_wild(folder(many).as_posix()):
         ran = sessions.Ran(shell_of(command), {"command": command}, str(many / "code"))
-        took[f"{command[:80]} … {command[-40:]}"] = seconds(lambda ran=ran: memoryuse.named_by(ran, {"memory"}))
+        took.append((f"{command[:80]} … {command[-40:]}", seconds(lambda ran=ran: memoryuse.named_by(ran, {"memory"}))))
     within.each(took, 5 * a_pass())
 
 

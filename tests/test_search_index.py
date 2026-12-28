@@ -372,7 +372,7 @@ def test_a_megabyte_of_unclosed_links_costs_little(tmp_path, piece):
 @UNCLOSED
 def test_a_megabyte_of_unclosed_links_takes_no_time(tmp_path, within, piece):
     """The first pattern took from 1 to 44 s on a machine where this takes 0.1."""
-    within.passes(lambda: found_after(tmp_path, piece, 105), pace.SLOW)
+    assert within.passes(lambda: found_after(tmp_path, piece, 105), pace.SLOW) == ["a.md"]
 
 
 def _write(vault: Path, rel: str, text: str) -> Path:

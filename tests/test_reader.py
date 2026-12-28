@@ -321,9 +321,7 @@ def test_a_hostile_note_neither_hangs_nor_crashes(vault, source):
 def test_a_long_hostile_note_neither_hangs_nor_crashes(vault, within, source):
     """The slowest takes 35 passes over a megabyte of text (`pace`); without
     `MAX_SCAN` four of them take 210 or more."""
-    tree: list = []
-    within.passes(lambda: tree.extend(blocks(vault, source)), 150)
-    check_tree(tree)
+    check_tree(within.passes(lambda: blocks(vault, source), 150))
 
 
 # What an account may not learn
@@ -583,4 +581,4 @@ def test_timings_on_two_thousand_notes(vault, acme, capsys, within):
             timings[f"{name}, {view.account if view else 'personal'}"] = time.perf_counter() - start
     with capsys.disabled():
         print("\n" + "\n".join(f"{name}: {seconds * 1000:.0f} ms" for name, seconds in timings.items()))
-    within.each(timings, 10)
+    within.each(timings.items(), 10)

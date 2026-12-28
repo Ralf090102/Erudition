@@ -104,6 +104,23 @@ def test_no_test_gets_a_path_that_another_had(tmp_path):
     assert "3 passed" in done.stdout, done.stdout
 
 
+ASKS_FOR_THE_RUNS_OPTIONS = '''\
+import os
+
+def test_has_none(tmp_path):
+    assert "PYTEST_ADDOPTS" not in os.environ and "the_runs" in str(tmp_path)
+'''
+
+
+def test_a_pytest_that_a_test_starts_gets_none_of_the_runs_options(tmp_path):
+    """CI's Windows jobs name the run's temp folder so. A pytest that stands in
+    it refuses that, and any other one would empty it."""
+    probe = tmp_path / "test_probe.py"
+    probe.write_text(ASKS_FOR_THE_RUNS_OPTIONS, encoding="utf-8")
+    done = runs("-n", "0", str(probe), env={"PYTEST_ADDOPTS": f"--basetemp={(tmp_path / 'the_runs').as_posix()}"})
+    assert "1 passed" in done.stdout, done.stdout
+
+
 STILL_AT_WORK = '''\
 import threading, time
 

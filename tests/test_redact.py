@@ -157,7 +157,7 @@ def test_a_megabyte_without_a_blank_takes_no_time(within, piece):
     """The assignment rule read a word again from each of its characters:
     20 s for 60,000 hex digits (v19/04's review)."""
     line = piece * (1_000_000 // len(piece))
-    within.passes(lambda: redact(line), SLOW)
+    assert within.passes(lambda: redact(line), SLOW).text == line
 
 
 @pytest.mark.parametrize("start", ["sk_live_", "sk_test_", "rk_live_", "rk_test_", "sk_", "sk_prod_"])
