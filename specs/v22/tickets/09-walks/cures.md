@@ -66,7 +66,7 @@ What it costs: the way back to a note always says its file's name, where it had 
 
 What the first whole hour of the fourth round found on the page that ships.
 
-1. **What a form sent and nobody heard of** (`R1-5`) counts as typed until the form is saved or closed, whatever the note shows meanwhile: the line may go again, its whole note, or while nobody looks. The browser then asks before the tab goes, as in 0.24.1.
+1. **What a form sent and nobody heard of** (`R1-5`) counts as typed until a save is heard or the form is closed, whatever the note shows meanwhile: the line may go again, its whole note, or while nobody looks. The browser then asks before the tab goes, as in 0.24.1.
 2. **That this machine's server was gone** (`R4-39`) is no longer said beside another machine's name once it is back.
 
 ## What goes to the backlog

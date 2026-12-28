@@ -22,8 +22,7 @@ from erudition import lint
 
 def check_a_stopped_server_is_said(site: Callable[..., Site], shots: Path) -> None:
     s = site(normal)
-    s.process.send_signal(signal.SIGINT)
-    assert s.ended(10)
+    s.stop()
     s.page.get_by_role("alert").filter(has_text=STOPPED).wait_for(timeout=35_000)
     assert s.page.locator("#needs .item").count() == 9
     s.page.screenshot(path=shots / "stopped.png")
@@ -3345,6 +3344,70 @@ def check_a_form_stays_with_the_line_that_has_what_it_sent(site: Callable[..., S
     page.locator("form.edit").wait_for(state="detached")
     assert "- [ ] In my own words\n" in note_of(s) and "- [x] Second" in note_of(s)
     expected_trouble(s, "ERR_FAILED")
+
+
+def check_a_form_never_moves_to_a_line_that_stood_beside_its_own(site: Callable[..., Site]) -> None:
+    """It sent the words that another objective has, and nobody heard of it.
+    Then its own line changes: it is still that one that Save changes."""
+    s, page = working(site)
+    asked_changes(page, "/api/objectives", "failed", "failed")
+    reword(page, "Second", "Third")
+    page.get_by_role("button", name="Save").click()
+    page.locator("form.edit").get_by_text(UNKNOWN).wait_for()
+    page.locator("h1").first.click()
+    write_objectives(s.vault, "- [ ] Second\n", "- [x] Second\n- [ ] Fourth\n")
+    objective(page, "Fourth").wait_for()
+    objective(page, "Second").locator("form.edit input").fill("Third, and Second with it")
+    page.locator("form.edit").get_by_role("button", name="Save").click()
+    page.locator("form.edit").wait_for(state="detached")
+    assert "- [x] Third, and Second with it\n" in note_of(s) and "- [ ] Third\n" in note_of(s)
+    expected_trouble(s, "ERR_FAILED")
+
+
+def check_an_objective_added_unheard_from_a_loose_form_stays_typed(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    reword(page, "Second", "In my words")
+    page.locator("h1").first.click()
+    write_objectives(s.vault, "- [ ] Second\n", "- [ ] Theirs\n")
+    adds = page.get_by_role("button", name="Add as a new objective")
+    adds.wait_for()
+    asked_changes(page, "/api/objectives", "lost", "failed")
+    adds.click()
+    page.locator("form.edit").get_by_text(UNKNOWN).wait_for()
+    objective(page, "In my words").wait_for()
+    page.locator("h1").first.click()
+    write_objectives(s.vault, "- [ ] Theirs\n", "- [ ] Theirs\n- [ ] Fourth\n")
+    objective(page, "Fourth").wait_for()
+    assert would_ask(page) and page.locator("form.edit input").input_value() == "In my words"
+    expected_trouble(s, "ERR_FAILED")
+
+
+def check_the_first_words_typed_again_after_an_unheard_save_are_typed(site: Callable[..., Site]) -> None:
+    """The note has others by now, so they stand in the form only."""
+    s, page = reworded_unheard(site)
+    page.locator("form.edit input").fill("Second")
+    assert would_ask(page)
+    page.locator("form.edit").get_by_role("button", name="Save").click()
+    page.locator("form.edit").wait_for(state="detached")
+    assert "- [ ] Second\n" in note_of(s) and not would_ask(page)
+    expected_trouble(s, "ERR_FAILED")
+
+
+def check_a_blank_at_the_end_doesnt_take_a_form_from_its_line(site: Callable[..., Site]) -> None:
+    """Typed on while the save was on its way, which cuts the blank."""
+    s, page = working(site)
+    held: list[Route] = []
+    page.route("**/api/objectives", lambda route: held.append(route) if "request" in route.request.post_data_json and not held else route.fallback())
+    reword(page, "Second", "Mine ")
+    page.get_by_role("button", name="Save").click()
+    soon(page, lambda: held)
+    page.locator("form.edit input").fill("Mine and more")
+    held[0].continue_()
+    objective(page, "Mine").wait_for()
+    page.locator("h1").first.click()
+    write_objectives(s.vault, "- [ ] Mine\n", "- [x] Mine\n- [ ] Fourth\n")
+    objective(page, "Fourth").wait_for()
+    assert objective(page, "Mine").locator("form.edit input").input_value() == "Mine and more"
 
 
 def check_a_change_that_stays_without_an_answer_may_be_saved(site: Callable[..., Site]) -> None:

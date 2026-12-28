@@ -5,7 +5,7 @@
    began). Where a line is its text with something around it, the server sends
    the two ends in its place. */
 
-import {S, $, address, answered, draw, drawSoon, edits, inOrder, isChanged, open, reload, sending, saved, passFocus, drawAnswer} from "./state.js";
+import {S, $, address, answered, draw, drawSoon, edits, inOrder, isChanged, isOpen, open, reload, sending, saved, passFocus, drawAnswer} from "./state.js";
 import {h, btn, limited, failure, field, editForm, fold, GONE} from "./dom.js";
 import {plain, few, unique} from "./format.js";
 import {call, read, tagOf} from "./server.js";
@@ -50,19 +50,16 @@ const isTwice = (line, all) => all.filter(item => item.line === line).length > 1
 const isOnlyOpened = edit => !isChanged(edit) && !edit.sent;
 const rewords = path => [...edits.values()].filter(edit => edit.kind === "reword" && edit.path === path);
 
-/* The item a reword belongs to: the one with its line, else the only one
-   that says what was sent, while nobody knows what came of that, or that says
-   the same as before, such as one ticked meanwhile. Never a guess. */
+/* The item a reword belongs to: the one with its line. When none has it, the
+   only one that has come since and says the same, such as one ticked
+   meanwhile, or that says what was sent, while nobody knows what came of
+   that. Never a guess, and never one that stood `beside` its own. */
 function itemOf(edit, all) {
-  const saying = text => all.filter(item => item.text === text);
-  const own = [all.filter(item => item.line === edit.line), edit.isOpen ? saying(edit.sent.text.trim()) : [], saying(edit.from.text)].find(some => some.length);
-  return own?.length === 1 ? own[0] : null;
+  const own = all.filter(item => item.line === edit.line), texts = [edit.from.text, isOpen(edit) ? edit.sent.text.trim() : null];
+  const found = own.length ? own : all.filter(item => texts.includes(item.text) && !edit.beside.has(item.line));
+  return found.length === 1 ? found[0] : null;
 }
-/* A form follows its item. The words that it sent itself, its `tries`, aren't
-   what it began with, wherever they are seen, unless their save was heard
-   (`saved`): they are the person's, and what it began with finds the item
-   again. */
-const follow = (edit, item) => Object.assign(edit, {line: item.line}, edit.tries?.has(item.text) ? {} : {from: {text: item.text}});
+const beside = (item, all) => new Set(all.filter(({id}) => id !== item.id).map(({line}) => line));
 export const lineOf = ({line, before, text, after}) => line ?? `${before}${text}${after}`;
 /* `sections` are the names of the note's headings. */
 export const mayAdd = (path, {writable, sections}) => { O.adds.set(path, {writable, sections}); };
@@ -72,7 +69,7 @@ function take(path, {sections, writable}) {
   const all = items(path);
   for (const edit of rewords(path)) {
     const item = itemOf(edit, all);
-    if (item) follow(edit, item);
+    if (item) Object.assign(edit, {line: item.line, from: {text: item.text}, beside: beside(item, all)});
   }
 }
 
@@ -132,7 +129,6 @@ function move(path, item, section, word) {
 }
 function reword(path, item, edit) {
   const {text} = edit.now;
-  (edit.tries ??= new Set()).add(text.trim());
   change(path, {do: "reword", line: edit.line, text}, {edit, text: item.text}, line => {
     passFocus(`menu ${idOf(path, line)}`, edit.key);
     notify("Reworded.", ...undo(path, {do: "reword", line, text: item.text}, "menu", text));
@@ -209,7 +205,7 @@ function menu(path, item, list) {
       return close();
     }
     O.menu = null;
-    open(`reword ${++O.rewords}`, {text: item.text}, {kind: "reword", path, line: item.line});
+    open(`reword ${++O.rewords}`, {text: item.text}, {kind: "reword", path, line: item.line, beside: beside(item, items(path))});
   };
   return h("div", {class: "acts", onkeydown: event => { if (event.key === "Escape") close(); }},
     btn("Reword", edit, `do reword ${id}`), btn(`Move to ${word}`, () => move(path, item, target, word), `do move ${id}`));

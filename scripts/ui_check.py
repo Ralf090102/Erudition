@@ -184,6 +184,11 @@ class Site:
             raise SystemExit(f"the server didn't start: {''.join(said)}")
         self.link = said[-1].strip()
 
+    def stop(self) -> None:
+        """As Ctrl-C does, which on Windows can't be sent to one program alone."""
+        self.process.kill() if sys.platform == "win32" else self.process.send_signal(signal.SIGINT)
+        assert self.ended(10)
+
     def kill(self) -> None:
         self.process.kill()
         self.process.wait(10)
