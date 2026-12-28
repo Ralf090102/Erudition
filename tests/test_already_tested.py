@@ -1,4 +1,4 @@
-"""Whether the daily Mac run has anything new to test (`scripts/daily_mac.py`). GitHub's answers are written down here,
+"""Whether a scheduled run has anything new to test (`scripts/already_tested.py`), as the daily Mac run asks it. GitHub's answers are written down here,
 with the fields that the script reads; `ask` stands in for the program `gh`."""
 
 import importlib.util
@@ -12,8 +12,8 @@ RUNS = f"repos/o/r/actions/workflows/daily-mac.yml/runs?head_sha={HEAD}&per_page
 
 
 @pytest.fixture(scope="module")
-def daily():
-    spec = importlib.util.spec_from_file_location("daily_mac", ROOT / "scripts" / "daily_mac.py")
+def script():
+    spec = importlib.util.spec_from_file_location("already_tested", ROOT / "scripts" / "already_tested.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -32,7 +32,7 @@ SKIPPED_THE_REST = [job("anything new"), job("mac", "skipped")]
 
 
 @pytest.fixture
-def look(daily, tmp_path, monkeypatch, capsys):
+def look(script, tmp_path, monkeypatch, capsys):
     """What the job says, given GitHub's answers by address. One that is an error is raised."""
     def _look(runs: object, jobs: dict[int, object], event: str = "schedule") -> tuple[str, str]:
         answers = {RUNS: runs, **{f"repos/o/r/actions/runs/{number}/jobs?filter=latest&per_page=100": given for number, given in jobs.items()}}
@@ -45,7 +45,7 @@ def look(daily, tmp_path, monkeypatch, capsys):
         for name in ("GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"):
             (tmp_path / name).unlink(missing_ok=True)
             monkeypatch.setenv(name, str(tmp_path / name))
-        assert daily.main(["--repo", "o/r", "--sha", HEAD, "--event", event], ask) == 0
+        assert script.main(["--workflow", "daily-mac.yml", "--last-job", "mac / Tests summary", "--repo", "o/r", "--sha", HEAD, "--event", event], ask) == 0
         said = (tmp_path / "GITHUB_STEP_SUMMARY").read_text(encoding="utf-8")
         assert said.strip() in capsys.readouterr().out
         return (tmp_path / "GITHUB_OUTPUT").read_text(encoding="utf-8"), said
@@ -67,7 +67,7 @@ def test_nothing_runs_again_on_a_commit_whose_full_run_was_green(look):
 ], ids=["none", "a red one", "one whose Mac was lost", "one going on", "another commit's", "one that skipped the rest"])
 def test_a_commit_without_a_green_full_run_is_tested(look, runs, jobs):
     covered, said = look({"workflow_runs": runs}, jobs)
-    assert covered == "covered=false\n" and said == "No full run of Daily Mac on this commit was green, so everything runs.\n"
+    assert covered == "covered=false\n" and said == "No full run on this commit was green, so everything runs.\n"
 
 
 def test_one_started_by_hand_always_runs(look):
@@ -88,13 +88,13 @@ def test_an_answer_that_cant_be_read_runs_everything_and_says_so(look, runs, job
 
 
 @pytest.mark.parametrize("answer, why", [("print('{\"a\": 1}')", None), ("raise SystemExit('gh: Not Found (HTTP 404)')", "Not Found"), ("print('<html>')", "Expecting value")])
-def test_gh_is_asked_and_its_failure_is_no_answer(daily, tmp_path, monkeypatch, answer, why):
+def test_gh_is_asked_and_its_failure_is_no_answer(script, tmp_path, monkeypatch, answer, why):
     """A script stands in for `gh`: it isn't on every machine that runs the tests, and it would ask GitHub."""
     import sys
     (tmp_path / "gh.py").write_text(answer, encoding="utf-8")
-    monkeypatch.setattr(daily, "GH", [sys.executable, str(tmp_path / "gh.py")])
+    monkeypatch.setattr(script, "GH", [sys.executable, str(tmp_path / "gh.py")])
     if why is None:
-        assert daily.gh("repos/o/r") == {"a": 1}
+        assert script.gh("repos/o/r") == {"a": 1}
     else:
-        with pytest.raises(daily.UNREADABLE, match=why):
-            daily.gh("repos/o/r")
+        with pytest.raises(script.UNREADABLE, match=why):
+            script.gh("repos/o/r")

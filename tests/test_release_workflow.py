@@ -468,6 +468,8 @@ def test_the_daily_run_starts_by_the_clock_and_by_hand_and_calls_tests_for_the_m
     look, mac = daily["jobs"]["look"], daily["jobs"]["mac"]
     assert (mac["uses"], mac["with"], mac["needs"]) == ("./.github/workflows/tests.yml", {"only-macos": True}, ["look"])
     assert look["outputs"] == {"covered": "${{ steps.look.outputs.covered }}"}
+    [asked] = [step["run"] for step in _steps(look) if "run" in step]
+    assert asked.startswith(f'python3 scripts/already_tested.py --workflow daily-mac.yml --last-job "mac / {tests["jobs"]["tests-summary"]["name"]}" ')
 
 
 @pytest.mark.parametrize("covered, goes_on", [("true", False), ("false", True), ("", True)])
