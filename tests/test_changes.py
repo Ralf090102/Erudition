@@ -590,44 +590,54 @@ def test_a_worktree_that_became_another_repos_moves_its_thread(vault, tab, clock
 # --- by the clock -------------------------------------------------------------------------------
 
 
-def quiet(vault: Path, thread: str, **since: float) -> None:
-    """The session last wrote `since` ago."""
+def now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def quiet(vault: Path, thread: str, **since: float) -> dt.datetime:
+    """The session last wrote `since` ago; gives that time."""
     bound = threadpage.lookup(vault, thread)
     assert bound is not None
     records = [json.loads(line) for line in bound.transcript.read_text(encoding="utf-8").splitlines()]
-    last = dt.datetime.now(dt.timezone.utc) - dt.timedelta(**since)
+    last = now() - dt.timedelta(**since)
     moved = last - max(dt.datetime.fromisoformat(record["timestamp"]) for record in records if "timestamp" in record)
     for record in records:
         if "timestamp" in record:
             record["timestamp"] = (dt.datetime.fromisoformat(record["timestamp"]) + moved).isoformat()
     bound.transcript.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8", newline="\n")
     os.utime(bound.transcript, (last.timestamp(), last.timestamp()))
+    return last
 
 
 def moved(page: Tab, before: dict[str, str]) -> set[str]:
     return {topic.partition(":")[0] for topic, tag in page.tags(*page.topics()).items() if tag != before[topic]}
 
 
-@pytest.mark.own_clock("a thread leaves the list within two seconds after its idle hours")
 @pytest.mark.parametrize("first", ["the last record", "the file"])
 def test_a_thread_leaves_the_list_when_its_idle_hours_are_over(vault, tab, clock, first):
-    """In real time, with the pace of a page's questions: no file changes.
-    A session's program can write a line without a time after the last
-    record, and a copied file can be dated before it."""
-    page, soon, later = tab(look_every=1), dt.timedelta(hours=2, seconds=-1.5), dt.timedelta(hours=1)
+    """They end in real time, with the pace of a page's questions: no file
+    changes. It is there until then, and whoever asks two seconds later or
+    more hears that it isn't. A session's program can write a line without a
+    time after the last record, and a copied file can be dated before it."""
+    page, soon, later = tab(look_every=1), dt.timedelta(hours=2, minutes=-1), dt.timedelta(hours=1)
     record, file = (soon, later) if first == "the last record" else (later, soon)
-    quiet(vault, "thread-garden", seconds=record.total_seconds())
-    bound = threadpage.lookup(vault, "thread-garden")
-    at = (dt.datetime.now(dt.timezone.utc) - file).timestamp()
-    os.utime(bound.transcript, (at, at))
-    tag, began = page.tags("active")["active"], time.monotonic()
-    assert "thread-garden" in [row["thread"] for row in page.load("active")[2]["threads"]]
-    while page.tags("active")["active"] == tag:
-        assert time.monotonic() - began < 10, "it never left"
+    wrote = quiet(vault, "thread-garden", seconds=record.total_seconds())
+    bound, dated = threadpage.lookup(vault, "thread-garden"), now() - file
+    os.utime(bound.transcript, (dated.timestamp(), dated.timestamp()))
+    over = (wrote if first == "the last record" else dated) + dt.timedelta(hours=2)
+
+    def is_listed() -> bool:
+        return "thread-garden" in [row["thread"] for row in page.load("active")[2]["threads"]]
+
+    tag = settled(page)["active"]
+    assert is_listed()
+    clock.passes(seconds=(over - now()).total_seconds() - 0.2)
+    asked_at = now()
+    while page.tags("active")["active"] == tag or is_listed():
+        assert asked_at < over + dt.timedelta(seconds=2), "it is still there"
         time.sleep(0.05)
-    took = time.monotonic() - began
-    assert "thread-garden" not in [row["thread"] for row in page.load("active")[2]["threads"]]
-    assert took < 1.5 + 2
+        asked_at = now()
+    assert now() >= over, "it left too early"
 
 
 def test_a_thread_that_stopped_writing_turns_idle_on_its_page(vault, tab, clock):
