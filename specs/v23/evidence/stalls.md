@@ -32,3 +32,24 @@ About 18,500 tests for each seed, 17 to 22 minutes a shard. What fell, each judg
 | `test_render_installed.py::test_cli_versions`, `test_doctor_summarizer.py::test_a_claude_that_cannot_start_warns_the_summarizer_and_fails_mcp`, `test_summarise.py::test_a_summarizer_that_cannot_start_falls_back` | 1, 2, 5 | nothing: a file that is no program was run as a script by the shell that delayed it | the plugin's: such a file gets no pause |
 
 Each passes three times with the seeds it had fallen for.
+
+## Five other seeds, 6 to 10, with those cures in
+
+| Test | Seeds | What it took for granted | Cure |
+|---|---|---|---|
+| `test_changes.py::test_only_the_thread_that_started_is_looked_up_when_one_does` | 6 | that the two watches over T3 Code, which look every thread up at their own pace, are through before it counts | it counts what the page's question looks up |
+| `test_changes.py::test_what_is_built_again_and_again_without_a_change_doesnt_make_the_server_look_more_often` | 9 | that things stand still 0.6 s later, by its own clock | it asks until the server itself takes them for unchanged |
+| `test_changes.py::test_a_thread_leaves_the_list_when_its_idle_hours_are_over` | 6, 8 | nothing: it is about when a thread leaves the list | `own_clock`: within two seconds after its idle hours |
+| `test_vaultscan.py::test_notes_that_stay_in_use_are_waited_for_together_and_once` | 7 | nothing: it is about how long a look waits | `own_clock`: 0.3 s for all notes in use together |
+
+The two cured ones still fail when each build counts as a change, and when nothing that was looked up is kept. None is left for the backlog, so the mark `falls_when_stalled` that the prd planned for such tests went out again.
+
+## A planted one
+
+A test with sixty waits that lets none take 0.04 s, alone in the workflow on a throwaway branch: all three shards red and `Stalls` with them. Its message, the same as on the Mac with that seed:
+
+```
+seed 2, 1 pauses
+  wait at tests/test_planted.py:168, pass 1: 0.34 s
+again: uv run pytest -p stalls --stalls=2 tests/test_planted.py::test_it_takes_a_fast_machine_for_granted
+```

@@ -37,7 +37,7 @@ def run(tmp_path):
     """Runs a project with one file of tests. `often` and `long` replace the plugin's one in ten and 0.05 to 1.5 s. Where
     each place is held up (`often=1`), it is at its first pass."""
     def _run(tests: str, *options: str, seed: str = "7", often: int = 10, long: float = 0.01, most: float = 5.0, slow: float = 60.0) -> Said:
-        (tmp_path / "pyproject.toml").write_text(f'[tool.pytest.ini_options]\npythonpath = ["{TESTS}"]\nmarkers = ["own_clock", "falls_when_stalled", "speed"]\n', encoding="utf-8")
+        (tmp_path / "pyproject.toml").write_text(f'[tool.pytest.ini_options]\npythonpath = ["{TESTS}"]\nmarkers = ["own_clock", "speed"]\n', encoding="utf-8")
         (tmp_path / "conftest.py").write_text(f"import stalls\nstalls.ONE_IN, stalls.LAST_PASS, stalls.SHORTEST, stalls.LONGEST, stalls.MOST, stalls.MOST_SLOW = {often}, {1 if often == 1 else 20}, {long}, {long}, {most}, {slow}\n", encoding="utf-8")
         (tmp_path / "test_it.py").write_text(f"import subprocess, sys, threading, time\nimport pytest\n\n\n{tests}", encoding="utf-8")
         done = subprocess.run([sys.executable, "-P", "-m", "pytest", "-q", "-p", "stalls", *([f"--stalls={seed}"] if seed else []), "-p", "no:cacheprovider", *options],
@@ -208,7 +208,7 @@ def test_ends_its_threads():
     assert all(said.pauses(test) for test in ("test_moves_the_clock", "test_has_a_limit", "test_ends_its_threads"))
 
 
-def test_a_test_with_a_clock_of_its_own_is_left_alone_and_one_that_is_known_to_fall_is_counted(run):
+def test_a_test_with_a_clock_of_its_own_is_left_alone(run):
     said = run('''
 from erudition import vaultscan
 
@@ -230,13 +230,8 @@ def test_its_own():
 def test_an_ordinary_one():
     took, ticks = waits()
     assert took >= 0.3 and ticks == (0, 0)
-
-
-@pytest.mark.falls_when_stalled("specs/backlog.md")
-def test_known():
-    raise AssertionError
 ''', often=1, long=0.3)
-    assert said.code == 0 and "1 tests are known to fall when stalled, and weren't run" in said.text and "2 passed, 1 skipped" in said.text, said.text
+    assert said.code == 0 and "2 passed" in said.text, said.text
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="the walks' server is a fork")
