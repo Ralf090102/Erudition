@@ -1,0 +1,89 @@
+name: Try (v23/03 and 04, never merged)
+
+on:
+  push:
+    branches: ["try/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  zone:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.15"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv pip install --system -e . --group dev
+      - name: The machine's own zone is far from both of ours
+        shell: pwsh
+        run: tzutil /s "Tokyo Standard Time"; tzutil /g; Get-Date -Format o
+      - name: Before, without workers (has to be red)
+        run: |
+          cp tests/conftest.py ../new.py
+          git show origin/main:tests/conftest.py > tests/conftest.py
+          if pytest -q -n 0 tests/test_ci_flakes.py -k one_zone; then echo "::error::green before"; exit 1; fi
+          cp ../new.py tests/conftest.py
+      - name: After, without workers
+        run: pytest -q -n 0 tests/test_ci_flakes.py tests/test_logline.py tests/test_digest.py -v
+      - name: After, in the other zone, without workers and with two
+        run: |
+          sed -i 's/return "UTC0" if .*/return "EST-08"/' tests/conftest.py
+          git diff --stat
+          pytest -q -n 0 tests/test_ci_flakes.py tests/test_logline.py tests/test_digest.py -k "not four_hours"
+          pytest -q -n 2 tests/test_ci_flakes.py tests/test_logline.py tests/test_digest.py -k "not four_hours"
+          git checkout tests/conftest.py
+      - name: The smoke tests, which run without workers
+        run: pytest -m smoke --timeout=300
+
+  flaky:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, part: 1, rounds: 10}
+          - {os: ubuntu-latest, part: 2, rounds: 10}
+          - {os: ubuntu-latest, part: 3, rounds: 10}
+          - {os: ubuntu-latest, part: 4, rounds: 10}
+          - {os: windows-latest, part: 1, rounds: 5}
+          - {os: windows-latest, part: 2, rounds: 5}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv pip install --system -e . --group dev
+      - name: Five copies of the two files at once
+        shell: bash
+        env:
+          ROUNDS: ${{ matrix.rounds }}
+        run: |
+          mkdir -p ../said
+          for round in $(seq "$ROUNDS"); do
+            for copy in 1 2 3 4 5; do
+              pytest -q --numprocesses=auto --dist=loadgroup --timeout=300 -p no:cacheprovider --basetemp="../t$copy" \
+                tests/test_vaultscan.py tests/test_ui_live.py > "../said/$round-$copy.txt" 2>&1 &
+            done
+            wait
+            tail -qn 1 ../said/"$round"-*.txt
+          done
+          echo "== red ones, by test"
+          grep -h "^FAILED" ../said/*.txt | cut -d' ' -f2 | sort | uniq -c || true
+          echo "== the first red one's text"
+          first=$(grep -l "^FAILED" ../said/*.txt | head -1); [ -z "$first" ] || tail -150 "$first"
+          ! grep -h "^FAILED" ../said/*.txt | grep -E "a_second_write_of_the_same_size_in_the_same_tick_is_seen|an_old_doctor_result_is_asked_for_once"
