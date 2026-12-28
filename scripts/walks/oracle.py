@@ -798,7 +798,9 @@ class Judge:
             if not is_asked and not one.is_exact and not is_out:
                 self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"the browser asks before “{one.token}” goes with the page", "the tab closed without asking")
             self.typed.remove(one)
-        gone = self.shut_out(tab) or (", as its page took the server for gone" if look and STOPPED.search(look.out) else ", as its server was gone when the tab went" if not self.stage.pid
+        why_out = self.shut_out(tab)
+        """The server refuses the tab from now on. A page that wasn't told so yet sends its last words, and they are refused."""
+        gone = (why_out if is_out or not why_out else ", refused as the tab went") or (", as its page took the server for gone" if look and STOPPED.search(look.out) else ", as its server was gone when the tab went" if not self.stage.pid
                                       else {"failed": ", as the net was away when the tab went", "refused": ", refused as the tab went"}.get(look.barrier, "") if look else "")
         if is_asked and look:
             stays = [claim for claim in self.claims if claim.tab != tab or claim.verb == "sign out" or any(change["end"] == "done" for change in self.requests(claim, look))]
