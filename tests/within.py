@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 
 import pace
 
-NOTE = "took"
+TOOK, MISSED = "took", "missed"
 
 
 def in_short(text: str, kept: int = 1_000) -> str:
@@ -37,6 +37,8 @@ class Within:
         def said(what: str) -> str:
             return f"{what!r} took {took[what]:.3f} s, the limit on this machine is {limit:.3f} s{passes}"
 
-        self._note(NOTE, said(max(took, key=lambda what: took[what])))
-        slow = [said(what) for what in took if not took[what] < limit]
-        assert not slow, "; ".join(slow)
+        self._note(TOOK, said(max(took, key=lambda what: took[what])))
+        slow = "; ".join(said(what) for what in took if not took[what] < limit)
+        if slow:
+            self._note(MISSED, slow)
+        assert not slow, slow
