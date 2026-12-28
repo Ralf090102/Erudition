@@ -11,6 +11,7 @@ import contextlib
 import datetime as dt
 import hashlib
 import http.client
+import inspect
 import json
 import os
 import shutil
@@ -252,6 +253,21 @@ def is_link(path: Path) -> bool:
 
 TAILNET = "tail0000.ts.net"
 OWNER = "someone@example.com"
+
+
+def once_free(do: "Callable[[], Any]", within: float = 5) -> "Any":
+    """Windows opens no file in the moment in which another process puts a new
+    one in its place, and replaces none that is being read."""
+    last = time.monotonic() + within
+    while True:
+        try:
+            return do()
+        except PermissionError:
+            if time.monotonic() > last:
+                raise
+        time.sleep(0.01)
+
+
 STAND_IN = '''\
 """Stands in for `tailscale`: this machine's part of a made-up tailnet is the
 JSON file it is given, which each change of an entry writes. It answers as
@@ -262,8 +278,17 @@ import json, os, sys, time
 path, asked = sys.argv[1], sys.argv[2:]
 with open(path + ".calls", "a", encoding="utf-8") as log:
     log.write(json.dumps(asked) + "\\n")
-with open(path, encoding="utf-8") as file:
-    me = json.load(file)
+
+
+ONCE_FREE
+
+
+def held_in(at):
+    with open(at, encoding="utf-8") as file:
+        return json.load(file)
+
+
+me = once_free(lambda: held_in(path))
 plays, name = me["plays"], me["name"]
 
 
@@ -285,8 +310,7 @@ if asked == ["status", "--json"]:
     folder, others = os.path.dirname(path), {}
     for other in sorted(os.listdir(folder)):
         if other.endswith(".json") and os.path.join(folder, other) != path:
-            with open(os.path.join(folder, other), encoding="utf-8") as file:
-                peer = json.load(file)
+            peer = once_free(lambda: held_in(os.path.join(folder, other)))
             others[f"nodekey:{peer['name']}"] = {"HostName": peer["name"], "DNSName": peer["name"] + ".", "UserID": 7, "Online": peer["online"]}
     answers({"Version": "1.106.4", "BackendState": me["backend"], "MagicDNSSuffix": name.partition(".")[2],
              "Self": {"HostName": name, "DNSName": name + ".", "UserID": 7, "Online": True, **({"Tags": ["tag:x"]} if "tagged" in plays else {})},
@@ -313,7 +337,7 @@ else:
 me["serve"] = {part: held for part, held in serve.items() if held}
 with open(f"{path}.{os.getpid()}", "w", encoding="utf-8") as file:
     json.dump(me, file)
-os.replace(f"{path}.{os.getpid()}", path)
+once_free(lambda: os.replace(f"{path}.{os.getpid()}", path))
 if "after" in plays:
     time.sleep(60)
 print("Available within your tailnet:")
@@ -327,7 +351,7 @@ class Tailscale:
     def __init__(self, folder: Path, machine: str, login: str = OWNER):
         folder.mkdir(parents=True, exist_ok=True)
         self.machine, self.path, self.script = machine, folder / f"{machine}.json", folder / "tailscale.py"
-        self.script.write_text(STAND_IN, encoding="utf-8")
+        self.script.write_text(STAND_IN.replace("ONCE_FREE\n", inspect.getsource(once_free)), encoding="utf-8")
         name = f"{machine}.{TAILNET}"
         self._write({"name": name, "login": login, "backend": "Running", "certs": [name], "online": True, "serve": {}, "plays": []})
 
@@ -337,12 +361,12 @@ class Tailscale:
 
     @property
     def is_now(self) -> dict:
-        return json.loads(self.path.read_text(encoding="utf-8"))
+        return _held_in(self.path)
 
     def _write(self, me: dict) -> None:
         temp = self.path.with_suffix(".new")
         temp.write_text(json.dumps(me), encoding="utf-8")
-        os.replace(temp, self.path)
+        once_free(lambda: os.replace(temp, self.path))
 
     def becomes(self, **changed: object) -> None:
         self._write({**self.is_now, **changed})
@@ -440,8 +464,12 @@ def dialer(folder: Path, port: int) -> Callable[[str, int, float], socket.socket
     return dial
 
 
+def _held_in(path: Path) -> dict:
+    return json.loads(once_free(lambda: path.read_text(encoding="utf-8")))
+
+
 def _all_of(folder: Path) -> list[dict]:
-    return [json.loads(path.read_text(encoding="utf-8")) for path in folder.glob("*.json")]
+    return [_held_in(path) for path in folder.glob("*.json")]
 
 
 class _Certificates:
