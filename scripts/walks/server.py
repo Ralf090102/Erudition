@@ -873,7 +873,7 @@ class Walker:
         step: Step | None = None
         match kind:
             case "outside":
-                names = [one["what"] for one in self.map.around if one["do"] == "outside"]
+                names = [one["what"] for one in self.map.without_a_page if one["do"] == "outside"]
                 step = {"do": "outside", "what": self._least(lot, names, "", "{}"), "n": lot.randrange(10**4),
                         **({"about": lot.choice((tabs[tab].shown, tabs[tab].project))} if lot.random() < 0.6 else {})}
             case "read":

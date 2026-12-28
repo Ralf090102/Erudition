@@ -806,10 +806,11 @@ def test_what_happens_beside_the_page_gives_what_it_hides_a_mark(asks, n: int, s
     asks.about = "01-Projects/Shop/Shop.md"
     asks.anew()
     assert asks.about == ""
-    kept = {"the approved access is broken", "the account's access is taken away", "a file is held", "a note is written and held", "the vault is being written", around.STARTS, *around.THERE, *stay}
+    happens = {one["what"] for one in Map.load().without_a_page if one["do"] == "outside"}
+    kept = {"the approved access is broken", "the account's access is taken away", "a file is held", "a note is written and held", "the vault is being written", *stay}
     did = {}
     for what, do in around.OUTSIDE.items():
-        if what not in kept:
+        if what in happens - kept:
             did[what] = do(asks, n)
     assert without_a_mark(asks.vault.parent) == []
     assert sum(one is not None for one in did.values()) > 40, [what for what, one in did.items() if one is None]

@@ -118,6 +118,12 @@ class Map:
         return self._all("around")
 
     @cached_property
+    def without_a_page(self) -> list[dict[str, Any]]:
+        """What can happen while a server is asked and no browser shows its page:
+        no tab is there then, and Erudition runs on no other machine."""
+        return [one for one in self.around if one["do"] in ("outside", "server", "night", "bind") and not one.get("late") and not one.get("there")]
+
+    @cached_property
     def alone(self) -> list[dict[str, Any]]:
         return self._all("alone")
 
