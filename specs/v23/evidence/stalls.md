@@ -1,0 +1,34 @@
+# What the pauses found (v23/17)
+
+`pytest -p stalls --stalls=<seed>`, Ubuntu with Python 3.15 where nothing else is said.
+
+## The four known ones, and the fifth
+
+Seeds 1 to 100 for each, before the cures (714997bf) and in 0.25.0:
+
+| Row of the prd | Before | 0.25.0 | The same seed again, ten times on the Mac |
+|---|---|---|---|
+| 1, a file that counts as freshly written | all 100 | none | seed 1: 10 |
+| 2, a thread joins a group | 31 and 45 | none | 31: 10, 45: 10 |
+| 3, the walk's path of a group | 17, 24, 32, 33, 56, 92, 93, 95 | 12, 24, 33, 77, 92, 95: the fifth | 92: 10; 17: 5 |
+| 4, documents of one look | 19 of them | none | 1: 10 |
+
+With the fifth cured, row 3's two paths fall for none of the hundred. Under load alone (five copies at once, 20 runs each) none of the four fell once.
+
+## Five seeds over the whole suite
+
+About 18,500 tests for each seed, 17 to 22 minutes a shard. What fell, each judged by whether it is true of Erudition as released. **Nothing was lost and no account was told too much in any of them.**
+
+| Test | Seeds | What it took for granted | Cure |
+|---|---|---|---|
+| `test_changes.py::test_ten_tabs_share_one_build_while_a_note_changes` | 1, 2, 4, 5 | that ten questions come within the second that one look serves | a build for each look, counted by the time that went by |
+| `test_ui_live.py::test_t3_code_that_knows_later_is_asked_again_a_few_times_and_not_too_often` and three beside it | 1, 5 (and 03's runs under load) | that the first round of T3 Code's threads was over once 100 looks went by | it waits until the round asked about both threads. Behind it a small fault of Erudition's: a server whose watch began late asked T3 Code twice for one wish (`T3Watch._run`), which is cured |
+| `test_page_data.py::test_a_done_threads_word_holds_until_it_writes_and_only_while_the_watch_looks` | 1, 5 | that a round and the question after it lie within 0.3 s | the test moves the clock and waits for nothing |
+| `test_inputsread.py::test_asked_again_with_nothing_changed_it_reads_nothing` | 3, 5 | that the first answer is there at once and not "reading" for a moment | the builds are counted from the first full answer on |
+| `test_door.py::test_with_anything_else_between_tailscale_and_the_door_it_opens_nothing` | 2 | that `tailscale` answers within the 1 s that the test set for the one case in which it is silent | the short limit is for that case alone, and so in the test beside it |
+| `test_doctor_summarizer.py::test_an_unreadable_help_warns` | 3 | the same of `claude --help` | the same |
+| `test_syncing.py::test_a_turn_with_nothing_to_send_never_asks_the_network` | 4 | that git takes no time | git's own time is taken off what the turn may wait |
+| `test_model_concurrency.py::test_writers_never_lose_an_acknowledged_write` | 2, 4 | nothing: it starts hundreds of programs, and with each a second late it ran into pytest's 300 s | the plugin's: slow programs cost a test a minute at most |
+| `test_render_installed.py::test_cli_versions`, `test_doctor_summarizer.py::test_a_claude_that_cannot_start_warns_the_summarizer_and_fails_mcp` | 1, 2 | nothing: a file that is no program was run as a script by the shell that delayed it | the plugin's: such a file gets no pause |
+
+Each passes three times with the seeds it had fallen for.
