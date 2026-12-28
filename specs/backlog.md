@@ -85,6 +85,8 @@ Each has its path in `scripts/walks/paths/open/`, and why it waits stands in v22
 
 From the security review of v22/01 and 06 and from 06's critic. None of them shows an account more than it may see.
 
+- "Off" can lose to an "On" of the same few milliseconds while another program holds the switch's file: it says that the page is closed and that this can't be saved, and the page opens again. The switch shows "on". Older than v22's last round; seen only with a thread that was stopped on purpose. Cure: in `turn_on` clear `_off_is_unsaved` only while no "off" came since it began, in one step with `turn_off`'s setting of it (`door.py`).
+- Two reasons for which questions for news are refused in turn load each document again every 1.5 s, for as long as both last (`refused` in `live.js`).
 - A switch whose file can be read and not written says so in the system's own words ("The process cannot access the file because it is being used by another process").
 - **A pairing can be ended by a stranger's "no".** A program that stands in the place of the other machine's stopped page and answers "not paired" makes this machine forget the pairing; it has to be paired again. Keeping it isn't enough: Settings offers "Enter a code" only for a machine that isn't paired, and after a real removal there the other machine can't prove itself any more.
 - **A program on the same machine can use up a pairing code**, by guessing or by asking for its proofs. The person makes a new code.

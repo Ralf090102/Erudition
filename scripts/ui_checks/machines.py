@@ -1111,7 +1111,8 @@ def check_why_the_page_isnt_open_is_said_by_the_switch(site: Callable[..., Site]
 
 
 def check_what_is_tried_again_is_what_failed(site: Callable[..., Site]) -> None:
-    """Turning it off fails: "Try again" turns it off, not on."""
+    """Turning it off fails: "Try again" turns it off, not on. The same when
+    a reload lost the answer, and with it what the page remembers."""
     s = two(site)
     page = s.open(LAPTOP, at=MACHINES_TAB)
     row = page.locator("#set-pages")
@@ -1119,18 +1120,25 @@ def check_what_is_tried_again_is_what_failed(site: Callable[..., Site]) -> None:
     row.get_by_text("On, at https://").wait_for()
     asked: list[dict] = []
 
-    def fails_once(one: ThroughTheTailnet) -> None:
+    def fails_twice(one: ThroughTheTailnet) -> None:
         asked.append(one.request.post_data_json)
-        one.fulfill(SimpleNamespace(status=500), {"error": "The disk is full"}) if len(asked) == 1 else one.fallback()
+        if len(asked) == 2:
+            one.fulfill(SimpleNamespace(status=500), {"error": "The disk is full"})
+        elif len(asked) > 2:
+            one.fallback()
 
-    page.route("**/api/machines/switch", fails_once)
+    page.route("**/api/machines/switch", fails_twice)
     its_switch(page).click()
+    soon(page, lambda: len(asked) == 1)
+    page.reload()
+    row.get_by_text("The page wasn't turned off. Try again.").wait_for()
+    row.get_by_role("button", name="Try again").click()
     row.get_by_text("The disk is full.").wait_for()
     assert its_switch(page).is_checked()
     row.get_by_role("button", name="Try again").click()
     row.locator(".bad, [role=status]").wait_for(state="hidden")
     row.get_by_text("On, at https://").wait_for(state="hidden")
-    assert [one["on"] for one in asked] == [False, False]
+    assert [one["on"] for one in asked] == [False, False, False]
     assert not s.asks(page, "state")["on"] and not its_switch(page).is_checked()
     s.expects_no_answers()
 
