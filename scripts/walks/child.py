@@ -103,7 +103,11 @@ class Deadlines:
 def move_the_clock(clock: Clock, start: dt.datetime) -> None:
     """Each look at the date is a millionth of a second after the last one, as
     is each file that is written: two things that happen in one step still have
-    an order, and no two versions of a file the same time."""
+    an order, and no two versions of a file the same time. Nothing is swept
+    away as left over: beside a file with the disk's time, one that has the
+    walk's and is about to be renamed looks months old."""
+    from erudition import dailynote
+
     real, real_day = dt.datetime, dt.date
 
     class Meta(type(real)):  # type: ignore[misc]
@@ -135,6 +139,7 @@ def move_the_clock(clock: Clock, start: dt.datetime) -> None:
         replace(source, target, **more)
 
     os.replace = written_now
+    dailynote._LEFT_SECONDS = float("inf")  # type: ignore[assignment]
     dt.datetime, dt.date = Moved, MovedDay  # type: ignore[misc]
     time.monotonic = Deadlines(clock)  # type: ignore[assignment]
 

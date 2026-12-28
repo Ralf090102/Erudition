@@ -1202,3 +1202,30 @@ def test_a_silent_tailscale_is_waited_for_by_the_walks_clock(asks, owner) -> Non
     began, real = asks.elapsed, time.monotonic()
     said = owner("switch", on=True)
     assert "didn't answer" in said["why"] and asks.elapsed - began >= 5 and time.monotonic() - real < 10
+
+
+@forks
+def test_files_written_at_the_same_moment_dont_sweep_each_other_away(tmp_path) -> None:
+    """A walk dates each file by its own clock just before the rename. Months
+    lie between that and the disk's, by which a write tells what a killed one
+    left. The process stands in for the walk's server."""
+    writes = """
+import datetime as dt, sys, threading
+from pathlib import Path
+from walks import child
+from erudition import dailynote
+folder = Path(sys.argv[1])
+(folder / "clock").write_bytes(child.CLOCK.pack(0, 0, 0))
+child.move_the_clock(child.Clock(folder / "clock"), dt.datetime(2026, 3, 10, tzinfo=dt.timezone.utc))
+failed = []
+def write(name):
+    for n in range(300):
+        try: dailynote.write_atomic(folder, folder / name, str(n))
+        except OSError as error: failed.append(repr(error))
+threads = [threading.Thread(target=write, args=(name,)) for name in "abcd"]
+[one.start() for one in threads], [one.join() for one in threads]
+print(len(failed), failed[:1])
+"""
+    ran = subprocess.run([sys.executable, "-c", writes, str(tmp_path)], capture_output=True, text=True, timeout=120,
+                         env={**os.environ, "PYTHONPATH": os.pathsep.join(part for part in sys.path if part)})
+    assert ran.stdout.strip() == "0 []", ran.stdout + ran.stderr[-600:]

@@ -163,6 +163,8 @@ The eight hunts of fifteen minutes took 28,592 steps on the page and 6,799 of th
 - "Not saved" of a setting ended the claim of a person who signed out right after, so that the page's own word that they had signed out counted as a tab shut out for no reason (`signed-out-beside-a-setting-that-was-refused`).
 - A draft's words that are refused once their project's page is gone are owed on Home, which shows them, and not at the address without a view (`draft-refused-once-its-project-page-is-gone`). A page that loses them on the way is still found (`teeth.py`).
 
+A fourth came from CI, once in some thousand played paths: an answer 500, as a file that was being written had gone. The walk gives each file its own time, months before the disk's, right before the rename, and the write that ended beside it took that file for one that a killed program had left. Nothing is swept away in a walk any more. With the ordinary clock 6,000 writes, four at a time, lose none.
+
 | Seed | Minutes, walkers | Steps on the page (a minute for each walker) | Steps of the server alone | Known faults met | New | Of these true |
 |---|---|---|---|---|---|---|
 | `codes-a`, `--at machines` | 10, 2 | 633 (29) | – | 6 | 1 | 1: `R4-39`, which that hour had found too |
