@@ -1,7 +1,7 @@
 {
   "places": [
     {"name": "project", "is": "#/project/.*", "at": "#/project/{project}", "what": "a project: why, state, objectives, decisions, roadmap, inputs, activity, links", "follows": true, "late": {"app/Inputs": 62, "app/Roadmap": 62}},
-    {"name": "objectives", "is": "#/objectives.*", "at": "#/objectives", "what": "the open objectives of every project", "follows": false}
+    {"name": "objectives", "is": "#/objectives.*", "at": "#/objectives", "what": "the open objectives of every project", "follows": true}
   ],
   "controls": [
     {"k": "objective *", "does": "ticks an objective, or unticks it", "kind": "write", "on": ["project", "objectives", "thread", "note"]},

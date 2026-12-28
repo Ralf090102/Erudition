@@ -1,0 +1,13 @@
+{
+  "name": "A draft whose Daily was deleted is told as handled elsewhere, a moment after the discard of another one was refused",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/waiting", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "discard d1", "then": 1.0},
+    {"do": "outside", "what": "a Daily is deleted", "n": 58612, "then": 0},
+    {"do": "net", "tab": 0, "on": "write", "how": "refused", "then": 0, "status": 500},
+    {"do": "press", "tab": 0, "k": "approve d4", "then": 4.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

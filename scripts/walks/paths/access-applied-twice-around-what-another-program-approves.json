@@ -1,0 +1,14 @@
+{
+  "name": "Apply is pressed twice before its answer, and in between another program approves an access that gives back what the first press took: the second press does nothing, and the page claims nothing by it.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "go", "tab": 0, "at": "#/settings/access", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "tick acme professional/acme write", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "access look", "how": "click", "then": 0.4},
+    {"do": "net", "tab": 0, "on": "write", "how": "slow", "ms": 3000, "then": 0},
+    {"do": "press", "tab": 0, "k": "access apply", "how": "click", "then": 1.2},
+    {"do": "outside", "what": "a part of its access is taken away", "n": 50484, "then": 0},
+    {"do": "press", "tab": 0, "k": "access apply", "how": "click", "then": 1.2}
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "An account loses its access and has it back before its tab asked for anything: the tab goes on, as its login stands",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/objectives", "then": 1.0},
+    {"do": "outside", "what": "the account's access is taken away", "n": 63112, "then": 0.3},
+    {"do": "outside", "what": "its access is given back", "n": 35459, "then": 0},
+    {"do": "outside", "what": "a project's state changes", "n": 39436, "then": 0},
+    {"do": "outside", "what": "its access is given back", "n": 1, "then": 2.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "the transcript of a thread that asked and was answered is deleted: the rail counts the thread as long as the server tells of it",
+  "walker": "server",
+  "steps": [
+    {"do": "outside", "what": "a thread asks", "n": 8770, "about": "thread-shop"},
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "outside", "what": "a thread is answered", "n": 8770, "about": "thread-shop"},
+    {"do": "show", "tab": 0, "path": "01-Projects/Menu/Menu.md"},
+    {"do": "outside", "what": "a transcript is deleted", "n": 2011}
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "A discard doesn't reach the server, and pressed again it doesn't even leave the page: it says of the first time that nobody knows, and claims nothing",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "go", "tab": 0, "at": "#/waiting", "then": 1.0},
+    {"do": "net", "tab": 0, "on": "write", "how": "failed", "then": 0, "times": 2},
+    {"do": "press", "tab": 0, "k": "discard d9", "how": "click", "then": 9.0},
+    {"do": "outside", "what": "a file is held", "n": 50396, "then": 3.0},
+    {"do": "server", "what": "starts again", "then": 0},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "then": 0, "for": 9000},
+    {"do": "press", "tab": 0, "k": "discard d9", "how": "click", "then": 9.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

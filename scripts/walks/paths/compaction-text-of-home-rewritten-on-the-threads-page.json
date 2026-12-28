@@ -1,0 +1,13 @@
+{
+  "name": "A text for a compaction is typed on Home and written anew on the thread's own page, which has the same text in its field: the first one went by the person's hand",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "outside", "what": "a thread asks", "n": 7097},
+    {"do": "type", "tab": 0, "k": "compact text thread-bakery", "text": "typedx1x first"},
+    {"do": "press", "tab": 0, "k": "card thread-bakery", "how": "click"},
+    {"do": "type", "tab": 0, "k": "text compact thread-bakery", "text": "typedx2x second"},
+    {"do": "go", "tab": 0, "at": "#/", "then": 3.0},
+    {"do": "wait", "then": 3.0}
+  ]
+}

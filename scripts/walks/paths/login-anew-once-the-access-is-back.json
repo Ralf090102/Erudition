@@ -1,0 +1,13 @@
+{
+  "name": "An account's access goes and comes back, and its session opens the page again: the new tab is compared with one that has a login of today",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "tab": 0, "k": "rail memories", "how": "click"},
+    {"do": "outside", "what": "the account's access is taken away", "n": 10699},
+    {"do": "server", "what": "is killed"},
+    {"do": "server", "what": "starts"},
+    {"do": "outside", "what": "its access is given back", "n": 20443},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"}
+  ]
+}

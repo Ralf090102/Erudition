@@ -1,0 +1,14 @@
+{
+  "name": "A setting fails, and later the owner reads that a thread is not known: the one is no reason for the other",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/settings/appearance"},
+    {"do": "net", "tab": 0, "on": "write", "how": "failed"},
+    {"do": "press", "tab": 0, "k": "theme", "how": "ArrowDown"},
+    {"do": "go", "tab": 0, "at": "#/waiting"},
+    {"do": "outside", "what": "a thread asks", "n": 10019},
+    {"do": "press", "tab": 0, "k": "asked thread-bakery", "how": "click"},
+    {"do": "outside", "what": "the approved access is broken", "n": 56643}
+  ]
+}

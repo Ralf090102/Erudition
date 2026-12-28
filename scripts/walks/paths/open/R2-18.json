@@ -1,0 +1,15 @@
+{
+  "name": ["R2", "tick, refused in a view that doesn't show it", ""],
+  "also": [["R2", "move, refused in a view that doesn't show it", ""]],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "net", "tab": 0, "on": "write", "how": "held", "ms": 3000, "then": 0},
+    {"do": "press", "tab": 0, "k": "objective 01-Projects/Bakery/Bakery.md - [ ] Clean the oven", "then": 0.3},
+    {"do": "outside", "what": "a note's objectives are all removed", "n": 29664, "then": 0},
+    {"do": "go", "tab": 0, "at": "#/waiting"},
+    {"do": "wait", "then": 9.0}
+  ],
+  "expected": "the page says that it failed",
+  "seen": "the box was drawn as ticked, the server refused it after the person went on, and nobody is told: the refusal is kept for the view that shows the objective, and going back there drops it (`O.told` in `objectives.js`, `P.told` in `project.js`)"
+}

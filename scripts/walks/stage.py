@@ -68,15 +68,17 @@ class Look:
     "refused", "unsure" when the server says so itself, "failed" where it never
     left, "lost" where nobody heard of it."""
     known: dict[str, int] = field(default_factory=dict)
-    """When each question that had a good answer was asked last, by its path and what it was about."""
+    """When each question that had a good answer was asked last, by its path and what it was about: none that changes something."""
     missed: dict[str, int] = field(default_factory=dict)
     """The same of those that had none."""
-    waits: list[tuple[str, bool]] = field(default_factory=list)
-    """The questions that it waits for, and whether the net will never answer them."""
+    waits: list[tuple[str, bool, float | None]] = field(default_factory=list)
+    """The questions that it waits for, whether the net will never answer them, and when the page gives each up."""
     mute: list[str] = field(default_factory=list)
     """The questions that the server left without an answer, though it was there."""
     barrier: str = ""
     """What the next change would meet on its way to the server, as a step says it."""
+    born: float = 0
+    """When this page was loaded: another number says that it was loaded anew."""
     told: bool = True
     """Whether the server answered it since what it may not show changed."""
     writes: bool = False
@@ -177,6 +179,7 @@ class Stage(Ground):
             if self.pid or "net::ERR" not in str(error):
                 raise
             tab.is_away = True
+            tab.page.wait_for_url("chrome-error://**")  # it comes a moment after the error, and a closing asked for before is lost with the old page
 
     def _hears(self, tab: Tab, kind: str, text: str) -> None:
         if text == "walk: the page's last words":
@@ -224,7 +227,7 @@ class Stage(Ground):
     def _goes_on(self, seconds: float, is_last: bool) -> None:
         for tab in [self.only] if self.only else [*self.open_tabs(), *([self.fresh] if self.fresh else [])]:
             if not tab.page.is_closed():
-                tab.run("given => __walk.advance(...given)", [seconds * 1000, self.patience, is_last])
+                tab.run("given => __walk.advance(...given)", [self.elapsed * 1000, self.patience, is_last])
 
     def jump(self, seconds: float) -> None:
         super().jump(seconds)
@@ -280,7 +283,21 @@ class Stage(Ground):
     @contextmanager
     def reference(self, tab: Tab, at: str) -> Iterator[Tab]:
         """A new tab with the same rights, at the same address, come to from
-        the same view."""
+        the same view, once it drew that view. The login that it was given
+        before ends when its account has no access for a while, and doesn't
+        come back with it: then it gets another one."""
+        name = (tab.account, tab.thread)
+        was_there = name in self.beside
+        try:
+            fresh = self._brought_to(tab, at)
+            if was_there and not fresh.run("() => !!sessionStorage.getItem('key')"):
+                self.beside.pop(name).page.close()
+                fresh = self._brought_to(tab, at)
+            yield fresh
+        finally:
+            self.fresh = None
+
+    def _brought_to(self, tab: Tab, at: str) -> Tab:
         name = (tab.account, tab.thread)
         fresh, state = self.beside.get(name), tab.run("() => JSON.stringify(history.state)")
         if fresh is None:
@@ -299,7 +316,16 @@ class Stage(Ground):
         }""", [at, state, NOW_MS + (self.elapsed + self.jumped) * 1000, self.elapsed * 1000, opened])
         fresh.page.reload(wait_until="load")
         self.fresh = fresh
-        try:
-            yield fresh
-        finally:
-            self.fresh = None
+        self._comes_up(fresh)
+        return fresh
+
+    def _comes_up(self, fresh: Tab) -> None:
+        """Until the new tab drew its view, and measured it. One that never does
+        is compared as it is."""
+        self.settle(0)
+        for _ in range(10):
+            if fresh.run("() => __walk.isThere()"):
+                break
+            self.settle(1)
+        self.pass_time(0.1, only=fresh)
+        self.settle(0)

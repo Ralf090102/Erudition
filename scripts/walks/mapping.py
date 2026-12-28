@@ -286,7 +286,7 @@ def unmapped(whole: Map, keys: list[Drawn]) -> list[str]:
             seen.add(_shape(k))
             if _shape(k) not in known:
                 said.append(f"the map says that `{name[1]}` in {name[0]} can be `{k}`, which is neither a control there nor left out")
-    fixed = {f"#{found}" for found in re.findall(r'<(?:a|input|button)[^>]* id="([\w-]+)"', (SCRIPTS / "index.html").read_text(encoding="utf-8"))}
+    fixed = {f"#{found}" for found in re.findall(r'<(?:a|input|button)\b[^>]* id="([\w-]+)"', (SCRIPTS / "index.html").read_text(encoding="utf-8"))}
     said += [f"index.html has the control `{k}`, which isn't on the map" for k in sorted(fixed - known.keys())]
     of = {_shape(one.k): _shape(one.more["of"]) for one in whole.controls if "of" in one.more}
     said += [f"the map has `{k}`, which no script draws" for shape, k in known.items() if of.get(shape, shape) not in seen | fixed]
@@ -339,6 +339,8 @@ def title(one: dict[str, Any]) -> str:
     """What an entry of `around` or `moves` in the map is counted by."""
     if one["do"] == "server":
         return f"the server {one['what']}"
+    if one.get("late"):
+        return "it is late in the evening"
     return one.get("name") or one.get("what") or (f"key {one['key']}" if one["do"] == "key" else one["do"])
 
 
@@ -365,7 +367,7 @@ def render(whole: Map) -> str:
     lines += _table(("Step", "What it is"), [(one["do"] if one["do"] != "key" else f"key {one['key']}", one["does"]) for one in whole.moves])
     lines += ["Up to three tabs are open, of the owner and of a work account.", "", "## What happens beside the page", ""]
     lines += _table(("What", "In other words", "Matters most to", "Aimed at"), [
-        (one.get("name") or (f"the server {one['what']}" if one["do"] == "server" else one.get("what", one["do"])), _cell(one["does"]), ", ".join(one.get("on", ())), ", ".join(one.get("aims", ()))) for one in whole.around])
+        (title(one), _cell(one["does"]), ", ".join(one.get("on", ())), ", ".join(one.get("aims", ()))) for one in whole.around])
     lines += ["## Left out", ""]
     lines += _table(("Control", "Why"), [(_code(k), _cell(why)) for k, why in sorted(whole.left_out.items())])
     lines += ["## What only one tab knows", "", "Rule 4 leaves these out when it compares an open tab with a new one, besides the focus, the scroll place, what is folded and open edits.", ""]

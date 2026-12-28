@@ -14,8 +14,7 @@
     {"k": "look for pages", "why": "as `machine pages`"},
     {"k": "code", "why": "a heading that only holds the focus"},
     {"k": "paired", "why": "a heading that only holds the focus"},
-    {"k": "enter", "why": "a heading that only holds the focus"},
-    {"k": "#away", "why": "the strip above another machine's page, which is no control: `drawn` takes its `aside` for an `a`"}
+    {"k": "enter", "why": "a heading that only holds the focus"}
   ],
   "named": [
     {"in": "machines.js", "by": "key", "k": ["code", "paired", "enter"]}

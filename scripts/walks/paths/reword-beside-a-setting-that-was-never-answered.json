@@ -1,0 +1,16 @@
+{
+  "name": "Day or night is chosen and nobody answers, and an objective is reworded after that: the rail speaks of the one, and not of the other",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "net", "tab": 0, "on": "write", "how": "failed", "times": 2, "then": 0},
+    {"do": "press", "tab": 0, "k": "rail dark", "then": 0},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md", "then": 1.0},
+    {"do": "outside", "what": "a part of its access is taken away", "n": 64937, "then": 0},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "then": 0.4},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "Scrub typedx1x the oven", "then": 0.3},
+    {"do": "press", "tab": 0, "k": "save reword 1", "then": 4.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

@@ -1,6 +1,6 @@
 {
   "places": [
-    {"name": "memories", "is": "#/memories.*", "at": "#/memories", "what": "what agents remember, to change, delete and tidy", "follows": false}
+    {"name": "memories", "is": "#/memories.*", "at": "#/memories", "what": "what agents remember, to change, delete and tidy", "follows": true}
   ],
   "controls": [
     {"k": "mark seen", "does": "marks what is new as seen", "kind": "write", "on": ["memories"]},

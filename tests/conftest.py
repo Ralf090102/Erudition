@@ -38,15 +38,24 @@ settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
 
 def far_from_midnight(now: float) -> str:
     """The time zone for a run that begins at `now`, as `TZ` spells it: UTC, or eight hours east of it, where it is morning,
-    when the day in UTC ends within four hours. Only these two: tests with a fixed time in UTC fail in some others."""
-    return "UTC0" if now % 86400 < 20 * 3600 else "<east>-08"
+    when the day in UTC ends within four hours. Only these two: tests with a fixed time in UTC fail in some others. The
+    name has three letters, since Windows reads no other."""
+    return "UTC0" if now % 86400 < 20 * 3600 else "EST-08"
 
 
 # Tests read the day when they are loaded, and what Erudition writes later has the day of then: a run that crossed midnight
-# failed (CI, 2026-12-26). The workers take over the zone that the first process chose. Windows has no `tzset`.
+# failed (CI, 2026-12-26). The workers take over the zone that the first process chose.
 if hasattr(time, "tzset") and "PYTEST_XDIST_WORKER" not in os.environ:
     os.environ["TZ"] = far_from_midnight(time.time())
     time.tzset()
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_setupnodes(config, specs):
+    """Windows has no `tzset`: a process there has the zone that `TZ` named as it started. So the first one, which runs no
+    test, names it for its workers just before it starts them (CI, 2026-12-28). A run without workers keeps the machine's."""
+    if not hasattr(time, "tzset"):
+        os.environ["TZ"] = far_from_midnight(time.time())
 
 
 @pytest.hookimpl(hookwrapper=True)

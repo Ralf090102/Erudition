@@ -1,0 +1,15 @@
+{
+  "name": "A look chosen in the rail is saved, and in the same moment the next setting is refused, which a page on another view says to all: that refusal isn't about the look.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/settings/context", "then": 1.0},
+    {"do": "net", "tab": 0, "on": "write", "how": "slow", "ms": 3000, "then": 0},
+    {"do": "press", "tab": 0, "k": "breakdown_open all", "how": "click", "then": 0},
+    {"do": "press", "tab": 0, "k": "rail dark", "how": "click", "then": 1.2},
+    {"do": "type", "tab": 0, "k": "near_limit", "text": "70", "then": 0},
+    {"do": "go", "tab": 0, "at": "#/memories", "then": 1.0},
+    {"do": "net", "tab": 0, "on": "write", "how": "refused", "status": 503, "then": 0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

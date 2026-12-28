@@ -1,0 +1,14 @@
+{
+  "name": "Several drafts are approved at once while another program holds the project's note: none is called handled",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "k": "tick d5", "tab": 0, "how": "click"},
+    {"do": "press", "k": "tick d1", "tab": 0, "how": "click"},
+    {"do": "press", "tab": 0, "k": "bulk approve d1 d5", "how": "click"},
+    {"do": "outside", "what": "a note is written and held", "n": 35822, "about": "01-Projects/Bakery/Bakery.md - [ ] typedx24n25x and more of it and more of it and more of it and more of it and more of it and more of it and more of it and more of it and more of it and more of it and more of it and more of it"},
+    {"do": "go", "tab": 0, "at": "#/"},
+    {"do": "hide", "tab": 0},
+    {"do": "show", "tab": 0}
+  ]
+}

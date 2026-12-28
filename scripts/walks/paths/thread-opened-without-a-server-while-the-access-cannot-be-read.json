@@ -1,0 +1,11 @@
+{
+  "name": "A thread is opened while the server is gone, and the approved access can't be read when it is back: the server never tells the page of the thread, by its name",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "server", "what": "is killed", "then": 3.0},
+    {"do": "outside", "what": "the approved access is broken", "n": 95767},
+    {"do": "go", "tab": 0, "at": "#/thread/thread-bakery", "then": 3.0},
+    {"do": "server", "what": "starts", "then": 3.0}
+  ]
+}

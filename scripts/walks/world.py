@@ -35,16 +35,23 @@ HIDDEN, LENT, OWN = "zqh7", "zql4", "zqw9"
 one grant lends it, and of its own things, which end with its access."""
 LONG_TEXT = "{}" + " and more of it" * 12
 """What a person types now and then: longer than a line of the page."""
-LENT_LINE, OWN_DRAFT = f"{LENT}good", f"{OWN}holiday"
+LENT_LINE, OWN_DRAFT, OWN_MEMORY = f"{LENT}good", f"{OWN}holiday", f"{OWN}deploy"
 LOGGED = {LENT_LINE: "shared/menu", OWN_DRAFT: "professional/acme"}
 """The marks that stand in a line of the Log and in a draft, each with the zone
 of its project: whoever may log there is told of them."""
-HIDDEN_PLACES = ("01-Projects/Garden", "02-Archive", "Memory/", "System/machines", "System/access")
+HIDDEN_PLACES = ("01-Projects/Garden", "02-Archive", "Memory/", "Daily/", "System/", "-code-garden")
 """Paths the work account may never see, as an answer can name a note without a
-word of what stands in it."""
+word of what stands in it. Every other name and text that it may not see holds
+a mark (tests/test_walks.py goes through them)."""
+HIDDEN_NAMES = ("Beds", "Old-Oven", "hose.md", "names.md", "style.md", "tools.md", "twin.md")
+"""The files there whose own name has no mark, as an answer can name them without
+their folder."""
 ACCOUNT = "acme"
 BAKERY, GARDEN, MENU = (f"01-Projects/{name}/{name}.md" for name in ("Bakery", "Garden", "Menu"))
 OVEN, BEDS, SECRET = "01-Projects/Bakery/Oven.md", "01-Projects/Garden/Beds.md", f"01-Projects/Garden/{HIDDEN}plot.md"
+CELLAR = f"01-Projects/{HIDDEN}cellar/{HIDDEN}cellar.md"
+"""A project that no note names which the work account may read: its very name is
+hidden. The garden's stands in the bakery's note, as a link."""
 ASIDE = "01-Projects/Bakery/Bakery-Decisions.md"
 """Decisions that have a note of their own beside the project's."""
 DOUGH = f"01-Projects/Menu/{LENT}dough.md"
@@ -53,8 +60,9 @@ DAILY, EARLIER = "Daily/2026-03-10.md", "Daily/2026-03-05.md"
 SHOP, TALK = "thread-shop", "33333333-2222-4333-8444-555555555555"
 THREADS = {"thread-garden": "", "thread-shop": "", "thread-bakery": ACCOUNT}
 """Each thread with the account whose session is bound to it, "" for the owner."""
-BREAD, SWEET = "g-bread", "g-sweet"
-"""T3 Code's groups, which no thread is in at first."""
+BREAD, SWEET, OWNERS = "g-bread", "g-sweet", "g-owners"
+"""T3 Code's groups, which no thread is in at first. Only threads of the owner
+join the last."""
 RESTS = {"thread-rest": "", "thread-rest-shop": ACCOUNT}
 """Threads that were quiet since the day before, with whose they are. They are
 there once all threads were put into one group."""
@@ -89,6 +97,8 @@ Later text.
 - [ ] Holiday menu page
 - [ ] Ask for **prices**
 - [ ] Clean the oven
+  - The racks first.
+  - Then the door.
 - [ ] Order boxes
 - [ ] Order boxes
 ### Later
@@ -121,28 +131,28 @@ status: building
 blocked:
 ---
 
-# Garden
+# Garden {HIDDEN}garden
 
 ## Why
 Vegetables for the summer, {HIDDEN}why.
 
 ## State
-Two beds are dug.
+Two beds are dug, {HIDDEN}dug.
 
 ## Objectives
 ### Now
 - [ ] Check the two beds {HIDDEN}beds
-- [ ] Order seeds
-- [ ] Mend the hose
+- [ ] Order seeds {HIDDEN}order
+- [ ] Mend the hose {HIDDEN}mend
 ### Later
-- [ ] Compost
-- [ ] Fence
+- [ ] Compost {HIDDEN}compost
+- [ ] Fence {HIDDEN}fence
 
 ## Decisions
 - 2026-03-02: beans first, {HIDDEN}beans.
 
 ## Links
-- [[Beds]]
+- [[Beds|the beds {HIDDEN}link]]
 - [[{HIDDEN}plot]]
 """
 MENU_NOTE = f"""\
@@ -152,17 +162,33 @@ status: building
 blocked:
 ---
 
-# Menu
+# Menu {LENT}menu
 
 ## State
 Four cakes so far, {LENT}cakes.
 
 ## Objectives
 - [ ] Taste the plum cake {LENT}plum
-- [ ] Print the menu
+- [ ] Print the menu {LENT}print
 
 ## Links
 - [[Bakery]]
+"""
+CELLAR_NOTE = f"""\
+---
+type: project
+status: building
+blocked:
+---
+
+# Cellar {HIDDEN}shelves
+
+## State
+The shelves are up, {HIDDEN}up.
+
+## Objectives
+### Now
+- [ ] Label the jars {HIDDEN}jars
 """
 OVEN_NOTE = f"""\
 ---
@@ -197,6 +223,7 @@ Back to [[Bakery]].
 """
 LOG = {
     "2026-03-10": f"""\
+- [[{HIDDEN}cellar]] Put up the shelves {HIDDEN}put (manual) ^c1
 - [[Garden]] Checked the frost dates {HIDDEN}frost → Last frost around 20 April (manual) ^g1
 - [[Bakery]] Fixed the order form → Live, two orders resent (session, acme) ^s1
 - [[Bakery]] 22 commits → latest: tidy the form (auto:git) ^git-1
@@ -205,37 +232,38 @@ LOG = {
 {"".join(f"- [[Bakery]] Sold tray {i} → done (session, acme) ^t{i}" + chr(10) for i in range(6))}""",
     "2026-03-09": f"- [[Garden]] Sharpened the spade {HIDDEN}spade (manual) ^y1\n- [[Bakery]] Swept the shop (manual) ^y2\n- [[Bakery]] Washed the trays (manual) ^y3\n"
                   "- [[Bakery]] Paid the miller (manual) ^y4\n- [[Bakery]] Wrote to the baker (manual) ^y5\n",
-    "2026-03-08": "- [[Garden]] 1 commit → latest: add the seed list (auto:git) ^git-2\n",
-    "2026-03-05": f"- [[Garden]] Moved the seed list → Old list archived → kept a copy {HIDDEN}seeds (manual) ^g2\n- a line by hand\n",
-    "2026-02-20": "- [[Garden]] Too old for the page (manual) ^old\n",
+    "2026-03-08": f"- [[Garden]] 1 commit → latest: add the seed list {HIDDEN}commit (auto:git) ^git-2\n",
+    "2026-03-05": f"- [[Garden]] Moved the seed list → Old list archived → kept a copy {HIDDEN}seeds (manual) ^g2\n- a line by hand {HIDDEN}hand\n",
+    "2026-02-20": f"- [[Garden]] Too old for the page {HIDDEN}old (manual) ^old\n",
 }
 DRAFTS = {
     "2026-03-10": f"""\
 - [[Garden]] Labelled the photos {HIDDEN}photos → 41 photos (auto:session) ^d2
-- [[Garden]] Counted the pots (auto:session) ^d3
+- [[Garden]] Counted the pots {HIDDEN}pots (auto:session) ^d3
 - [[Bakery]] Printed new labels → 200 labels (auto:session) ^d4
 - [[Bakery]] Tried the rye bread → too dark (auto:session, acme) ^d5
 - [[Bakery]] Called the miller (auto:session, acme) ^d6
 - [[Bakery]] Cleaned the window (auto:session, acme) ^d7
 - [[Bakery]] Fixed the bell (auto:session, acme) ^d8
 """,
-    "2026-03-05": f"- [[Bakery]] Planned the holiday menu {OWN_DRAFT} (auto:session, acme) ^d1\n- [[Garden]] Drew the beds (auto:session) ^d9\n",
+    "2026-03-05": f"- [[Bakery]] Planned the holiday menu {OWN_DRAFT} (auto:session, acme) ^d1\n- [[Garden]] Drew the beds {HIDDEN}drew (auto:session) ^d9\n",
 }
 MEMORIES = {
-    "home/.claude/projects/-code-garden/memory/tools.md": f"---\nname: Garden tools\ndescription: Where they are, {HIDDEN}tools.\n---\n\nIn the shed.\n",
-    "home/.claude/projects/-code-garden/memory/hose.md": "---\nname: The hose\ndescription: It leaks.\n---\n\nIt leaks at the tap when the water is turned on too far, so open it half and close it at the wall before night.\n",
-    "home/.claude/projects/-code-garden/memory/twin.md": "---\nname: The hose again\ndescription: It leaks.\n---\n\nIt leaks at the tap when the water is turned on too far, so open it half and close it at the wall before night. Always.\n",
+    "home/.claude/projects/-code-garden/memory/tools.md": f"---\nname: Garden tools {HIDDEN}name\ndescription: Where they are, {HIDDEN}tools.\n---\n\nIn the shed, {HIDDEN}body.\n",
+    "home/.claude/projects/-code-garden/memory/hose.md": f"---\nname: The hose {HIDDEN}hose\ndescription: It leaks, {HIDDEN}leaks.\n---\n\nIt leaks at the tap {HIDDEN}tap when the water is turned on too far, so open it half and close it at the wall before night.\n",
+    "home/.claude/projects/-code-garden/memory/twin.md": f"---\nname: The hose again {HIDDEN}again\ndescription: It leaks, {HIDDEN}leaks.\n---\n\nIt leaks at the tap {HIDDEN}tap when the water is turned on too far, so open it half and close it at the wall before night. Always.\n",
     "home/.claude-acme/projects/-code-shop/memory/deploy.md":
-        f"---\nname: Deploying the shop\ndescription: How it goes live, {OWN}deploy.\n---\n\nPush to main, then wait for the oven page.\n",
+        f"---\nname: Deploying the shop\ndescription: How it goes live, {OWN_MEMORY}.\n---\n\nPush to main, then wait for the oven page.\n",
     "home/.claude-acme/projects/-code-shop/memory/labels.md": "---\nname: Labels\ndescription: Which printer.\n---\n\nThe small one in the back room takes the labels for the trays, and the large one jams on them when it is warm.\n",
     "home/.claude-acme/projects/-code-shop/memory/trays.md": "---\nname: Tray labels\ndescription: Which printer.\n---\n\nThe small one in the back room takes the labels for the trays, and the large one jams on them when it is warm. Really.\n",
-    "my-vault/Memory/style.md": f"---\nname: Writing style\ndescription: Short sentences {HIDDEN}style.\n---\n\nWrite short sentences about the oven.\n",
-    "my-vault/Memory/names.md": "---\nname: Names\ndescription: Who is who.\n---\n\nThe baker is Jo.\n",
+    "my-vault/Memory/style.md": f"---\nname: Writing style {HIDDEN}writing\ndescription: Short sentences {HIDDEN}style.\n---\n\nWrite short sentences {HIDDEN}short about the oven.\n",
+    "my-vault/Memory/names.md": f"---\nname: Names {HIDDEN}names\ndescription: Who is who, {HIDDEN}who.\n---\n\nThe baker is Jo, {HIDDEN}jo.\n",
 }
 INDEXES = {
-    "home/.claude/projects/-code-garden/memory/MEMORY.md": "- [Tools](tools.md): where they are\n- [The hose](hose.md): it leaks\n- [The hose again](twin.md): it leaks\n- [The gate](https://example.com/gate.md): elsewhere\n",
+    "home/.claude/projects/-code-garden/memory/MEMORY.md": "".join(f"- [{title}]({where}): {how} {HIDDEN}list\n" for title, where, how in (
+        ("Tools", "tools.md", "where they are"), ("The hose", "hose.md", "it leaks"), ("The hose again", "twin.md", "it leaks"), ("The gate", "https://example.com/gate.md", "elsewhere"))),
     "home/.claude-acme/projects/-code-shop/memory/MEMORY.md": "# What to know\n\n- [Deploy](deploy.md): how\n- [Labels](labels.md): which printer\n- [Trays](trays.md): which printer\n",
-    "my-vault/Memory/MEMORY.md": "- [Style](style.md): short sentences\n- [Names](names.md): who is who\n- [Style](style.md): said twice\n",
+    "my-vault/Memory/MEMORY.md": "".join(f"- {line} {HIDDEN}list\n" for line in ("[Style](style.md): short sentences", "[Names](names.md): who is who", "[Style](style.md): said twice")),
 }
 """The list that stands beside the memories of each folder."""
 MANIFEST = f"""\
@@ -381,7 +409,7 @@ class Goes(page_world.Transcript):
 
     def go_on(self) -> None:
         with open(self.path, "a", encoding="utf-8", newline="\n") as file:
-            file.write("".join(line + "\n" for line in self.lines))
+            file.write(marked("".join(line + "\n" for line in self.lines), self.path))
 
 
 def last_said(path: Path) -> dt.datetime:
@@ -396,15 +424,40 @@ def reads_elsewhere(log: Goes, vault: Path, home: Path, tokens: int) -> None:
     log.tool("mcp__my-notes__read_note", {"path": SECRET}, "x" * 24_000, tokens)
     log.tool("Read", {"file_path": str(vault / DOUGH)}, "x" * 28_000, tokens + 9_000)
     log.tool("Read", {"file_path": str(home / f".claude/{HIDDEN}rules.md")}, "x" * 32_000, tokens + 19_000)
-    log.tool("MultiEdit", {"file_path": str(vault / SECRET), "edits": [{"old_string": "the shed", "new_string": "the old shed"}]}, "ok", tokens + 20_000)
+    log.tool("MultiEdit", {"file_path": str(vault / SECRET), "edits": [{"old_string": f"the shed {HIDDEN}shed", "new_string": f"the old shed {HIDDEN}shed"}]}, "ok", tokens + 20_000)
 
 
 def looks_around(home: Path) -> None:
     """Each session ends with a command that the Story counts as routine."""
     for path in home.glob(".claude*/projects/-code/*.jsonl"):
         log = Goes(path, last_said(path), 0)
-        log.tool("Bash", {"command": "ls docs"}, "prices.md", 30_000)
+        log.tool("Bash", {"command": "ls docs" if path.is_relative_to(home / f".claude-{ACCOUNT}") else f"ls docs/{HIDDEN}docs"}, "prices.md", 30_000)
         log.go_on()
+
+
+BUILT = {
+    ".claude": {'"Plan the beds"': "plan", '"2 m"': "short", '"3 m"': "long", '"Measured the beds"': "measured", '"3 m each"': "each", '"python beds.py --length 3"': "python",
+                '"p"': "asked", '"Look into it"': "into", **{f'"And step {n}"': "step" for n in range(1, 11)}},
+    f".claude-{ACCOUNT}": {'"Not for acme"': "logged"},
+}
+"""What `page_world` writes into the sessions of each folder, with the mark that
+it gets here: the page's other tests read it as it is."""
+
+
+def marked(said: str, transcript: Path) -> str:
+    for text, what in next(them for config, them in BUILT.items() if config in transcript.parts).items():
+        said = said.replace(text, f'{text[:-1]} {HIDDEN}{what}"')
+    return said
+
+
+def mark(transcript: Path) -> None:
+    """Give what `page_world` wrote there its marks."""
+    transcript.write_text(marked(transcript.read_text(encoding="utf-8"), transcript), encoding="utf-8", newline="\n")
+
+
+def dusky(accent: str) -> str:
+    """A theme of the owner's own."""
+    return json.dumps({"name": f"Dusky {HIDDEN}dusky", "canvas": "#15161e", "accent": accent})
 
 
 def summed_up(log: page_world.Transcript, text: str) -> None:
@@ -421,16 +474,16 @@ def shop_session(vault: Path) -> page_world.Transcript:
     for i, rel in enumerate((BAKERY, OVEN, GARDEN, BEDS)):
         log.tool("mcp__my-notes__read_note", {"path": rel}, "x" * 24_000, 30_000 + 20_000 * i)
     log.compaction(167_000, 24_000)
-    summed_up(log, "The order form and its prices are looked at.")
-    edits = [{"old_string": "It runs at 200 degrees.", "new_string": "It runs at 220 degrees, and needs ten minutes to get there."},
-             {"old_string": "", "new_string": "Back to [[Bakery]]."}]
+    summed_up(log, f"The order form and its prices are looked at {HIDDEN}summary.")
+    edits = [{"old_string": f"It runs at 200 degrees {HIDDEN}was.", "new_string": f"It runs at 220 degrees, and needs ten minutes to get there {HIDDEN}now."},
+             {"old_string": "", "new_string": f"Back to [[Bakery]] {HIDDEN}back."}]
     log.tool("MultiEdit", {"file_path": str(vault / OVEN), "edits": edits}, "ok", 60_000)
-    page_world.launched(log, "toolu_look", "a1", "Look at the prices", in_the_background=False)
+    page_world.launched(log, "toolu_look", "a1", f"Look at the prices {HIDDEN}look", in_the_background=False)
     for n in range(8):
-        log.tool("Bash", {"command": f"python price.py --cake {n}"}, f"{n + 3} euro", 61_000 + n * 500)
-        log.tool("Read", {"file_path": f"docs/cake-{n}.md"}, "text", 61_200 + n * 500)
+        log.tool("Bash", {"command": f"python price.py --cake {n} --{HIDDEN}price"}, f"{n + 3} euro", 61_000 + n * 500)
+        log.tool("Read", {"file_path": f"docs/{HIDDEN}cake-{n}.md"}, "text", 61_200 + n * 500)
     log.tool("mcp__my-notes__read_note", {"path": BAKERY}, "x" * 24_000, 70_000)
-    log.tool("mcp__my-notes__append_log_line", {"project": "Bakery", "what": "Fixed the order form", "outcome": "Live"}, "Logged to …", 88_500)
+    log.tool("mcp__my-notes__append_log_line", {"project": "Bakery", "what": f"Fixed the order form {HIDDEN}fixed", "outcome": f"Live {HIDDEN}live"}, "Logged to …", 88_500)
     return log
 
 
@@ -467,14 +520,14 @@ def build(root: Path) -> None:
     shutil.rmtree(vault / "Daily")
     for day, log in LOG.items():
         ui_world.daily(vault, day, log, DRAFTS.get(day, ""))
-    for rel, text in {BAKERY: BAKERY_NOTE, GARDEN: GARDEN_NOTE, MENU: MENU_NOTE, OVEN: OVEN_NOTE,
-                      BEDS: f"---\ntype: note\n---\n\n# Beds\n\nTwo beds, each 3 m long, {HIDDEN}long. See [[Garden]].\n",
-                      SECRET: f"# Plot\n\nIt lies behind the shed, {HIDDEN}shed.\n",
+    for rel, text in {BAKERY: BAKERY_NOTE, GARDEN: GARDEN_NOTE, CELLAR: CELLAR_NOTE, MENU: MENU_NOTE, OVEN: OVEN_NOTE,
+                      BEDS: f"---\ntype: note\n---\n\n# Beds {HIDDEN}beds\n\nTwo beds, each 3 m long, {HIDDEN}long. See [[Garden]].\n",
+                      SECRET: f"# Plot {HIDDEN}plot\n\nIt lies behind the shed, {HIDDEN}shed.\n",
                       ASIDE: "# Bakery decisions\n\n- 2026-03-08: rye on Fridays alone.\n- 2026-01-20: no deliveries.\n",
-                      DOUGH: f"# Dough\n\nIt rests for an hour, {LENT}rests.\n",
-                      "02-Archive/Old-Oven.md": f"# Old oven\n\nThe oven before this one, {HIDDEN}old.\n",
-                      "00-Inbox/2026-03-09-seeds.md": f"---\n---\n\nAsk for seeds {HIDDEN}inbox\n",
-                      "System/erudition-themes/Dusky.json": '{"name": "Dusky", "canvas": "#15161e", "accent": "#9d8cf5"}'}.items():
+                      DOUGH: f"# Dough {LENT}dough\n\nIt rests for an hour, {LENT}rests.\n",
+                      "02-Archive/Old-Oven.md": f"# Old oven {HIDDEN}oven\n\nThe oven before this one, {HIDDEN}old.\n",
+                      f"00-Inbox/2026-03-09-{HIDDEN}seeds.md": f"---\n---\n\nAsk for seeds {HIDDEN}inbox\n",
+                      "System/erudition-themes/Dusky.json": dusky("#9d8cf5")}.items():
         ui_world.write(vault, rel, text)
     shutil.rmtree(vault / "Memory")
     for config in (".claude", ".claude-acme"):
@@ -483,9 +536,9 @@ def build(root: Path) -> None:
     for rel, text in {**MEMORIES, **INDEXES}.items():
         ui_world.write(here, rel, text)
     ui_world.doctor_result(vault, [
-        ui_world.check("skills", "fail", f"not linked: {HIDDEN}recipes", "erudition bootstrap"),
-        ui_world.check("commands", "fail", "git not found", "install it: brew install git"),
-        ui_world.check("version", "warn", "0.12.0 installed, the vault expects 0.13.0"), ui_world.check("host", "ok", "listed")])
+        ui_world.check("skills", "fail", f"not linked: {HIDDEN}recipes", f"erudition bootstrap {HIDDEN}bootstrap"),
+        ui_world.check("commands", "fail", f"git not found {HIDDEN}git", f"install it: brew install git {HIDDEN}brew"),
+        ui_world.check("version", "warn", f"0.12.0 installed, the vault expects 0.13.0 {HIDDEN}version"), ui_world.check("host", "ok", f"listed {HIDDEN}listed")])
     shop = shop_session(vault).save(home / ".claude")
     _bind(vault, SHOP, shop)
     page_world.subagent(shop, "a1", code / "Shop-Site", reads=[code / "Shop-Site/specs/board.md"], call="toolu_look")
@@ -494,10 +547,12 @@ def build(root: Path) -> None:
     log.go_on()
     (home / f".claude/{HIDDEN}rules.md").write_text("Speak plainly.\n", encoding="utf-8")
     looks_around(home)
+    for path in home.glob(".claude*/projects/**/*.jsonl"):
+        mark(path)
     for config in (".claude", ".claude-acme"):
         path = home / config / "settings.json"
         held = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        path.write_text(json.dumps({**held, "permissions": {"deny": ["mcp__weather"]}}, indent=2), encoding="utf-8")
+        path.write_text(json.dumps({**held, "permissions": {"deny": ["mcp__weather", "Bash(rm:*)", "Read(~/.keys/**)"]}}, indent=2), encoding="utf-8")
     for path in [*vault.rglob("*.md"), *home.rglob("*.md")]:
         os.utime(path, (page_world.NOTES_AT, page_world.NOTES_AT))
     _stand_ins(here / "bin")

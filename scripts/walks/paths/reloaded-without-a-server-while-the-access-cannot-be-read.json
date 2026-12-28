@@ -1,0 +1,14 @@
+{
+  "name": "A tab is loaded anew while its server is gone and its access cannot be read: its login stands, and once the server is back it says why it shows nothing",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "tab": 0, "k": "rail home", "how": "click"},
+    {"do": "press", "tab": 0, "k": "today project 01-Projects/Bakery/Bakery.md t2", "how": "click"},
+    {"do": "server", "what": "is killed"},
+    {"do": "outside", "what": "the approved access is broken", "n": 90306},
+    {"do": "reload", "tab": 0},
+    {"do": "server", "what": "starts"},
+    {"do": "reload", "tab": 0}
+  ]
+}
