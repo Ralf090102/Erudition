@@ -1,0 +1,12 @@
+{
+  "name": "The switch is pressed while its file is held, and the tab is reloaded just as the server gives up: the page still knows that it was turning on, and says that it wasn't turned.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 0},
+    {"do": "outside", "what": "a file is held", "n": 98235, "about": "machine pages", "then": 0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click", "then": 3.0},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "typedx1x bread", "send": true, "then": 1.6},
+    {"do": "reload", "tab": 0}
+  ]
+}

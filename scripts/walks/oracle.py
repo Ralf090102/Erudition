@@ -667,6 +667,10 @@ class Judge:
     shut_at: float = float("-inf")
     """When a person last pressed the switch off."""
     visits: dict[int, tuple[str, float]] = field(default_factory=dict)
+    turns: set[int] = field(default_factory=set)
+    """The tabs that turned the switch and haven't shown since that it came to rest."""
+    removes: dict[int, str] = field(default_factory=dict)
+    """The machine that each tab was last told to remove."""
     """The machine whose page a person asked for in each tab, and when by its clock."""
     trips: dict[int, tuple[str, Typed | None]] = field(default_factory=dict)
     """Where each tab was when it went to the other machine's page, and the line that stood in its field."""
@@ -731,9 +735,11 @@ class Judge:
         just loaded; `is_new`: by a login of its own."""
         for them in (self.pressed, self.refusals, self.no_more, self.mistaken, self.left, self.last, self.shown, self.shown_at, self.stopped, self.ticked, self.ticked_in, self.unkept,
                      self.opening, self.planned, self.syncs, self.unmet, self.visits):
+        turning = self._still_turns(tab)
             them.pop(tab, None)  # type: ignore[attr-defined]
         self.asked_empty = {one for one in self.asked_empty if one[0] != tab}
         for tabs in (self.broken, self.shaken, self.ticks, *([self.ended, self.barred, self.signs_out, self.doubtful] if is_new else [])):
+        self.pressed[tab] = set() if is_new else turning
             tabs.discard(tab)
 
     def leaves_the_trip(self, tab: int) -> None:
@@ -1833,8 +1839,7 @@ class Judge:
         elif step["do"] == "reload":
             self.shaken.discard(step["tab"])
             self.mistaken.pop(step["tab"], None)
-            was = self.last.get(step["tab"])
-            self.pressed[step["tab"]] = {key for key in self.pressed.get(step["tab"], ()) if key.startswith("machine pages") and was and was.door and was.door["turning"]}  # it keeps what it was turning to
+            self.pressed[step["tab"]] = self._still_turns(step["tab"])
             self.ticked_in.pop(step["tab"], None)
             self.unkept.pop(step["tab"], None)
         if step.get("what") == "the vault is being written":
@@ -1858,6 +1863,9 @@ class Judge:
         if self.stage.elapsed >= self.alone_at and tab not in self.shaken:
             self.shown[tab] = at
 
+        self.turns -= {tab for tab, look in before.items() if look.door and not look.door["turning"]}
+        if step["do"] == "press" and step["k"].startswith("machine pages"):
+            self.turns.add(step["tab"])
     # --- after a step ----------------------------------------------------------------
 
     def look(self, looks: dict[int, Look], is_quiet: bool) -> None:
@@ -1881,6 +1889,11 @@ class Judge:
                     self._say("R2", "sync", f"the page says “{says[0].strip()}”, so the remote has every note as it stands here", left)
             if self.planned.get(tab, ([], False))[1]:
                 them = [*self.planned[tab][0], self._access(world.WANTED)]
+    def _still_turns(self, tab: int) -> set[str]:
+        """What was pressed in this tab that its page still knows of once it is
+        loaded again: that it was turning the switch, until it showed an end."""
+        return {key for key in self.pressed.get(tab, ()) if key.startswith("machine pages") and tab in self.turns}
+
                 self.planned[tab] = them, not any(text == "What changes is shown" for _, _, text in look.said)
             self._codes(tab, look)
             self._visit(tab, look, is_quiet)
@@ -2806,7 +2819,7 @@ def _twice(judge: Judge, tab: Tab, look: Look, late: dict[str, float]) -> tuple[
 
     def asked(one: dict[str, Any], key: str) -> bool:
         path, by = one["asked"], one.get("by", "")
-        if by and by in judge.pressed.get(number, ()):
+        if by and any(pattern(by).fullmatch(one) for one in judge.pressed.get(number, ())):
             return True  # a page that finds no server doesn't get as far as its question
         about = key.partition(" ")[2] if path == "/api/compact" else ""
         return any(name.startswith(path) and about in name for name in (*look.known, *look.missed)) or any(one["path"].startswith(path) and about in one["body"] for one in look.sent)
