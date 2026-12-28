@@ -861,6 +861,78 @@ def test_a_closing_tab_is_judged_as_its_key_would_be(start_as, vault, tmp_path):
     assert leaves(again, theirs.key, "/api/capture", CAPTURED)[1]["reason"] == "access"
 
 
+# --- what a tab that nobody uses sends each second instead of its key (v23/10) ---------------
+
+
+def stands(server: Ui, key: str, path: str = "/api/ping", body: dict | None = None, value: str | None = None, method: str = "POST") -> tuple[int, dict]:
+    said = value if value is not None else f"{id_of(key)} {proof_for(key, f'http://127.0.0.1:{server.port}', 'standing')}"
+    given = body if body is not None or method == "GET" else {"page": "a", "nonce": NONCE}
+    status, text, _ = server.ask(method, path, given, X_Erudition_Key=None, X_Erudition_Standing=said)
+    return status, json.loads(text)
+
+
+def test_a_tab_hears_that_its_login_stands_with_the_servers_proof(start_as, vault):
+    """In one request, where any other takes two. An account is told by which
+    rights, as after a question of what changed."""
+    server = start_as("").login()
+    acme, origin = tab(server, vault, "acme"), f"http://127.0.0.1:{server.port}"
+    rights = json.loads(acme.ask("POST", "/api/changes", {"page": "a", "have": {}})[1])["rights"]
+    for page, more in ((server, {}), (acme, {"rights": rights})):
+        proven = {"version": erudition.__version__, "proof": proof_for(page.key, origin)}
+        assert stands(server, page.key) == (200, {"ok": True, **more, **proven})
+        assert stands(server, page.key, body={"page": "a"}) == (200, {"ok": True, **more})
+    for nonce in ("", "a" * 31, "G" * 32, "leaving", "standing", 7, [NONCE]):
+        status, said = stands(server, server.key, body={"page": "a", "nonce": nonce})
+        assert status == 400 and "proof" not in said, nonce
+
+
+def test_what_such_a_tab_sends_opens_nothing_else(start_as, vault):
+    server = start_as("").login()
+    asked = [("GET", "/api/home", None), ("GET", "/api/image?path=x.png", None), ("GET", "/api/context-settings", None), ("POST", "/api/refresh", {}),
+             ("POST", "/api/changes", {"page": "a", "have": {}}), ("POST", "/api/bye", {"page": "a"}), *(("POST", path, {}) for path in ui._ROUTES)]
+    assert len(asked) > 20
+    for method, path, body in asked:
+        status, said = stands(server, server.key, path, body, method=method)
+        assert status == 403 and set(said) == {"error", "reason"}, path
+
+
+def test_only_what_was_made_here_for_a_living_login_says_that_it_stands(start_as, vault):
+    server = start_as("").login()
+    acme, gone = tab(server, vault, "acme"), tab(server, vault, "personal")
+    gone.ask("POST", "/api/bye", {"page": "a", "sign_out": True})
+    here = f"http://127.0.0.1:{server.port}"
+    wrong = {
+        "another address": f"{id_of(server.key)} {proof_for(server.key, 'http://127.0.0.1:1', 'standing')}",
+        "another login": f"{id_of(server.key)} {proof_for(acme.key, here, 'standing')}",
+        "signed out": f"{id_of(gone.key)} {proof_for(gone.key, here, 'standing')}",
+        "the goodbye": f"{id_of(server.key)} {proof_for(server.key, here, 'leaving')}",
+        "the server's own proof": f"{id_of(server.key)} {proof_for(server.key, here)}", "the key": server.key, "nothing": ""}
+    for name, value in wrong.items():
+        status, said = stands(server, server.key, value=value)
+        assert (status, said.get("reason")) == (403, "login") and "proof" not in said, name
+    assert hello(server, id_of(server.key), "standing")[0] == 400, "anyone can ask the server for it"
+
+
+def test_a_tab_that_nobody_uses_is_judged_as_its_key_would_be(start_as, vault, tmp_path):
+    """At once while the server runs, and after one that wasn't there when the
+    other account's session began."""
+    server = start_as("").login()
+    beside, later, theirs = tab(server, vault, "personal", "t-1"), tab(server, vault, "personal", "t-2"), tab(server, vault, "acme")
+    assert {stands(server, page.key)[0] for page in (beside, later, theirs)} == {200}
+    ui.tell_bound(vault, "acme", "t-1")
+    assert stands(server, beside.key)[1]["reason"] == "login" and stands(server, later.key)[0] == 200
+    lock = (vault / access.LOCK_PATH).read_bytes()
+    quits(server, vault)
+    session_starts(tmp_path, vault, ".claude-acme", "t-2")
+    ui_world.break_lock(vault)
+    again = start_as("").ready()
+    assert stands(again, later.key)[0] == 503
+    (vault / access.LOCK_PATH).write_bytes(lock)
+    assert stands(again, later.key)[1]["reason"] == "login"
+    approved_without_acme(vault)
+    assert stands(again, theirs.key)[1]["reason"] == "access"
+
+
 # --- logins of the door (v22/01) --------------------------------------------------------------
 #
 # `open_door` is tests/test_ui_server.py's: my-laptop with its switch on, and desk-pc paired with it.
@@ -1063,6 +1135,20 @@ def test_a_tab_at_the_door_keeps_its_machine_paired(open_door):
     open_door.server.session.clock = lambda: now + 6 * DAY
     assert looks(tab) == (200, None)
     assert [one.used for one in open_door.server.host.pairings()] == [dt.datetime.fromtimestamp(now + 6 * DAY, dt.timezone.utc).date()]
+
+
+def test_a_tab_at_the_door_that_nobody_uses_is_heard_there_and_counts_as_open(open_door):
+    tab, session = open_door.tab(), open_door.server.session
+    keyless = Client(open_door.door, open_door.ways_in["door"])
+
+    def pings(origin: str) -> int:
+        standing = ("X-Erudition-Standing", f"{id_of(tab.key)} {proof_for(tab.key, origin, 'standing')}")
+        return keyless.ask("POST", "/api/ping", {"page": "a", "nonce": NONCE}, standing)[0]
+
+    assert pings(open_door.server.origin) == 403 and not session.has_pages()
+    assert pings(open_door.address) == 200 and session.has_pages()
+    removed(open_door)
+    assert pings(open_door.address) == 403
 
 
 def test_a_tab_that_closes_at_the_door_sends_what_it_held(open_door, vault):

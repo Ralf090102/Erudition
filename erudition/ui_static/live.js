@@ -1,17 +1,18 @@
 /* A page that is left open shows what changes (v21/25), and is drawn again
    without taking anything out of a person's hands. Once a second, while
-   the tab is seen and logged in, one question names every document that is
-   shown with its tag, and each that has another tag by now is loaded. This is
+   the tab is seen, used and logged in, one question names every document that
+   is shown with its tag, and each that has another tag by now is loaded. This is
    the one place that asks whether anything changed: a view says what it
    follows, and a document it loads by itself goes through `loading` too. What
    else a view shows is told to `beside`, which asks for it again. */
 
-import {S, $, draw} from "./state.js";
+import {S, $, draw, isUnfinished} from "./state.js";
 import {h} from "./dom.js";
-import {READ_MS, question, rightsChanged, tagOf} from "./server.js";
+import {READ_MS, question, rightsChanged, stands, tagOf} from "./server.js";
 
 const EVERY_MS = 1_000, LOAD_MS = 1_500, LIMIT_MS = 5_000, LONGEST_MS = 40_000, SELDOM_MS = 60_000, UNTOLD_MS = 10_000;
 const loads = new Map();
+const QUIET_AFTER_MS = 5 * 60_000, QUIET_EVERY_MS = 15_000;
 let shown = () => [], timer = 0, asking = false, atOnce = false, rights;
 
 /* `topics()` gives what the page shows now, each `{name, held(),
@@ -72,9 +73,40 @@ const seen = () => document.visibilityState === "visible" && S.key && S.entry &&
 const tag = topic => tagOf(topic.held()) ?? "";
 /* Asked now, or as soon as the question that is under way is answered. */
 export function askNow() {
+  askedIn = null;
   if (asking) atOnce = true;
   else next(0);
 }
+
+/* A page that nobody has touched for five minutes is quiet. It can't tell in
+   another way that nobody sees it: T3 Code says of a tab that isn't on the
+   screen that it is visible and has the focus. A quiet page asks at the
+   quarters of the clock's minute, so that all of a machine do it at one moment
+   and share what the server finds. In between it asks once a second whether
+   its login still stands, since another account's session can start in its
+   thread. What a person began here and what isn't finished counts as use, and
+   what a script did doesn't. A browser says that a resting pointer moved when
+   the page did so below it, and that an element has the focus. */
+let touchedAt = performance.now(), askedIn = null, pointerAt = "";
+const isQuiet = () => performance.now() - touchedAt >= QUIET_AFTER_MS;
+const quarter = () => Math.floor(Date.now() / QUIET_EVERY_MS);
+function touched(event) {
+  if (!event.isTrusted) return;
+  const wasQuiet = isQuiet();
+  touchedAt = performance.now();
+  if (wasQuiet) askNow();
+}
+for (const what of ["pointerdown", "wheel", "keydown"]) addEventListener(what, touched, {capture: true, passive: true});
+addEventListener("pointermove", event => {
+  const at = `${event.screenX} ${event.screenY}`;
+  if (!event.isTrusted || at === pointerAt) return;
+  pointerAt = at;
+  touched(event);
+}, {capture: true, passive: true});
+addEventListener("focus", event => { if (event.target === window) touched(event); });
+addEventListener("pageshow", event => { if (event.persisted) touched(event); });
+document.addEventListener("visibilitychange", event => { if (document.visibilityState === "visible") touched(event); });
+
 function next(wait) {
   clearTimeout(timer);
   timer = setTimeout(ask, wait);
@@ -83,18 +115,25 @@ async function ask() {
   let wait = EVERY_MS;
   asking = true;
   try {
-    if (seen()) wait = await compare();
+    if (isUnfinished()) touchedAt = performance.now();
+    if (seen()) wait = isQuiet() && askedIn === quarter() && await isAsBefore() ? EVERY_MS : await compare();
   } finally {
     asking = false;
-    next(atOnce ? 0 : wait);
+    next(atOnce ? 0 : isQuiet() ? Math.min(wait, QUIET_EVERY_MS - Date.now() % QUIET_EVERY_MS) : wait);
     atOnce = false;
   }
+}
+/* False once the account may see something else than when it was last told. */
+async function isAsBefore() {
+  const said = await stands();
+  return !rights || !said.rights || said.rights === rights;
 }
 /* Loads what changed, and says when to ask again. A question that the server
    refuses says nothing of any document: each is loaded once, so its view says
    what is wrong, and then not again until a question is answered, or refused for
    another reason. */
 async function compare() {
+  askedIn = quarter();
   const had = new Map(shown().map(topic => [topic.name, tag(topic)]));
   const said = await question(Object.fromEntries(had));
   if (!said || !seen()) return EVERY_MS;
@@ -110,7 +149,9 @@ async function compare() {
   }
   const waits = shown().filter(topic => had.has(topic.name))
     .map(topic => said.error ? refused(topic, said) : changed(topic, had.get(topic.name), said.tags[topic.name]));
-  return Math.min(EVERY_MS, ...waits);
+  const wait = Math.min(EVERY_MS, ...waits);
+  if (wait < EVERY_MS) askedIn = null;
+  return wait;
 }
 /* What the answer means for one topic, and in how long it may be loaded. An
    answer is about the document that was named: one loaded or asked for since

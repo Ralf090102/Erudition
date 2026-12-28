@@ -356,7 +356,7 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 | 07 | [real-run](v23/tickets/07-real-run/prd.md) | ready | 01 to 06; counts while 08 to 14 are built | 7 |
 | 08 | [measure](v23/tickets/08-measure/prd.md) | built, the PC's numbers and the server's while a page is used to come: `hook_speed.py` gives real hook times from transcripts, the two frequent hooks' own time beside a bare Python, and the page server's share of a core (9.6% where `top` said 9.5%); `tabs_replay.py` plays 18 tabs, each case within a fifth of its middle one in three runs. A built vault is the same before and after, and of 17 names looked for in the output none was there. On the quiet Mac 0.25.0 already meets three of the plan's targets in milliseconds, so 10 to 13 are held to its shares | 05, 17 | 9 |
 | 09 | one-look | dropped 2026-12-26, before it was signed: v23's D15 | – | – |
-| 10 | [quiet-tabs](v23/tickets/10-quiet-tabs/prd.md) | ready | 08 | 10 |
+| 10 | [quiet-tabs](v23/tickets/10-quiet-tabs/prd.md) | built, its numbers on the quiet Mac to come | 08 | 10 |
 | 11 | [lean-hooks](v23/tickets/11-lean-hooks/prd.md) | ready | 10 | 11 |
 | 12 | [session-start](v23/tickets/12-session-start/prd.md) | ready | 11 | 12 |
 | 13 | [stop](v23/tickets/13-stop/prd.md) | ready | 12 | 13 |

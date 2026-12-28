@@ -1058,7 +1058,7 @@ def world(browser: Browser) -> Iterator[Callable[..., Site]]:
             is_over(folder)
 
 
-VIEWS = ("shell", "home", "thread", "project", "settings", "views", "machines")
+VIEWS = ("shell", "home", "thread", "project", "settings", "views", "machines", "quiet")
 
 
 def all_checks() -> list[tuple[str, Callable[..., None]]]:

@@ -11,7 +11,8 @@ home and Tailscale are left alone.
 
 A tab is what a page beside a thread asks over HTTP, each request with the proof (`/api/hello`) before it. One in use asks
 once a second what changed and loads that. A quiet one asks that every 15 seconds, all quiet ones at one moment, and once a
-second whether its login stands (`/api/ping`). The clock starts once every tab has loaded and asked for a while.
+second whether its login stands (`/api/ping`): by one request that needs no proof before it, where the server knows of that,
+as 0.26.0's does. The clock starts once every tab has loaded and asked for a while.
 
 Two runs at once are the way to compare: a machine's load moves both. The share is the server's own processor time; what
 it starts (git, the stand-ins) isn't in it."""
@@ -148,6 +149,11 @@ class Tab:
         self.topics = {f"thread:{thread}": ("/api/thread", {"thread": thread}), f"settings:{thread}": (f"/api/context-settings?thread={thread}", None),
                        "home": ("/api/home?poll=1", None), "look": ("/api/look", {})}
         self.tags: dict[str, str] = {}
+        self.known = hashlib.sha256(key.encode()).digest()
+        self.is_heard_without_its_key = True
+
+    def _proof(self, nonce: str) -> str:
+        return hmac.new(self.known, f"{nonce} http://127.0.0.1:{self.port}".encode(), "sha256").hexdigest()
 
     def _asked(self, path: str, body: object, headers: dict[str, str]) -> tuple[str, dict[str, Any]]:
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
@@ -164,9 +170,9 @@ class Tab:
 
     def ask(self, path: str, body: object = None, follows: bool = False) -> tuple[str, dict[str, Any]]:
         """After the proof that this is the server that gave the key, as `server.js` asks for it."""
-        known, nonce = hashlib.sha256(self.key.encode()).digest(), secrets.token_hex(16)
-        _, said = self._asked("/api/hello", {"id": known.hex()[:16], "nonce": nonce}, {})
-        if said["proof"] != hmac.new(known, f"{nonce} http://127.0.0.1:{self.port}".encode(), "sha256").hexdigest():
+        nonce = secrets.token_hex(16)
+        _, said = self._asked("/api/hello", {"id": self.known.hex()[:16], "nonce": nonce}, {})
+        if said["proof"] != self._proof(nonce):
             raise hook_speed.CantMeasure("the server's proof is a wrong one.")
         return self._asked(path, body, {"X-Erudition-Key": self.key, **({"X-Erudition-Follows": "1"} if follows else {})})
 
@@ -180,7 +186,15 @@ class Tab:
             self.load(topic, follows=True)
 
     def ping(self) -> None:
-        self.ask("/api/ping", {"page": self.id, "thread": self.thread})
+        body, nonce = {"page": self.id, "thread": self.thread}, secrets.token_hex(16)
+        if self.is_heard_without_its_key:
+            try:
+                _, said = self._asked("/api/ping", {**body, "nonce": nonce}, {"X-Erudition-Standing": f"{self.known.hex()[:16]} {self._proof('standing')}"})
+                if said["proof"] == self._proof(nonce):
+                    return
+            except hook_speed.CantMeasure:
+                self.is_heard_without_its_key = False
+        self.ask("/api/ping", body)
 
 
 class Play:

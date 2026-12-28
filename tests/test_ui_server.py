@@ -1435,14 +1435,15 @@ def test_stats_prints_what_the_running_server_did_in_numbers_only(start, vault, 
     page = start(split_after=3600).login()
     page.settled() if account == "personal" else page.home()
     before = stats()
-    assert list(before) == ["vault files read", "vault walks", "documents built", "documents sent", "bytes sent", "questions"]
+    assert list(before) == ["vault files read", "vault walks", "documents built", "documents sent", "bytes sent", "questions", "pings"]
     assert all(type(number) is int for number in before.values()) and before["questions"] == 0
     status, text, _ = page.ask("GET", "/api/home?poll=1")
     page.ask("POST", "/api/changes", {"page": "tab-1", "have": {"home": ""}})
     page.ask("POST", "/api/changes", {"page": "tab-1", "have": {"home": ""}})
+    page.ask("POST", "/api/ping", {"page": "tab-1"})
     now = stats()
     told = {name: now[name] - before[name] for name in now}
-    assert (status, told["questions"], told["documents sent"]) == (200, 2, 1)
+    assert (status, told["questions"], told["pings"], told["documents sent"]) == (200, 2, 1, 1)
     assert told["documents built"] <= 1, "one, where the machine is so slow that a moment Home counts to has come"
     assert told["bytes sent"] >= len(text.encode()) and told["vault files read"] == 0 and told["vault walks"] <= 3
     assert page.process.poll() is None

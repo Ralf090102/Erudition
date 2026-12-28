@@ -2,7 +2,7 @@
    that sums them up. This machine's row says which version it uses, and its
    button installs another (`updatePart`). */
 
-import {S, address, draw, drawSoon, here, passFocus} from "./state.js";
+import {S, address, draw, drawSoon, here, holds, passFocus} from "./state.js";
 import {h, btn, muted, table, stateText, tag, failed, copyButton, doItThere} from "./dom.js";
 import {plural, moment, ago} from "./format.js";
 import {call, keep, kept} from "./server.js";
@@ -98,6 +98,7 @@ function outcome() {
   if (update.installed === awaited) notify(`Erudition ${awaited} is in use now${S.elsewhere ? ` on ${S.elsewhere.host}` : ""}.`);
 }
 addEventListener("home-changed", outcome);
+holds({runs: () => !!kept("installing")});
 
 /* This machine's version is the one in use now, whatever its last report
    said. */

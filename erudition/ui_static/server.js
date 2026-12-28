@@ -2,7 +2,8 @@
    key that only this tab's storage holds, with the thread it was made for.
    The key goes out only to a server that has just proved it knows its hash:
    once ours has stopped, any program can take the address. A tab that closes
-   or reloads has no time to ask, so what it sends goes without the key. */
+   or reloads has no time to ask, so what it sends goes without the key. So does
+   what one that nobody uses sends each second, whose answer holds the proof. */
 
 import {S, $, edits, holds, isWaiting} from "./state.js";
 import {time, unsure} from "./format.js";
@@ -126,12 +127,15 @@ export function parting() {
 
 /* `farewell` is what a tab that closes or reloads says instead of its key. It
    is made at a right proof, for this address, and the server takes it for the
-   goodbye, a line for the inbox and drafts only. */
-let proving = null, asking = 0, farewell = null, returned = () => {}, isUnsaved = () => false;
+   goodbye, a line for the inbox and drafts only. `standing` is made with it:
+   `word`, which is good for a ping alone, and `proves`, the right answer to a
+   nonce. */
+let proving = null, asking = 0, farewell = null, standing = null, returned = () => {}, isUnsaved = () => false;
 /* `back` runs when the server is there again after it was gone; `unsaved`
    says whether a reload would take something that a person typed or did. */
 export const onReturn = (back, unsaved) => { [returned, isUnsaved] = [back, unsaved]; };
 const hex = bytes => [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+const newNonce = () => hex(crypto.getRandomValues(new Uint8Array(16)));
 
 /* What is asked at the same time shares one proof: true, false when the page
    already says why there is none, null when nobody answered. */
@@ -145,7 +149,7 @@ const isNobody = answer => isAway() && !answer.ok && !answer.headers.get("Conten
    storage holds to the page of that program. */
 async function hello() {
   const key = S.key, text = new TextEncoder(), hash = await crypto.subtle.digest("SHA-256", text.encode(key));
-  const id = hex(hash).slice(0, 16), nonce = hex(crypto.getRandomValues(new Uint8Array(16)));
+  const id = hex(hash).slice(0, 16), nonce = newNonce();
   let answer;
   try {
     answer = await fetch("/api/hello", {method: "POST", headers: {"Content-Type": "application/json"}, redirect: "manual",
@@ -157,7 +161,7 @@ async function hello() {
   const said = answer.ok ? await answer.json().catch(() => null) : null;
   const secret = await crypto.subtle.importKey("raw", hash, {name: "HMAC", hash: "SHA-256"}, false, ["sign"]);
   const says = async word => hex(await crypto.subtle.sign("HMAC", secret, text.encode(`${word} ${location.origin}`)));
-  const right = await says(nonce), leaving = await says("leaving");
+  const right = await says(nonce), leaving = await says("leaving"), stays = await says("standing");
   if (S.out || S.key !== key) return false;
   if (said?.proof !== right) {
     dropKey();
@@ -166,6 +170,7 @@ async function hello() {
     return false;
   }
   farewell = `${id} ${leaving}`;
+  standing = {word: `${id} ${stays}`, proves: says};
   answered = performance.now();
   const wasGone = S.gone;
   if (wasGone) keep("key", key);
@@ -232,9 +237,9 @@ function unanswered(isOneOfMany, asked) {
    something changed says so: what the server found then is new enough. `change`
    is what `body` changes (below); one that `isAskedAgain` when nobody answers
    says nothing yet. */
-export async function ask(path, body, {keepalive = false, leaving = keepalive, limit = path === CHANGES ? HELLO_MS : null, follows = false, change = null, isAskedAgain = false} = {}) {
+export async function ask(path, body, {keepalive = false, leaving = keepalive, limit = path === CHANGES ? HELLO_MS : null, isOneOfMany = path === CHANGES, follows = false, change = null, isAskedAgain = false} = {}) {
   const login = path === "/api/login", asked = performance.now();
-  const noAnswer = isOneOfMany => isAskedAgain ? null : unanswered(path === CHANGES || isOneOfMany, asked);
+  const noAnswer = isGivenUp => isAskedAgain ? null : unanswered(isOneOfMany || isGivenUp, asked);
   if ((!S.key || S.out) && !login) return null;
   if (!login && leaving && (S.gone || !farewell)) return null;
   if (!login && !leaving) {
@@ -342,6 +347,20 @@ export const question = async have => {
   return said.error && !said.status ? null : said;
 };
 export const ping = () => ask("/api/ping", {page: PAGE, thread: S.thread});
+/* The ping of a page that nobody uses (live.js): whether its login still
+   stands, by one request where any other takes two. Whatever comes that isn't
+   this version's right answer says nothing, not even no: the page then asks as
+   it does for anything else, one time of many, and hears what is wrong. */
+export async function stands() {
+  const body = {page: PAGE, thread: S.thread}, nonce = newNonce();
+  const said = !standing || !S.key || S.out ? null : await fetch("/api/ping", {method: "POST", redirect: "manual", signal: AbortSignal.timeout(HELLO_MS),
+    headers: {"Content-Type": "application/json", "X-Erudition-Standing": standing.word}, body: JSON.stringify({...body, nonce})})
+    .then(answer => answer.ok ? answer.json() : null).catch(() => null);
+  if (said?.version !== VERSION || said.proof !== await standing.proves(nonce)) return told("/api/ping", body, {limit: READ_MS, isOneOfMany: true});
+  missed = 0;
+  answered = performance.now();
+  return said;
+}
 /* `signOut` ends the key on the server too; a closing or reloading tab keeps it. */
 export const bye = (signOut = false) => ask("/api/bye", {page: PAGE, thread: S.thread, ...(signOut ? {sign_out: true} : {})}, {keepalive: true, leaving: !signOut});
 export const count = what => ask("/api/count", {what}, {keepalive: true, leaving: false});
