@@ -1,0 +1,29 @@
+{
+  "name": "A new objective, other words of an objective and of a memory are sent while their files are held, and each form is dropped before its answer is there: the server refuses all three, and nobody is owed a word of it.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md", "then": 1.0},
+    {"do": "outside", "what": "a file is held", "n": 9, "about": "01-Projects/Bakery/Bakery.md", "then": 0},
+    {"do": "press", "tab": 0, "k": "add 01-Projects/Bakery/Bakery.md", "how": "click", "then": 0.4},
+    {"do": "type", "tab": 0, "k": "text add 01-Projects/Bakery/Bakery.md", "text": "Order typedx1x flour", "then": 0.3},
+    {"do": "press", "tab": 0, "k": "save add 01-Projects/Bakery/Bakery.md", "how": "click", "then": 0.4},
+    {"do": "key", "tab": 0, "key": "Escape", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "drop add 01-Projects/Bakery/Bakery.md", "how": "click", "then": 14.0},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0.4},
+    {"do": "outside", "what": "a file is held", "n": 9, "about": "01-Projects/Bakery/Bakery.md", "then": 0},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "Holiday typedx2x page", "then": 0.3},
+    {"do": "press", "tab": 0, "k": "save reword 1", "how": "click", "then": 0.4},
+    {"do": "key", "tab": 0, "key": "Escape", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "drop reword 1", "how": "click", "then": 14.0},
+    {"do": "go", "tab": 0, "at": "#/memories", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "fold memory 7557c8072128c68bee439a78d30780ae", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "edit 7557c8072128c68bee439a78d30780ae", "how": "click", "then": 0.4},
+    {"do": "outside", "what": "a file is held", "n": 9, "about": "home/.claude/projects/-code-garden/memory/hose.md", "then": 0},
+    {"do": "type", "tab": 0, "k": "text memory 7557c8072128c68bee439a78d30780ae", "text": "typedx3x", "then": 0.3},
+    {"do": "press", "tab": 0, "k": "save memory 7557c8072128c68bee439a78d30780ae", "how": "click", "then": 0.4},
+    {"do": "key", "tab": 0, "key": "Escape", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "drop memory 7557c8072128c68bee439a78d30780ae", "how": "click", "then": 14.0}
+  ]
+}

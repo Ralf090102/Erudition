@@ -4,15 +4,16 @@
    its undo time is over, or when the page is left. The server moves only a
    draft whose line is still the one shown here. */
 
-import {S, UNDO_MS, draw, drawSoon, reload, edits, here, open, isChanged} from "./state.js";
-import {h, btn, muted, tag, cut, limited, noteLink, copyButton, card, field, editForm, GONE} from "./dom.js";
-import {plain, unlinked, shortDay, moment} from "./format.js";
+import {S, $, UNDO_MS, draw, drawSoon, reload, edits, here, holds, open, isChanged, say} from "./state.js";
+import {h, btn, muted, tag, cut, limited, noteLink, copyButton, card, field, editForm, failure, GONE} from "./dom.js";
+import {plain, few, unlinked, shortDay, moment} from "./format.js";
 import {call} from "./server.js";
 import {notify, toasts, alsoShow} from "./toasts.js";
 
 const MAX_BESIDE = 3, ANSWER_MS = 5_000;
 const D = {waiting: [], done: new Set(), ticked: new Set(), told: new Map(), listed: [], closed: false, parting: false};
 
+holds({typed: () => D.waiting.some(action => Object.keys(action.edits).length), waits: () => D.waiting.length > 0});
 const hidden = id => D.done.has(id) || D.waiting.some(action => action.items.some(item => item.id === id));
 const editOf = id => edits.get(`draft ${id}`);
 export const isEdited = id => !!editOf(id);
@@ -127,6 +128,32 @@ function asked({verb, items, edits, expected}, leaving) {
   const ids = items.map(item => item.id);
   return call("/api/drafts", {approve: verb === "approve" ? ids : [], discard: verb === "discard" ? ids : [], edits, expected}, leaving);
 }
+/* What became of a draft stands beside it. In a view that doesn't show it, it
+   is said at the foot, by some of its words. */
+const isDrawn = id => [`approve ${id}`, `what draft ${id}`].some(key => $("app").querySelector(`[data-k="${CSS.escape(key)}"]`));
+const named = items => items.length > 2 ? `${few(items[0].what)} and ${items.length - 1} more` : items.map(item => few(item.what)).join(" and ");
+function tellElsewhere(action) {
+  const away = action.items.filter(({id}) => D.told.has(id) && !isDrawn(id));
+  for (const why of new Set(away.map(({id}) => D.told.get(id)))) {
+    const items = away.filter(({id}) => D.told.get(id) === why);
+    notify(why === MAYBE ? `${named(items)}: ${why}` : `${named(items)} still ${items.length > 1 ? "wait" : "waits"}. ${why}`);
+  }
+}
+const MAYBE = failure("Not saved", {isLost: true});
+/* The words typed for one that is gone stand in the views that show drafts. */
+function tellGone(action, ids) {
+  const items = action.items.filter(({id}) => ids.includes(id)), typed = ids.filter(id => action.edits[id] && !isDrawn(id)).map(id => action.edits[id]);
+  const text = `${items.length > 1 ? `${items.length} already` : "Already"} handled elsewhere: ${named(items)}.`;
+  typed.length ? notify(text, "Copy your text", () => copy(typed.join("\n"))) : notify(text);
+}
+async function copy(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    say("Copied.");
+  } catch {
+    notify("Couldn't copy. Your text is on Home.");
+  }
+}
 /* Whether every draft of the action is handled now, here or elsewhere. */
 async function deliver(action, leaving) {
   toasts();
@@ -135,7 +162,7 @@ async function deliver(action, leaving) {
   D.waiting = D.waiting.filter(other => other !== action);
   if (said.error) {
     putBack(action, ids);
-    ids.forEach(id => D.told.set(id, `Not saved: ${said.error}.`));
+    ids.forEach(id => D.told.set(id, failure("Not saved", said)));
   } else {
     [...said.approved, ...said.discarded, ...said.gone].forEach(id => D.done.add(id));
     putBack(action, [...said.changed, ...said.failed.map(({id}) => id), ...said.gone]);
@@ -144,10 +171,11 @@ async function deliver(action, leaving) {
       if (editOf(id)) editOf(id).changed = true;
     });
     said.failed.forEach(({id, reason}) => D.told.set(id, `Not saved: ${reason}.`));
-    if (said.gone.length) notify(said.gone.length === 1 ? "Already handled elsewhere." : `${said.gone.length} already handled elsewhere.`);
     said.warnings.forEach(text => notify(text));
   }
   drawSoon();
+  if (said.gone?.length) tellGone(action, said.gone);
+  tellElsewhere(action);
   if (!S.gone && !D.parting) reload();
   return !said.error && !said.changed.length && !said.failed.length;
 }

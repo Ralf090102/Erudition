@@ -1,0 +1,13 @@
+{
+  "name": "An objective whose form is open stays on the page, also when its list grew and hides the others past \"Show all\"",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/objectives"},
+    {"do": "press", "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "tab": 0, "how": "click"},
+    {"do": "press", "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "tab": 0, "how": "click"},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "typedx1x"},
+    {"do": "outside", "what": "many objectives are added", "n": 9261},
+    {"do": "press", "k": "rail dark", "tab": 0, "how": "click"}
+  ]
+}

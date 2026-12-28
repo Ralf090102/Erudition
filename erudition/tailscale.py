@@ -38,6 +38,7 @@ _NOT_RUNNING = "Tailscale isn't running on this machine. Start it and log in, th
 _UNREADABLE = "Tailscale's answer can't be read."
 _NOBODYS = "This machine belongs to no person in Tailscale (it has a tag), so nobody can be let in as its owner."
 _ADMINISTRATOR = "Tailscale lets only an administrator do this on this machine."
+_AS_OPERATOR = " Run this in its terminal once, then try again: sudo tailscale set --operator=$USER" if sys.platform.startswith("linux") else ""
 _NOT_ENABLED = "Serve isn't enabled in your tailnet. Enable it in Tailscale's admin console, then try again."
 # platform: what `tailscale` 1.106 prints when a change needs root, when its daemon isn't there, and when a tailnet has Serve switched off.
 _WANTS_ROOT = re.compile(r"access denied|permission denied|administrator|--operator|\bsudo\b|\broot\b", re.IGNORECASE)
@@ -146,7 +147,7 @@ class Tailscale:
         if done.returncode == 0:
             return str(done.stdout)
         said = f"{done.stderr}\n{done.stdout}".strip()
-        for sign, why in ((_NO_DAEMON, _NOT_RUNNING), (_SERVE_IS_OFF, _NOT_ENABLED), (_WANTS_ROOT, _ADMINISTRATOR)):
+        for sign, why in ((_NO_DAEMON, _NOT_RUNNING), (_SERVE_IS_OFF, _NOT_ENABLED), (_WANTS_ROOT, _ADMINISTRATOR + _AS_OPERATOR)):
             if sign.search(said):
                 raise Unavailable(why)
         raise Unavailable(f"Tailscale refused: {(said.splitlines() or [f'exit {done.returncode}'])[0][:200]}")

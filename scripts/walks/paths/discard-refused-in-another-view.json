@@ -1,0 +1,12 @@
+{
+  "name": "one of two drafts that were discarded changes, and the person is in another view when the server refuses it: they are told there",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "k": "tick d5", "tab": 0, "how": "click"},
+    {"do": "press", "k": "tick d4", "tab": 0, "how": "Space"},
+    {"do": "press", "tab": 0, "k": "bulk discard d4 d5", "how": "click", "then": 0},
+    {"do": "outside", "what": "a draft changes", "n": 37939, "about": "d5"},
+    {"do": "go", "tab": 0, "at": "#/objectives"}
+  ]
+}

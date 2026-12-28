@@ -1,0 +1,13 @@
+{
+  "name": "Day is chosen twice, the first answer is slow and the second choice is refused: the first one is done, and Not saved is about the second",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "press", "tab": 0, "k": "rail dark", "then": 1.2},
+    {"do": "net", "tab": 0, "on": "write", "how": "held", "then": 0, "ms": 4000},
+    {"do": "press", "tab": 0, "k": "rail light", "then": 0.3},
+    {"do": "net", "tab": 0, "on": "write", "how": "refused", "then": 0, "status": 500},
+    {"do": "press", "tab": 0, "k": "rail light", "then": 0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "a person types on while their reword is on its way, and the list is read meanwhile: nothing says that it changed",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "go", "tab": 0, "at": "#/objectives"},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click"},
+    {"do": "press", "tab": 0, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click"},
+    {"do": "net", "tab": 0, "on": "write", "how": "held", "ms": 4000},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "typedx1x", "send": true, "then": 0},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "typedx1n5005x and more"}
+  ]
+}

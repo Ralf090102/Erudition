@@ -1,0 +1,13 @@
+{
+  "name": "A draft is discarded, the server is killed, and the person reloads although the browser asks: the browser brings the discard to the next server",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "typedx1x", "then": 7.0},
+    {"do": "press", "tab": 0, "k": "discard d1"},
+    {"do": "server", "what": "is killed", "then": 0},
+    {"do": "reload", "tab": 0, "then": 9.0},
+    {"do": "server", "what": "starts"},
+    {"do": "wait", "then": 9.0}
+  ]
+}

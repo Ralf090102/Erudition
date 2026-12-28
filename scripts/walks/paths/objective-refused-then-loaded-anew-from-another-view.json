@@ -1,0 +1,15 @@
+{
+  "name": "A reworded objective is refused, the person goes to another view and loads the page anew: the browser asked, so its text goes",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "net", "tab": 0, "on": "write", "how": "refused", "status": 500, "then": 0},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0.4},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "Scrub typedx1x", "then": 0.3},
+    {"do": "press", "tab": 0, "k": "save reword 1", "how": "click", "then": 1.2},
+    {"do": "go", "tab": 0, "at": "#/waiting", "then": 1.0},
+    {"do": "reload", "tab": 0}
+  ]
+}

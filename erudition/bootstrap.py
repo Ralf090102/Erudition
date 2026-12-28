@@ -1083,6 +1083,11 @@ Claude Code puts this text in front of each refusal, so it is short; sh keeps
 back what the guard writes to stderr, so that a traceback comes last, and
 traps INT, since bash else ends as its child does when that is interrupted."""
 
+_NEVER_ANSWERED: dict[str, dict[str, str]] = {"git-guard": {"onFailure": "block"}}
+"""What Claude Code, from 2.1.295 on, makes of a hook that it ends for taking
+too long or whose shell is killed, which no command can catch: it refuses the
+command. It can hide no answer that way, so the filter has none."""
+
 UNCHECKED = (
     "Erudition couldn't check this command, so it is refused. The user has to run erudition doctor --scope {name} in a terminal of their own, "
     "and if that doesn't help, to close every session and run uv tool install --force --no-cache erudition-mcp, then erudition upgrade."
@@ -1107,7 +1112,7 @@ def scope_hook(hook: str, name: str, shell: Shell | None = None) -> dict:
     shell = shell or _shell_here()
     note = shlex.quote(launcher.NOTE) if shell == "sh" else "'" + launcher.NOTE.replace("'", "''") + "'"
     command = _NETS[hook][shell].replace("@RUN@", run).replace("@SAID@", UNCHECKED.format(name=name)).replace("@NOTE@", note)
-    return {"type": "command", "command": command} | ({"shell": "powershell"} if shell == "powershell" else {})
+    return {"type": "command", "command": command} | _NEVER_ANSWERED.get(hook, {}) | ({"shell": "powershell"} if shell == "powershell" else {})
 
 
 def _written(hook: object) -> tuple[str, str] | None:
@@ -1125,7 +1130,7 @@ def _written(hook: object) -> tuple[str, str] | None:
 
 
 def _is_as_written_here(hook: dict, wanted: dict) -> bool:
-    return hook.get("command") == wanted["command"] and (hook.get("shell") or "bash") == wanted.get("shell", "bash")
+    return hook | wanted == hook and (hook.get("shell") or "bash") == wanted.get("shell", "bash")
 
 
 def scope_hooks_missing(settings: dict, name: str, older_too: bool = False) -> list[Hook]:

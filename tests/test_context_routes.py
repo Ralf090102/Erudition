@@ -312,11 +312,17 @@ def test_compact_now_is_refused_when_t3_code_doesnt_say_whether_the_thread_waits
 
 @pytest.mark.parametrize("account, mine, theirs", [("", "thread-garden", "thread-bakery"), ("acme", "thread-bakery", "thread-garden")])
 def test_the_page_is_told_where_it_may_compact(visit, t3, account, mine, theirs):
+    """The thread's page and Home's list alike, and the server refuses the rest."""
     server = visit(account)
+    listed = {row["thread"]: row["compact"] for row in post(server, "/api/active", {})[1]["threads"]}
+    assert listed == ({mine: True, theirs: False} if theirs in listed else {mine: True}) and (account == "acme" or theirs in listed)
+    assert compact(server, theirs, "x") == {"refused": "This thread isn't this page's account's."} and t3() == []
     assert post(server, "/api/thread", {"thread": mine})[1]["context"]["compact"] is True
     assert (post(server, "/api/thread", {"thread": theirs})[1]["context"] or {}).get("compact", False) is False
 
 
 def test_without_t3_code_the_page_is_told_it_may_not_compact(visit, tmp_path, monkeypatch):
     monkeypatch.setenv("T3CODE_CLI_PATH", str(tmp_path / "no-t3"))
-    assert post(visit("acme"), "/api/thread", {"thread": "thread-bakery"})[1]["context"]["compact"] is False
+    server = visit("acme")
+    assert post(server, "/api/thread", {"thread": "thread-bakery"})[1]["context"]["compact"] is False
+    assert [row["compact"] for row in post(server, "/api/active", {})[1]["threads"]] == [False]

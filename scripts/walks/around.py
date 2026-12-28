@@ -25,7 +25,8 @@ from typing import TYPE_CHECKING
 from walks import holds, ledger, world
 
 if TYPE_CHECKING:
-    from walks.ground import Ground as Stage
+    from walks.stage import Stage
+    from walks.there import There
 
 Did = tuple[str, ...]
 """The words that another program wrote and that nobody took out since."""
@@ -52,6 +53,17 @@ def to_midnight(stage: Stage) -> float:
 def word(n: int, what: str = "news") -> str:
     """A word that stands nowhere else. It holds the step's number."""
     return f"{what}x{n}x"
+
+
+def hides(about: str, what: str) -> str:
+    """The mark for a text that stands in this note, or in a line of the Log on
+    this project; nothing for the work account's own project."""
+    match about.removeprefix("01-Projects/").partition("/")[0]:
+        case "Bakery":
+            return ""
+        case "Menu":
+            return f" {world.LENT}{what}" if "/" in about else f" {world.LENT_LINE}"
+    return f" {world.HIDDEN}{what}"
 
 
 def note(stage: Stage, rel: str) -> str | None:
@@ -98,6 +110,7 @@ ABOUT = {
     "thread": re.compile(r"\bthread-\w+\b"),
     "setting": re.compile(r"(?:switch|setting|back on) (?P<kind>server|skill) (?P<item>\S+)(?: (?!of )[\w-]+)?(?: of (?P<account>\w+))?"),
     "access": re.compile(r"access (?:look|apply)$"),
+    "machines": re.compile(r"(?:machine pages(?: again)?|code show|remove yes .+|(?P<visits>(?:typed|pair) code .+|rail machine .+)|look for pages)$"),
 }
 """What a change can be aimed at, and how `about` names it."""
 
@@ -107,7 +120,7 @@ def subject(said: str, memories: dict[str, str]) -> str:
     `memories` holds the file of each memory by the id that the page uses."""
     if (id := re.search(r"\b[0-9a-f]{32}\b", said)) and id[0] in memories:
         return memories[id[0]]
-    return next((found[0] for kind in ("objective", "note", "draft", "thread", "setting", "access") if (found := ABOUT[kind].search(said))), "")
+    return next((found[0] for kind in ("objective", "note", "draft", "thread", "setting", "access", "machines") if (found := ABOUT[kind].search(said))), "")
 
 
 def kinds(about: str) -> list[str]:
@@ -130,6 +143,8 @@ def _file(stage: Stage) -> Path | None:
             return next((path for path in days if any(line.endswith(f" ^{stage.about}") for line in path.read_text(encoding="utf-8").split("\n"))), None)
         case ["setting"]:
             return _settings(stage)[stage.about.endswith(f" of {world.ACCOUNT}")]
+        case ["machines"]:
+            return stage.vault / (world.PAIRED if ABOUT["machines"].match(stage.about)["visits"] else world.SWITCH)  # type: ignore[index]
         case ["thread"] | ["access"] | []:
             return None
     return stage.vault / _note(stage, 0, PROJECTS)
@@ -152,7 +167,7 @@ def _open(stage: Stage) -> re.Pattern[str]:
 
 def objective_added(stage: Stage, n: int) -> Did | None:
     rel = _note(stage, n, PROJECTS)
-    said = f"Buy {word(n, 'flour')}"
+    said = f"Buy {word(n, 'flour')}{hides(rel, 'flour')}"
     done = change(stage, rel, re.compile(r"(?m)^## Objectives\n(### Now\n)?"), rf"\g<0>- [ ] {said}\n")
     return (word(n, "flour"),) if done else None
 
@@ -172,7 +187,8 @@ def all_ticked(stage: Stage, n: int) -> Did | None:
 
 
 def objective_reworded(stage: Stage, n: int) -> Did | None:
-    done = change(stage, _note(stage, n, PROJECTS), _open(stage), rf"- [ ] \1 {word(n, 'reworded')}")
+    rel = _note(stage, n, PROJECTS)
+    done = change(stage, rel, _open(stage), rf"- [ ] \1 {word(n, 'reworded')}")
     return (word(n, "reworded"),) if done else None
 
 
@@ -182,8 +198,9 @@ def objective_removed(stage: Stage, n: int) -> Did | None:
 
 
 def many_added(stage: Stage, n: int) -> Did | None:
-    lines = "".join(f"- [ ] Bake {word(n, f'loaf{i}')}\n" for i in "abcdefghi")
-    done = change(stage, _note(stage, n, PROJECTS), re.compile(r"(?m)^## Objectives\n(### Now\n)?"), rf"\g<0>{lines}")
+    rel = _note(stage, n, PROJECTS)
+    lines = "".join(f"- [ ] Bake {word(n, f'loaf{i}')}{hides(rel, 'loaf')}\n" for i in "abcdefghi")
+    done = change(stage, rel, re.compile(r"(?m)^## Objectives\n(### Now\n)?"), rf"\g<0>{lines}")
     return tuple(word(n, f"loaf{i}") for i in "abcdefghi") if done else None
 
 
@@ -197,17 +214,19 @@ def all_removed(stage: Stage, n: int) -> Did | None:
 
 
 def state_changed(stage: Stage, n: int) -> Did | None:
-    return (word(n, "state"),) if change(stage, _note(stage, n, PROJECTS), "## State\n", f"## State\nNow {word(n, 'state')}. ") else None
+    rel = _note(stage, n, PROJECTS)
+    return (word(n, "state"),) if change(stage, rel, "## State\n", f"## State\nNow {word(n, 'state')}{hides(rel, 'state')}. ") else None
 
 
 def blocked(stage: Stage, n: int) -> Did | None:
     rel = _note(stage, n, PROJECTS)
     long = " as the oven, the counter and the van each wait for the other," * 8 if n % 4 == 3 else ""
-    return (word(n, "blocked"),) if change(stage, rel, re.compile(r"(?m)^blocked:.*$"), f"blocked: Waits for {word(n, 'blocked')}{long}") else None
+    return (word(n, "blocked"),) if change(stage, rel, re.compile(r"(?m)^blocked:.*$"), f"blocked: Waits for {word(n, 'blocked')}{hides(rel, 'blocked')}{long}") else None
 
 
 def decided(stage: Stage, n: int) -> Did | None:
-    done = change(stage, _note(stage, n, PROJECTS[:2]), "## Decisions\n", f"## Decisions\n- 2026-03-10: take {word(n, 'decided')}.\n")
+    rel = _note(stage, n, PROJECTS[:2])
+    done = change(stage, rel, "## Decisions\n", f"## Decisions\n- 2026-03-10: take {word(n, 'decided')}{hides(rel, 'decided')}.\n")
     return (word(n, "decided"),) if done else None
 
 
@@ -216,7 +235,7 @@ def text_changed(stage: Stage, n: int) -> Did | None:
     text = note(stage, rel)
     if text is None:
         return None
-    write(stage, rel, f"{text}\nLater {word(n, 'text')}.\n")
+    write(stage, rel, f"{text}\nLater {word(n, 'text')}{hides(rel, 'text')}.\n")
     return (word(n, "text"),)
 
 
@@ -238,7 +257,7 @@ def note_deleted(stage: Stage, n: int) -> Did | None:
 
 def note_written(stage: Stage, n: int) -> Did | None:
     folder = ("01-Projects/Bakery", "01-Projects/Garden")[n % 2]
-    write(stage, f"{folder}/Page-{n}.md", f"# Page {n}\n\nAbout the oven, {word(n, 'page')}.\n")
+    write(stage, f"{folder}/{hides(folder, 'page').strip() or 'Page'}-{n}.md", f"# Page {n}{hides(folder, 'page')}\n\nAbout the oven, {word(n, 'page')}{hides(folder, 'about')}.\n")
     return (word(n, "page"),)
 
 
@@ -266,19 +285,19 @@ def _add_to(stage: Stage, heading: str, line: str) -> bool:
 def log_line_added(stage: Stage, n: int) -> Did | None:
     project = ("Bakery", "Garden", "Menu")[n % 3]
     who = "session, acme" if n % 3 == 0 else "manual"
-    return (word(n, "logged"),) if _add_to(stage, "## Log", f"- [[{project}]] Did {word(n, 'logged')} ({who}) ^l{n}") else None
+    return (word(n, "logged"),) if _add_to(stage, "## Log", f"- [[{project}]] Did {word(n, 'logged')}{hides(project, 'logged')} ({who}) ^l{n}") else None
 
 
 def log_filled(stage: Stage, n: int) -> Did | None:
     """More of a project's lines than its activity shows at first."""
     project, them = ("Bakery", "Garden", "Menu")[n % 3], tuple(word(n, f"tray{i}") for i in "abcdefghijklmnopqrstuv")
-    return them if all([_add_to(stage, "## Log", f"- [[{project}]] Sold {one} (manual) ^l{n}{i}") for i, one in enumerate(them)]) else None
+    return them if all([_add_to(stage, "## Log", f"- [[{project}]] Sold {one}{hides(project, 'sold')} (manual) ^l{n}{i}") for i, one in enumerate(them)]) else None
 
 
 def draft_added(stage: Stage, n: int) -> Did | None:
     project, who = (("Bakery", "auto:session, acme"), ("Garden", "auto:session"))[n % 2]
     long = " because it was asked for so often that nobody could wait any longer" * 6 if n % 3 == 0 else ""
-    return (word(n, "draft"),) if _add_to(stage, "## Log (pending)", f"- [[{project}]] Tried {word(n, 'draft')}{long} ({who}) ^e{n}") else None
+    return (word(n, "draft"),) if _add_to(stage, "## Log (pending)", f"- [[{project}]] Tried {word(n, 'draft')}{hides(project, 'tried')}{long} ({who}) ^e{n}") else None
 
 
 def _dailies(stage: Stage) -> tuple[str, ...]:
@@ -332,6 +351,12 @@ def transcript(stage: Stage, thread: str) -> Path | None:
     return path if path and path.exists() else None
 
 
+def _whose(stage: Stage, thread: str) -> str:
+    """The account whose session began in the thread last, also when its transcript is gone."""
+    bound = world.page_world.threadpage._file(stage.vault, thread, ".json")
+    return _account(Path(json.loads(bound.read_text(encoding="utf-8"))["transcript"])) if bound.exists() else world.THREADS.get(thread, "")
+
+
 def _account(path: Path) -> str:
     return world.ACCOUNT if ".claude-acme" in path.parts else ""
 
@@ -363,7 +388,8 @@ def _said(stage: Stage, thread: str, text: str | None) -> None:
 def bind(stage: Stage, thread: str, account: str, n: int = 5) -> None:
     """A session of `account` starts in `thread`: its transcript is what the
     page reads from here on. Written as `threadpage.bind` does, which would
-    drop the walk's other threads by the real date."""
+    drop the walk's other threads by the real date. A thread that becomes the
+    account's leaves the group whose name it may not know."""
     config = ".claude-acme" if account else ".claude"
     session = f"{zlib.crc32(thread.encode()) % 10**8:08}-2222-4333-8444-{n * 2 + int(bool(account)):012}"
     log = world.page_world.Transcript(session, stage.vault.parent / "code" / ("Shop-Site" if account else "Garden"))
@@ -373,6 +399,10 @@ def bind(stage: Stage, thread: str, account: str, n: int = 5) -> None:
     threadpage._write(stage.vault, threadpage._file(stage.vault, thread, ".json"), {
         "thread": thread, "transcript": str(log.save(stage.vault.parent / "home" / config)), "provider": "claude",
         "at": now(stage).astimezone(dt.timezone.utc).isoformat(timespec="seconds")})
+    groups = world.Groups.read(stage.vault.parent / "bin")
+    if account and groups.of.get(thread) == world.OWNERS:
+        groups.of[thread] = None
+        groups.write()
     if stage.pid:
         stage.order("bind", {"account": account or "personal", "thread": thread})
 
@@ -409,12 +439,18 @@ def _rests(stage: Stage, thread: str, account: str) -> None:
 NAMES = ("Bread week", "", "The week of the {} bread", "A name that goes on and on, {}, as nobody ever cut it short, " * 4, "**Bread** <b>week</b> 🍞")
 
 
+def _of_group(group: str) -> str:
+    return f" {world.HIDDEN}group" if group == world.OWNERS else ""
+
+
 def group_changes(stage: Stage, n: int) -> Did | None:
     """By the number: all threads are put into one group, a thread joins one,
-    leaves it, gives it another name, or is settled and taken up again. No
-    name holds a mark: an account knows the groups of its own threads."""
+    leaves it, gives it another name, or is settled and taken up again. Only
+    the name of the group that no thread of the account joins holds a mark: it
+    knows the groups of its own threads."""
     groups = world.Groups.read(stage.vault.parent / "bin")
-    thread, of = _thread(stage, n), world.BREAD if n // 5 % 3 else world.SWEET
+    thread = _thread(stage, n)
+    of = world.BREAD if n // 5 % 3 else world.SWEET if _whose(stage, thread) else world.OWNERS
     match n % 5:
         case 0:
             for one, account in world.RESTS.items():
@@ -426,7 +462,7 @@ def group_changes(stage: Stage, n: int) -> Did | None:
             if groups.of[thread] == of:
                 return None
             groups.of[thread] = of
-            groups.names.setdefault(of, NAMES[0])
+            groups.names.setdefault(of, NAMES[0] + _of_group(of))
         case 2:
             if groups.of[thread] is None:
                 return None
@@ -435,7 +471,7 @@ def group_changes(stage: Stage, n: int) -> Did | None:
             named = groups.of[thread]
             if named is None:
                 return None
-            groups.names[named] = NAMES[n // 5 % len(NAMES)].replace("{}", word(n, "week"))
+            groups.names[named] = NAMES[n // 5 % len(NAMES)].replace("{}", word(n, "week")) + _of_group(named)
         case _:
             them = [one for one in groups.of if groups.of[one]]
             if not them:
@@ -459,7 +495,8 @@ def subagent_begins(stage: Stage, n: int) -> Did | None:
     log = world.Goes(path, now(stage), n)
     world.page_world.launched(log, f"toolu_b{n}", f"b{n}", f"Look for {_mark(_account(path))}sought {word(n, 'sought')}", tokens=62_000)
     log.go_on()
-    world.page_world.subagent(path, f"b{n}", Path(log.base["cwd"]), reads=["README.md"], call=f"toolu_b{n}", tokens=2000)
+    world.page_world.subagent(path, f"b{n}", Path(log.base["cwd"]), reads=[f"{'' if _account(path) else world.HIDDEN}readme.md"], call=f"toolu_b{n}", tokens=2000)
+    world.mark(path.with_suffix("") / f"subagents/agent-b{n}.jsonl")
     return ()
 
 
@@ -493,7 +530,7 @@ def thread_goes_on(stage: Stage, n: int) -> Did | None:
     log = world.Goes(path, now(stage), n)
     log.prompt(f"Go on with {word(n, 'asked')} {_mark(_account(path))}prompt")
     log.tool("mcp__my-notes__read_note", {"path": (world.OVEN, world.BEDS, world.OVEN)[n % 3]}, "x" * 4000, 90_000 + n % 40 * 1000)
-    log.tool("Bash", {"command": f"python price.py --cake {word(n, 'ran')}"}, "done", 91_000 + n % 40 * 1000)
+    log.tool("Bash", {"command": f"python price.py --cake {word(n, 'ran')} --{_mark(_account(path))}ran"}, "done", 91_000 + n % 40 * 1000)
     log.go_on()
     _said(stage, thread, world.said(thread, "running" if n % 2 else "completed"))
     return ()
@@ -506,7 +543,7 @@ def _edited(stage: Stage, log: world.Goes, rel: str, says: str, tokens: int) -> 
 
 def thread_writes(stage: Stage, n: int) -> Did | None:
     """A session changes a note in two places. The note doesn't get the mark
-    of the session's text, as others may read it."""
+    of the session's text, as others may read it, but its own."""
     path = transcript(stage, _thread(stage, n))
     if path is None:
         return None
@@ -516,7 +553,7 @@ def thread_writes(stage: Stage, n: int) -> Did | None:
     log = world.Goes(path, now(stage), n)
     _edited(stage, log, rel, f"{word(n, 'edited')} {_mark(_account(path))}edited", 40_000 + n % 40 * 1000)
     log.go_on()
-    write(stage, rel, f"{text}\nThen {word(n, 'edited')}.\n")
+    write(stage, rel, f"{text}\nThen {word(n, 'edited')}{hides(rel, 'then')}.\n")
     return (word(n, "edited"),)
 
 
@@ -551,7 +588,7 @@ def many_tools(stage: Stage, n: int) -> Did | None:
         if path := transcript(stage, thread):
             log = world.Goes(path, now(stage), n)
             for i in range(10):
-                log.tool(f"mcp__shop__shelf_{i}", {"of": word(n, "shelf")}, "x" * 6000, 60_000 + i * 2000)
+                log.tool(f"mcp__shop__shelf_{i}", {"of": f"{word(n, 'shelf')} {_mark(_account(path))}shelf"}, "x" * 6000, 60_000 + i * 2000)
             log.go_on()
             did = True
     return () if did else None
@@ -576,7 +613,7 @@ def thread_asks(stage: Stage, n: int) -> Did | None:
     if path is None:
         return None
     log = world.Goes(path, now(stage), n)
-    question = {"questions": [{"question": f"Which flour, {word(n, 'question')} {_mark(_account(path))}question?", "header": "Flour", "options": [], "multiSelect": False}]}
+    question = {"questions": [{"question": f"Which flour, {word(n, 'question')} {_mark(_account(path))}question?", "header": f"Flour {_mark(_account(path))}header", "options": [], "multiSelect": False}]}
     call = f"toolu_ask{n}"
     log.add("assistant", message={"model": world.page_world.MODEL, "content": [{"type": "tool_use", "id": call, "name": "AskUserQuestion", "input": question}],
                                   "usage": {"input_tokens": 60_000}})
@@ -617,7 +654,7 @@ def note_read_often(stage: Stage, n: int) -> Did | None:
     config, rel = ((".claude-acme", world.MENU), (".claude", world.BEDS))[n % 2]
     for i in range(3):
         log = world.page_world.Transcript(f"{n:08}-2222-4333-8444-{i:012}", stage.vault.parent / "code" / "Shop-Site")
-        log.prompt("Look at the cakes")
+        log.prompt(f"Look at the cakes {_mark(world.ACCOUNT if n % 2 == 0 else '')}look")
         log.tool("mcp__my-notes__read_note", {"path": rel}, "x" * 400, 20_000)
         log.save(stage.vault.parent / "home" / config)
     return ()
@@ -686,7 +723,7 @@ def memory_written(stage: Stage, n: int) -> Did | None:
     folder = stage.vault.parent / "home" / ((".claude", "-code-garden"), (".claude-acme", "-code-shop"))[n % 2][0] / "projects" / ("-code-garden", "-code-shop")[n % 2] / "memory"
     folder.mkdir(parents=True, exist_ok=True)
     mark = world.HIDDEN if n % 2 == 0 else world.OWN
-    (folder / f"noted-{n}.md").write_text(f"---\nname: Noted {n}\ndescription: {word(n, 'memory')} {mark}memory\n---\n\nKeep {word(n, 'memory')}.\n", encoding="utf-8")
+    (folder / f"{mark}noted-{n}.md").write_text(f"---\nname: Noted {n} {mark}noted\ndescription: {word(n, 'memory')} {mark}memory\n---\n\nKeep {word(n, 'memory')} {mark}keep.\n", encoding="utf-8")
     return (word(n, "memory"),)
 
 
@@ -695,7 +732,7 @@ def memory_changed(stage: Stage, n: int) -> Did | None:
     if not found:
         return None
     path = found[n % len(found)]
-    path.write_text(f"{path.read_text(encoding='utf-8')}\nAnd {word(n, 'memory')}.\n", encoding="utf-8")
+    path.write_text(f"{path.read_text(encoding='utf-8')}\nAnd {word(n, 'memory')}{'' if '.claude-acme' in path.parts else f' {world.HIDDEN}and'}.\n", encoding="utf-8")
     return (word(n, "memory"),)
 
 
@@ -708,8 +745,102 @@ def memory_deleted(stage: Stage, n: int) -> Did | None:
 
 
 def machine_reports(stage: Stage, n: int) -> Did | None:
-    at = now(stage).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    world.ui_world.machine(stage.vault, ("desk-pc", "old-pc", "attic")[n % 3], at, [["settings"], [], ["skills", "commands"]][n % 3], [], acme=[["skills"], []][n % 2])
+    """It says again where its page is open. None while what it said last is on its way here."""
+    name, at = (world.DESK, world.OLD, world.ATTIC)[n % 3], now(stage).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    said = note(stage, rel := f"System/health/{name}.json")
+    if said is None or stage.pushed.get(f"my-vault/{rel}", said) != said:
+        return None
+    world.ui_world.machine(stage.vault, name, at, [["settings"], [], ["skills", "commands"]][n % 3], [], acme=[["skills"], []][n % 2])
+    if page := json.loads(said).get("page"):
+        world.ui_world.with_page(stage.vault, name, page)
+    stage.pushed.pop(f"my-vault/{rel}", None)
+    return ()
+
+
+def _tailscale(*modes: str) -> Callable[[Stage, int], Did | None]:
+    """This machine's Tailscale is so from here on, or by the number one of these."""
+    def do(stage: Stage, n: int) -> Did | None:
+        stage.net.plays(*filter(None, [modes[n % len(modes)]]))
+        _answers_in_time(stage)
+        return ()
+    return do
+
+
+def _answers_in_time(stage: Stage) -> None:
+    """The server's answers can need the walk's time from here on, so that no
+    tab may wait for them first."""
+    if stage.net.takes_time:
+        stage.patience = 60
+
+
+def machine_sleeps(stage: Stage, n: int) -> Did | None:
+    """The paired machine sleeps, and gives no answer, or it wakes up."""
+    stage.net.desk.becomes(online=not stage.net.desk.is_now["online"])
+    _answers_in_time(stage)
+    return ()
+
+
+def code_shown_there(stage: Stage, n: int) -> Did | None:
+    """A person has another machine show a code, which is to be typed here."""
+    stage.net.codes.shows()
+    return ()
+
+
+def pairing_removed_there(stage: Stage, n: int) -> Did | None:
+    """A person removes this machine at the one that it was paired with by a code."""
+    if not stage.net.codes.paired:
+        return None
+    stage.net.codes.paired.clear()
+    return ()
+
+
+def code_typed_there(stage: Stage, n: int) -> Did | None:
+    """A person reads the code that a tab shows, and types it at another
+    machine: as it stands there, or in one case of three another one."""
+    code, held = stage.code_shown(), json.loads(note(stage, world.SWITCH) or "{}")
+    if not code or not held.get("on"):
+        return None
+    machine, typed = (world.OLD, world.DESK)[n // 3 % 2], code[1:] + code[0] if n % 3 == 2 else code
+    stage.net.refused = stage.lets_time_go_on(lambda: stage.net.types_the_code(machine, f"https://{held['name']}:{held['port']}", typed))
+    stage.net.typed_there = typed
+    return ()
+
+
+def starts_there(stage: Stage, n: int) -> Did | None:
+    """Erudition starts on the paired machine, whose page is open to this one."""
+    if stage.there:
+        return None
+    stage.starts_there()
+    return ()
+
+
+def page_turned_there(there: There, n: int) -> Did | None:
+    """At the paired machine its owner closes its page to the others, or opens it."""
+    if not there.pid:
+        return None
+    there.does("/api/machines/switch", {"on": not there.door["on"]})
+    return ()
+
+
+def removed_there(there: There, n: int) -> Did | None:
+    """At the paired machine its owner removes the one that is walked."""
+    if not there.pid or not there.knows(world.HERE):
+        return None
+    there.does("/api/machines/remove", {"id": next(one["hash"] for one in there.door["pairings"] if one["name"] == world.HERE)[:16]})
+    return ()
+
+
+def machine_opens_its_page(stage: Stage, n: int) -> Did | None:
+    """Another machine opens its page to the others, or closes it, and says so
+    in its file: the next sync brings it."""
+    rel = f"System/health/{world.ATTIC}.json"
+    if (other := _elsewhere(stage)) is None or world.page_world.git(stage.vault, "status", "--porcelain", "--", rel).strip():
+        return None
+    had = json.loads((other / rel).read_text(encoding="utf-8")) if (other / rel).exists() else {}
+    if not had:  # it never reported until now
+        world.ui_world.machine(other, world.ATTIC, now(stage).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), [], [])
+    world.ui_world.with_page(other, world.ATTIC, None if "page" in had else world.address_of(stage.net.doors, world.ATTIC))
+    _pushes(stage, other, rel)
     return ()
 
 
@@ -719,12 +850,12 @@ def theme_file(stage: Stage, n: int) -> Did | None:
         path.unlink()
     else:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text('{"name": "Dusky", "canvas": "#15161e", "accent": "#5cc8a8"}', encoding="utf-8")
+        path.write_text(world.dusky("#5cc8a8"), encoding="utf-8")
     return ()
 
 
-def another_machine(stage: Stage, n: int) -> Did | None:
-    """Another machine pushed a note: the next sync brings it."""
+def _elsewhere(stage: Stage) -> Path | None:
+    """The vault as it stands on another machine, just synced; None while the remote is gone."""
     if not (stage.root / "w/remote.git").exists():
         return None
     other = stage.root / "w" / "other-machine"
@@ -733,12 +864,25 @@ def another_machine(stage: Stage, n: int) -> Did | None:
         branch = git(stage.vault, "branch", "--show-current").strip()
         git(stage.root / "w", "clone", "-q", "-b", branch, str(stage.root / "w/remote.git"), str(other))
     git(other, "pull", "-q", "--ff-only")
-    path = other / "01-Projects/Garden" / f"From-{n}.md"
-    path.write_text(text := f"# From the desk\n\nSeen {word(n, 'desk')}.\n", encoding="utf-8")
-    stage.pushed[f"my-vault/01-Projects/Garden/{path.name}"] = text
+    return other
+
+
+def _pushes(stage: Stage, other: Path, rel: str) -> None:
+    git = world.page_world.git
+    stage.pushed[f"my-vault/{rel}"] = (other / rel).read_text(encoding="utf-8")
     git(other, "add", "-A")
     git(other, "commit", "-qm", "desk", at=now(stage).timestamp())
     git(other, "push", "-q")
+
+
+def another_machine(stage: Stage, n: int) -> Did | None:
+    """Another machine pushed a note: the next sync brings it."""
+    if (other := _elsewhere(stage)) is None:
+        return None
+    path = other / (rel := f"01-Projects/Garden/{world.HIDDEN}from-{n}.md")
+    path.parent.mkdir(parents=True, exist_ok=True)  # all its notes can be gone by a sync, and git leaves no empty folder
+    path.write_text(f"# From the desk {world.HIDDEN}from\n\nSeen {word(n, 'desk')} {world.HIDDEN}desk.\n", encoding="utf-8")
+    _pushes(stage, other, rel)
     return ()
 
 
@@ -830,7 +974,13 @@ def vault_locked(stage: Stage, n: int) -> Did | None:
     return ()
 
 
-OUTSIDE: dict[str, Callable[[Stage, int], Did | None]] = {
+GOES_THERE, COMES_BACK = f"rail machine {world.DESK}", "back to visitor"
+"""What leads a tab to the paired machine's page, and the link above that page which leads back."""
+TYPED_THERE = "this machine's code is typed at another one"
+STARTS = "Erudition starts on the paired machine"
+THERE = ("the paired machine's page is closed or opened", "the paired machine removes this one")
+"""What only happens at the other machine. Each ends the visits there: they come by its open page, and by the pairing."""
+OUTSIDE: dict[str, Callable[..., Did | None]] = {
     "an objective is added": objective_added,
     "many objectives are added": many_added,
     "an objective is ticked": objective_ticked,
@@ -874,6 +1024,20 @@ OUTSIDE: dict[str, Callable[[Stage, int], Did | None]] = {
     "a memory changes": memory_changed,
     "a memory is deleted": memory_deleted,
     "a machine reports": machine_reports,
+    "Tailscale is slow": _tailscale("slow"),
+    "Tailscale is silent": _tailscale("mute"),
+    "Tailscale doesn't say how a change ended": _tailscale("after", "silent"),
+    "Tailscale refuses a change": _tailscale("denied"),
+    "Tailscale stops": _tailscale("no daemon"),
+    "Tailscale is well": _tailscale(""),
+    "another machine sleeps or wakes": machine_sleeps,
+    "another machine shows a code": code_shown_there,
+    "another machine removes the pairing": pairing_removed_there,
+    TYPED_THERE: code_typed_there,
+    "another machine opens or closes its page": machine_opens_its_page,
+    STARTS: starts_there,
+    THERE[0]: page_turned_there,
+    THERE[1]: removed_there,
     "a theme's file comes or goes": theme_file,
     "another machine pushes": another_machine,
     "the remote is gone": remote_gone,

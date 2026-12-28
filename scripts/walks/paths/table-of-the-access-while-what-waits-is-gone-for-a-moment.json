@@ -1,0 +1,13 @@
+{
+  "name": "A look at what would change fails while nothing waits for a moment: the table that is loaded then stays, since Home never heard of it (R4-28 at another place).",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "go", "tab": 0, "at": "#/settings/access", "then": 1.0},
+    {"do": "outside", "what": "a change of access waits", "n": 2, "then": 0.3},
+    {"do": "net", "tab": 0, "on": "read", "how": "refused", "status": 500, "then": 0},
+    {"do": "press", "tab": 0, "k": "access look", "how": "click", "then": 0},
+    {"do": "outside", "what": "a change of access waits", "n": 0, "then": 0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

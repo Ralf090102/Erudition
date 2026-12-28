@@ -1,0 +1,13 @@
+{
+  "name": "the account begins a session in a thread of the owner's, which joins a group then, or was in one before: the account knows the groups of its own threads",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "bind", "thread": "thread-shop", "account": "acme"},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 8821},
+    {"do": "bind", "thread": "thread-shop", "account": ""},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 0, "about": "thread-shop"},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 8821, "about": "thread-shop"},
+    {"do": "bind", "thread": "thread-shop", "account": "acme"}
+  ]
+}

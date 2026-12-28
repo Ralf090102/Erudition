@@ -1,0 +1,14 @@
+{
+  "name": "An account may no longer read its own zone and still log and write there: its memories lie in its own folder, so its page lists them as before.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/settings/access", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "tick acme professional/acme read", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "access look", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "access apply", "how": "click", "then": 0.3},
+    {"do": "go", "tab": 1, "at": "#/memories", "then": 1.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

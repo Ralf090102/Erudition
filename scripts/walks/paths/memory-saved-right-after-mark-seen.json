@@ -1,0 +1,15 @@
+{
+  "name": "What is new is marked as seen, and a memory that is saved right after that is new again: Mark seen is there for it",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/memories", "then": 1.0},
+    {"do": "outside", "what": "a file is held", "n": 37804, "then": 0},
+    {"do": "press", "tab": 0, "k": "mark seen", "how": "click", "then": 0.3},
+    {"do": "press", "tab": 0, "k": "fold memory 3f9847c3a7a411fad32272c018a32910", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "edit 3f9847c3a7a411fad32272c018a32910", "how": "click", "then": 0.4},
+    {"do": "type", "tab": 0, "k": "text memory 3f9847c3a7a411fad32272c018a32910", "text": "---\nname: Tray\ndescription: Said typedx1x anew.\n---\n\nAll of it.\n", "then": 0.3},
+    {"do": "press", "tab": 0, "k": "save memory 3f9847c3a7a411fad32272c018a32910", "how": "click", "then": 9.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

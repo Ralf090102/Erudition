@@ -1,0 +1,12 @@
+{
+  "name": "Mark seen does nothing more while its first press waits for the answer",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/memories", "then": 1.0},
+    {"do": "net", "tab": 0, "on": "write", "how": "slow", "then": 0, "ms": 3000},
+    {"do": "press", "tab": 0, "k": "mark seen", "then": 0.3},
+    {"do": "press", "tab": 0, "k": "mark seen", "then": 4.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "The menu of an objective is pressed while its form is open: it has nothing to choose, and a new tab isn't asked for it",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0.4},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "Scrub typedx1x", "then": 0.3},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "rail dark", "how": "click"}
+  ]
+}

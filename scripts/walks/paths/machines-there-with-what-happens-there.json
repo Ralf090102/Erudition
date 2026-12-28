@@ -1,0 +1,16 @@
+{
+  "name": "An open tab of the paired machine's page hears of what happens there, and sends a line to its inbox.",
+  "walker": "page",
+  "steps": [
+    {"do": "outside", "what": "Erudition starts on the paired machine", "n": 0},
+    {"do": "open", "account": ""},
+    {"do": "press", "tab": 0, "k": "rail machine desk-pc", "then": 3},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"do": "outside", "what": "an objective is added", "n": 0, "machine": "desk-pc"},
+    {"do": "outside", "what": "a note's text changes", "n": 1, "machine": "desk-pc"},
+    {"do": "outside", "what": "an objective is ticked", "n": 0, "machine": "desk-pc"},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "Buy typedx1x", "send": true},
+    {"do": "night"},
+    {"do": "press", "tab": 0, "k": "back to visitor", "then": 3}
+  ]
+}

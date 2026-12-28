@@ -4,10 +4,10 @@
    once ours has stopped, any program can take the address. A tab that closes
    or reloads has no time to ask, so what it sends goes without the key. */
 
-import {S, $, edits} from "./state.js";
-import {time} from "./format.js";
+import {S, $, edits, holds, isWaiting} from "./state.js";
+import {time, unsure} from "./format.js";
 
-const BEAT_MS = 5_000, QUIET_BEATS = 6, HELLO_MS = 10_000, SAVED_MS = 500, MISSED = 3;
+const BEAT_MS = 5_000, QUIET_BEATS = 6, HELLO_MS = 10_000, CHANGE_MS = 12_000, SAVED_MS = 500, MISSED = 3;
 /* As long as `erudition upgrade` waits at most for the page's server to end
    and for the next one to start (upgrade.py), and a little more. */
 const INSTALL_MS = 90_000;
@@ -103,10 +103,13 @@ export function startOver() {
   document.title = "Erudition";
   location.reload();
 }
-/* The server refuses this tab: `text` is all it says from now on. */
+/* The server refuses this tab: `text` is all it says from now on, and whether
+   something may be lost by that: what was on its way can have got there.
+   Nobody may read here what it was. */
+const UNSAVED = "What you approved, discarded or added in the last seconds may not be saved.";
 function leave(text) {
   if (S.out) return;
-  keep("parting", text);
+  keep("parting", isWaiting() ? `${text} ${UNSAVED}` : text);
   history.replaceState(null, "", "/");
   startOver();
 }
@@ -212,7 +215,7 @@ const ENDED = () => `This tab's login has ended. ${again()}`;
    live.js is one of many, and so is a load it gave up waiting for: only the
    third in a row that nobody answers says so. Those that were `asked` side by
    side are missed as one: a view asks for several slow things at once. What a
-   person asked for says it at once. */
+   person asked for says it at once, or once it was asked for again. */
 let missed = 0, missedAt = -Infinity;
 function unanswered(isOneOfMany, asked) {
   if (S.out || isOneOfMany && asked < missedAt) return null;
@@ -224,27 +227,34 @@ function unanswered(isOneOfMany, asked) {
    that is `leaving` sends goes out at once, with its farewell, unless the
    server is known to be gone or never proved itself. After `limit` ms it is
    waited for no more. A load that `follows` from the server's word that
-   something changed says so: what the server found then is new enough. */
-export async function ask(path, body, keepalive = false, leaving = keepalive, limit = path === CHANGES ? HELLO_MS : null, follows = false) {
+   something changed says so: what the server found then is new enough. `change`
+   is what `body` changes (below); one that `isAskedAgain` when nobody answers
+   says nothing yet. */
+export async function ask(path, body, {keepalive = false, leaving = keepalive, limit = path === CHANGES ? HELLO_MS : null, follows = false, change = null, isAskedAgain = false} = {}) {
   const login = path === "/api/login", asked = performance.now();
+  const noAnswer = isOneOfMany => isAskedAgain ? null : unanswered(path === CHANGES || isOneOfMany, asked);
   if ((!S.key || S.out) && !login) return null;
   if (!login && leaving && (S.gone || !farewell)) return null;
   if (!login && !leaving) {
     const isRight = await isOurs();
-    if (isRight === null) return unanswered(path === CHANGES, asked);
+    if (isRight === null) return noAnswer();
     if (!isRight || !S.key || S.out) return null;
   }
   const headers = login ? {} : leaving ? {"X-Erudition-Leaving": farewell} : {"X-Erudition-Key": S.key};
   if (follows) headers["X-Erudition-Follows"] = "1";
+  if (change) {
+    headers["X-Erudition-Change"] = change.id;
+    change.isOut = true;
+  }
   const signal = limit ? AbortSignal.timeout(limit) : null;
   let answer;
   try {
     answer = await fetch(path, body === undefined ? {headers, signal}
       : {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body), keepalive, signal});
   } catch {
-    return unanswered(path === CHANGES || !!signal?.aborted, asked);
+    return noAnswer(!!signal?.aborted);
   }
-  if (isNobody(answer)) return unanswered(path === CHANGES, asked);
+  if (isNobody(answer)) return noAnswer();
   missed = 0;
   answered = performance.now();
   if (answer.status === 403 && !login) {
@@ -259,21 +269,67 @@ export async function ask(path, body, keepalive = false, leaving = keepalive, li
   if (answer.ok && path !== "/api/ping") S.loadedAt = new Date();
   return answer;
 }
-/* The answer's document; `error` is why there is none. A document that is
-   only looked at is asked for with `read`: it holds no reload back, since the
-   page of the next version loads it again. And it is given up after `READ_MS`:
-   whoever shows it asks again (live.js). `limit` is live.js's. */
+/* The answer's document; `error` is why there is none, and then `status` what
+   the server said, if it did. A document that is only looked at is asked for
+   with `read`: it holds no reload back, since the page of the next version
+   loads it again. And it is given up after `READ_MS`: whoever shows it asks
+   again (live.js). `limit` is live.js's. */
 export const READ_MS = 20_000;
-export const call = (path, body, keepalive) => shown(read(path, body, null, keepalive));
-export async function read(path, body, limit, keepalive) {
-  const answer = await ask(path, body, keepalive, keepalive, limit === undefined ? READ_MS : limit, !!limit);
+export const call = (path, body, leaving) => shown(isChange(path, body) ? changed(path, body, leaving) : read(path, body));
+export const read = (path, body, limit) => told(path, body, {limit: limit === undefined ? READ_MS : limit, follows: !!limit});
+async function told(path, body, how) {
+  const answer = await ask(path, body, how);
   if (!answer) return {error: !S.gone ? "no answer" : isInstalling() ? "Erudition is being updated" : "Erudition has stopped"};
   const given = await answer.json().catch(() => null);
-  if (answer.ok && !given) return {error: "no answer"};
+  if (answer.ok ? !given : UNANSWERED.includes(given?.reason)) return {error: "no answer", isAtWork: given?.reason === AT_WORK};
   const said = answer.ok && given ? given : {error: (given?.error ?? "no answer").replace(/\.$/, ""), status: answer.status};
   if (answer.headers.has("X-Erudition-Tag")) tags.set(said, answer.headers.get("X-Erudition-Tag"));
   return said;
 }
+
+/* --- what a person changes ---
+   Each change has an id. By that the server does it once, however often it is
+   asked for, and gives the same answer again (`Answers` in ui.py). */
+
+const CHANGING = new Set([
+  "/api/drafts", "/api/capture", "/api/objectives", "/api/memories/change", "/api/memories/delete", "/api/memories/undo", "/api/memory-keep", "/api/seen",
+  "/api/settings", "/api/fold-group", "/api/context-setting", "/api/context-setting/undo", "/api/compact", "/api/sync", "/api/upgrade", "/api/access/apply",
+  "/api/machines/switch", "/api/machines/code", "/api/machines/remove", "/api/machines/pair"]);
+const isChange = (path, body) => CHANGING.has(path) && (path !== "/api/objectives" || !!body.request);
+/* What a person asked for last, until it has its answer: `asking` is how often
+   just now, `at` when that ended, and `isOut` whether one of them may have got
+   there. The same asked for again has the same id. It is a new wish once
+   anything else was asked for since, whether the first is still out or not
+   (after Off and On, Off is another Off), and a minute later, by a clock that
+   goes on while the machine sleeps. `out` counts what is on its way. */
+const KEPT_MS = 60_000;
+let wish = null, out = 0;
+holds({asks: () => out > 0});
+/* When nobody answers within `CHANGE_MS` it is asked for once more. After that
+   nobody knows whether it was done, unless it never left. As long as the
+   server says that it is still at it, which it does sooner than that
+   (`Limits.answer_wait`), the page asks on. */
+const AT_WORK = "working", UNANSWERED = ["unanswered", AT_WORK];
+async function changed(path, body, leaving = false) {
+  const what = `${path} ${JSON.stringify(body)}`;
+  if (wish?.what !== what || !wish.asking && Date.now() - wish.at > KEPT_MS) wish = {what, id: crypto.randomUUID(), asking: 0, at: 0, isOut: false};
+  const change = wish;
+  const isLost = said => !!said.error && !said.status, how = {keepalive: leaving, limit: leaving ? null : CHANGE_MS, change};
+  let said, tries = leaving ? 1 : 2;
+  out++;
+  change.asking++;
+  do {
+    said = await told(path, body, {...how, isAskedAgain: tries > 1});
+    tries = said.isAtWork ? 2 : tries - 1;
+  } while (isLost(said) && tries && !leaving && !S.out);
+  out--;
+  change.asking--;
+  change.at = Date.now();
+  if (isLost(said)) return change.isOut ? {error: unsure(), isLost: true} : said;
+  if (wish === change) wish = null;
+  return said;
+}
+
 /* The tag a document came with, by which the server is asked whether it is
    still the same. */
 const tags = new WeakMap();
@@ -285,8 +341,8 @@ export const question = async have => {
 };
 export const ping = () => ask("/api/ping", {page: PAGE, thread: S.thread});
 /* `signOut` ends the key on the server too; a closing or reloading tab keeps it. */
-export const bye = (signOut = false) => ask("/api/bye", {page: PAGE, thread: S.thread, ...(signOut ? {sign_out: true} : {})}, true, !signOut);
-export const count = what => ask("/api/count", {what}, true, false);
+export const bye = (signOut = false) => ask("/api/bye", {page: PAGE, thread: S.thread, ...(signOut ? {sign_out: true} : {})}, {keepalive: true, leaving: !signOut});
+export const count = what => ask("/api/count", {what}, {keepalive: true, leaving: false});
 export const linkToken = () => new URLSearchParams(location.hash.slice(1)).get("login");
 /* Another account's session can start in this tab's thread at any time, and
    its agent sees the tab: a tab beside a thread asks often, in every view. So

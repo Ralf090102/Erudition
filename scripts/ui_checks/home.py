@@ -48,7 +48,7 @@ def row(thread: str, title: str, share: float | None, state: str = "working", *,
     tokens = round(share * compacts_at) if share is not None else 120_000
     return {"thread": thread, "title": title, "project": {"letter": letter, "name": name, "path": f"01-Projects/{name}/{name}.md"},
             "machine": "my-laptop", "state": state, "since": since, "waiting_known": True, "tokens": tokens,
-            "compactions": sum(mark["kind"] == "compaction" for mark in (ridge or {}).get("marks", [])),
+            "compactions": sum(mark["kind"] == "compaction" for mark in (ridge or {}).get("marks", [])), "compact": True,
             "compacts_at": compacts_at if share is not None else None, "share": share,
             "near": share is not None and share >= 0.8, "groups": split(tokens) if groups else None,
             "reserve": reserve if share is not None else None, "frees": {"tokens": frees, "mark": "≈"} if frees else None,
@@ -475,6 +475,19 @@ def check_sync_now_sends_the_files_it_was_shown_with(site: Callable[..., Site]) 
     button.click()
     soon(page, lambda: bool(asked))
     assert asked[0]["push_access"] == "second", asked
+
+
+def check_sync_now_pressed_again_syncs_again(site: Callable[..., Site]) -> None:
+    """The same as before, once that has its answer, is another wish: the
+    server does what has an id of its own."""
+    s = site(shop, page_world)
+    page, ids = s.page, list[str | None]()
+    page.route("**/api/sync", lambda route: (ids.append(route.request.headers.get("x-erudition-change")), route.fulfill(json={})))
+    for times in (1, 2):
+        page.locator("#sync").get_by_role("button", name="Sync now").click()
+        soon(page, lambda times=times: len(ids) == times)
+        page.wait_for_timeout(200)
+    assert len(set(ids)) == 2 and None not in ids
 
 
 def check_a_part_that_failed_says_why_and_the_rest_stands(site: Callable[..., Site]) -> None:
@@ -1094,7 +1107,7 @@ def check_a_draft_handled_elsewhere_is_said(site: Callable[..., Site]) -> None:
     draft(s, "Labelled").get_by_role("button", name="Approve").click()
     interface = load_interface(s.vault, load_manifest(s.vault))
     pending.resolve_pending(s.vault, interface, ["d2"], today=ui_world.NOW.date())
-    s.page.locator(".toast", has_text="Already handled elsewhere.").wait_for(timeout=12_000)
+    s.page.locator(".toast", has_text="Already handled elsewhere: “Labelled the photos”.").wait_for(timeout=12_000)
     assert draft(s, "Labelled").count() == 0 and log_of(s, MARCH_10).count("^d2") == 1
 
 
@@ -1266,6 +1279,35 @@ def check_a_compaction_is_seen_in_a_thread_that_isnt_the_fullest_any_more(site: 
     save(s.vault, log)
     panel.get_by_text("Compacted", exact=True).wait_for(timeout=2 * WITHIN)
     assert panel.locator("h3").inner_text() == "Order form and prices"
+
+
+def check_only_a_thread_of_the_viewers_own_offers_compact(site: Callable[..., Site], shots: Path) -> None:
+    """The server refuses it for another account's. What was typed while a
+    thread offered it stays to copy, readable on the panel."""
+    s = site(shop, page_world)
+    page, changes, keep = s.page, {}, "What the compaction should keep, if anything"
+    stub(s.context, "/api/active", lambda said: said.update(threads=[{**row, **changes} for row in said["threads"] if row["thread"] == "thread-bakery"], grouped=[]))
+    page.reload()
+    settled(page)
+    panel = page.locator("#working .feature")
+    panel.get_by_role("link", name="Open thread").wait_for()
+    assert panel.locator("h3").inner_text() == "Order form" and panel.get_by_role("button", name="Compact").count() == page.get_by_label(keep).count() == 0
+    page.screenshot(path=shots / "home-thread-of-another-account.png")
+
+    theirs = s.open(s.new_link("acme"))
+    settled(theirs)
+    theirs.locator("#working .feature").get_by_role("button", name="Compact", exact=True).wait_for()
+    theirs.get_by_label(keep).fill("keep the prices")
+    theirs.get_by_role("link", name="Whole log").focus()
+    changes["compact"] = False
+    with theirs.expect_response(re.compile("/api/active")):
+        poll(theirs)
+    theirs.locator("#working .feature").get_by_text("This is gone. Your text is still here to copy.").wait_for()
+    for scheme in ("light", "dark"):
+        theirs.emulate_media(color_scheme=scheme)
+        theirs.screenshot(path=shots / f"home-text-for-a-compaction-to-copy-{scheme}.png")
+        no_findings(theirs)
+    assert theirs.get_by_label(keep).input_value() == "keep the prices" and theirs.get_by_role("button", name="Compact", exact=True).count() == 0
 
 
 def check_text_about_compacting_stays_when_its_thread_is_gone(site: Callable[..., Site]) -> None:

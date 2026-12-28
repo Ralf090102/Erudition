@@ -1,0 +1,15 @@
+{
+  "name": "Erudition ends on the paired machine while a tab shows its page, starts again, and ends again when nobody is there.",
+  "walker": "page",
+  "steps": [
+    {"do": "outside", "what": "Erudition starts on the paired machine", "n": 0},
+    {"do": "open", "account": ""},
+    {"do": "press", "tab": 0, "k": "rail machine desk-pc", "then": 3},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"do": "server", "what": "is killed", "machine": "desk-pc", "then": 8},
+    {"do": "server", "what": "starts", "machine": "desk-pc", "then": 8},
+    {"do": "press", "tab": 0, "k": "back to visitor", "then": 3},
+    {"do": "server", "what": "is killed", "machine": "desk-pc"},
+    {"do": "press", "tab": 0, "k": "rail machine desk-pc", "then": 3}
+  ]
+}

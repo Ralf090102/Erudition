@@ -44,6 +44,7 @@ class ResolveReport:
     approved: list[str] = field(default_factory=list)
     discarded: list[str] = field(default_factory=list)
     unknown: list[str] = field(default_factory=list)
+    unread: list[str] = field(default_factory=list)
     paths: list[str] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)
     untold: list[str] = field(default_factory=list)
@@ -53,6 +54,13 @@ class ResolveReport:
 
     def is_unrecorded(self, note: str) -> None:
         self.unrecorded = f"{self.unrecorded}; {note}" if self.unrecorded else note
+
+    def hold_for_unread(self) -> None:
+        """What wasn't found while a Daily couldn't be read may be in that one:
+        it has failed, and isn't gone."""
+        if self.unread:
+            self.failed |= dict.fromkeys(self.unknown, self.unread[0].removeprefix("⚠️ "))
+            self.unknown = []
 
     def message(self) -> str:
         parts = [
@@ -259,12 +267,16 @@ def _scope_review(
 
 def unread_projects(view: AccountView, projects_root: str) -> Iterator[str]:
     """The notes that can't be read now of those the account may log to, by
-    where they are and their name: `view.projects` leaves such a project out.
-    In the view's `scan`, or from disk, where each that is held is waited for."""
+    where they are and their name: `view.projects` leaves such a project out,
+    and what is in a folder that can't be listed. In the view's `scan`, or from
+    disk, where each that is held is waited for."""
     vault, scan, root = Path(view.vault_path), view.scan, projects_root.strip("/")
 
     def folders(rel: str) -> list[str]:
-        names = scan.folders_in(rel) if scan else [one.name for one in (vault / rel).iterdir() if one.is_dir()]
+        try:
+            names = scan.folders_in(rel) if scan else [one.name for one in (vault / rel).iterdir() if one.is_dir()]
+        except OSError:
+            return []
         return [f"{rel}/{name}" for name in sorted(names)]
 
     if scan is None and not (vault / root).is_dir():
@@ -357,7 +369,7 @@ def resolve_pending(
     whose line differs by now is left alone and reported as `changed`."""
     edits = edits or {}
     report = ResolveReport()
-    items, _ = list_pending(vault, interface, days, today)
+    items, report.unread = list_pending(vault, interface, days, today)
     by_id = {item.id: item for item in items}
     want_approve = list(by_id) if list(approve) == ["all"] else list(approve)
     want_discard = list(by_id) if list(discard) == ["all"] else list(discard)

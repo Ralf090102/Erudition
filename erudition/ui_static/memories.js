@@ -2,8 +2,8 @@
    goes out with the version it was made from, so a newer text is shown and
    never overwritten unseen. */
 
-import {S, address, draw, drawSoon, say, edits, open, sending, saved, passFocus, drawAnswer, here} from "./state.js";
-import {h, btn, title, muted, bad, fold, row, tag, failed, field, editForm, stateText, GONE} from "./dom.js";
+import {S, address, answered, draw, drawSoon, say, edits, inOrder, open, sending, saved, passFocus, drawAnswer, here} from "./state.js";
+import {h, btn, title, muted, bad, fold, row, tag, failed, failure, field, editForm, stateText, GONE} from "./dom.js";
 import {dayOf, shortDay, moment, plural} from "./format.js";
 import {call, read} from "./server.js";
 import {loading, dropNow, STALE} from "./live.js";
@@ -14,8 +14,9 @@ import {homeDoc, refresh} from "./rail.js";
    it. `doc` is the list as the server said it last, `at` that count then. */
 const M = {doc: null, at: 0, changes: 0, text: "", list: null, trash: [], problems: [], error: null, asking: null, told: null, new: null, marking: false, unmarked: null, markedAt: null};
 /* What there is to tidy (v21/15): `doc` is what the server said last, `given`
-   what is shown of it, `whose` the threads it was last drawn for. */
-const T = {doc: null, at: 0, given: null, error: null, whose: null};
+   what is shown of it, `whose` the threads it was last drawn for, `keeps`
+   which Keep it is from. */
+const T = {doc: null, at: 0, given: null, error: null, whose: null, keeps: inOrder()};
 const TIDY = "/api/memory-tidy", ENOUGH_DAYS = 60;
 async function change(path, body) {
   M.changes++;
@@ -88,6 +89,7 @@ async function act(path, body, {id, not, changed = "This changed meanwhile.", ed
   const said = await change(`/api/memories/${path}`, body), isChanged = said.state === "changed";
   await Promise.all([askAgain(), at ? askTidyAgain() : null]);
   if (!at) loadTidy();
+  if (edit) answered(edit, said);
   M.asking = null;
   if (said.state === "done") {
     M.told = null;
@@ -95,14 +97,13 @@ async function act(path, body, {id, not, changed = "This changed meanwhile.", ed
     said.warnings.forEach(text => notify(text));
   } else {
     const text = isChanged ? changed : said.state === "refused" ? "This can't be changed here."
-      : failure(not, said.error ?? said.warnings?.[0] ?? "the file is in use");
+      : failure(not, said, said.error ?? said.warnings?.[0] ?? "the file is in use");
     if (edit) Object.assign(edit, {told: text, changed: edit.changed || isChanged});
     else answer(id && at + id, text);
   }
   drawAnswer(edit);
 }
 const askAgain = () => ask(call("/api/memories", {})), askTidyAgain = () => askTidy(call(TIDY, {}));
-const failure = (not, why) => `${not}: ${why.replace(/\.$/, "")}.`;
 /* What went wrong is said once, where it was pressed: under the thing whose
    key is `id`, or as a toast when a toast was pressed, the person has left the
    view or the thing is gone. */
@@ -121,9 +122,10 @@ const remove = (memory, at) => act("delete", {id: memory.id, version: memory.ver
   ({undo}) => passFocus(notify("Deleted.", "Undo", () => bringBack(undo, {at, to: at && `${at}delete ${memory.id}`})), memory.id));
 /* Text typed since the save is for the version it made, if that is still the
    one that stands there. */
-const save = (memory, edit) => act("change", {id: memory.id, version: edit.changed ? memory.version : edit.version, text: edit.now.text}, {id: memory.id, not: "Not saved", edit, at: edit.at}, () => {
+const isOwn = (memory, edit) => memory.text.trim() === edit.sent?.text.trim();
+const save = (memory, edit) => act("change", {id: memory.id, version: edit.changed || edit.isOpen && isOwn(memory, edit) ? memory.version : edit.version, text: edit.now.text}, {id: memory.id, not: "Not saved", edit, at: edit.at}, () => {
   const now = M.list.find(other => other.id === memory.id);
-  if (now?.text.trim() === edit.sent.text.trim()) edit.version = now.version;
+  if (now && isOwn(now, edit)) edit.version = now.version;
   edit.changed = false;
   saved(edit);
   passFocus(`${edit.at}edit ${memory.id}`, memory.id);
@@ -137,32 +139,33 @@ async function groupId(ids) {
 /* What the answer to a Keep or a Bring back says there is to tidy now. The
    server can have done it and not know the list: then it is the one that is
    shown, without what was kept, until the server tells it. */
-function tidied(said, {same, unopened, kept}) {
+function tidied(said, turn, {same, unopened, kept}) {
   const {given} = T;
+  if (!T.keeps.isNews(turn)) return;
   T.given = said.state === "done" ? {...given, same, unopened, kept} : said.state === "reading" && given.state === "ready" ? {...said, state: "ready", unopened, untold: given.untold} : said;
   T.error = null;
 }
 /* The focus goes to the button of the same kind that comes next. */
 async function keep(ids, key) {
   const buttons = [...document.querySelectorAll(`[data-k^="${SAME}keep "], [data-k^="${UNOPENED}keep "]`)].map(button => button.dataset.k), at = buttons.indexOf(key);
-  const said = await change("/api/memory-keep", {id: ids.length > 1 ? await groupId(ids) : ids[0], keep: true});
+  const turn = T.keeps.ask(), said = await change("/api/memory-keep", {id: ids.length > 1 ? await groupId(ids) : ids[0], keep: true});
   if (said.error) {
     await Promise.all([askAgain(), askTidyAgain()]);
-    answer(key, failure("Not kept", said.error));
+    answer(key, failure("Not kept", said));
   } else {
     M.told = null;
     const isOne = ids.length === 1, {same, unopened, kept} = T.given;
     T.given.unopened = unopened.filter(id => !isOne || id !== ids[0]);
-    tidied(said, {same: same.filter(group => isOne || group !== ids), unopened: T.given.unopened, kept: kept + 1});
+    tidied(said, turn, {same: same.filter(group => isOne || group !== ids), unopened: T.given.unopened, kept: kept + 1});
     passFocus(buttons[at + 1] ?? buttons[at - 1] ?? "fold to tidy", key);
   }
   drawAnswer();
 }
 async function keepNone() {
-  const said = await change("/api/memory-keep", {all: true, keep: false});
+  const turn = T.keeps.ask(), said = await change("/api/memory-keep", {all: true, keep: false});
   M.told = null;
-  if (said.error) answer("bring back", failure("Not brought back", said.error));
-  else tidied(said, {...T.given, kept: 0});
+  if (said.error) answer("bring back", failure("Not brought back", said));
+  else tidied(said, turn, {...T.given, kept: 0});
   draw();
 }
 
@@ -218,7 +221,7 @@ async function markSeen(items) {
   const said = await change("/api/seen", decision ? {at, decided: decision.at} : {at});
   M.marking = false;
   if (said.error) {
-    M.unmarked = `Couldn't mark them seen: ${said.error.replace(/\.$/, "")}.`;
+    M.unmarked = said.isLost ? `${said.error}.` : `Couldn't mark them seen: ${said.error.replace(/\.$/, "")}.`;
   } else {
     [M.new, M.markedAt, M.text] = [{items: [], total: 0, days: M.new?.days}, said.marked_at, ""];
     S.focus = "title";

@@ -108,7 +108,7 @@ function picture({path, alt}) {
 async function fetchImage(path) {
   const image = {};
   N.images.set(path, image);
-  const answer = await ask(`/api/image?path=${encodeURIComponent(path)}`, undefined, false, false, READ_MS);
+  const answer = await ask(`/api/image?path=${encodeURIComponent(path)}`, undefined, {limit: READ_MS});
   const blob = answer?.ok ? await answer.blob().catch(() => null) : null;
   const url = blob && URL.createObjectURL(blob);
   image.url = url && await opens(url) ? url : null;
@@ -293,23 +293,24 @@ const PLACES = {home: "Home", thread: "Thread", search: "Search", memories: "Mem
   objectives: "Objectives", settings: "Settings"};
 let left = "#/";
 addEventListener("hashchange", event => { left = new URL(event.oldURL).hash || "#/"; }, true);
+/* A note goes by its file, as a project does: a title would name on what the
+   account lost. */
 function placeOf(hash) {
   const route = routeOf(hash);
-  if (route.name === "note") return N.notes.get(route.arg)?.title ?? stem(route.arg);
-  if (route.name === "project") return stem(route.arg);
+  if (route.name === "note" || route.name === "project") return stem(route.arg);
   return PLACES[route.name] ?? "Back";
 }
 /* `fresh`: this visit is a new step in the tab's history, so the step
    before it is where it came from. */
 function remember(fresh) {
   if (!fresh || S.route.name !== "note" || !S.entry?.from) return;
-  S.entry.back = {hash: left, word: placeOf(left)};
+  S.entry.back = {hash: left};
   history.replaceState(S.entry, "");
 }
 function band() {
   const back = S.route.name === "note" ? S.entry?.back : null;
   const crumbs = [["Home", address("home")]];
-  if (back && back.hash !== address("home")) crumbs.push([back.word, back.hash]);
+  if (back && back.hash !== address("home")) crumbs.push([placeOf(back.hash), back.hash]);
   return {back: crumbs, place: "Note"};
 }
 document.addEventListener("click", event => {

@@ -82,6 +82,7 @@
       "paired": false
      }
     ],
+    "opens_pages": true,
     "account": {
      "vault": "my-vault",
      "name": "personal",
@@ -682,7 +683,8 @@
     "obsidian": 0
    },
    "access_here": true,
-   "access_mark": "<mark>"
+   "access_mark": "<mark>",
+   "machines_mark": "<mark>"
   }
  },
  {
@@ -3461,7 +3463,8 @@
        }
       ]
      },
-     "link": "https://app.t3.codes/threads/env-page/thread-garden"
+     "link": "https://app.t3.codes/threads/env-page/thread-garden",
+     "compact": true
     },
     {
      "thread": "thread-bakery",
@@ -3488,7 +3491,8 @@
       "mark": "≈"
      },
      "ridge": null,
-     "link": "https://app.t3.codes/threads/env-page/thread-bakery"
+     "link": "https://app.t3.codes/threads/env-page/thread-bakery",
+     "compact": false
     }
    ],
    "grouped": [],
@@ -3972,7 +3976,8 @@
       "mark": "≈"
      },
      "ridge": null,
-     "link": "https://app.t3.codes/threads/env-page/thread-bakery"
+     "link": "https://app.t3.codes/threads/env-page/thread-bakery",
+     "compact": false
     }
    ],
    "activity": {
@@ -4454,7 +4459,8 @@
       "mark": "≈"
      },
      "ridge": null,
-     "link": "https://app.t3.codes/threads/env-page/thread-bakery"
+     "link": "https://app.t3.codes/threads/env-page/thread-bakery",
+     "compact": false
     }
    ],
    "activity": {
@@ -5331,6 +5337,7 @@
       "paired": false
      }
     ],
+    "opens_pages": true,
     "account": {
      "vault": "my-vault",
      "name": "personal",
@@ -5932,7 +5939,8 @@
     "obsidian": 0
    },
    "access_here": true,
-   "access_mark": "<mark>"
+   "access_mark": "<mark>",
+   "machines_mark": "<mark>"
   }
  },
  {

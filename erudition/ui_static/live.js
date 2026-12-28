@@ -24,7 +24,7 @@ export const follow = topics => { shown = topics; };
 export const STALE = {};
 
 const loadOf = name => {
-  if (!loads.has(name)) loads.set(name, {under: 0, at: -Infinity, asked: 0, newest: 0, answers: 0, failed: false, lacks: 0, tried: undefined, refused: false, limit: LIMIT_MS});
+  if (!loads.has(name)) loads.set(name, {under: 0, at: -Infinity, asked: 0, newest: 0, answers: 0, failed: false, lacks: 0, tried: undefined, refused: null, limit: LIMIT_MS});
   return loads.get(name);
 };
 /* The answer to a load of the topic `name`, which every load of it goes
@@ -92,20 +92,24 @@ async function ask() {
 }
 /* Loads what changed, and says when to ask again. A question that the server
    refuses says nothing of any document: each is loaded once, so its view says
-   what is wrong, and then not again until a question is answered. */
+   what is wrong, and then not again until a question is answered, or refused for
+   another reason. */
 async function compare() {
   const had = new Map(shown().map(topic => [topic.name, tag(topic)]));
   const said = await question(Object.fromEntries(had));
   if (!said || !seen()) return EVERY_MS;
   if (!said.error) {
-    for (const load of loads.values()) load.refused = false;
+    for (const load of loads.values()) load.refused = null;
     const isOther = !!rights && !!said.rights && said.rights !== rights;
     rights = said.rights ?? rights;
-    if (isOther) rightsChanged();
+    if (isOther) {
+      rightsChanged();
+      dropNow();
+    }
     askOthers(isOther);
   }
   const waits = shown().filter(topic => had.has(topic.name))
-    .map(topic => said.error ? refused(topic) : changed(topic, had.get(topic.name), said.tags[topic.name]));
+    .map(topic => said.error ? refused(topic, said) : changed(topic, had.get(topic.name), said.tags[topic.name]));
   return Math.min(EVERY_MS, ...waits);
 }
 /* What the answer means for one topic, and in how long it may be loaded. An
@@ -128,9 +132,9 @@ function changed(topic, had, now) {
   if (now === load.tried && isTooSoon || now === had && !load.failed) return EVERY_MS;
   return again(topic, load, () => { load.tried = now; });
 }
-function refused(topic) {
-  const load = loadOf(topic.name);
-  return load.refused || isUnderWay(load) ? EVERY_MS : again(topic, load, () => { load.refused = true; });
+function refused(topic, {status, error}) {
+  const load = loadOf(topic.name), why = `${status} ${error}`;
+  return load.refused === why || isUnderWay(load) ? EVERY_MS : again(topic, load, () => { load.refused = why; });
 }
 const isUnderWay = load => load.under > 0 && performance.now() - load.at < load.limit;
 function again(topic, load, note) {

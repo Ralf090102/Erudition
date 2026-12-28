@@ -4,6 +4,7 @@
   python scripts/walks/run.py --path <file> [--shots <folder>]     one path, with a picture after each step
   python scripts/walks/run.py --saved                      every path in paths/, as CI does; ends 1 when one fails
   python scripts/walks/run.py --teeth                      pages broken on purpose: each rule has to find its own
+  python scripts/walks/run.py --saved --part 1/2           the first half of them, or of the broken pages
   python scripts/walks/run.py --server --minutes 5         a random walk of the server alone, without a browser
 
 A sixth of a random walk's time goes to the server alone (`--page` leaves it
@@ -63,8 +64,9 @@ FOLDER = "erudition-walk-"
 MOST_MB, MOST_PROCESSES, LEAST_FREE_GB = 2000, 40, 3
 """For one walker: its memory with its browser's and its server's, and how many
 processes. Above that it is ended and another one begins."""
-LANES, PORTS = range(14000, 24000, 1000), 25
-"""Where a run's ports may begin, and how many of them one server chooses from."""
+LANES, PORTS = range(14000, 23000, 1000), 25
+"""Where a run's ports may begin, and how many of them one server chooses from.
+From 23000 on `scripts/ui_check.py` takes its own."""
 LOOK_EVERY, FOLLOWS_EVERY = 3.0, 1.0
 AT_MOST = 900.0
 """Seconds for the saved paths, or for one."""
@@ -128,10 +130,22 @@ def a_lane() -> Iterator[int]:
     raise SystemExit(f"{len(LANES)} runs are under way on this machine")
 
 
+def place() -> str:
+    """Where a run's folder lies: with the temporary files. macOS deletes of
+    its own ones every night at 03:35 what was neither read nor written for
+    three days, and the files of the built world carry its days. So there it
+    lies beside them, where nothing is deleted."""
+    given = tempfile.gettempdir()
+    if sys.platform != "darwin":
+        return given
+    emptied, kept = os.confstr(65537), os.confstr(65538)  # CS_DARWIN_USER_TEMP_DIR and CS_DARWIN_USER_CACHE_DIR
+    return kept if emptied and kept and os.path.realpath(given) == os.path.realpath(emptied) else given
+
+
 @contextmanager
 def a_run() -> Iterator[tuple[Path, Callable[[int], None]]]:
     """The run's folder, and how to tell the sweeper of a process."""
-    folder = Path(tempfile.mkdtemp(prefix=FOLDER)).resolve()
+    folder = Path(tempfile.mkdtemp(prefix=FOLDER, dir=place())).resolve()
     sweeper = subprocess.Popen([sys.executable, str(HERE / "run.py"), "--sweep", str(folder)], stdin=subprocess.PIPE, text=True, start_new_session=True)
     assert sweeper.stdin
 
@@ -203,16 +217,19 @@ def a_stage(folder: Path, port: int, broken: str = "") -> Iterator[Callable[[], 
     from walks import world
     from walks.stage import Stage
 
-    world.build(folder)
+    world.build(folder, world.doors_beside(port))
     with sync_playwright() as playwright:
         browsers: list[Any] = []
 
-        def make() -> Stage:
+        def launches(more: list[str]) -> Any:
             for old in browsers:
                 with suppress(Exception):
                     old.close()
-            browsers[:] = [playwright.chromium.launch(args=CHROMIUM)]
-            stage = Stage(folder, browsers[0], port)
+            browsers[:] = [playwright.chromium.launch(args=[*CHROMIUM, *more])]
+            return browsers[0]
+
+        def make() -> Stage:
+            stage = Stage(folder, launches, port)
             stage.broken = broken
             return stage
 
@@ -249,7 +266,7 @@ def as_walker(given: argparse.Namespace) -> None:
     if given.server:
         from walks import server, world
 
-        world.build(folder)
+        world.build(folder, world.doors_beside(port))
 
         def make() -> server.Asks:
             asks = server.Asks(folder, port)
@@ -366,7 +383,7 @@ def ways(is_server: bool) -> list[tuple[str, str, bool]]:
         from walks.server import READS, WRITES
 
         rows = [(f"read {name}", "reads", name == "access") for name in READS] + [(f"write {name}", "writes", name == "keep-memory") for name in WRITES]
-        return rows + [(title(one), "around", False) for one in whole.around if one["do"] in ("outside", "server", "night", "bind")]
+        return rows + [(title(one), "around", False) for one in whole.without_a_page]
     from walks.walker import leavings
 
     rows = [(one.k, one.part, one.more.get("who") == "owner") for one in whole.controls if not one.more.get("generic")] + [(name, "leaving", False) for name in leavings(whole)]
@@ -473,7 +490,8 @@ def saved(is_server: bool) -> list[Path]:
 
 def is_missing(is_server: bool) -> str:
     """What isn't there of the paths to play, "" when all are: a folder that is
-    gone or empty would pass as one in which every path holds."""
+    gone or empty would pass as one in which every path holds. An open one is
+    called by its failure, one that has to hold by what happens in it."""
     of_all, told = [path.relative_to(PATHS).as_posix() for path in saved(is_server)], json.loads(KNOWN.read_text(encoding="utf-8"))
     own = {name for name in told["open"] if name.startswith("server/") == is_server}
     there = {name for name in of_all if "open/" in name}
@@ -481,7 +499,21 @@ def is_missing(is_server: bool) -> str:
         return f"no path has to hold in {PATHS / 'server' if is_server else PATHS}"
     if gone := (own - there) | {name for name in told["passes_over"] if name.startswith("server/") == is_server and name not in of_all}:
         return f"{KNOWN.name} names what isn't in paths/: {', '.join(sorted(gone))}"
-    return f"{KNOWN.name} doesn't name what is open: {', '.join(sorted(there - own))}" if there - own else ""
+    if there - own:
+        return f"{KNOWN.name} doesn't name what is open: {', '.join(sorted(there - own))}"
+    is_failure = {name: isinstance(json.loads((PATHS / name).read_text(encoding="utf-8"))["name"], list) for name in of_all}
+    if wrong := [name for name in of_all if is_failure[name] != (name in there)]:
+        return f"these stand in the wrong folder, for what they are called: {', '.join(wrong)}"
+    return ""
+
+
+def shares(part: str, walkers: int) -> list[tuple[int, int]]:
+    """Of `part` ("2/3") for each walker the first path that it plays and how
+    many it goes on by. The parts together play each path once."""
+    this, parts = (int(number) for number in part.split("/"))
+    if not 1 <= this <= parts:
+        raise ValueError(f"there is no part {part}")
+    return [((this - 1) * walkers + number, parts * walkers) for number in range(walkers)]
 
 
 def in_children(given: argparse.Namespace) -> int:
@@ -493,10 +525,10 @@ def in_children(given: argparse.Namespace) -> int:
     since, ends = time.monotonic(), []
     with a_lane() as port, a_run() as (folder, tell):
         children = []
-        for number in range(given.walkers if not given.path else 1):
+        for number, (share, of_all) in enumerate(shares(given.part, given.walkers if not given.path else 1)):
             own = folder / str(number)
             own.mkdir()
-            children.append(subprocess.Popen([sys.executable, str(HERE / "run.py"), *sys.argv[1:], "--walkers", str(given.walkers), "--share", str(number), "--port", str(port + PORTS * number), "--folder", str(own)],
+            children.append(subprocess.Popen([sys.executable, str(HERE / "run.py"), *sys.argv[1:], "--walkers", str(of_all), "--share", str(share), "--port", str(port + PORTS * number), "--folder", str(own)],
                                              env=environment(own), start_new_session=True, stdin=subprocess.DEVNULL))
             tell(children[-1].pid)
         try:
@@ -518,7 +550,7 @@ def a_player(given: argparse.Namespace, is_server: bool) -> Iterator[Callable[..
     if is_server:
         from walks import server, world
 
-        world.build(Path(given.folder))
+        world.build(Path(given.folder), world.doors_beside(given.port))
         asks = server.Asks(Path(given.folder), given.port)
         asks.broken = given.broken
         try:
@@ -603,6 +635,7 @@ def main() -> int:
     for name in ("--saved", "--teeth", "--server", "--page", "--first", "--as-walker"):
         told.add_argument(name, action="store_true")
     told.add_argument("--paths", default="", help="another folder of paths than the walker's own")
+    told.add_argument("--part", default="1/1", help="of the saved paths or the broken pages, the second of three parts: 2/3")
     told.add_argument("--only", default="", help="of the pages broken on purpose, those that say this of themselves")
     told.add_argument("--broken", default="", help="a server with this fault, as child.py names it, to test the walker with")
     told.add_argument("--sweep", default="", help=argparse.SUPPRESS)

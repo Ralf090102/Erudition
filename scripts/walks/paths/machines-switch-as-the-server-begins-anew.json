@@ -1,0 +1,18 @@
+{
+  "name": "The server ends while the switch is turning, and again while it is on: the next one stands as its file says, and each tab with it.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 1, "at": "#/settings/machines"},
+    {"do": "outside", "what": "Tailscale is slow", "n": 0, "then": 0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click", "then": 0},
+    {"do": "server", "what": "starts again"},
+    {"do": "wait", "then": 62},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click", "then": 1.0},
+    {"do": "server", "what": "is killed"},
+    {"do": "server", "what": "starts"},
+    {"do": "wait", "then": 62}
+  ]
+}

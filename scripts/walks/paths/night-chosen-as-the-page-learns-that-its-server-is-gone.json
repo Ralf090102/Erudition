@@ -1,0 +1,13 @@
+{
+  "name": "Night is chosen in the moment in which the page learns that its server is gone: it goes by the name of one that is chosen while it is gone",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "go", "tab": 0, "at": "#/waiting", "then": 1.0},
+    {"do": "server", "what": "is killed", "then": 0},
+    {"do": "press", "tab": 0, "k": "discard d1", "how": "click", "then": 0},
+    {"do": "press", "tab": 0, "k": "rail dark", "how": "click", "then": 0.3},
+    {"do": "server", "what": "starts", "then": 2.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

@@ -6,8 +6,10 @@ session, git, account-tagged and odd lines. Every time in it is fixed:
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import datetime as dt
+import hashlib
 import http.client
 import json
 import os
@@ -387,8 +389,8 @@ class Tailnet:
     leaves `Host` as it is (specs/v22/evidence/connection.md). `login` is
     whoever asks.
 
-    A program of ours reaches it by `dialer(folder, port)`; a browser by
-    `--host-resolver-rules`, see `browser_rules`."""
+    A program of ours reaches it by `dialer(folder, port)`; a browser that is
+    started with `browser_args`."""
 
     def __init__(self, folder: Path):
         self.folder, self.login = folder / "tailnet", OWNER
@@ -408,10 +410,12 @@ class Tailnet:
         return self.machines[name]
 
     @property
-    def browser_rules(self) -> str:
-        """For Chromium's `--host-resolver-rules`; the certificates are made
-        up, so it wants `ignore_https_errors` too."""
-        return f"MAP *.{TAILNET}:* 127.0.0.1:{self.port}"
+    def browser_args(self) -> list[str]:
+        """What a Chromium is started with that opens pages in this tailnet.
+        It trusts the made-up authority: with `ignore_https_errors` instead,
+        each request meets a certificate error and is begun anew, and a
+        request that is begun 32 times ends in ERR_TOO_MANY_RETRIES."""
+        return [f"--host-resolver-rules=MAP *.{TAILNET}:* 127.0.0.1:{self.port}", f"--ignore-certificate-errors-spki-list={self._made_by.fingerprint}"]
 
     def closes(self) -> None:
         self._server.shutdown()
@@ -451,6 +455,15 @@ class _Certificates:
         self.key = ec.generate_private_key(ec.SECP256R1())
         self.root.write_bytes(self._signed("made-up root", self.key, True))
         self.contexts: dict[str, ssl.SSLContext] = {}
+        self._making = threading.Lock()
+
+    @property
+    def fingerprint(self) -> str:
+        """The authority's key, as Chromium names one."""
+        from cryptography.hazmat.primitives import serialization
+
+        key = self.key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        return base64.b64encode(hashlib.sha256(key).digest()).decode()
 
     def _signed(self, name: str, key: Any, is_root: bool) -> bytes:
         from cryptography import x509
@@ -472,18 +485,20 @@ class _Certificates:
         return made.sign(self.key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM)
 
     def of(self, name: str) -> ssl.SSLContext:
-        """What a server that is `name` shows."""
+        """What a server that is `name` shows, the authority's certificate
+        behind its own."""
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric import ec
 
-        if name not in self.contexts:
-            key, path = ec.generate_private_key(ec.SECP256R1()), self.folder / f"{name}.pem"
-            path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-                             + self._signed(name, key, False))
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.load_cert_chain(path)
-            self.contexts[name] = context
-        return self.contexts[name]
+        with self._making:
+            if name not in self.contexts:
+                key, path = ec.generate_private_key(ec.SECP256R1()), self.folder / f"{name}.pem"
+                path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+                                 + self._signed(name, key, False) + self.root.read_bytes())
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                context.load_cert_chain(path)
+                self.contexts[name] = context
+            return self.contexts[name]
 
 
 class _Relay(ThreadingHTTPServer):

@@ -1,0 +1,15 @@
+{
+  "name": "A tab is at the paired machine's page while Erudition ends on the one it came from, and comes back to it with its line.",
+  "walker": "page",
+  "steps": [
+    {"do": "outside", "what": "Erudition starts on the paired machine", "n": 0},
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/log"},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "Buy typedx1x"},
+    {"do": "press", "tab": 0, "k": "rail machine desk-pc", "then": 3},
+    {"do": "server", "what": "is killed"},
+    {"do": "press", "tab": 0, "k": "back to visitor", "then": 3},
+    {"do": "server", "what": "starts"},
+    {"do": "reload", "tab": 0}
+  ]
+}

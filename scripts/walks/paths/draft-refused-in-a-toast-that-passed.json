@@ -1,0 +1,15 @@
+{
+  "name": "A draft is approved, its Daily is deleted, and the toast that says so is gone before the next look: it was said all the same",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/waiting", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "approve d4", "how": "click", "then": 3.0},
+    {"do": "outside", "what": "a Daily is deleted", "n": 14952, "then": 0},
+    {"do": "go", "tab": 0, "at": "#/memories", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "fold to tidy", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "same delete 565d6942a5ee536b755f5b260b81f250", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "same sure 565d6942a5ee536b755f5b260b81f250", "how": "click", "then": 0.4},
+    {"do": "wait", "then": 9.0}
+  ]
+}

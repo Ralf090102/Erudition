@@ -1,0 +1,15 @@
+{
+  "name": "A work account sees whether the page is open and which machines that it knows are paired. No address, no code and no other machine is told to it.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click"},
+    {"do": "press", "tab": 0, "k": "code show", "how": "click"},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 1, "at": "#/settings/machines"},
+    {"do": "outside", "what": "this machine's code is typed at another one", "n": 0, "then": 3.0},
+    {"do": "go", "tab": 1, "at": "#/", "then": 3.0},
+    {"do": "go", "tab": 1, "at": "#/settings/machines", "then": 8}
+  ]
+}

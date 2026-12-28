@@ -599,7 +599,7 @@ def test_a_run_from_hours_ago_got_stuck(machine, began):
     machine.pins(NEXT)
     at = dt.datetime.now().astimezone() - dt.timedelta(hours=2)
     ui_world.write(machine.vault, ".erudition/upgrade-run.json", json.dumps(
-        {"pid": os.getpid(), "began": updates._began(os.getpid()) if began == "known" else None, "to": NEXT, "at": at.isoformat(), "before": None}))
+        {"pid": os.getpid(), "began": updates.process_began(os.getpid()) if began == "known" else None, "to": NEXT, "at": at.isoformat(), "before": None}))
     assert machine.update()["state"] == "failed"
 
 
@@ -794,7 +794,7 @@ def test_a_run_that_never_ends_is_no_longer_said_after_an_hour(machine, monkeypa
     machine.pins(NEXT)
     clock, page = Clock(monkeypatch), Tab()
     try:
-        note = {"pid": os.getpid(), "began": updates._began(os.getpid()), "to": NEXT, "at": changes._now().isoformat(), "before": None}
+        note = {"pid": os.getpid(), "began": updates.process_began(os.getpid()), "to": NEXT, "at": changes._now().isoformat(), "before": None}
         ui_world.write(machine.vault, ".erudition/upgrade-run.json", json.dumps(note))
         page.tags("home")
         ui_world.let_the_clock_tick()

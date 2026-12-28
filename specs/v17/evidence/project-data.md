@@ -181,7 +181,8 @@ Body `{"path": "<vault-relative path of a project note>", "page": 0}`. `page` (a
     "mark": "≈"
    },
    "ridge": null,
-   "link": "https://app.t3.codes/threads/env-page/thread-bakery"
+   "link": "https://app.t3.codes/threads/env-page/thread-bakery",
+   "compact": false
   }
  ],
  "activity": {

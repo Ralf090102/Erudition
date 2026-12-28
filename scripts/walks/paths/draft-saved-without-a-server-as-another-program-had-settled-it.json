@@ -1,0 +1,13 @@
+{
+  "name": "A draft is being edited, another program settles it, and the save doesn't reach the server: the form says that the draft is gone and keeps the text, which is no word of an approval",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "edit d3"},
+    {"do": "type", "tab": 0, "k": "what draft d3", "text": "typedx1x"},
+    {"do": "outside", "what": "a draft is settled", "n": 44017, "about": "d3"},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "then": 0, "for": 11000},
+    {"do": "press", "tab": 0, "k": "save draft d3"}
+  ]
+}

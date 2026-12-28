@@ -54,7 +54,7 @@ REFUSED = ("Erudition couldn't check this command, so it is refused. The user ha
            "and if that doesn't help, to close every session and run uv tool install --force --no-cache erudition-mcp, then erudition upgrade.")
 TRACEBACK = b'Traceback (most recent call last):\n  File "cli.py", line 3\nSyntaxError: invalid syntax\n'
 
-STAND_IN = """import json, os, signal, sys
+STAND_IN = """import json, os, signal, sys, time
 said = json.load(open(os.environ["STAND_IN"], encoding="utf-8"))
 with open(os.environ["STAND_IN"] + ".calls", "a", encoding="utf-8") as calls:
     calls.write(json.dumps([sys.argv[1:], sys.stdin.read()]) + "\\n")
@@ -62,6 +62,11 @@ sys.stdout.buffer.write(bytes.fromhex(said["out"]))
 sys.stdout.buffer.flush()
 sys.stderr.buffer.write(bytes.fromhex(said["err"]))
 sys.stderr.buffer.flush()
+if said["then"] == "hangs":
+    time.sleep(60)
+if said["then"] == "takes the shell along":
+    os.kill(os.getppid(), signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
+    time.sleep(60)
 if said["code"] < 0:
     if said["code"] != -9:
         signal.signal(-said["code"], signal.SIG_DFL)
@@ -102,10 +107,10 @@ class Session:
         self.says = tmp / "says.json"
         self.calls = tmp / "says.json.calls"
 
-    def erudition(self, code: int = 0, out: bytes = b"", err: bytes = b"") -> None:
+    def erudition(self, code: int = 0, out: bytes = b"", err: bytes = b"", then: str = "") -> None:
         """Put a program there that ends with `code`, -9 for one that is
-        killed by that signal."""
-        self.says.write_text(json.dumps({"code": code, "out": out.hex(), "err": err.hex()}), encoding="utf-8")
+        killed by that signal, or `then` "hangs" or "takes the shell along"."""
+        self.says.write_text(json.dumps({"code": code, "out": out.hex(), "err": err.hex(), "then": then}), encoding="utf-8")
         (self.tmp / "stand_in.py").write_text(STAND_IN, encoding="utf-8")
         python, script = Path(sys.executable).as_posix(), (self.tmp / "stand_in.py").as_posix()
         (self.bin / "erudition").write_text(f'#!/bin/sh\nexec "{python}" "{script}" "$@"\n', encoding="utf-8", newline="\n")
@@ -542,7 +547,7 @@ class Answers(BaseHTTPRequestHandler):
         self.answers("".join(f"event: {one['type']}\ndata: {json.dumps(one)}\n\n" for one in events).encode(), "text/event-stream")
 
 
-WHAT_CLAUDE_MAKES: dict[str, tuple[str, int | None, bool]] = {
+WHAT_CLAUDE_MAKES: dict[str, tuple[str, int | str | None, bool]] = {
     "a hook that says its shell": ('echo "$0 | bash ${BASH_VERSION:-no} | zsh ${ZSH_VERSION:-no}" > shell.txt', None, True),
     "a hook that ends with 2": ("echo no >&2; exit 2", None, False),
     "a hook that ends with 1": ("echo broken >&2; exit 1", None, True),
@@ -551,9 +556,13 @@ WHAT_CLAUDE_MAKES: dict[str, tuple[str, int | None, bool]] = {
     "with the net, a broken one": ("net", 1, False),
     "with the net, one that refuses": ("net", 2, False),
     "with the net, one that says yes": ("net", 0, True),
+    "with the net, one that hangs": ("net", "hangs", False),
+    "with the net, one that takes the shell along": ("net", "takes the shell along", False),
+    "the net's command alone, one that hangs": ("only the command", "hangs", True),
+    "the net's command alone, one that takes the shell along": ("only the command", "takes the shell along", True),
 }
-"""The hook's command, what the stand-in for `erudition` ends with, and
-whether the session's command runs."""
+"""The hook's command, what the stand-in for `erudition` ends with or does, and
+whether the session's command runs. Each hook gets five seconds."""
 
 
 @pytest.mark.wheels
@@ -564,7 +573,8 @@ def test_what_claude_code_makes_of_each_end(tmp_path, capsys):
     shell is Git Bash. A refusal quotes the hook's whole command first."""
     if (claude := shutil.which("claude")) is None:
         pytest.skip("no claude on the PATH")
-    forms = {"plain": bootstrap.hook_command("git-guard", "acme"), "net": bootstrap.scope_hook("git-guard", "acme", "sh")["command"]}
+    net = bootstrap.scope_hook("git-guard", "acme", "sh")
+    forms = {"plain": {"command": bootstrap.hook_command("git-guard", "acme")}, "net": net, "only the command": {"command": net["command"]}}
     path = [folder for folder in os.environ["PATH"].split(os.pathsep) if not shutil.which("erudition", path=folder)]
     keep = {"SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "PROGRAMDATA",
             "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "LANG", "LC_ALL", "SHELL", "USER", "LOGNAME"}
@@ -577,8 +587,9 @@ def test_what_claude_code_makes_of_each_end(tmp_path, capsys):
             each.mkdir(parents=True)
         there = Session(folder, "sh")
         if code is not None:
-            there.erudition(code, err=b"BLOCKED: not this one\n" if code == 2 else b"")
-        hooks = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": forms.get(command, command)}]}]}
+            there.erudition(err=b"BLOCKED: not this one\n" if code == 2 else b"", **({"then": code} if isinstance(code, str) else {"code": code}))
+        hook = {"type": "command", "timeout": 5} | forms.get(command, {"command": command})
+        hooks = {"PreToolUse": [{"matcher": "Bash", "hooks": [hook]}]}
         (work / "settings.json").write_text(json.dumps({"hooks": hooks}), encoding="utf-8")
         model = Model()
         threading.Thread(target=model.serve_forever, daemon=True).start()

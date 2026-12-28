@@ -1,0 +1,10 @@
+{
+  "name": "The answer to a sign-out got lost: the login is over by the person's own doing",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/settings/about"},
+    {"do": "net", "tab": 0, "on": "write", "how": "lost"},
+    {"do": "press", "tab": 0, "k": "sign out", "how": "click"}
+  ]
+}

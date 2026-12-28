@@ -3,7 +3,7 @@
    project and drafts. */
 
 import {S, address, draw, drawSoon, passFocus, say} from "./state.js";
-import {h, btn, title, card, muted, bad, failed, reason} from "./dom.js";
+import {h, btn, title, card, muted, bad, failed, failure, reason} from "./dom.js";
 import {plain, plural, shortDay, t3Link, when} from "./format.js";
 import {call, read, keep, kept as stored} from "./server.js";
 import {beside, loading} from "./live.js";
@@ -94,7 +94,6 @@ async function askSplit(thread, t, limit = undefined) {
   }
   drawSoon();
   askSplit(thread, t);
-  askTree(thread, t);
 }
 
 /* How the context came to hold it: asked only while that shows, once for
@@ -150,7 +149,7 @@ async function change(thread, t, kind, key, state) {
 async function undo(thread, t, id) {
   const said = await call("/api/context-setting/undo", {thread, change: id});
   const refused = said.refused ?? said.error;
-  refused ? notify(`Not undone: ${reason(refused)}.`) : say("Undone.");
+  refused ? notify(failure("Not undone", said, reason(refused))) : say("Undone.");
   await askSettings(thread, t);
   draw();
 }

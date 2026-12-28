@@ -1,0 +1,11 @@
+{
+  "name": "the switch's file can be read and not be written: the tab that turned it says so in the system's words, and a new one doesn't",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines"},
+    {"do": "outside", "what": "a file is held", "n": 9, "about": "machine pages", "then": 0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click", "then": 8},
+    {"do": "wait", "then": 8}
+  ]
+}

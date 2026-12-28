@@ -1,0 +1,32 @@
+{
+  "name": [
+    "R1",
+    "memories/filter, as the page loaded itself anew",
+    ""
+  ],
+  "walker": "page",
+  "steps": [
+    {
+      "do": "open",
+      "account": "acme",
+      "thread": "thread-bakery"
+    },
+    {
+      "do": "go",
+      "tab": 0,
+      "at": "#/memories"
+    },
+    {
+      "do": "type",
+      "tab": 0,
+      "k": "filter",
+      "text": "labels"
+    },
+    {
+      "do": "server",
+      "what": "starts again"
+    }
+  ],
+  "expected": "the field holds “labels”, as it was typed",
+  "seen": "the field is empty and the list whole again: the server of a work account began anew, so the page loads itself anew (`renew` in `server.js`, “once nothing typed goes with it”), and `isUnsaved` doesn't know the word that the memories are narrowed by"
+}

@@ -509,6 +509,45 @@ def test_an_accounts_draft_isnt_gone_while_the_daily_it_is_in_is_held(tmp_path, 
     page.close()
 
 
+@pytest.mark.parametrize("account", ["personal", "acme"])
+@pytest.mark.parametrize("verb", ["approve", "discard"])
+def test_no_draft_is_called_gone_whenever_its_daily_can_be_read_again(tmp_path, monkeypatch, held, verb, account):
+    """The page said "Already handled elsewhere." and left the draft out until
+    it was loaded anew. `held` stands in for the other program, and gives the
+    note back one read sooner each time."""
+    vault, today = page_world.build(tmp_path, monkeypatch), dt.date.today().isoformat()
+    ui_world.daily(vault, today, "", "- [[Bakery]] Fired the oven (auto:session, acme) ^b1\n")
+    page, said = Page(account), {}
+    body = {"approve": [], "discard": [], "edits": {}, "expected": {"b1": "- [[Bakery]] Fired the oven (auto:session, acme) ^b1"}, verb: ["b1"]}
+    for reads in range(40, -1, -1):
+        held.add(f"{today}.md", reads)
+        said = page.ask("/api/drafts", body)[1]
+        assert not said["gone"], reads
+        if not said["failed"]:
+            break
+    assert said[{"approve": "approved", "discard": "discarded"}[verb]] == ["b1"] and reads < 40
+    held.clear()
+    assert page.ask("/api/drafts", body)[1]["gone"] == ["b1"], "now it is"
+    page.close()
+
+
+def test_an_accounts_draft_isnt_gone_when_its_daily_is_held_just_after_it_was_found(tmp_path, monkeypatch, held):
+    """Between the look for what the account may touch and the change itself."""
+    vault, today, scope_review = page_world.build(tmp_path, monkeypatch), dt.date.today().isoformat(), pending.scope_review
+    ui_world.daily(vault, today, "", "- [[Bakery]] Fired the oven (auto:session, acme) ^b1\n")
+    page = Page("acme")
+
+    def then_held(*given, **more) -> pending.ScopedReview:
+        share = scope_review(*given, **more)
+        held.add(f"{today}.md")
+        return share
+
+    monkeypatch.setattr(pending, "scope_review", then_held)
+    said = page.ask("/api/drafts", {"approve": ["b1"], "discard": [], "edits": {}, "expected": {"b1": "- [[Bakery]] Fired the oven (auto:session, acme) ^b1"}})[1]
+    page.close()
+    assert (said["gone"], said["failed"]) == ([], [{"id": "b1", "reason": ui._UNREAD}])
+
+
 def test_an_account_is_told_that_a_projects_drafts_arent_listed(tmp_path, monkeypatch, held):
     vault = page_world.build(tmp_path, monkeypatch)
     ui_world.daily(vault, dt.date.today().isoformat(), "", "- [[Bakery]] Fired the oven (auto:session, acme) ^b1\n")
@@ -556,6 +595,20 @@ def test_the_held_projects_are_those_an_account_may_log_to(tmp_path, monkeypatch
     assert list(pending.unread_projects(view, "No-Such-Folder")) == [] and view.projects() == ["Open"]
 
 
+def test_a_folder_that_goes_away_meanwhile_is_no_held_project(tmp_path, monkeypatch, held):
+    vault = page_world.build(tmp_path, monkeypatch)
+    listed = Path.iterdir
+
+    def iterdir(path: Path):
+        if path.name == "Garden":
+            raise FileNotFoundError(2, "gone")
+        return listed(path)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    held.add("Bakery.md")
+    assert list(pending.unread_projects(acme_view(vault), "01-Projects")) == ["01-Projects/Bakery/Bakery.md"]
+
+
 @pytest.mark.parametrize("account", ["personal", "acme"])
 def test_a_project_isnt_gone_while_its_note_is_held(tmp_path, monkeypatch, held, account):
     page_world.build(tmp_path, monkeypatch)
@@ -569,6 +622,24 @@ def test_a_project_isnt_gone_while_its_note_is_held(tmp_path, monkeypatch, held,
     assert [page.ask(route, {"path": path})[0] for route in routes] == [200] * len(routes)
     assert [page.ask(route, {"path": "01-Projects/None/None.md"})[0] for route in routes] == [404] * len(routes)
     page.close()
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_a_note_that_is_held_for_a_moment_is_shown_or_said_to_be_held(tmp_path, monkeypatch, held, account):
+    """The look at the whole vault found it held, and the note itself could be
+    read by then: the answer was a 500 with the error's own text. Windows
+    tries again for a second, which is longer than any of these holds."""
+    monkeypatch.setattr(vaultscan, "_REPLACED_WITHIN", 0.0)
+    vault = page_world.build(tmp_path, monkeypatch)
+    page, note, answers = Page(account), vault / "01-Projects/Bakery/Bakery.md", []
+    for reads in range(9):
+        note.write_text(f"{note.read_text(encoding='utf-8')}\n", encoding="utf-8")
+        held.add("Bakery.md", reads)
+        answers.append(page.ask("/api/note", {"path": "01-Projects/Bakery/Bakery.md"}))
+        held.clear()
+    page.close()
+    assert {status for status, _ in answers} == {200, 503}, answers
+    assert {said["error"] for status, said in answers if status == 503} == {ui._VAULT_BUSY}
 
 
 @pytest.mark.parametrize("route", ["note", "objectives", "roadmap"])

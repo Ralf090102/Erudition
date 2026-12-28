@@ -13,6 +13,8 @@ import pytest
 import ui_world
 from erudition import tailscale
 
+INSTALLED = tailscale.installed
+"""The real one, which no other test calls (`conftest._no_real_tailscale`)."""
 PORT = 21712
 TARGET = f"http://127.0.0.1:{PORT}"
 
@@ -124,6 +126,15 @@ def test_a_change_that_fails_says_why(stand_in, part, said):
         assert raised.value.is_silent == (part == "silent")
 
 
+def test_on_linux_a_refused_change_names_the_command_that_allows_it(stand_in, program):
+    """There a login other than root has to be named to Tailscale once
+    (its CLI reference, `tailscale set --operator`); elsewhere it needn't."""
+    stand_in.plays("denied")
+    with pytest.raises(tailscale.Unavailable) as raised:
+        program.add(PORT)
+    assert ("sudo tailscale set --operator=$USER" in str(raised.value)) == sys.platform.startswith("linux")
+
+
 def test_a_change_that_is_given_up_goes_on_nowhere(tmp_path):
     """Tailscale's own command is a script that starts the real program. It
     waits for as long as Serve isn't enabled, and would add the entry then."""
@@ -153,7 +164,7 @@ def test_the_installed_one_is_found_beside_the_path_too(tmp_path, monkeypatch):
     file.write_text("", encoding="utf-8")
     file.chmod(0o755)
     monkeypatch.setattr(tailscale, "PLACES", (str(place),))
-    [found] = tailscale.installed()
+    [found] = INSTALLED()
     assert os.path.normcase(found) == os.path.normcase(file), "Windows gives the suffix as PATHEXT has it"
     monkeypatch.setattr(tailscale, "PLACES", ())
-    assert tailscale.installed() is None
+    assert INSTALLED() is None

@@ -1,0 +1,9 @@
+{
+  "name": "A thread joins a group, and then every session goes on, by the walk's clock, which is months behind the real one: a new server hears of the group as well",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 9091},
+    {"do": "outside", "what": "threads use many tools", "n": 6155}
+  ]
+}

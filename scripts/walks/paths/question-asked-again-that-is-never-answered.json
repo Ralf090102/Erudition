@@ -1,0 +1,11 @@
+{
+  "name": "a project is opened without a server, and its roadmap is asked for again in vain: the page waits longer for the second answer than for the first",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "server", "what": "is killed"},
+    {"do": "net", "tab": 0, "on": "read", "how": "never", "then": 0},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"do": "server", "what": "starts"}
+  ]
+}

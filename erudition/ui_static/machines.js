@@ -26,8 +26,9 @@ import {isTrouble, notSynced} from "./sync.js";
    time it ends by this clock; `ended` what became of it while one looked.
    `asking` and `removing` hold the pairing whose Remove was pressed, `typed`
    what came of a code by the machine it was typed for, `looked` what Look
-   again came to, `seen` Home's mark at the last question. */
-const FRESH = {began: false, why: null, codeWhy: null, ended: null, asking: null, told: null, paired: null, looked: null};
+   again came to, `seen` Home's mark at the last question. `tried` is what the
+   switch was last set to here: "Try again" sets it to that once more. */
+const FRESH = {began: false, why: null, tried: true, codeWhy: null, ended: null, asking: null, told: null, paired: null, looked: null};
 const M = {...FRESH, state: null, error: null, seen: undefined, turn: 0, turning: null, code: null, showing: false, removing: null, pairing: null, typed: new Map(), looking: false, looks: 0, timer: 0};
 const TICK_MS = 1_000, BEGINS_MS = 1_000, TURNS_AT_MOST = 45_000, ANOTHER_S = 5;
 
@@ -105,7 +106,7 @@ const known = said => said.is_held ? {...said, paired: M.state?.paired ?? []} : 
 function isTurned() {
   const {on, at} = M.turning, since = Date.now() - at;
   if (M.error || !M.state ? since < TURNS_AT_MOST : M.state.turning != null || M.state.on !== on && since < BEGINS_MS) return;
-  if (M.state?.on !== on) M.why = `The page wasn't turned ${on ? "on" : "off"}. Try again.`;
+  if (M.state?.on !== on) Object.assign(M, {tried: on, why: `The page wasn't turned ${on ? "on" : "off"}. Try again.`});
   M.turning = null;
   keep("turning", null);
 }
@@ -137,7 +138,7 @@ const whyFailed = said => isLost(said) ? AGAIN : `${reason(said.error)}.`;
 /* It can be set back while it is turning: the last word is the one kept. */
 async function turnTo(on) {
   const turning = M.turning = {on, at: Date.now()};
-  Object.assign(M, {why: null, codeWhy: null, ended: null});
+  Object.assign(M, {why: null, tried: on, codeWhy: null, ended: null});
   keep("turning", JSON.stringify(turning));
   say(TURNING[on]);
   draw();
@@ -164,16 +165,17 @@ const TURNING = {true: "Turning on\u2026", false: "Turning off\u2026"};
 /* What stands against it, each sentence once. */
 const against = () => [...new Set([M.why, M.state.trouble, M.state.on ? null : M.state.cannot].filter(Boolean))];
 const NAME = "Open this machine's page from your other machines";
-const ABOUT = "It goes through Tailscale, to you and nobody else. Each machine is paired once, with a code. Changing access and installing versions stay here.";
+const ABOUT = "It goes through Tailscale, to you and nobody else. Each machine is paired once, with a code. Changing access, installing versions and pairing machines stay here.";
 /* Off, with something left to do for that. */
 const isLeftOver = () => !M.state.on && !!M.state.trouble;
+const triesOn = () => !isLeftOver() && (M.why ? M.tried : true);
 function switchRow(row) {
   const {on, address} = M.state, box = h("input", {type: "checkbox", role: "switch", "data-k": "machine pages", "aria-labelledby": "pages-name", "aria-describedby": "pages-about",
     onchange: event => turnTo(event.target.checked)});
   box.checked = M.turning?.on ?? on;
   const said = M.turning ? [h("small", {role: "status"}, TURNING[M.turning.on])]
     : [on ? h("small", {}, "On, at ", h("code", {}, address)) : null, against().map(why => h("small", {class: "bad"}, why)),
-      M.why || M.state.trouble ? h("div", {class: "acts"}, btn(isLeftOver() ? "Turn it off again" : "Try again", () => turnTo(!isLeftOver()), "machine pages again")) : null];
+      M.why || M.state.trouble ? h("div", {class: "acts"}, btn(isLeftOver() ? "Turn it off again" : "Try again", () => turnTo(triesOn()), "machine pages again")) : null];
   return row("pages", NAME, ABOUT, box, said);
 }
 
@@ -193,11 +195,14 @@ async function showCode() {
   await look();
   draw();
 }
+/* Told before the code: the machine keeps its pairing in a file, which any
+   program of the same person can read. */
+const WHO_ELSE = "Pair only a machine that you trust with your personal page. Every program that runs there under your login, a work session's script included, can then use it as you do: read every note, approve drafts, change memories.";
 const spelled = text => [...text].join(" ");
 const endOf = ({state, by}) => state === "used" ? `${by} is paired now.` : state === "late" ? "The code has run out." : "The code was typed wrong too often, so it is good no longer.";
 function codePart() {
   const isOpen = M.state.code?.state === "open", mine = isOpen && isOurs();
-  return part("Pair another machine", "code",
+  return part("Pair another machine", "code", h("p", {}, WHO_ELSE),
     mine ? [h("p", {class: "code"}, h("span", {"aria-hidden": "true"}, h("span", {}, M.code.text.slice(0, 4)), " ", h("span", {}, M.code.text.slice(4))), h("span", {class: "unseen"}, spelled(M.code.text))),
       h("p", {}, "On your other machine: Settings, Machines, Enter a code."),
       h("p", {class: "small muted"}, h("span", {id: "code-left"}, leftOf(M.code)), " left. It is good for one machine.")]
@@ -265,7 +270,10 @@ const TYPED = {
   tries: name => `That code was typed wrong too often. Show a new one on ${name}.`,
 };
 const whyNotPaired = (said, name) => said.error ? whyFailed(said) : TYPED[said.reason]?.(name) ?? whyNotOpen(said.reason, name, said.detail);
-async function pair(name, edit) {
+/* A form that is drawn again around its focused button keeps this press and
+   gets a new field, so the text is looked up here. */
+async function pair({name}) {
+  const edit = editOf(name);
   if (M.pairing || !edit.now.typed.trim()) return;
   M.pairing = name;
   M.typed.delete(name);
@@ -294,7 +302,7 @@ function codeForm(machine, at) {
   const input = field(edit, "typed", `Code that ${name} shows`, {class: "mono", id, autocomplete: "off", autocapitalize: "characters", spellcheck: "false", maxlength: 40,
     "aria-invalid": told ? "true" : null, "aria-describedby": told ? `${id}-why` : null});
   input.addEventListener("input", () => isChanged(edit) ? edits.set(edit.key, edit) : edits.delete(edit.key));
-  return h("li", {}, h("form", {onsubmit: event => { event.preventDefault(); pair(name, edit); }}, h("label", {for: id}, h("b", {}, name)), input,
+  return h("li", {}, h("form", {onsubmit: event => { event.preventDefault(); pair(machine); }}, h("label", {for: id}, h("b", {}, name)), input,
     h("button", {"data-k": `pair code ${name}`}, isBusy ? "Pairing\u2026" : "Pair")), told ? h("p", {id: `${id}-why`, class: "bad small"}, told) : lacksPage(machine) ? noPage() : null);
 }
 const isSynced = () => homeDoc()?.sync?.state !== "off";
@@ -348,8 +356,8 @@ function onlyTold(row, isPersonal) {
   return row("pages", NAME, `${on ? "On" : "Off"}. ${paired.length ? `Paired with ${paired.map(one => one.name).join(", ")}.` : ""}`,
     null, h("small", {class: "muted"}, isPersonal ? takeOver("This") : "Only the personal account can change this."));
 }
-/* `row` is how Settings draws a row. Without another machine, and before
-   pages can be opened at all, there is nothing under the list. */
+/* `row` is how Settings draws a row. Without another machine, and in a
+   release that shuts the door, there is nothing under the list. */
 export function machinesPart(row, isPersonal) {
   if (S.elsewhere) return homeDoc().rail.opens_pages ? muted(`Which machines may open this page is set at ${S.elsewhere.host}.`) : null;
   if (!isOffered()) return null;

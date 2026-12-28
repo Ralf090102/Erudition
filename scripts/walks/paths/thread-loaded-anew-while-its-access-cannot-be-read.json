@@ -1,0 +1,10 @@
+{
+  "name": "A thread is loaded anew while its account's access can't be read: it says that it couldn't be loaded, and why",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "server", "what": "starts again"},
+    {"do": "outside", "what": "the approved access is broken", "n": 5535},
+    {"do": "reload", "tab": 0}
+  ]
+}

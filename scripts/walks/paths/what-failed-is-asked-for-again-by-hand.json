@@ -1,0 +1,24 @@
+{
+  "name": "What there is to tidy, a project's roadmap and its inputs, the routine commands of a thread and what a compaction left unnamed fail each once, and are asked for again by their own button before the page does it by itself.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "net", "tab": 0, "how": "failed", "on": "/api/memory-tidy", "times": 2, "then": 0},
+    {"do": "go", "tab": 0, "at": "#/memories", "then": 0.6},
+    {"do": "press", "tab": 0, "k": "tidy again", "how": "click", "then": 0.4},
+    {"do": "net", "tab": 0, "how": "failed", "on": "/api/roadmap", "times": 2, "then": 0},
+    {"do": "net", "tab": 0, "how": "failed", "on": "/api/inputs", "times": 2, "then": 0},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md", "then": 0.6},
+    {"do": "press", "tab": 0, "k": "roadmap again 01-Projects/Bakery/Bakery.md", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "inputs again 01-Projects/Bakery/Bakery.md", "how": "click", "then": 0.4},
+    {"do": "go", "tab": 0, "at": "#/thread/thread-shop", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "commands", "how": "click", "then": 0.4},
+    {"do": "net", "tab": 0, "how": "failed", "on": "/api/routine", "times": 1, "then": 0},
+    {"do": "press", "tab": 0, "k": "routine", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "routine again", "how": "click", "then": 0.4},
+    {"do": "net", "tab": 0, "how": "failed", "on": "/api/unnamed", "times": 1, "then": 0},
+    {"do": "press", "tab": 0, "k": "fold unnamed 2026-03-10T07:10:00.000Z", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "unnamed again 2026-03-10T07:10:00.000Z", "how": "click", "then": 0.4},
+    {"do": "wait", "then": 2.0}
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "An objective is added, and another one is ticked while the net is away: the refusal beside the one says nothing of the other",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery", "then": 0},
+    {"do": "press", "tab": 0, "k": "add 01-Projects/Bakery/Bakery.md", "how": "click"},
+    {"do": "type", "tab": 0, "k": "text add 01-Projects/Bakery/Bakery.md", "text": "typedx1x", "then": 0.6},
+    {"do": "outside", "what": "the vault is being written", "n": 72394, "about": "01-Projects/Bakery/Bakery.md", "then": 0},
+    {"do": "press", "tab": 0, "k": "save add 01-Projects/Bakery/Bakery.md", "how": "click"},
+    {"do": "press", "tab": 0, "k": "fold later 01-Projects/Bakery/Bakery.md Someday", "how": "click", "then": 0},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "for": 11000, "then": 0},
+    {"do": "press", "tab": 0, "k": "objective 01-Projects/Bakery/Bakery.md - [ ] A second oven", "how": "click"}
+  ]
+}

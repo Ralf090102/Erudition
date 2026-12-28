@@ -1,0 +1,13 @@
+{
+  "name": ["R4", "settings machines, until its tab is shown again", ""],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 1, "at": "#/settings/machines"},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click", "then": 8}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "a work account's tab says “Off.” while this machine's page is open to the others: only the owner's Home document has a mark for the switch, so no other tab is told that it turned"
+}

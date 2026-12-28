@@ -293,7 +293,7 @@ def check_user_config(r: Report, vault: Path) -> None:
         r.fail("user_config", f"{path} has no vault_path", BOOTSTRAP)
     elif not _can_be_a_path(configured):
         r.fail("user_config", f"{path} has no vault_path that is a path", BOOTSTRAP)
-    elif not _same_path(configured, vault):
+    elif not _same_path(os.path.expanduser(configured), vault):
         r.fail("user_config", f"vault_path is {configured}, not this vault", BOOTSTRAP)
     else:
         r.ok("user_config", f"{path} points at the vault")

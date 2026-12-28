@@ -211,9 +211,9 @@ def world(tmp_path, released, monkeypatch):
     world.host.finish()
 
 
-def test_it_isnt_released_before_the_user_has_seen_it(tmp_path):
-    """Ticket 10 records that they have, and changes the constant and this."""
-    assert door.RELEASED is False
+def test_a_release_that_shuts_it_leaves_no_way_in(tmp_path, monkeypatch):
+    """Whatever the files of an earlier one say."""
+    monkeypatch.setattr(door, "RELEASED", False)
     world = World(tmp_path)
     with pytest.raises(door.Cannot, match="can't"):
         world.host.turn_on()
@@ -429,6 +429,23 @@ def test_a_file_that_is_held_for_a_while_doesnt_end_the_looking(world, monkeypat
     world.tailscale.becomes(serve={})
     ui_world.until(lambda: list(world.tailscale.entries) == [world.address], within=5)
     assert world.entrance.port == port and world.told == [f"https://{world.address}"]
+
+
+def test_turned_off_while_its_file_is_held_the_other_machines_hear_of_it_once_it_is_free(world, monkeypatch):
+    """The file still says "on" as they are told for the first time."""
+    world.host = world.starts(look=0.1)
+    world.host.turn_on()
+
+    def is_held(*args) -> None:
+        raise PermissionError(13, "held")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(door, "write_private", is_held)
+        patched.setattr(door.Book, "forget", is_held)
+        assert world.host.turn_off()
+        assert world.entrance.port is None and world.book.on
+    ui_world.until(lambda: not world.book.on, within=5)
+    ui_world.until(lambda: world.told[-1] is None, within=5)
 
 
 def test_nor_does_one_that_is_held_just_after_a_look(world, monkeypatch):
@@ -1244,7 +1261,7 @@ def test_a_visitors_file_that_another_program_holds_forgets_no_machine(two, monk
     assert two.opens().link and door.paired_with(two.folder / "desk") == {"garden-pc", "my-laptop"}
 
 
-def test_it_is_paired_with_nobody_before_it_is_released(two, monkeypatch):
+def test_it_is_paired_with_nobody_once_a_release_shuts_it(two, monkeypatch):
     two.pairs()
     monkeypatch.setattr(door, "RELEASED", False)
     assert door.paired_with(two.folder / "desk") == frozenset()

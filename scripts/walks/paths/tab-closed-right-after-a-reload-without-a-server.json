@@ -1,0 +1,10 @@
+{
+  "name": "A tab is loaded again without a server and closed in the same moment: it closes, though the browser is just putting up its own page",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "server", "what": "is killed"},
+    {"do": "reload", "tab": 0, "then": 0},
+    {"do": "close", "tab": 0, "then": 0}
+  ]
+}

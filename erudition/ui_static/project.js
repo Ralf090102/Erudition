@@ -8,8 +8,8 @@
    reader. */
 
 import {S, $, address, draw, drawSoon, edits, here, passFocus} from "./state.js";
-import {h, btn, muted, bad, cut, fold, limited, failed} from "./dom.js";
-import {plain, plural, shortDay, stem, dayOf, tokens, unique} from "./format.js";
+import {h, btn, muted, bad, cut, fold, limited, failed, failure} from "./dom.js";
+import {plain, few, plural, shortDay, stem, dayOf, tokens, unique} from "./format.js";
 import {call, read} from "./server.js";
 import {beside, isLacking, loading} from "./live.js";
 import {notify} from "./toasts.js";
@@ -21,7 +21,7 @@ import {adder, lineOf, mayAdd, unsaved} from "./objectives.js";
 import {KINDS as LINK_KINDS, graph, legend, nameOf} from "./graph.js";
 
 const DONE_SHOWN = 3, DECISIONS_SHOWN = 3, PAGE = 20, TICKETS_SHOWN = 12, AMENDMENTS_SHOWN = 8, EVIDENCE_CHARS = 160, READING_MS = 2_000, OLD_MS = 60_000, FEW = 3;
-const CHANGED = "This changed meanwhile, so it wasn't saved. The list is read again.";
+const CHANGED = "This changed meanwhile, so it wasn't saved.";
 const KINDS = {question: "A thread stopped to ask", error: "Couldn't read", check: "Check failed", access: "Access change",
   blocked: "Blocked", machine: "Machine quiet", draft: "Draft Log line"};
 const WEB = /^https?:\/\//i;
@@ -29,7 +29,10 @@ const WEB = /^https?:\/\//i;
 /* `docs` and `failures`, by path; `askedAt`, when each document was asked
    for (groups.js); `host`, the machine the cards were drawn
    for; `earlier`, the Activity pages after the first that were opened;
-   `ticking`, the ticks sent and not yet read back; `roadmaps` and `inputs`,
+   `ticking`, the ticks sent and not yet read back, and `undrawn`, those read
+   back in a list that isn't drawn yet; `stood`, by the key of an objective
+   that was ticked here, its place then, `{at, isBelow}`, below being among
+   the done ones; `roadmaps` and `inputs`,
    each `{asked, given, error}`, `given` undefined until answered;
    `decisions`, every one of a project whose list was opened, `{items, error,
    isAsking}`, `items` null until answered; `linksAs`, "graph" or "list" once
@@ -38,7 +41,7 @@ const WEB = /^https?:\/\//i;
    `drafts`, by path, the ids of the drafts that waited on the project so far;
    `card`, what its card shows, and `isKept`, whether that is no longer the
    first thing. */
-const P = {docs: new Map(), askedAt: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), decisions: new Map(), told: null, linksAs: new Map(), host: null, goals: [], drafts: new Map(), card: null, isKept: false};
+const P = {docs: new Map(), askedAt: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), undrawn: new Map(), stood: new Map(), roadmaps: new Map(), inputs: new Map(), decisions: new Map(), told: null, linksAs: new Map(), host: null, goals: [], drafts: new Map(), card: null, isKept: false};
 const pathOf = route => route.arg;
 const isShown = path => !S.out && S.route.name === "project" && pathOf(S.route) === path;
 /* The server's error as the end of a sentence, with one full stop. */
@@ -64,6 +67,7 @@ async function bring(route, limit = undefined) {
     P.askedAt.set(path, at);
     if (said.objectives) mayAdd(path, said.objectives);
     P.failures.delete(path);
+    P.undrawn.set(path, new Map([...P.undrawn.get(path) ?? [], ...P.ticking.get(path) ?? []]));
     P.ticking.delete(path);
     if (before && !sameActivity(before.activity, said.activity)) reread(path, said);
     if (S.open.has(decisionsKey(path))) readDecisions(path);
@@ -102,6 +106,7 @@ async function reread(path, doc) {
 export function enter(route) {
   P.earlier.delete(pathOf(route));
   P.told = null;
+  P.stood.clear();
   foldOthers();
   if (!S.open.has(decisionsKey(pathOf(route)))) P.decisions.delete(pathOf(route));
   load(route);
@@ -188,22 +193,36 @@ const hostNow = () => homeDoc()?.host ?? null;
 
 /* --- ticking --- */
 
+/* Until the list is read again and drawn, which waits for a button that is
+   down, a box shows its tick and takes no other: that one would name the line
+   as it was before. Until the view is left it stays where it was: the second
+   press of a double click would tick what came into its place. */
+const isBelow = item => P.stood.get(item.key)?.isBelow ?? item.done;
+/* The note's order, but for those that were ticked here. */
+function inPlace(items) {
+  const [kept, others] = [true, false].map(is => items.filter(item => P.stood.has(item.key) === is));
+  for (const item of kept.sort((one, other) => P.stood.get(one.key).at - P.stood.get(other.key).at)) others.splice(P.stood.get(item.key).at, 0, item);
+  return others;
+}
+
 async function tick(path, item, done) {
   const ticks = P.ticking.get(path) ?? new Map();
   P.ticking.set(path, ticks.set(item.line, done));
+  if (!P.stood.has(item.key)) P.stood.set(item.key, {at: P.goals.findIndex(one => one.key === item.key), isBelow: !done});
   P.told = null;
   S.changes++;
   draw();
   const said = await call("/api/objectives", {path, request: {do: done ? "tick" : "untick", line: item.line}});
   S.changes++;
-  ticks.delete(item.line);
   if (said.state === "done") {
     ticks.set(said.line, done);
     passFocus(`objective ${item.key}`, item.key);
     notify(done ? "Ticked." : "Unticked.", "Undo", () => tick(path, {...item, line: said.line}, !done));
   } else {
-    P.told = {path, text: said.state === "changed" ? CHANGED
-      : `Not saved: ${(said.error ?? said.warnings?.[0] ?? said.state ?? "no answer").replace(/\.$/, "")}.`};
+    ticks.delete(item.line);
+    const why = said.state === "changed" ? CHANGED : failure("Not saved", said, said.error ?? said.warnings?.[0] ?? said.state ?? "no answer");
+    P.told = {path, text: why === CHANGED ? `${why} The list is read again.` : why};
+    if (!isShown(path)) notify(`${few(item.text)}: ${why}`);
   }
   draw();
   await load();
@@ -291,30 +310,32 @@ function waitingCard(doc) {
 /* An objective comes with its text once and what its line holds around it. */
 function objectives(doc) {
   const list = doc.objectives, path = doc.path, control = list ? adder(path, load) : null, lost = list ? [] : unsaved(path);
+  const told = P.told?.path === path ? h("p", {class: "bad small", role: "status"}, P.told.text) : null;
   if (!list || !list.items.length) {
     return h("section", {class: "goals", "aria-label": "Objectives"}, head("Objectives"), h("p", {class: "muted"}, "No objectives yet."),
-      control ?? (lost.length ? lost : muted("Add one to the note as a line such as \u201c- [ ] Write the menu\u201d under ", h("code", {}, "## Objectives"), ". ", openNote(path))));
+      control ?? (lost.length ? lost : muted("Add one to the note as a line such as \u201c- [ ] Write the menu\u201d under ", h("code", {}, "## Objectives"), ". ", openNote(path))), told);
   }
   const ticks = P.ticking.get(path) ?? new Map(), keys = unique(list.items.map(item => item.text));
-  const items = list.items.map((item, at) => {
+  const items = inPlace(list.items.map((item, at) => {
     const line = lineOf(item);
     return {...item, line, key: `${path} ${keys[at]}`, done: ticks.get(line) ?? item.done};
-  });
+  }));
   P.goals = items;
+  P.undrawn.delete(path);
   const next = items.find(item => !item.done && !item.in_thread);
-  const open = items.filter(item => !item.done), done = items.filter(item => item.done);
-  const [doneShown, more] = limited(`done ${path}`, done, DONE_SHOWN);
+  const open = items.filter(item => !isBelow(item)), done = items.filter(isBelow);
+  const [doneShown, more] = limited(`done ${path}`, done, DONE_SHOWN, item => !item.done);
   const share = list.total ? Math.round(list.done / list.total * 100) : 0;
   const bar = h("div", {class: "progress", "aria-hidden": "true"}, h("b", {}));
   bar.firstChild.style.width = `${share}%`;
   return h("section", {class: "goals", "aria-label": "Objectives"}, head("Objectives", h("span", {class: "mono muted"}, `${list.done} of ${list.total}`)), bar,
     list.writable ? null : muted("This account may read this note but not change it, so its objectives can't be ticked here."),
-    h("ul", {class: "goal-list"}, [...open, ...doneShown].map(item => goal(path, item, list.writable, item === next))), more, control && h("div", {class: "add"}, control),
-    P.told?.path === path ? h("p", {class: "bad small", role: "status"}, P.told.text) : null);
+    h("ul", {class: "goal-list"}, [...open, ...doneShown].map(item => goal(path, item, list.writable, item === next))), more, control && h("div", {class: "add"}, control), told);
 }
 function goal(path, item, writable, isNext) {
-  const box = h("input", {type: "checkbox", "data-k": `objective ${item.key}`, disabled: !writable,
-    onchange: event => tick(path, P.goals.find(one => one.key === item.key) ?? item, event.target.checked)});
+  const now = () => P.goals.find(one => one.key === item.key) ?? item, isTicking = () => [P.ticking, P.undrawn].some(ticks => ticks.get(path)?.has(now().line));
+  const box = h("input", {type: "checkbox", "data-k": `objective ${item.key}`, disabled: !writable, "aria-disabled": isTicking() ? "true" : null,
+    onclick: event => { if (isTicking()) event.preventDefault(); }, onchange: event => tick(path, now(), event.target.checked)});
   box.checked = item.done;
   const state = item.done ? (item.done_on ? when(item.done_on) : "Done") : item.in_thread ? "In a thread now" : isNext ? "Next" : null;
   return h("li", {class: `objective in${Math.min(item.depth, 3)}${item.done ? " done" : ""}`},

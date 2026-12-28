@@ -1,0 +1,13 @@
+{
+  "name": ["R4", "objectives/bar, after the answer to its last change was lost", ""],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/objectives"},
+    {"do": "press", "tab": 0, "k": "objective 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0},
+    {"do": "net", "tab": 0, "on": "write", "how": "lost", "times": 2, "then": 0},
+    {"do": "press", "tab": 0, "k": "toast 1", "how": "click"}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the undo was done and its answers were lost: the open tab goes on showing the objective as ticked, also after 70 seconds. The list is again the one that it had asked for by itself before, and the page asks for the same one no second time (`load.tried` in `changed`, `live.js`)"
+}

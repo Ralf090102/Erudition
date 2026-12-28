@@ -1,0 +1,9 @@
+{
+  "name": "A tab that was shut out while its access couldn't be read stays shut out once it can be read again",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "outside", "what": "the approved access is broken", "n": 90731},
+    {"do": "outside", "what": "a part of its access is taken away", "n": 38598}
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "A memory is deleted while its file is held, and the person goes on to change another one: that it wasn't deleted stands there as soon as they stop writing.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "k": "fold memory 565d6942a5ee536b755f5b260b81f250", "tab": 0, "how": "click"},
+    {"do": "press", "k": "delete 565d6942a5ee536b755f5b260b81f250", "tab": 0, "how": "click"},
+    {"do": "outside", "what": "a file is held", "n": 89299, "about": "home/.claude-acme/projects/-code-shop/memory/labels.md"},
+    {"do": "press", "k": "sure 565d6942a5ee536b755f5b260b81f250", "tab": 0, "how": "click"},
+    {"do": "press", "tab": 0, "k": "fold memory ac8aadfe64c50bc978fce51dc0f8e770", "how": "click", "then": 1.2},
+    {"do": "press", "tab": 0, "k": "edit ac8aadfe64c50bc978fce51dc0f8e770", "how": "click", "then": 0.6},
+    {"do": "wait", "then": 9.0}
+  ]
+}

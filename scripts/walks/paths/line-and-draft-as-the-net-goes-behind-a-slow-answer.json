@@ -1,0 +1,12 @@
+{
+  "name": "A line and a draft wait for their Undo, the net goes away, and the tab closes: the slow answer that was to come first doesn't hide that (R2-8)",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "net", "tab": 0, "on": "write", "how": "slow", "ms": 3000},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "typedx41n13x → done", "send": true},
+    {"do": "press", "tab": 0, "k": "approve d4", "how": "click", "then": 1.2},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "for": 11000, "then": 0},
+    {"do": "close", "tab": 0}
+  ]
+}

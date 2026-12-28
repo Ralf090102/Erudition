@@ -1,0 +1,15 @@
+{
+  "name": "A draft's approval is refused after the person went on and signed out",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "k": "edit d5", "tab": 0, "how": "click"},
+    {"do": "type", "tab": 0, "k": "what draft d5", "text": "typedx1x"},
+    {"do": "server", "what": "comes back in a new version"},
+    {"do": "go", "tab": 0, "at": "#/"},
+    {"do": "press", "tab": 0, "k": "approve d6", "how": "click", "then": 1.2},
+    {"do": "go", "tab": 0, "at": "#/settings/about", "then": 0},
+    {"do": "net", "tab": 0, "on": "write", "how": "failed"},
+    {"do": "press", "tab": 0, "k": "sign out", "how": "click"}
+  ]
+}

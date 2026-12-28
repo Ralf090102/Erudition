@@ -1,0 +1,19 @@
+{
+  "name": "An account may log in two zones and read neither: what waits, the Log and Search still list the lines and drafts of their projects, as the tools give them.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/settings/access", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "tick acme shared/menu read", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "tick acme professional/acme read", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "access look", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "access apply", "how": "click", "then": 9.0},
+    {"do": "go", "tab": 1, "at": "#/waiting", "then": 2.0},
+    {"do": "wait", "then": 9.0},
+    {"do": "go", "tab": 1, "at": "#/log", "then": 2.0},
+    {"do": "wait", "then": 9.0},
+    {"do": "go", "tab": 1, "at": "#/search/oven", "then": 2.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

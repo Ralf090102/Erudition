@@ -12,7 +12,7 @@
    the control back and says why. */
 
 import {S, address, draw, drawSoon, here, say} from "./state.js";
-import {h, btn, muted, failed, reason} from "./dom.js";
+import {h, btn, muted, failed, failure, reason} from "./dom.js";
 import {plural, moment} from "./format.js";
 import {read, bye, dropKey, keep, startOver} from "./server.js";
 import {loading, STALE} from "./live.js";
@@ -62,22 +62,28 @@ async function bring(limit = undefined) {
   if (isNews || isFirst && S.route.name === "settings") drawSoon();
 }
 const shown = key => key in V.pending ? V.pending[key].value : S.settings[key];
-/* `look.change` sends the changes of a moment as one request and answers
-   the last asker: that answer settles every change asked up to its turn. */
+/* `look.change` sends the changes of a moment as one request: its answer
+   settles every change asked up to its turn. What a row has said since then
+   stays: that a word typed next is no colour. */
 function save(key, value) {
   const turn = ++V.turn;
-  V.pending[key] = {value, turn};
   V.said[key] = {text: "Saving", bad: false};
+  V.pending[key] = {value, turn, said: V.said[key]};
   draw();
-  look.change({[key]: value}, error => settle(turn, error));
+  look.change({[key]: value}, answer => settle(turn, answer));
 }
-function settle(upTo, error) {
-  for (const [key, {turn}] of Object.entries(V.pending)) {
+function settle(upTo, answer) {
+  const {error} = answer;
+  let isLast = true;
+  for (const [key, {turn, said}] of Object.entries(V.pending)) {
     if (turn > upTo) continue;
     delete V.pending[key];
-    V.said[key] = error ? {text: `Not saved: ${refusal(key, error)}.`, bad: true} : {text: "Saved", bad: false};
+    const since = V.said[key] === said ? null : V.said[key];
+    isLast &&= !since;
+    if (error) V.said[key] = {text: [failure("Not saved", answer, refusal(key, error)), since?.text].filter(Boolean).join(" "), bad: true};
+    else if (!since) V.said[key] = {text: "Saved", bad: false};
   }
-  say(error ? `Not saved: ${reason(error)}.` : "Saved");
+  if (error || isLast) say(error ? failure("Not saved", answer, reason(error)) : "Saved");
   draw();
 }
 /* The server names the setting in its rule ("idle_hours is a whole number

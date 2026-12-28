@@ -1,0 +1,14 @@
+{
+  "name": "A changed draft is approved without a server and refused while the person is in another view: the page waits with its reload for that text",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/waiting"},
+    {"do": "press", "tab": 0, "k": "edit d5"},
+    {"do": "server", "what": "is killed", "then": 0},
+    {"do": "type", "tab": 0, "k": "what draft d5", "text": "Baked typedx1x twice", "send": true, "then": 4.0},
+    {"do": "go", "tab": 0, "at": "#/objectives"},
+    {"do": "server", "what": "starts"},
+    {"do": "wait", "then": 9.0}
+  ]
+}
