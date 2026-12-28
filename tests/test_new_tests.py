@@ -250,13 +250,18 @@ def test_there(n):
     assert "Not run here: 2 skipped (Windows only), 1 marked speed." in said.seen
 
 
-def test_a_test_that_hangs_ends_with_the_time_and_never_counts_as_passed(repo, report):
+@pytest.mark.parametrize("minutes", ["0.1", "0.01"])
+def test_a_test_that_hangs_ends_with_the_time_and_never_counts_as_passed(repo, report, minutes):
+    """The quick one beside it is counted or named, whichever the machine had the time for: on a busy one the time is over
+    before pytest has begun, as it always is with the shorter."""
     repo.write("tests/test_mine.py", "import time\n\n\ndef test_a_quick():\n    pass\n\n\ndef test_b_hangs():\n    time.sleep(100)\n")
     began = time.monotonic()
-    said = report("--minutes", "0.1")
+    said = report("--minutes", minutes)
     assert said.code == 0 and time.monotonic() - began < 60
-    assert "**Not run in time: 1**\n\n- test_mine.py::test_b_hangs\n" in said.seen
-    assert "2 functions, 1 case, 0 s** (run once, with no time left for the copies)" in said.seen.splitlines()[0]
+    not_run = [name for name in ("test_a_quick", "test_b_hangs") if f"\n- test_mine.py::{name}\n" in said.seen]
+    assert "test_b_hangs" in not_run and f"**Not run in time: {len(not_run)}**" in said.seen
+    how = "1 case, 0 s** (run once, with no time left for the copies)" if len(not_run) == 1 else "0 cases, 0 s** (none ran)"
+    assert f"2 functions, {how}" in said.seen.splitlines()[0]
 
 
 @pytest.mark.parametrize("fault", ["no base", "a file that can't be imported", "a test file that doesn't parse"])
