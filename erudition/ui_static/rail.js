@@ -230,6 +230,7 @@ function shownAppearance() {
   return set === "light" || set === "dark" ? set : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => drawRail());
+addEventListener("serverback", () => drawRail());
 function account(given, appearance) {
   const kind = given?.name ? (/account$/i.test(given.name) ? given.name : `${given.name} account`) : null;
   const reads = isCount(given?.reads) ? `reads ${plural(given.reads, "folder")}` : null;

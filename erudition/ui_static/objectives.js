@@ -51,18 +51,18 @@ const isOnlyOpened = edit => !isChanged(edit) && !edit.sent;
 const rewords = path => [...edits.values()].filter(edit => edit.kind === "reword" && edit.path === path);
 
 /* The item a reword belongs to: the one with its line, else the only one
-   that says the same, such as one ticked meanwhile, or that says what was
-   sent, while nobody knows what came of that. Never a guess. */
+   that says what was sent, while nobody knows what came of that, or that says
+   the same as before, such as one ticked meanwhile. Never a guess. */
 function itemOf(edit, all) {
   const saying = text => all.filter(item => item.text === text);
-  const own = [all.filter(item => item.line === edit.line), saying(edit.from.text), edit.isOpen ? saying(edit.sent.text.trim()) : []].find(some => some.length);
+  const own = [all.filter(item => item.line === edit.line), edit.isOpen ? saying(edit.sent.text.trim()) : [], saying(edit.from.text)].find(some => some.length);
   return own?.length === 1 ? own[0] : null;
 }
-/* A form follows its item. The words that it sent itself aren't what it began
-   with, wherever they are seen, unless their save was heard (`saved`): they
-   are the person's, and what it began with finds the item again. */
-const isOwn = (edit, item) => item.text === edit.sent?.text.trim();
-const follow = (edit, item) => Object.assign(edit, {line: item.line}, isOwn(edit, item) ? {} : {from: {text: item.text}});
+/* A form follows its item. The words that it sent itself, its `tries`, aren't
+   what it began with, wherever they are seen, unless their save was heard
+   (`saved`): they are the person's, and what it began with finds the item
+   again. */
+const follow = (edit, item) => Object.assign(edit, {line: item.line}, edit.tries?.has(item.text) ? {} : {from: {text: item.text}});
 export const lineOf = ({line, before, text, after}) => line ?? `${before}${text}${after}`;
 /* `sections` are the names of the note's headings. */
 export const mayAdd = (path, {writable, sections}) => { O.adds.set(path, {writable, sections}); };
@@ -132,6 +132,7 @@ function move(path, item, section, word) {
 }
 function reword(path, item, edit) {
   const {text} = edit.now;
+  (edit.tries ??= new Set()).add(text.trim());
   change(path, {do: "reword", line: edit.line, text}, {edit, text: item.text}, line => {
     passFocus(`menu ${idOf(path, line)}`, edit.key);
     notify("Reworded.", ...undo(path, {do: "reword", line, text: item.text}, "menu", text));

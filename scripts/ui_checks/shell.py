@@ -3063,14 +3063,15 @@ def check_a_slow_server_is_given_the_time_it_needs(site: Callable[..., Site]) ->
 
 
 def check_the_third_question_nobody_answers_brings_the_bar(site: Callable[..., Site]) -> None:
-    """Another request says at once whether the server is there, so the one
-    look of the page beside its questions is held here. From the third one on
+    """Another request says at once whether the server is there, so whatever
+    the page asks beside its questions is held here. From the third one on
     nobody says that the server is there, or the page would soon ask again."""
     s = site(shop, page_world)
     page = s.page
     settled(page)
     refused: list[Route] = []
-    page.route("**/api/look", lambda route: None)
+    beside, held = re.compile("/api/(look|home|active)"), []
+    page.route(beside, held.append)
     page.route("**/api/changes", lambda route: refused.append(route) or route.abort())
     questions = lambda: len(refused)  # noqa: E731
     page.route("**/api/hello", lambda route: route.abort() if questions() >= 3 else route.fallback())
@@ -3081,8 +3082,10 @@ def check_the_third_question_nobody_answers_brings_the_bar(site: Callable[..., S
     assert questions() == 3, questions()
     page.wait_for_timeout(2_500)
     assert questions() == 3, "it goes on asking while the server is gone"
-    page.unroute("**/api/changes")
-    page.unroute("**/api/hello")
+    for asked in ("**/api/changes", "**/api/hello", beside):
+        page.unroute(asked)
+    for route in held:
+        route.continue_()
     page.locator("#gone").wait_for(state="hidden", timeout=7_000)
     log_line(s, "Greased the trays")
     page.locator("#today li", has_text="Greased the trays").wait_for(timeout=2 * WITHIN)
@@ -3305,6 +3308,43 @@ def check_a_form_whose_line_comes_back_another_way_finds_it_again(site: Callable
         page.locator("form.edit").wait_for(state="detached")
         assert back.replace("Second", "In my words") in note_of(s)
         expected_trouble(s, "ERR_FAILED")
+
+
+def check_every_text_that_a_form_sent_unheard_stays_the_persons(site: Callable[..., Site]) -> None:
+    """The first save was done, the second never got there, and then the first
+    words are typed again: they stand in the note, and nobody heard of it."""
+    s, page = reworded_unheard(site)
+    page.wait_for_timeout(1_500)
+    asked = asked_changes(page, "/api/objectives", "failed", "failed")
+    page.locator("form.edit input").fill("In other words")
+    page.locator("form.edit").get_by_role("button", name="Save").click()
+    soon(page, lambda: len(asked) == 2)
+    page.wait_for_timeout(1_500)
+    page.locator("form.edit input").fill("In my words")
+    page.locator("h1").first.click()
+    write_objectives(s.vault, "- [ ] Third\n", "- [ ] Third\n- [ ] Fourth\n")
+    objective(page, "Fourth").wait_for()
+    assert would_ask(page)
+    expected_trouble(s, "ERR_FAILED")
+
+
+def check_a_form_stays_with_the_line_that_has_what_it_sent(site: Callable[..., Site]) -> None:
+    """Another objective has the words that it began with."""
+    s, page = working(site)
+    write_objectives(s.vault, "- [ ] Third\n", "- [ ] Third\n- [x] Second \u2705 2026-03-09\n")
+    page.wait_for_timeout(1_500)
+    asked_changes(page, "/api/objectives", "lost", "failed")
+    page.locator(".objective:not(.done)", has_text="Second").get_by_role("button", name="Change").click()
+    page.get_by_role("button", name="Reword").click()
+    page.locator("form.edit input").fill("In my words")
+    page.get_by_role("button", name="Save").click()
+    page.locator("form.edit").get_by_text(UNKNOWN).wait_for()
+    objective(page, "In my words").locator("form.edit").wait_for()
+    page.locator("form.edit input").fill("In my own words")
+    page.get_by_role("button", name="Save").click()
+    page.locator("form.edit").wait_for(state="detached")
+    assert "- [ ] In my own words\n" in note_of(s) and "- [x] Second" in note_of(s)
+    expected_trouble(s, "ERR_FAILED")
 
 
 def check_a_change_that_stays_without_an_answer_may_be_saved(site: Callable[..., Site]) -> None:
