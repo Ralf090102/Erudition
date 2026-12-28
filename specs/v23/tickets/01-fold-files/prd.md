@@ -52,4 +52,4 @@ Folders; other files; merging tests that look alike; better names for tests; old
 
 ## Depends on
 
-v22 closed.
+0.25.0 merged.

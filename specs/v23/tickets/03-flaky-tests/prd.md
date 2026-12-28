@@ -28,4 +28,4 @@ The five that were cured since; the speed limits (05); other tests that use a cl
 
 ## Depends on
 
-v22 closed.
+0.25.0 merged.

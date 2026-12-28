@@ -341,24 +341,26 @@ One release; no new fix starts after 2027-01-03 (plan).
 | 10 | [release-25](v22/tickets/10-release-25/prd.md) | ready | 02, 04, 05, 09 | 5 |
 | 11 | [smoke-run](v22/tickets/11-smoke-run/prd.md) | ready | 10 | 6 |
 
-## v23: a red run means something, and less waiting (Erudition 0.26.0; signed off 2026-12-25, 08 and 10 to 15 on 2026-12-26; sequential)
+## v23: a red run means something, and less waiting (Erudition 0.26.0; signed off 2026-12-25, 08 and 10 to 15 on 2026-12-26, 16 and 17 on 2026-12-29; sequential)
 
-Nothing is built before v22 is closed (the user).
+Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-29); no pull request before the tag `v0.25.0`.
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [fold-files](v23/tickets/01-fold-files/prd.md) | ready | v22 | 1 |
+| 01 | [fold-files](v23/tickets/01-fold-files/prd.md) | ready | – | 1 |
 | 02 | [canary-first-leak](v23/tickets/02-canary-first-leak/prd.md) | ready | 01 | 2 |
-| 03 | [flaky-tests](v23/tickets/03-flaky-tests/prd.md) | ready | v22 | 3 |
+| 03 | [flaky-tests](v23/tickets/03-flaky-tests/prd.md) | ready | – | 3 |
 | 04 | [midnight](v23/tickets/04-midnight/prd.md) | ready | 01 | 4 |
 | 05 | [speed-run](v23/tickets/05-speed-run/prd.md) | ready | 01, 04 | 5 |
 | 06 | [new-tests-report](v23/tickets/06-new-tests-report/prd.md) | ready | 05 | 6 |
 | 07 | [real-run](v23/tickets/07-real-run/prd.md) | ready | 01 to 06; counts while 08 to 14 are built | 7 |
-| 08 | [measure](v23/tickets/08-measure/prd.md) | ready | 05 | 7 |
+| 08 | [measure](v23/tickets/08-measure/prd.md) | ready | 05, 17 | 9 |
 | 09 | one-look | dropped 2026-12-26, before it was signed: v23's D15 | – | – |
-| 10 | [quiet-tabs](v23/tickets/10-quiet-tabs/prd.md) | ready | 08 | 8 |
-| 11 | [lean-hooks](v23/tickets/11-lean-hooks/prd.md) | ready | 10 | 9 |
-| 12 | [session-start](v23/tickets/12-session-start/prd.md) | ready | 11 | 10 |
-| 13 | [stop](v23/tickets/13-stop/prd.md) | ready | 12 | 11 |
-| 14 | [release-26](v23/tickets/14-release-26/prd.md) | ready | 10 to 13 | 12 |
-| 15 | [real-use](v23/tickets/15-real-use/prd.md) | ready | 14 | 13 |
+| 10 | [quiet-tabs](v23/tickets/10-quiet-tabs/prd.md) | ready | 08 | 10 |
+| 11 | [lean-hooks](v23/tickets/11-lean-hooks/prd.md) | ready | 10 | 11 |
+| 12 | [session-start](v23/tickets/12-session-start/prd.md) | ready | 11 | 12 |
+| 13 | [stop](v23/tickets/13-stop/prd.md) | ready | 12 | 13 |
+| 14 | [release-26](v23/tickets/14-release-26/prd.md) | ready | 10 to 13, 16, 17 | 14 |
+| 15 | [real-use](v23/tickets/15-real-use/prd.md) | ready | 14 | 15 |
+| 16 | [daily-mac](v23/tickets/16-daily-mac/prd.md) | ready | 06 | 7 |
+| 17 | [stalls](v23/tickets/17-stalls/prd.md) | ready | 05, 16 | 8 |
