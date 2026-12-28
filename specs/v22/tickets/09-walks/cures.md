@@ -47,11 +47,11 @@ The last one before the release. Each cure is the smallest that ends its cause, 
 2. **A note that is held** (`errors-3`) is said to be held, also when only the look at its objectives met that: "Another program is writing to the vault. Try again.", and the page asks again.
 3. **A refused objective is told where the person is** (`R2-17`, `R2-18`, `R2-19`), as a draft is by Set A's second point. In a view that doesn't show its note, a message at the foot names it by some of its words and says why. In one that does, and where it stands behind "Show all" or in a closed group, the same words stand under the list. A project's page without any objective left says it too.
 4. **"Not a colour" stays** (`R2-20`) when the save of the word before is answered. That this one failed is told before it.
-5. **The way back keeps an address and no title** (`R3-7`). It is named as it is drawn: by the note's title while the page holds the note and the account's rights are the same, else by its file. That is the word which the address holds, and which the heading of a refused note has already.
+5. **The way back keeps an address and no title** (`R3-7`). A note is named there by its file, as a project is: the word that the address holds, and that the heading of a refused note has already.
 6. **The card that a text keeps on Home** (`R3-6`) goes on without its project and its chart once the account may see something else. The text stays, and can still be sent.
 7. **"Compact" on Home** stands only on a thread of the viewer's own account, as on the page of a thread. The server never compacted another one's, in 0.24.1 either.
 
-What it costs: after an ordinary reload the way back to a note says its file's name where it had said its title.
+What it costs: the way back to a note always says its file's name, where it had said the note's title. For most notes both are the same. A title for as long as the page holds the note was tried first: the same tab said another word after a reload, which the walk found (rule 4).
 
 ## What goes to the backlog
 

@@ -1283,7 +1283,7 @@ def check_a_compaction_is_seen_in_a_thread_that_isnt_the_fullest_any_more(site: 
 
 def check_only_a_thread_of_the_viewers_own_offers_compact(site: Callable[..., Site], shots: Path) -> None:
     """The server refuses it for another account's. What was typed while a
-    thread offered it stays to copy."""
+    thread offered it stays to copy, readable on the panel."""
     s = site(shop, page_world)
     page, changes, keep = s.page, {}, "What the compaction should keep, if anything"
     stub(s.context, "/api/active", lambda said: said.update(threads=[{**row, **changes} for row in said["threads"] if row["thread"] == "thread-bakery"], grouped=[]))
@@ -1303,6 +1303,10 @@ def check_only_a_thread_of_the_viewers_own_offers_compact(site: Callable[..., Si
     with theirs.expect_response(re.compile("/api/active")):
         poll(theirs)
     theirs.locator("#working .feature").get_by_text("This is gone. Your text is still here to copy.").wait_for()
+    for scheme in ("light", "dark"):
+        theirs.emulate_media(color_scheme=scheme)
+        theirs.screenshot(path=shots / f"home-text-for-a-compaction-to-copy-{scheme}.png")
+        no_findings(theirs)
     assert theirs.get_by_label(keep).input_value() == "keep the prices" and theirs.get_by_role("button", name="Compact", exact=True).count() == 0
 
 

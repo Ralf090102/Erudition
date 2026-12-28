@@ -43,10 +43,11 @@
 .feature .foot { display: grid; gap: 10px; padding-top: var(--spacing-md); border-top: 1px solid color-mix(in oklab, var(--panel-text) 18%, transparent); }
 .feature .compacts { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; }
 .feature .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-sm); }
-.feature .acts .compact { flex: 1 1 18em; }
-.feature .compact input[type="text"] { background: none; color: var(--panel-text); border-color: color-mix(in oklab, var(--panel-text) 35%, transparent); }
+.feature .acts :is(.compact, .card) { flex: 1 1 18em; }
+.feature .acts .card { background: none; border: 0; padding: 0; }
+.feature :is(.compact, .card) input[type="text"] { background: none; color: var(--panel-text); border-color: color-mix(in oklab, var(--panel-text) 35%, transparent); }
 .feature .compact input::placeholder { color: var(--panel-muted); }
-.feature .compact input:focus { border-color: var(--panel-accent); }
+.feature :is(.compact, .card) input:focus { border-color: var(--panel-accent); }
 .feature button, .feature .button { color: var(--panel-text); }
 .feature a:hover { color: var(--panel-accent); }
 .feature .bad { color: var(--panel-accent); }

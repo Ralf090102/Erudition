@@ -31,8 +31,8 @@ The faults that the walker found on 0.24.1 stand in [walker.md](walker.md). Here
 | `R2-17`, `R2-18` | Why a tick, a move or a rewording failed was kept for the view that shows the objective, and going back there drops it | When the note's list isn't in the view that is open, a message at the foot names the objective and says why (`change` in `objectives.js`, `tick` in `project.js`) |
 | `R2-19` | The list took what stands behind "Show all" for shown, so the refusal was written beside an objective that nobody sees | What is out of sight, a closed group too, has its refusal under the list, with the objective's words (`block` in `objectives.js`) |
 | `R2-20` | The answer to a save writes into its row whatever stands there by then | It writes over its own "Saving" only. A failure stands before what was said since (`settle` in `settings.js`) |
-| `R3-7` | The way back was kept with its name in the browser's history, which outlives the page and knows nothing of an access | Only the address is kept, and named as it is drawn (`placeOf` in `note.js`). The page draws once as soon as it hears that the rights are others, also when no document changed (`compare` in `live.js`) |
-| `R3-6` | The card that a typed text keeps on Home was the row as it came last, whatever was lost since | Once the account may see something else it goes on without its project and its chart (`onPanel` in `home.js`) |
+| `R3-7` | The way back was kept with its name in the browser's history, which outlives the page and knows nothing of an access | Only the address is kept, and a note is named by its file, as a project is (`placeOf` in `note.js`) |
+| `R3-6` | The card that a typed text keeps on Home was the row as it came last, whatever was lost since | Once the account may see something else it goes on without its project and its chart (`onPanel` in `home.js`). The page draws once as soon as it hears that the rights are others, also when no document changed (`compare` in `live.js`) |
 
 **What its reader found (critic 1, 2026-12-27), of the same cause, all of it older than v22.** A file that is only read can cost as much, where something else is written by what it said:
 

@@ -4,7 +4,7 @@
 import {S, address, routeOf, drawSoon} from "./state.js";
 import {h, title, muted, bad, noteLink, inObsidian, fold, table, failed} from "./dom.js";
 import {folderName, stem, when, dayOf, dayName, time} from "./format.js";
-import {READ_MS, ask, isOutdated, read, tagOf} from "./server.js";
+import {READ_MS, ask, read, tagOf} from "./server.js";
 import {loading, dropNow, STALE} from "./live.js";
 import {block, feed, mark, listed, unsaved} from "./objectives.js";
 import {changedHere} from "./thread.js";
@@ -293,13 +293,11 @@ const PLACES = {home: "Home", thread: "Thread", search: "Search", memories: "Mem
   objectives: "Objectives", settings: "Settings"};
 let left = "#/";
 addEventListener("hashchange", event => { left = new URL(event.oldURL).hash || "#/"; }, true);
-/* A note goes by its title while the page holds it and the account's rights are
-   the same, and else by its file. The history keeps no title: it would name on
-   what the account lost. */
+/* A note goes by its file, as a project does: a title would name on what the
+   account lost. */
 function placeOf(hash) {
   const route = routeOf(hash);
-  if (route.name === "note") return !isOutdated() && N.notes.get(route.arg)?.title || stem(route.arg);
-  if (route.name === "project") return stem(route.arg);
+  if (route.name === "note" || route.name === "project") return stem(route.arg);
   return PLACES[route.name] ?? "Back";
 }
 /* `fresh`: this visit is a new step in the tab's history, so the step
