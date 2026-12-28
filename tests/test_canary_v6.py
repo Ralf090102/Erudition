@@ -759,10 +759,12 @@ def asks_at(world: World, port: int, own: dict[str, str]) -> Callable[[str, str,
     return ask
 
 
-def sweep_page(world: World, account: str) -> None:
+def sweep_page(world: World, account: str, *, until_leak: bool = False) -> None:
     """`erudition ui`'s answers to this account's login, on the vault as it
     is and with each thing it reads broken. What was planted outside
-    `.erudition/` is put back. No sync runs: its last result is planted."""
+    `.erudition/` is put back. No sync runs: its last result is planted.
+    With `until_leak` the vault is broken no further once something leaked: for
+    a test that switched a filter off and only wants to see that it shows."""
     vault = world.vault
     before = {path: path.read_bytes() for root in (vault, world.home, world.code) for path in root.rglob("*")
               if path.is_file() and not {".git", ".erudition"} & set(path.relative_to(root).parts)}
@@ -875,6 +877,8 @@ def sweep_page(world: World, account: str) -> None:
     try:
         everything("whole")
         for what, (rel, broken) in PAGE_BREAKS.items():
+            if until_leak and page_leaks(world, account):
+                break
             unbroken = (vault / rel).read_bytes()
             (vault / rel).write_bytes(broken if isinstance(broken, bytes) else broken.encode())
             everything(f"broken {what}")
@@ -1091,7 +1095,7 @@ def test_the_page_without_one_of_its_filters_is_caught(world, monkeypatch, part)
     if part == "off":
         monkeypatch.setitem(PAGE_BREAKS, "the setting", ("System/machines.toml", "[git_sync]\nenabled = true\n"))
     monkeypatch.setattr(home._AccountHome, part, getattr(home._Home, part))
-    sweep_page(world, "tundra")
+    sweep_page(world, "tundra", until_leak=True)
     assert page_leaks(world, "tundra") != []
 
 
@@ -1227,7 +1231,7 @@ def test_a_route_without_its_filter_is_caught(world, monkeypatch, part):
     filters = PAGE_FILTERS[part]
     for module, name, *at in filters if isinstance(filters[0], tuple) else [filters]:
         monkeypatch.setattr(module, name, _personal_view(module, name, *at))
-    sweep_page(world, "tundra")
+    sweep_page(world, "tundra", until_leak=True)
     assert page_leaks(world, "tundra") != []
 
 
@@ -1564,7 +1568,7 @@ def test_a_session_start_in_a_thread_says_nothing_of_another_account(world, monk
 def test_the_page_reading_the_vaults_lint_counts_is_caught(world, monkeypatch):
     read = lint.read_state
     monkeypatch.setattr(lint, "read_state", lambda vault, name=None: read(vault))
-    sweep_page(world, "tundra")
+    sweep_page(world, "tundra", until_leak=True)
     assert page_leaks(world, "tundra") != []
 
 
@@ -2529,7 +2533,7 @@ def test_the_door_shows_an_account_its_own_and_nothing_else(world, at_the_door, 
 
 def test_a_door_that_forgets_whose_login_it_is_is_caught(world, at_the_door, monkeypatch):
     monkeypatch.setattr(ui.Server, "view_of", lambda self, account: None)
-    sweep_page(world, "tundra")
+    sweep_page(world, "tundra", until_leak=True)
     assert page_leaks(world, "tundra") != []
 
 
