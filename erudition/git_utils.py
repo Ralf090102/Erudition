@@ -334,7 +334,8 @@ def _nothing_staged(vault_path: Path) -> bool:
     return run_git(vault_path, "diff", "--cached", "--quiet").returncode == 0
 
 
-_NOTHING_TO_COMMIT = ("nothing to commit", "nothing added to commit", "no changes added to commit")
+# platform: git's words on stdout once it found nothing to commit; the last when another git commits while it writes them.
+_NOTHING_TO_COMMIT = ("nothing to commit", "nothing added to commit", "no changes added to commit", "Changes to be committed")
 # platform: every git in a repo writes its message to one file and reads it again; another that begins meanwhile empties it.
 _MESSAGE_LOST = "empty commit message"
 _RACED_COMMIT = (*_NOTHING_TO_COMMIT, *_LOCK_HELD, _MESSAGE_LOST)
