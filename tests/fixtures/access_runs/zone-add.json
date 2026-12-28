@@ -1,5 +1,5 @@
 {
- "command": "zone add professional/yew --notes 01-Projects/Yew --remotes github.com/yew",
+ "command": "zone add professional/yew --notes 01-Projects/Yew --remotes github.com/yew --allow-missing",
  "account": "personal",
  "answers": null,
  "exit": 0,

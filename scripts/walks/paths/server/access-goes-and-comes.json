@@ -1,0 +1,14 @@
+{
+  "name": "the work account's access shrinks, goes and comes back",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "show", "tab": 0, "path": "01-Projects/Menu/Menu.md"},
+    {"do": "read", "tab": 0, "what": "note 01-Projects/Menu/Menu.md"},
+    {"do": "outside", "what": "a part of its access is taken away", "n": 1},
+    {"do": "outside", "what": "the account's access is taken away", "n": 1},
+    {"do": "outside", "what": "its access is given back", "n": 1},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "read", "tab": 1, "what": "search oven"}
+  ]
+}

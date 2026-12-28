@@ -1,0 +1,11 @@
+{
+  "name": "an account types a text for the compaction of its thread on Home, and presses Enter in it on the thread's own page, which couldn't be loaded and offers no compaction: there the text can only be copied",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": null},
+    {"do": "type", "tab": 0, "k": "compact text thread-bakery", "text": "typedx1x"},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "then": 0, "for": 11000},
+    {"do": "go", "tab": 0, "at": "#/thread/thread-bakery", "then": 0.5},
+    {"do": "type", "tab": 0, "k": "text compact thread-bakery", "text": "Buy typedx67n38x flour", "send": true}
+  ]
+}

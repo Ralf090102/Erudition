@@ -10,9 +10,17 @@ export function unique(texts) {
     return seen.get(text) > 1 ? `${text} (${seen.get(text)})` : text;
   });
 }
+/* What is known of a change that nobody answered: `done` is what it asked to be. */
+export const unsure = (done = "done") => `No answer came, so this may be ${done} already`;
 export const times = n => n === 1 ? "once" : n === 2 ? "twice" : `${n} times`;
 export const unlinked = text => text.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1");
 export const plain = text => unlinked(text).replace(/\*\*(.+?)\*\*/g, "$1").replaceAll("`", "");
+const FEW_CHARS = 48;
+/* The start of a line, as the foot names it. */
+export function few(text) {
+  const words = plain(text);
+  return `“${words.length > FEW_CHARS ? `${words.slice(0, FEW_CHARS).replace(/\s+\S*$/, "")}…` : words}”`;
+}
 export const stem = path => path.split("/").at(-1).replace(/\.md$/i, "");
 export const folderName = path => path.split("/").map(part => part.replace(/^\d+[-_. ]+/, "")).filter(Boolean).join(" / ");
 export const tokens = n => n >= 999_500 ? `${Number((n / 1e6).toFixed(1))}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);

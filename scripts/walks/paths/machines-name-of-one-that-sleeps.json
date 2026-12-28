@@ -1,0 +1,12 @@
+{
+  "name": "A machine's name is pressed while Erudition doesn't run there, while it sleeps, and while Tailscale has stopped here.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "press", "tab": 0, "k": "rail machine desk-pc", "how": "click", "then": 8},
+    {"do": "outside", "what": "another machine sleeps or wakes", "n": 0, "then": 0},
+    {"do": "press", "tab": 0, "k": "rail machine desk-pc", "how": "click", "then": 8},
+    {"do": "outside", "what": "Tailscale stops", "n": 0, "then": 0},
+    {"do": "press", "tab": 0, "k": "rail machine desk-pc", "how": "click", "then": 8}
+  ]
+}

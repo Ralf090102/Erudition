@@ -1,0 +1,10 @@
+{
+  "name": "a thread has more than twice as much to tell as one page of its story",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "outside", "what": "a thread works for long", "about": "thread-garden", "n": 4684},
+    {"do": "outside", "what": "a thread works for long", "n": 61857, "about": "thread-garden"},
+    {"do": "press", "tab": 0, "k": "more story", "how": "click"}
+  ]
+}

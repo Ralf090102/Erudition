@@ -1,0 +1,20 @@
+{
+  "name": "An objective is added, and before its answer comes the refusal of a draft that was approved in words that name a project stands at the foot, beside the message of another draft: none of it is about the objective.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "go", "tab": 0, "at": "#/waiting", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "edit d2", "how": "click", "then": 0.4},
+    {"do": "type", "tab": 0, "k": "what draft d2", "text": "[[Bakery]] typedx1x **now**", "then": 0.3},
+    {"do": "press", "tab": 0, "k": "save draft d2", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "approve d1", "how": "click", "then": 0},
+    {"do": "go", "tab": 0, "at": "#/settings/home", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "open_in_threads", "how": "click", "then": 0.3},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "add 01-Projects/Bakery/Bakery.md", "how": "click", "then": 0.4},
+    {"do": "type", "tab": 0, "k": "text add 01-Projects/Bakery/Bakery.md", "text": "Order typedx2x salt", "then": 0.3},
+    {"do": "net", "tab": 0, "on": "write", "how": "slow", "ms": 3000, "then": 0},
+    {"do": "press", "tab": 0, "k": "save add 01-Projects/Bakery/Bakery.md", "how": "click", "then": 4.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

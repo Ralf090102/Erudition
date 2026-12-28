@@ -1,0 +1,12 @@
+{
+  "name": "a theme of the vault is chosen while the settings are held, and its file goes",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "outside", "what": "a setting of the page changes", "n": 24979},
+    {"do": "go", "tab": 0, "at": "#/settings/appearance"},
+    {"do": "outside", "what": "a file is held", "n": 25243, "then": 0},
+    {"do": "press", "tab": 0, "k": "theme", "how": "ArrowDown"},
+    {"do": "outside", "what": "a theme's file comes or goes", "n": 28398}
+  ]
+}

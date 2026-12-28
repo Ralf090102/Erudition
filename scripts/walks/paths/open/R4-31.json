@@ -1,0 +1,12 @@
+{
+  "name": ["R4", "thread/app/How it got here, as a note was held when it was asked for", ""],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "outside", "what": "a file is held", "n": 70570, "about": "01-Projects/Bakery/Bakery.md - [ ] Ask for **prices**", "then": 0},
+    {"do": "press", "tab": 0, "k": "objective 01-Projects/Bakery/Bakery.md - [ ] Ask for **prices**", "how": "click"},
+    {"do": "press", "tab": 0, "k": "how", "how": "click"}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "the open tab has the note without “declared: always”, as another program held the project's note at that moment, and nobody asks again"
+}

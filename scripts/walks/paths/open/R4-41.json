@@ -1,0 +1,12 @@
+{
+  "name": ["R4", "home/app/Waiting on you, only what is selected", ""],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "k": "tick d1", "tab": 0, "how": "click"},
+    {"do": "outside", "what": "a Daily is deleted", "n": 96894},
+    {"do": "go", "tab": 0, "at": "#/"}
+  ],
+  "expected": "the open tab shows what a new one shows",
+  "seen": "“1 selected: Approve Discard” stands over the one draft that is left, which has no checkbox"
+}

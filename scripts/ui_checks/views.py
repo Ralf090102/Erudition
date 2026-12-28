@@ -4,6 +4,7 @@ Run by scripts/ui_check.py, which gives every name used here."""
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 
 import update_world
@@ -12,6 +13,24 @@ from ui_checks import shell
 from update_world import NEXT, NOW
 
 from erudition import lint
+
+LOADS.update({"note": "/api/note", "objectives": "/api/objectives", "memories": "/api/memories", "memory-tidy": "/api/memory-tidy",
+              "look": "/api/look"})
+"""What `poll` waits for in the views that follow these."""
+
+
+@contextlib.contextmanager
+def unaware(page: Page) -> Iterator[None]:
+    """The page hears of no change meanwhile: each of its questions is
+    answered with the tags it named."""
+    def the_same(route: Route) -> None:
+        route.fulfill(json={"tags": route.request.post_data_json["have"]})
+
+    page.route("**/api/changes", the_same)
+    try:
+        yield
+    finally:
+        page.unroute("**/api/changes", the_same)
 
 
 def check_every_view_looks_right(site: Callable[..., Site], shots: Path) -> None:
@@ -237,7 +256,7 @@ def check_memories_are_corrected_and_deleted(site: Callable[..., Site]) -> None:
     theirs = s.beside("thread-bakery", "acme", at="#/memories")
     assert "Garden tools" not in theirs.locator("#app").inner_text()
     answers(theirs, "/api/memories", lambda said: [one.update(writable=False) for one in said["memories"]])
-    come_back(theirs)
+    poll(theirs)
     memory(theirs, "Deploying").locator("summary").click()
     theirs.get_by_text("Only the personal account can change this one.").wait_for()
     assert theirs.get_by_role("button", name="Edit").count() == 0
@@ -263,6 +282,71 @@ def check_undo_changes_back_what_was_changed(site: Callable[..., Site]) -> None:
         page.wait_for_timeout(200)
 
 
+def check_a_correction_saved_twice_is_no_change_by_another(site: Callable[..., Site]) -> None:
+    """What stands there is the person's own text: from the save before, while
+    they typed on, and from one of which nobody knows whether it was done."""
+    s, page = working(site, at="#/memories")
+    tools, form = s.vault.parent / "home/.claude/projects/-code-garden/memory/tools.md", page.locator("form.edit")
+    memory(page, "Garden tools").locator("summary").click()
+    page.get_by_role("button", name="Edit").click()
+
+    def types(old: str, new: str) -> None:
+        form.locator("textarea").fill(form.locator("textarea").input_value().replace(old, new))
+
+    held: list[Route] = []
+    page.route("**/api/memories/change", held.append)
+    types("shed", "cellar")
+    form.get_by_role("button", name="Save").click()
+    soon(page, lambda: len(held) == 1)
+    types("cellar", "cellar, behind the door")
+    held[0].continue_()
+    toast(page, "Saved.")
+    page.unroute("**/api/memories/change")
+    ends = iter((True, False))
+
+    def lost(route: Route) -> None:
+        if next(ends, None):
+            route.fetch()
+        route.abort()
+
+    page.route("**/api/memories/change", lost)
+    form.get_by_role("button", name="Save").click()
+    form.get_by_text("No answer came, so this may be saved already.").wait_for()
+    assert "In the cellar, behind the door." in tools.read_text(encoding="utf-8")
+    page.unroute("**/api/memories/change")
+    types("behind", "right behind")
+    form.get_by_role("button", name="Save").click()
+    form.wait_for(state="detached")
+    assert page.get_by_text("This changed meanwhile.").count() == 0 and "In the cellar, right behind the door." in tools.read_text(encoding="utf-8")
+    s.trouble[:] = [one for one in s.trouble if "ERR_FAILED" not in one]
+
+
+def check_a_question_about_one_memory_outlasts_the_answer_about_another(site: Callable[..., Site]) -> None:
+    def two(vault: Path) -> None:
+        shop(vault)
+        folder = vault.parent / "home/.claude/projects/-code-garden/memory"
+        (folder / "seeds.md").write_text("---\nname: Garden seeds\n---\n\nIn the drawer.\n", encoding="utf-8")
+
+    s = site(two, page_world)
+    folder, page, held = s.vault.parent / "home/.claude/projects/-code-garden/memory", s.beside(SHOP, at="#/memories"), []
+    page.route("**/api/memories/delete", held.append)
+    tools, seeds = memory(page, "Garden tools"), memory(page, "Garden seeds")
+    for one in (tools, seeds):
+        one.locator("summary").click()
+    tools.get_by_role("button", name="Delete").click()
+    tools.get_by_role("button", name="Delete", exact=True).click()
+    soon(page, lambda: len(held) == 1)
+    seeds.get_by_role("button", name="Delete").click()
+    seeds.get_by_text("Delete this memory?").wait_for()
+    held[0].continue_()
+    page.locator(".toast", has_text="Deleted.").wait_for()
+    assert tools.count() == 0 and seeds.get_by_text("Delete this memory?").count() == 1
+    page.unroute("**/api/memories/delete")
+    seeds.get_by_role("button", name="Delete", exact=True).click()
+    soon(page, lambda: seeds.count() == 0)
+    assert not list(folder.glob("tools.md")) and not list(folder.glob("seeds.md"))
+
+
 def check_typed_text_outlives_its_memory(site: Callable[..., Site]) -> None:
     s, page = working(site, at="#/memories")
     tools = s.vault.parent / "home/.claude/projects/-code-garden/memory/tools.md"
@@ -276,6 +360,36 @@ def check_typed_text_outlives_its_memory(site: Callable[..., Site]) -> None:
     s.trouble[:] = [text for text in s.trouble if "404" not in text]
 
 
+def check_typed_text_isnt_called_gone_while_its_memory_is_held(site: Callable[..., Site], shots: Path) -> None:
+    """The list says that it leaves one out, and the text can be saved once
+    the memory can be read."""
+    s, page = working(site, at="#/memories")
+    tools = s.vault.parent / "home/.claude/projects/-code-garden/memory/tools.md"
+    memory(page, "Garden tools").locator("summary").click()
+    page.get_by_role("button", name="Edit").click()
+    page.locator("textarea").fill(tools.read_text(encoding="utf-8").replace("shed", "cellar"))
+    page.locator("textarea").blur()
+    held = {"now": True}
+
+    def without(said: dict) -> None:
+        if held["now"]:
+            said.update(left_out=True, memories=[one for one in said["memories"] if one["title"] != "Garden tools"])
+
+    answers(page, "/api/memories", without)
+    page.goto(page.url.split("#")[0] + "#/")
+    page.goto(page.url.split("#")[0] + "#/memories")
+    page.get_by_text("It may still be there, but it can't be read now. Your text is kept.").wait_for()
+    page.get_by_text("Not every memory is listed: one can't be read now.").wait_for()
+    assert not page.get_by_text("This is gone").count() and "cellar" in page.locator("textarea").input_value()
+    page.screenshot(path=shots / "memory-held.png")
+    held["now"] = False
+    page.goto(page.url.split("#")[0] + "#/")
+    page.goto(page.url.split("#")[0] + "#/memories")
+    page.get_by_role("button", name="Save").click()
+    page.get_by_text("Saved.").wait_for()
+    assert "cellar" in tools.read_text(encoding="utf-8") and not page.get_by_text("can't be read now").count()
+
+
 def handled(page: Page) -> None:
     """Until the page has read every answer it asked for (`ANSWERS_HANDLED`).
     Polled from here: the page's CSP refuses the string `wait_for_function`
@@ -287,6 +401,95 @@ def handled(page: Page) -> None:
     raise AssertionError(f"{page.evaluate('window.asking')} answers never read")
 
 
+FAILS_ONCE = {
+    "/api/note": ("#/note/01-Projects/Bakery/Oven.md", None, ".card.note .text"),
+    "/api/roadmap": ("#/project/01-Projects/Bakery/Bakery.md", None, "[aria-label=Roadmap] ol, [aria-label=Roadmap] .muted"),
+    "/api/search": ("#/search/oven", None, ".hit"),
+    "/api/access": ("#/settings/access", None, "[data-k='access look']"),
+    "/api/load-tree": ("", "how", "#fills.how .turn"),
+    "/api/split": ("", None, "#fills"),
+}
+"""Each question's view, what is pressed for it, and what stands there once it was answered."""
+
+
+def fails_once(asked: list[int], status: int) -> Callable[[Route], None]:
+    def handle(route: Route) -> None:
+        asked.append(1)
+        route.fulfill(status=status, json={"error": "Not now"}) if len(asked) == 1 else route.continue_()
+
+    return handle
+
+
+def check_what_the_server_couldnt_answer_is_asked_again(site: Callable[..., Site]) -> None:
+    """An error of the server's own passes; what it refuses is asked once,
+    until a person tries again. A document has a tag, which says by itself
+    that there is something to load. What fills the thread is known, but
+    where it is what is asked for: its answer is news for how it got here."""
+    s, document = site(shop, page_world), "/api/note"
+    for path, (at, press, there) in FAILS_ONCE.items():
+        for status in (500, 400) if path != document else (500,):
+            page, asked = s.beside(SHOP), list[int]()
+
+            page.route(re.compile(re.escape(path) + r"(\?.*)?$"), fails_once(asked, status))
+            if path == "/api/split":
+                answers(page, "/api/thread", lambda said: said["context"].update(split=None))
+            go(page, at) if at else page.reload()
+            page.locator(f"[data-k='{press}']").click() if press else None
+            soon(page, lambda asked=asked: len(asked) == 1)
+            page.wait_for_timeout(200)
+            page.clock.fast_forward(2_000)
+            if status == 500:
+                soon(page, lambda asked=asked: len(asked) == 2)
+                page.locator(there).first.wait_for()
+                assert not page.get_by_role("button", name="Try again").count(), path
+            else:
+                page.wait_for_timeout(300)
+                page.clock.fast_forward(10_000)
+                page.wait_for_timeout(300)
+                assert len(asked) == 1, (path, len(asked))
+            close_tab(page)
+    s.trouble[:] = [text for text in s.trouble if "500" not in text and "400" not in text]
+
+
+def check_an_age_goes_on_while_nothing_changes(site: Callable[..., Site]) -> None:
+    """Health stays open from the morning on: nothing of it changes and no
+    midnight comes."""
+    page = site(shop, page_world).page
+    checked = (ui_world.NOW - dt.timedelta(hours=2, minutes=5)).isoformat()
+    answers(page, "/api/home", lambda home: home["health"].update(lint={"errors": 0, "warnings": 1, "checked_at": checked}))
+    page.reload()
+    go(page, "#/health")
+    page.get_by_text("checked 2 hours ago").wait_for()
+    shell.settled(page)
+    asked = shell.requests_of(page)
+    page.clock.fast_forward(5 * 3_600_000)
+    page.get_by_text("checked 7 hours ago").wait_for(timeout=3_000)
+    assert "/api/home?poll=1" not in [path for _, path in asked], "something did change"
+
+
+def check_what_goes_on_failing_is_asked_ever_more_seldom(site: Callable[..., Site]) -> None:
+    """Two of them side by side: the project's roadmap, and the project itself
+    without a tag that would say when it is over."""
+    s, asked = site(shop, page_world), list[str]()
+    page = s.page
+    fails = lambda route: (asked.append(route.request.url.rpartition("/")[2]), route.fulfill(status=500, json={"error": "The disk is full"}))  # noqa: E731
+    for path in ("roadmap", "project"):
+        page.route(f"**/api/{path}", fails)
+    go(page, f"#/project/{BAKERY}")
+    soon(page, lambda: len(asked) >= 1)
+    for _ in range(25):
+        page.clock.fast_forward(1_000)
+        page.wait_for_timeout(120)
+    assert all(3 <= asked.count(one) <= 6 for one in ("project", "roadmap")), asked
+    go(page, "#/memories")
+    page.wait_for_timeout(300)
+    gone = asked.count("roadmap")
+    page.clock.fast_forward(120_000)
+    page.wait_for_timeout(500)
+    assert asked.count("roadmap") == gone, "nobody looks at it any more"
+    shell.expected_trouble(s, "500")
+
+
 def check_an_unchanged_answer_draws_nothing(site: Callable[..., Site]) -> None:
     """Waits for the page to have handled every answer it asked for, not for
     a fixed time: under load a view's first answers came after 500 ms and
@@ -295,14 +498,14 @@ def check_an_unchanged_answer_draws_nothing(site: Callable[..., Site]) -> None:
     s, page = working(site, at="#/memories", counted=True)
     count = "window.drawn = 0; new MutationObserver(() => window.drawn++).observe(document.querySelector('#app'), {childList: true})"
     page.evaluate(count)
-    for at, path in (("", "memories"), (f"#/note/{OVEN}", "note"), (f"#/note/{BAKERY}", "objectives")):
+    for at, path in (("", "memories"), (f"#/note/{OVEN}", "note"), (f"#/note/{BAKERY}", "note"), ("#/objectives", "objectives")):
         if at:
             with page.expect_response(f"**/api/{path}"):
                 go(page, at)
         handled(page)
         page.evaluate("window.drawn = 0")
         with page.expect_response(f"**/api/{path}"):
-            come_back(page)
+            poll(page)
         handled(page)
         assert page.evaluate("drawn") == 0, path
 
@@ -380,6 +583,20 @@ def check_images_arrive_without_redrawing_the_note(site: Callable[..., Site]) ->
     go(page, f"#/note/{OVEN}")
     page.locator(".text img").nth(11).wait_for()
     assert page.evaluate("drawn") <= 3, page.evaluate("drawn")
+
+
+def check_an_image_that_never_comes_is_given_up(site: Callable[..., Site]) -> None:
+    """After the time that every document has, which is short here."""
+    def one(vault: Path) -> None:
+        shop(vault)
+        (vault / "01-Projects/Bakery/p.png").write_bytes(picture(60, 10))
+        ui_world.write(vault, OVEN, "# Oven\n\n![[p.png]]\n")
+
+    page = site(one, page_world).beside(SHOP)
+    page.evaluate("const real = AbortSignal.timeout.bind(AbortSignal); AbortSignal.timeout = ms => real(ms === 20000 ? 1500 : ms)")
+    page.route("**/api/image*", lambda route: None)
+    go(page, f"#/note/{OVEN}")
+    page.locator("[data-image]", has_text="(it couldn't be shown)").wait_for(timeout=6_000)
 
 
 # --- v17/10: the other views in Ridge ------------------------------------------
@@ -654,8 +871,8 @@ def check_new_since_you_last_looked(site: Callable[..., Site]) -> None:
     assert len(rows) == 4 and rows[0].startswith("decision") and "prices in one table." in rows[0] and "bakery" in rows[0], rows
     assert new.get_by_role("link", name="prices in one table.").get_attribute("href") == f"#/project/{BAKERY}"
     page.locator("#rail .places a", has_text="4 new").wait_for()
-    ui_world.write(s.vault, LATER, "---\nname: Later\ncreated: 2026-03-10T09:01:00+01:00\n---\n\nSaved after the list was drawn.\n")
-    with page.expect_request("**/api/seen") as asked:
+    with unaware(page), page.expect_request("**/api/seen") as asked:
+        ui_world.write(s.vault, LATER, "---\nname: Later\ncreated: 2026-03-10T09:01:00+01:00\n---\n\nSaved after the list was drawn.\n")
         new.get_by_role("button", name="Mark seen").click()
     assert asked.value.post_data_json == {"at": "2026-03-09T08:00:00+00:00", "decided": "2026-03-09"}, asked.value.post_data_json
     page.locator("#new").wait_for(state="detached")
@@ -731,8 +948,8 @@ def check_a_decision_dated_today_is_seen_once_marked_and_a_later_memory_stays_ne
     new.locator("li").first.wait_for()
     assert "ovens on at six." in new.locator("li").first.inner_text(), new.inner_text()
     assert new.locator("li a").first.get_attribute("href") == "#/note/01-Projects/Bakery/Bakery%20Decisions.md"
-    ui_world.write(s.vault, LATER, "---\nname: Later\ncreated: 2026-03-10T09:01:00+01:00\n---\n\nSaved after the list was drawn.\n")
-    with page.expect_request("**/api/seen") as asked:
+    with unaware(page), page.expect_request("**/api/seen") as asked:
+        ui_world.write(s.vault, LATER, "---\nname: Later\ncreated: 2026-03-10T09:01:00+01:00\n---\n\nSaved after the list was drawn.\n")
         new.get_by_role("button", name="Mark seen").click()
     assert asked.value.post_data_json.get("decided") == "2026-03-10", asked.value.post_data_json
     page.locator("#new").wait_for(state="detached")
@@ -1275,6 +1492,138 @@ def check_a_peek_while_and_after_its_note_loads(site: Callable[..., Site]) -> No
     s.trouble[:] = [text for text in s.trouble if "500" not in text]
 
 
+# --- what is open stays current (v22/08) ----------------------------------------------
+
+NOTHING = "There is nothing here to show: no such file, or no access to it."
+THEIRS = "This is gone. Your text is still here to copy."
+
+
+def changed_to(path: Path, old: str, new: str) -> None:
+    """Another program puts the file in its place, whole."""
+    text = path.read_text(encoding="utf-8")
+    assert old in text, (path.name, old)
+    fresh = path.with_suffix(".new")
+    fresh.write_text(text.replace(old, new, 1), encoding="utf-8", newline="\n")
+    fresh.replace(path)
+
+
+def caret(page: Page) -> list[object]:
+    """What has the focus, its text and where the caret stands in it."""
+    return page.evaluate("[document.activeElement.dataset.k, document.activeElement.value, document.activeElement.selectionStart]")
+
+
+def typed_in(page: Page) -> list[str]:
+    """What stands in the view's fields for text."""
+    return page.evaluate("[...document.querySelectorAll('#app form.edit input, #app form.edit textarea')].map(el => el.value)")
+
+
+def check_an_open_note_follows_the_vault(site: Callable[..., Site]) -> None:
+    """Another program changes a paragraph far down, where the person reads:
+    the page stays where it is. A note that goes is gone from the page, and
+    one that comes back is read again."""
+    s = site(reading, page_world)
+    page, note = s.beside(SHOP, at=f"#/note/{READING}"), s.vault / READING
+    page.locator(".note .text p").first.wait_for()
+    page.get_by_role("heading", name="Notes on part 3").scroll_into_view_if_needed()
+    top = "Math.round(document.querySelector('#app .note').getBoundingClientRect().top)"
+    before = page.evaluate(top)
+    assert before < -500, before
+    changed_to(note, "at the very end.", "at the start.")
+    page.get_by_text("at the start.").wait_for(timeout=WITHIN)
+    assert page.evaluate(top) == before
+    text = note.read_text(encoding="utf-8")
+    note.unlink()
+    page.get_by_role("alert").get_by_text(NOTHING).wait_for(timeout=WITHIN)
+    assert WORDY not in page.evaluate(HELD)
+    note.write_text(text, encoding="utf-8", newline="\n")
+    page.get_by_text("at the start.").wait_for(timeout=2 * WITHIN)
+    assert page.get_by_text(NOTHING).count() == 0
+
+
+def check_a_note_that_is_held_stays_with_a_word_about_it(site: Callable[..., Site]) -> None:
+    """The server can't read it for a while: what was read stays."""
+    s = site(shop, page_world)
+    page, busy = s.beside(SHOP, at=f"#/note/{OVEN}"), "Another program is writing to the vault. Try again."
+    words = page.get_by_text("220 degrees")
+    words.wait_for()
+    page.route("**/api/note", lambda route: route.fulfill(status=503, json={"error": busy}))
+    poll(page)
+    page.get_by_text("Not up to date: Another program is writing to the vault.").wait_for(timeout=2 * WITHIN)
+    assert words.is_visible()
+    page.unroute("**/api/note")
+    page.get_by_text("Not up to date").wait_for(state="detached", timeout=5_000)
+    assert words.is_visible()
+    s.trouble[:] = [text for text in s.trouble if "503" not in text]
+
+
+def check_objectives_follow_the_vault(site: Callable[..., Site]) -> None:
+    """While a person types a new one, nothing on the page moves; what
+    changed meanwhile is there once the field is left, and their words are
+    still in it."""
+    s, page = working(site, at="#/objectives")
+    note = s.vault / BAKERY
+    changed_to(note, "- [ ] Second\n", "- [ ] Second to none\n")
+    objective(page, "Second to none").wait_for(timeout=WITHIN)
+    page.locator(".project-objectives", has_text="Bakery").get_by_role("button", name="Add an objective").first.click()
+    page.keyboard.type("Half a thought")
+    for _ in range(3):
+        page.keyboard.press("ArrowLeft")
+    before, field = caret(page), page.locator(":focus").element_handle()
+    changed_to(note, "- [ ] Third\n", "- [ ] The third way\n")
+    page.wait_for_timeout(WITHIN + 500)
+    assert field.evaluate("el => el.isConnected && el === document.activeElement") and caret(page) == before
+    page.keyboard.press("Tab")
+    objective(page, "The third way").wait_for(timeout=WITHIN)
+    assert typed_in(page) == ["Half a thought"]
+    (s.vault / "01-Projects/Garden/Garden.md").unlink()
+    page.get_by_role("heading", name="Garden").wait_for(state="detached", timeout=WITHIN)
+    note.unlink()
+    page.get_by_role("heading", name="Bakery").wait_for(state="detached", timeout=WITHIN)
+    page.get_by_text(THEIRS).wait_for(timeout=1_000)
+    assert typed_in(page) == ["Half a thought"]
+
+
+def check_memories_follow_the_vault(site: Callable[..., Site]) -> None:
+    """A memory an agent writes shows, one it changes is another text, and
+    one it takes away is gone. A person who writes in one goes on writing."""
+    s, page = working(site, at="#/memories")
+    folder = s.vault.parent / "home/.claude/projects/-code-garden/memory"
+    ui_world.write(folder, "hose.md", "---\nname: The hose\n---\n\nIt leaks at the tap.\n")
+    memory(page, "The hose").wait_for(timeout=WITHIN)
+    memory(page, "The hose").locator("summary").click()
+    changed_to(folder / "hose.md", "at the tap", "at the wall")
+    page.get_by_text("It leaks at the wall.").wait_for(timeout=WITHIN)
+    memory(page, "Garden tools").locator("summary").click()
+    memory(page, "Garden tools").get_by_role("button", name="Edit").click()
+    page.keyboard.type("Mine. ")
+    before, field = caret(page), page.locator(":focus").element_handle()
+    assert "Mine. " in str(before[1])
+    ui_world.write(folder, "rake.md", "---\nname: The rake\n---\n\nBehind the door.\n")
+    page.wait_for_timeout(WITHIN + 500)
+    assert field.evaluate("el => el.isConnected && el === document.activeElement") and caret(page) == before
+    (folder / "hose.md").unlink()
+    page.get_by_text("It leaks at the wall.").wait_for(state="detached", timeout=WITHIN)
+    assert caret(page) == before, caret(page)
+    page.locator(":focus").evaluate("el => el.blur()")
+    memory(page, "The rake").wait_for(timeout=WITHIN)
+    assert typed_in(page) == [before[1]]
+
+
+def check_what_there_is_to_tidy_follows_the_vault(site: Callable[..., Site]) -> None:
+    """Without a timer of its own: a second memory of the same name, and a
+    session that opens one nobody opened."""
+    s, page = tidying(site)
+    ui_world.write(s.vault, "Memory/key.md", "---\nname: Old shed\n---\n\nPaint it in May.\n")
+    page.locator("#tidy summary", has_text="To tidy, 6").wait_for(timeout=2 * WITHIN)
+    assert candidate(page, "Fence posts").count() == 1
+    log = page_world.Transcript(str(uuid.uuid4()), s.vault.parent / "code/Garden")
+    log.prompt("Go on")
+    log.tool("Read", {"file_path": str(s.vault.parent / "home/.claude/projects/-code-garden/memory/fence.md")}, "text", 1000)
+    log.save(s.vault.parent / "home/.claude")
+    page.locator("#tidy summary", has_text="To tidy, 5").wait_for(timeout=2 * WITHIN)
+    assert candidate(page, "Fence posts").count() == 0
+
+
 # --- memories to tidy (v21/15) --------------------------------------------------------
 
 
@@ -1430,6 +1779,51 @@ def check_what_is_kept_leaves_the_list_and_comes_back(site: Callable[..., Site])
     assert "kept" not in page.locator("#tidy").inner_text() and page.locator("#tidy .candidate").count() == 8
 
 
+def check_what_was_kept_goes_though_the_list_cant_be_told(site: Callable[..., Site]) -> None:
+    """The server did it and says so alone, since another program holds a
+    file of the list. Until that is over the page asks for it in vain."""
+    s, page = tidying(site)
+    busy = {"error": "Another program is writing to the vault. Try again."}
+    page.route("**/api/memory-tidy", lambda route: route.fulfill(status=503, json=busy))
+
+    def alone(route: Route) -> None:
+        assert route.fetch().ok
+        route.fulfill(json={"state": "done"})
+
+    page.route("**/api/memory-keep", alone)
+    candidate(page, "Seed list").get_by_role("button", name="Keep").focus()
+    page.keyboard.press("Enter")
+    page.locator("#tidy summary", has_text="To tidy, 4").wait_for()
+    soon(page, lambda: focused(page).startswith("unopened keep "))
+    page.get_by_role("button", name="Keep both").click()
+    page.locator("#tidy summary", has_text="To tidy, 3").wait_for()
+    page.locator("#tidy").get_by_text("2 kept").wait_for()
+    assert candidate(page, "Seed list").count() == 0 and candidate(page, "Frost").count() == 0 and page.get_by_text("Not kept").count() == 0
+    page.locator("#tidy").get_by_role("button", name="Bring back").click()
+    page.locator("#tidy").get_by_text("2 kept").wait_for(state="detached")
+    assert page.get_by_text("Not brought back").count() == 0
+    page.unroute_all(behavior="ignoreErrors")
+    come_back(page)
+    page.locator("#tidy summary", has_text="To tidy, 5").wait_for()
+    s.trouble[:] = [text for text in s.trouble if "503" not in text]
+
+
+def check_the_answer_to_an_older_keep_brings_nothing_back(site: Callable[..., Site]) -> None:
+    s, page = tidying(site)
+    page.route("**/api/memory-tidy", lambda route: None)
+    held: list[Route] = []
+    page.route("**/api/memory-keep", lambda route: route.fallback() if held else held.append(route))
+    candidate(page, "Seed list").get_by_role("button", name="Keep").click()
+    soon(page, lambda: len(held) == 1)
+    older = held[0].fetch()
+    candidate(page, "Fence posts").get_by_role("button", name="Keep").click()
+    candidate(page, "Fence posts").wait_for(state="detached")
+    held[0].fulfill(response=older)
+    page.wait_for_timeout(500)
+    assert candidate(page, "Fence posts").count() == candidate(page, "Seed list").count() == 0
+    page.locator("#tidy").get_by_text("2 kept").wait_for()
+
+
 def check_a_keep_that_fails_says_why_where_it_was_pressed(site: Callable[..., Site]) -> None:
     s, page = tidying(site)
     page.route("**/api/memory-keep", lambda route: route.fulfill(status=503, json={"error": "Another program is writing to the vault. Try again."}))
@@ -1445,7 +1839,7 @@ def check_a_keep_that_fails_says_why_where_it_was_pressed(site: Callable[..., Si
 def check_a_memory_the_account_cant_write_can_only_be_kept(site: Callable[..., Site]) -> None:
     s, page = tidying(site)
     answers(page, "/api/memories", lambda said: [one.update(writable=False) for one in said["memories"] if one["title"] in ("Seed list", "Frost dates")])
-    come_back(page)
+    poll(page)
     soon(page, lambda: candidate(page, "Seed list").get_by_role("button").count() == 1)
     assert candidate(page, "Seed list").get_by_role("button", name="Keep").count() == 1
     assert candidate(page, "Frost dates").get_by_role("button").count() == 0
@@ -1458,43 +1852,46 @@ def check_what_there_is_to_tidy_says_that_it_reads_fails_or_is_nothing(site: Cal
     known of the sessions stands."""
     s = site(untidy, page_world)
     told: dict[str, object] = {"state": "reading", "unopened": []}
-    answers(s.context, "/api/memory-tidy", lambda said: said.clear() or said.update(error="The disk is gone.") if "error" in told else said.update(told))
+    answers(s.context, "/api/memory-tidy", lambda said: said.update(told))
+    s.context.route("**/api/memory-tidy", lambda route: route.fulfill(status=500, json={"error": "The disk is gone."}) if "error" in told else route.fallback())
     page = s.beside(SHOP, at="#/memories")
     head, tidy = page.locator("#tidy summary").first, page.locator("#tidy")
     page.locator("#tidy summary", has_text="To tidy, 2 Looking through sessions").wait_for()
     head.click()
     assert tidy.get_by_text(OLD).count() == 0
     told.clear()
+    poll(page)
     page.locator("#tidy summary", has_text="To tidy, 5").wait_for(timeout=12_000)
     assert tidy.get_by_text("Looking through sessions").count() == 0
     told.update(state="reading", unopened=[])
     with page.expect_response("**/api/memory-tidy"):
-        come_back(page)
+        poll(page)
     page.wait_for_timeout(300)
     assert squeeze(head.inner_text()) == "To tidy, 5" and tidy.get_by_text(OLD).count() == 1
     told.update(state="ready", days=34)
+    poll(page)
     tidy.get_by_text("This machine keeps sessions for 34 days, too few to tell.").wait_for(timeout=12_000)
     assert squeeze(head.inner_text()) == "To tidy, 2" and tidy.get_by_text(OLD).count() == 1 and tidy.get_by_text(UNSEEN).count() == 0
     told.update(same=[])
-    come_back(page)
+    poll(page)
     page.locator("#tidy summary", has_text="Nothing to tidy.").wait_for()
     told.update(days=60, untold="2026-03-08T12:00:00+00:00")
-    come_back(page)
+    poll(page)
     why = "A command that can't be read, in a thread of 8 Mar, may have opened any of them."
     tidy.get_by_text(why).wait_for()
     assert tidy.get_by_text(OLD).count() == 1 and tidy.get_by_text("too few to tell").count() == 0 and tidy.get_by_text(UNSEEN).count() == 0
     shots_at(page, shots, "tidy-untold")
     told.update(state="reading", untold=None)
     with page.expect_response("**/api/memory-tidy"):
-        come_back(page)
+        poll(page)
     page.wait_for_timeout(300)
     assert tidy.get_by_text(why).count() == 1, "what was known of the sessions went"
     told.update(state="ready")
-    come_back(page)
+    poll(page)
     page.locator("#tidy summary").wait_for(state="detached")
     assert squeeze(tidy.inner_text()) == "Nothing to tidy." and page.locator(".memory").count() == 12
     told["error"] = True
-    come_back(page)
+    poll(page)
     tidy.get_by_text("Not up to date: The disk is gone.").wait_for()
     again = s.beside(SHOP, at="#/memories")
     again.locator("#tidy").get_by_text("What there is to tidy couldn't be found: The disk is gone.").wait_for()
@@ -1503,6 +1900,7 @@ def check_what_there_is_to_tidy_says_that_it_reads_fails_or_is_nothing(site: Cal
     again.locator("#tidy").get_by_role("button", name="Try again").click()
     again.locator("#tidy summary", has_text="To tidy, 5").wait_for()
     s.context.unroute_all(behavior="ignoreErrors")
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
 
 
 def check_what_there_is_to_tidy_comes_back_once_the_vault_is_free(site: Callable[..., Site]) -> None:
@@ -1516,7 +1914,7 @@ def check_what_there_is_to_tidy_comes_back_once_the_vault_is_free(site: Callable
     busy.clear()
     page.locator("#tidy summary", has_text="To tidy, 5").wait_for(timeout=5_000)
     busy.append(True)
-    come_back(page)
+    poll(page)
     tidy.get_by_text(f"Not up to date: {vault}").wait_for()
     busy.clear()
     tidy.get_by_text(vault).wait_for(state="detached", timeout=5_000)
@@ -1536,7 +1934,7 @@ def check_what_there_is_to_tidy_moves_nothing_that_is_typed(site: Callable[..., 
     field = only.element_handle()
     told.clear()
     with page.expect_response("**/api/memory-tidy", timeout=12_000):
-        pass
+        poll(page)
     page.wait_for_timeout(300)
     assert field.evaluate("el => el.isConnected && el === document.activeElement") and only.input_value() == "frost"
     only.evaluate("el => el.blur()")
@@ -1672,7 +2070,7 @@ def check_what_there_is_to_tidy_is_asked_again_after_a_change_in_the_list(site: 
 
 INSTALLING = f"Installing {NEXT}. This page comes back by itself."
 BEFORE = update_world.OLD
-KEEP = f"Running sessions keep {NOW} until they end."
+KEEP = "Running sessions keep the version they began with until they end."
 
 
 class Installed:

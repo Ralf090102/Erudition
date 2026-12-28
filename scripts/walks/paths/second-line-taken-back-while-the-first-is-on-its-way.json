@@ -1,0 +1,14 @@
+{
+  "name": "A line for the inbox is entered while the server is gone, and a second one, which sends the first; Undo is of the second, and the first arrives",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/waiting", "then": 1.0},
+    {"do": "server", "what": "is killed", "then": 0},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "Buy typedx1x eggs", "then": 1.2, "send": true},
+    {"do": "server", "what": "starts", "then": 0},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "Buy typedx2x eggs", "then": 4.0, "send": true},
+    {"do": "press", "tab": 0, "k": "toast 2", "how": "click", "then": 0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

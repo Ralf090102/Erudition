@@ -1,10 +1,10 @@
 /* The page: logs the tab in, follows the address, and draws the view it
    names. What is opened, typed, focused and scrolled to survives a redraw. */
 
-import {S, $, address, edits, isChanged, routeOf, onDraw} from "./state.js";
+import {S, $, address, routeOf, onDraw, wouldLose} from "./state.js";
 import {dayOf} from "./format.js";
 import {h, fit} from "./dom.js";
-import {bye, count, linkToken, loggedOut, logIn, onReturn, parting, ping, recall, sayOnly, startOver} from "./server.js";
+import {bye, count, isOutdated, keep, kept, linkToken, loggedOut, logIn, onReturn, parting, ping, recall, sayOnly, startOver} from "./server.js";
 import {toasts} from "./toasts.js";
 import {held, sendWaiting} from "./drafts.js";
 import {sendLeaving} from "./capture.js";
@@ -26,9 +26,10 @@ import "./peek.js";
 
 /* A view of v17 is a module that exports `view(el, route)`, which fills
    `el`, and may export `load(route, refresh)`, `enter(route)`, `ready(route)`,
-   `title(route)` and `band(route)` (rail.js says what a band holds), and
-   `follows(route)`, the documents live.js loads again when they change. One
-   without `view` yet says so. */
+   `title(route)` and `band(route)` (rail.js says what a band holds),
+   `follows(route)`, the documents live.js loads again when they change, and
+   `ages()`, the words of what gets older without any news. One without `view`
+   yet says so. */
 const NAMES = {log: "Log", health: "Health", waiting: "Waiting on you", objectives: "Objectives", settings: "Settings", project: "Project"};
 function mounted(name, module) {
   return {
@@ -41,6 +42,7 @@ function mounted(name, module) {
       return [...el.childNodes];
     },
     follows: module.follows && (() => module.follows(S.route)),
+    ages: module.ages,
     ready: () => module.ready?.(S.route) ?? true,
     title: () => module.title?.(S.route) ?? NAMES[name],
     band: () => module.band?.(S.route) ?? {back: [["Home", address("home")]], name: NAMES[name]},
@@ -72,9 +74,10 @@ const keys = () => new Map([...document.querySelectorAll("[data-k]")].reverse().
    their element, so every drawing waits for their end. A selection and a
    list that is down are lost too: only what the person does just now is drawn
    over them, and the answer to a press over a selection older than the
-   press. News waits for typing as well. */
+   press. News waits for typing as well, unless the account's rights changed:
+   it may take away what the account may no longer see. */
 const holding = new Set();
-let waits = null, looking = 0, chosenAt = 0, pressedAt = 0, isDrawing = false, drawn = null;
+let waits = null, looking = 0, chosenAt = 0, pressedAt = 0, isDrawing = false, drawn = null, aged;
 const isActing = () => !!window.event?.isTrusted;
 const isReady = () => $("app").getAttribute("aria-busy") === "false";
 function isChoosing() {
@@ -102,7 +105,7 @@ function draw() {
   isDrawing = true;
   const shown = JSON.stringify([S.route.name, S.route.arg]);
   try { live.redraw($("app"), view.view(), shown !== drawn); } finally { isDrawing = false; }
-  drawn = shown;
+  [drawn, aged] = [shown, view.ages?.()];
   $("app").setAttribute("aria-busy", String(!view.ready()));
   document.title = rail.tabTitle(view.title());
   rail.drawBand(view);
@@ -131,7 +134,8 @@ function refocus(wanted, had, order, caret) {
   }
 }
 function drawSoon() {
-  if (holding.size || isReading()) wait("soon");
+  if (isOutdated()) live.dropNow();
+  else if (holding.size || isReading()) wait("soon");
   else draw();
 }
 /* What waits is looked at again after each click or input that may end the
@@ -172,24 +176,27 @@ document.addEventListener("selectionchange", () => {
 });
 /* The rail's news waits as the view's does. */
 addEventListener("home-changed", () => {
-  if (holding.size || isReading()) wait("soon");
+  if (isOutdated()) drawSoon();
+  else if (holding.size || isReading()) wait("soon");
   else rail.drawRail();
 });
 
-/* What the page shows: Home's document, which the rail reads too, and what
-   the view follows. */
+/* What the page shows: Home's document, which the rail reads too, the look,
+   and what the view follows. */
 live.follow(() => {
-  const own = VIEWS[S.route.name].follows?.() ?? [];
-  return own.some(topic => topic.name === rail.followed.name) ? own : [rail.followed, ...own];
+  const own = VIEWS[S.route.name].follows?.() ?? [], everywhere = [rail.followed, settings.followed];
+  return [...everywhere.filter(topic => !own.some(({name}) => name === topic.name)), ...own];
 });
 /* A view that follows nothing is read again when its tab is shown again, when
    its server is back and when a day ends. */
 function readAgain() {
   if (!VIEWS[S.route.name].follows) load();
 }
-/* "Today" becomes "Yesterday" at midnight without any news. */
+/* "Today" becomes "Yesterday" at midnight without any news, and "2 hours ago"
+   becomes 3. */
 let day = dayOf(new Date());
 setInterval(() => {
+  if (aged !== VIEWS[S.route.name].ages?.()) drawSoon();
   if (day === dayOf(new Date())) return;
   day = dayOf(new Date());
   drawSoon();
@@ -203,12 +210,12 @@ function settle() {
   if (!restore) return;
   S.restore = null;
   S.hold = restore.top;
-  const name = S.route.params.get("at"), heading = !restore.top && name && headingAt(name);
+  const isNew = !restore.top && !restore.asLeft, name = S.route.params.get("at"), heading = isNew && name && headingAt(name);
   if (heading) heading.scrollIntoView();
   else scrollTo(0, restore.top);
   if (restore.focus) keys().get(restore.focus)?.focus({preventScroll: true});
   const opened = S.route.params.get("open");
-  if (opened && !restore.top) $(`memory-${opened}`)?.scrollIntoView();
+  if (opened && isNew) $(`memory-${opened}`)?.scrollIntoView();
 }
 /* An image that arrives moves what is below it; stay until the reader moves. */
 addEventListener("grown", () => { if (S.hold) scrollTo(0, S.hold); });
@@ -231,6 +238,7 @@ function arrive(stay = false) {
   if (!known) history.replaceState({id: crypto.randomUUID(), from: before ? S.route.name : null}, "");
   S.entry = history.state;
   S.route = routeOf(location.hash);
+  live.dropUnwanted();
   if (!stay) {
     const typing = document.activeElement === $("q") && S.route.name === "search";
     S.restore = left.get(S.entry.id) ?? {top: known?.top ?? 0, focus: before && !typing ? "title" : null};
@@ -252,6 +260,7 @@ function enter() {
   app.classList.add("entering");
 }
 function header() {
+  rail.drawStrip();
   rail.arrived();
   if (S.route.name !== "search") $("q").value = "";
 }
@@ -292,7 +301,32 @@ async function begin() {
   if (!S.key) return sayOnly(loggedOut());
   ping();
   await look.load();
+  pickUp();
   arrive();
+}
+
+/* --- to another machine's page and back --- */
+
+/* What the tab leaves for another machine's page: that page is another
+   document, so this one is made anew on the way back. */
+function setAside() {
+  keep("trip", JSON.stringify({id: S.entry.id, at: location.hash, top: scrollY, open: [...S.open], all: [...S.all], filter: S.filter, line: $("capture-text").value}));
+}
+/* By the browser's Back to the entry it was left at, or by the other page's
+   link to this one, which names no view. What its address asked for was done
+   before. */
+function pickUp() {
+  const trip = JSON.parse(kept("trip")), known = history.state?.id;
+  keep("trip", null);
+  if (!trip || (known ? known !== trip.id : location.hash)) return;
+  if (!known) history.replaceState({id: trip.id, from: null, top: trip.top}, "", trip.at || "#/");
+  for (const key of trip.open) S.open.add(key);
+  for (const key of trip.all) S.all.add(key);
+  S.filter = trip.filter;
+  left.set(trip.id, {top: trip.top, asLeft: true});
+  if (!trip.line || $("capture-text").value) return;
+  $("capture-text").value = trip.line;
+  $("capture-text").dispatchEvent(new Event("input"));
 }
 const load = refresh => { if (S.entry && !S.out) VIEWS[S.route.name].load(refresh); };
 onDraw(draw, drawSoon, load);
@@ -312,13 +346,19 @@ function isTyping() {
 onReturn(() => {
   readAgain();
   live.askNow();
-}, () => [...edits.values()].some(isChanged) || held() > 0 || !!$("capture-text").value.trim() || !!$("toasts").querySelector("button") || isTyping());
+}, () => wouldLose() || held() > 0 || !!$("toasts").querySelector("button") || isTyping());
 listen(go);
 history.scrollRestoration = "manual";
 addEventListener("counted", event => count(event.detail));
-addEventListener("pageshow", event => { if (event.persisted) shownAgain(); });
+addEventListener("pageshow", event => {
+  if (!event.persisted) return;
+  keep("trip", null);
+  rail.stay();
+  shownAgain();
+});
 addEventListener("pagehide", () => {
   if (S.entry) history.replaceState({...S.entry, top: scrollY}, "");
+  if (S.entry && rail.isGoing()) setAside();
   sendWaiting();
   sendLeaving();
   bye();

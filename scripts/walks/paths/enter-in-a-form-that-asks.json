@@ -1,0 +1,12 @@
+{
+  "name": "A draft's form asks whether to drop what was typed, and Enter does nothing until that is answered: it has two lines to type in, and no button that sends them then",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "go", "tab": 0, "at": "#/"},
+    {"do": "press", "k": "edit d4", "tab": 0, "how": "click"},
+    {"do": "type", "k": "what draft d4", "tab": 0, "text": "typedx1x"},
+    {"do": "key", "key": "Escape", "tab": 0},
+    {"do": "type", "tab": 0, "k": "what draft d4", "text": "typedx18n33x and more of it and more of it and more of it and more of it and more of it and more of it and more of it and more of it and more of it and more of it and more of it and more of it", "send": true}
+  ]
+}

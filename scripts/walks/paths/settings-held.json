@@ -1,0 +1,12 @@
+{
+  "name": "another program holds the settings while one is changed",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/settings/home"},
+    {"do": "type", "tab": 0, "k": "today_lines", "text": "15"},
+    {"do": "outside", "what": "a file is held", "n": 3, "then": 0},
+    {"do": "type", "tab": 0, "k": "today_lines", "text": "9"},
+    {"do": "wait", "then": 9}
+  ]
+}

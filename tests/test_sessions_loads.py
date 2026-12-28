@@ -15,6 +15,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 import pace
 from test_sessions import CLAUDE, SESSION, SETUP, Log, StepsToy, Toy, at, attached, call, read, result, said
+from test_transcript import T3_NOTICES, TYPED_LIKE_A_NOTICE
 
 from erudition import inputs, sessions
 from erudition.sessions import loads, message_items
@@ -648,3 +649,55 @@ def test_the_files_the_program_showed_and_the_commands_that_ran(tmp_path):
     after = reader.read()
     assert after.ran == [(tool, asked, "/code/widget") for tool, asked in calls]
     assert (before.ran, after.shown, after.reads) == ([], before.shown, {"/notes/d.md": 1})
+
+
+HANDED_OVER = T3_NOTICES["a hand-over"] + "\n\nUser message:\n"
+
+
+@pytest.mark.parametrize("queued", [False, True], ids=["at rest", "while it worked"])
+def test_a_notice_of_t3_code_is_its_own_and_not_the_persons_prompt(tmp_path, queued):
+    log = Log()
+    for text in ("Go on.", *T3_NOTICES.values(), *TYPED_LIKE_A_NOTICE):
+        attached(log, type="queued_command", prompt=text, commandMode="prompt") if queued else log.prompt(text)
+    record = read(log.data(), tmp_path)
+    _, first, *turns = told(record)
+    news, typed = turns[:len(T3_NOTICES)], turns[len(T3_NOTICES):]
+    assert {(kind, *((name, cause["by"]) for name, cause in items)) for _, kind, _, items in news} == {
+        ("notice", ("Message from T3 Code", "notice"))}
+    assert {(kind, *((name, cause["by"]) for name, cause in items)) for _, kind, _, items in (first, *typed)} == {
+        ("prompt", ("Your prompt", "person"))}
+    assert record.prompts == 1 + len(TYPED_LIKE_A_NOTICE)
+
+
+@pytest.mark.parametrize("queued", [False, True], ids=["at rest", "while it worked"])
+@pytest.mark.parametrize(("message", "kind", "name", "by"), [
+    ("Paint the fence", "prompt", "Your prompt", "person"), (RELAYED, "relay", MESSAGE, "relay"),
+    ("<system-reminder>\nhidden\n</system-reminder>\nPaint the <b>gate</b>", "prompt", "Your prompt", "person")])
+def test_a_message_under_a_hand_over_starts_the_turn(tmp_path, queued, message, kind, name, by):
+    log, text = Log(), HANDED_OVER + message
+    attached(log, type="queued_command", prompt=text, commandMode="prompt") if queued else log.prompt(text)
+    said(log, "a1", 8_000)
+    record = read(log.data(), tmp_path)
+    _, turn = told(record)
+    words = message.replace("<system-reminder>\nhidden\n</system-reminder>\n", "").replace("<b>gate</b>", "gate")
+    assert turn[1:3] == (kind, sessions._one_line(words, sessions.ITEM_NAME_LIMIT)) and turn[3] == [
+        ("Message from T3 Code", {"by": "notice"}), (name, {"by": by})]
+    assert [item["chars"] for item in record.steps[0]["items"]] == [len(HANDED_OVER), len(message)]
+    assert record.prompts == (by == "person")
+
+
+@pytest.mark.parametrize(("prompts", "title"), [
+    ([T3_NOTICES["a restart"], "Paint the fence"], "Paint the fence"),
+    ([HANDED_OVER + "Paint the fence"], "Paint the fence"),
+    ([T3_NOTICES["delegates, by name"], RELAYED], "Build the second part."),
+    (["<command-name>/context</command-name>", "Note: the T3 server restarted, and this background work was cancelled early."],
+     "Note: the T3 server restarted, and this background work was cancelled early."),
+])
+def test_a_session_is_not_called_by_a_notice(tmp_path, prompts, title):
+    """But by one that nothing else came with."""
+    log = Log()
+    for prompt in prompts:
+        log.prompt(prompt)
+    log.answer(5_000)
+    path = log.save(tmp_path)
+    assert (CLAUDE.open(path).read().title, CLAUDE.glance(path).title) == (title, title)

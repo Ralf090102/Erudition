@@ -1,0 +1,16 @@
+{
+  "name": "a memory changes as it is deleted, and is deleted at the second try",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "k": "fold to tidy", "tab": 0, "how": "click"},
+    {"do": "press", "k": "same delete 1499bed4c8c9ca8e11baebe749831c86", "tab": 0, "how": "click"},
+    {"do": "outside", "what": "a memory changes", "n": 98831, "about": "home/.claude-acme/projects/-code-shop/memory/trays.md", "then": 0},
+    {"do": "press", "tab": 0, "k": "same sure 1499bed4c8c9ca8e11baebe749831c86", "how": "click"},
+    {"do": "press", "k": "fold memory 1499bed4c8c9ca8e11baebe749831c86", "tab": 0, "how": "click"},
+    {"do": "press", "k": "delete 1499bed4c8c9ca8e11baebe749831c86", "tab": 0, "how": "click"},
+    {"do": "outside", "what": "a memory changes", "n": 27999, "about": "home/.claude-acme/projects/-code-shop/memory/trays.md"},
+    {"do": "press", "tab": 0, "k": "sure 1499bed4c8c9ca8e11baebe749831c86", "how": "click"}
+  ]
+}

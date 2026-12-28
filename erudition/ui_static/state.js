@@ -4,11 +4,18 @@
 export const S = {
   key: null, thread: null, out: false, gone: false, loadedAt: null,
   route: {name: "home", arg: "", params: new URLSearchParams()}, entry: null, restore: null,
-  home: null, all: new Set(), open: new Set(), focus: null,
-  changes: 0, look: null, settings: {},
+  home: null, all: new Set(), open: new Set(), filter: "", focus: null,
+  changes: 0, look: null, settings: {}, unkept: null, elsewhere: null,
 };
 export const UNDO_MS = 6_000;
 export const $ = id => document.getElementById(id);
+
+/* `elsewhere` is there when the page is another machine's than the one the
+   person sits at (v22): `{host, visitor, page, vault}`, the two machines'
+   names, the visitor's own page and the name of its vault's folder. What is
+   said of "this machine" is then said of the host by its name. */
+export const here = text => S.elsewhere && text ? text.replace(/\bin your own terminal\b/gi, () => `in a terminal on ${S.elsewhere.host}`)
+  .replace(/\bthis machine\b/gi, () => S.elsewhere.host) : text;
 
 /* `draw` shows what a person just did. `drawSoon` shows news from outside: it
    waits while they type or have text selected. */
@@ -21,23 +28,53 @@ export const say = text => { if (!S.out) $("said").textContent = text; };
 
 /* --- open edits: every text being typed, by what it changes. `from` is what
    it started with, `now` what stands in the fields, `sent` what was saved
-   last. An edit goes only when it is saved or given up. --- */
+   last, and `isUnheard` whether a save was never answered and none was heard
+   since. An edit goes only when it is saved or given up. --- */
 
 export const edits = new Map();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-export const isChanged = edit => !same(edit.now, edit.from);
+/* Whether nobody knows yet what came of a save. */
+export const isOpen = edit => !!(edit.isSending || edit.isUnheard);
+/* Whether a person's words may stand here only: also what looks like the
+   note's own, while the note may have others by a save that nobody heard of. */
+export const isChanged = edit => !same(edit.now, edit.from) || isOpen(edit) && Object.values(edit.now).some(text => text.trim());
 export function open(key, from, more) {
   if (!edits.has(key)) edits.set(key, {key, from, now: {...from}, sent: null, told: null, asking: false, ...more});
   S.focus = `${Object.keys(from)[0]} ${key}`;
   draw();
 }
-export const sending = edit => Object.assign(edit, {sent: {...edit.now}, told: null, asking: false});
+/* Until its answer is there an edit isn't sent again (dom.js). */
+export const sending = edit => Object.assign(edit, {sent: {...edit.now}, told: null, asking: false, isSending: true});
+export const answered = (edit, {isLost}) => Object.assign(edit, {isSending: false, isUnheard: isLost || edit.isUnheard});
 /* What was typed since it was sent stays open, on top of what was saved. */
 export function saved(edit) {
   if (same(edit.now, edit.sent)) edits.delete(edit.key);
-  else edit.from = edit.sent;
+  else Object.assign(edit, {from: edit.sent, isUnheard: false});
 }
-addEventListener("beforeunload", event => { if ([...edits.values()].some(isChanged)) event.preventDefault(); });
+
+/* --- what would go with the page. A module says of what it holds: `typed`,
+   whether a person's words stand nowhere else, `waits`, whether a draft or a
+   line for the inbox isn't known to be saved, and `asks`, whether any change
+   is on its way. --- */
+
+const holders = [{typed: () => [...edits.values()].some(isChanged)}];
+export const holds = holder => { holders.push(holder); };
+export const isWaiting = () => holders.some(({waits}) => waits?.());
+/* What waits goes out as the page closes (app.js), as long as its server is there. */
+export const wouldLose = () => !S.out && holders.some(({typed, waits, asks}) => typed?.() || (S.gone || !navigator.onLine) && (waits?.() || asks?.()));
+addEventListener("beforeunload", event => { if (wouldLose()) event.preventDefault(); });
+
+/* Answers are taken in the order in which they were asked for: one asked for
+   before what is shown was says how things stood then. */
+export function inOrder() {
+  let asked = 0, shown = 0;
+  return {
+    ask: () => ++asked,
+    isNews: turn => turn > shown && !!(shown = turn),
+    /* A document was read that is newer than whatever was asked for so far. */
+    isRead: () => { shown = asked; },
+  };
+}
 
 /* After an answer the focus goes to `to`, unless the person has left `own`,
    the things whose keys end with it, for somewhere else. */

@@ -1,0 +1,13 @@
+{
+  "name": "a memory goes while a person has it open to edit: its text stays in a card of its own, which a new tab hasn't",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "k": "fold memory 129b0ae1e154cdab3435563d98c88d2f", "tab": 0, "how": "click"},
+    {"do": "press", "k": "edit 129b0ae1e154cdab3435563d98c88d2f", "tab": 0, "how": "click"},
+    {"do": "hide", "tab": 0},
+    {"do": "outside", "what": "a memory is deleted", "n": 38176, "about": "home/.claude/projects/-code-garden/memory/twin.md"},
+    {"do": "show", "tab": 0}
+  ]
+}

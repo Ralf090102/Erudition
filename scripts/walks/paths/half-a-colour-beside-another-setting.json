@@ -1,0 +1,11 @@
+{
+  "name": "What is no colour is typed, and at once another setting is chosen and saved, whose value holds the same letters: the colour is still refused, and not saved",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/settings"},
+    {"do": "type", "tab": 0, "k": "accent hex", "text": "red", "then": 0},
+    {"do": "press", "tab": 0, "k": "motion reduced", "how": "click"},
+    {"do": "wait", "then": 9.0}
+  ]
+}

@@ -167,8 +167,8 @@ def _run_pre_tool_use(subcommand: str, stdin_text: str, account: str | None = No
         exit_code, message = _PRE_TOOL_USE_HOOKS[subcommand](_parse_hook_input(stdin_text))
     except (Exception, SystemExit) as exc:  # noqa: BLE001
         if account not in (None, access.PERSONAL):
-            err(f"BLOCKED: {subcommand} doesn't work ({type(exc).__name__}), so {account} can't run commands: ask the user to "
-                "reinstall erudition (`uv tool install --force erudition-mcp`).")
+            err(f"BLOCKED: {subcommand} doesn't work ({type(exc).__name__}), so {account} can't run commands. The user has to close every "
+                "session and run uv tool install --force --no-cache erudition-mcp, then erudition upgrade.")
             return 2
         said = f"erudition hook {subcommand} failed (allowing): {exc}"
         err(said)

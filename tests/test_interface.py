@@ -213,3 +213,22 @@ def test_a_broken_access_table_is_not_read_as_no_accounts(tmp_path):
 
     with pytest.raises(ManifestError, match=r"need an \[access\] table"):
         load_interface(tmp_path, manifest)
+
+
+def test_an_interface_with_a_byte_order_mark_is_read_as_without(tmp_path):
+    manifest = Manifest(notes_interface="System/marked.toml")
+    text = '[folders]\nprojects = "10-Work"\n'
+    _write(tmp_path, "System/marked.toml", text)
+    plain = load_interface(tmp_path, manifest)
+    _write(tmp_path, "System/marked.toml", "\ufeff" + text)
+    assert load_interface(tmp_path, manifest) == plain
+    assert plain is not None and plain.folders.projects == "10-Work"
+
+
+@pytest.mark.parametrize(("encoding", "line"), [("utf-16", 1), ("cp1252", 2)])
+def test_an_interface_in_another_encoding_is_said_with_its_line(tmp_path, encoding, line):
+    path = tmp_path / "System/other.toml"
+    path.parent.mkdir()
+    path.write_text("[folders]\n# für\n", encoding=encoding)
+    with pytest.raises(InterfaceError, match=rf"^System/other\.toml isn't UTF-8 text \(line {line}\)\. Save it as UTF-8\.$"):
+        load_interface(tmp_path, Manifest(notes_interface="System/other.toml"))

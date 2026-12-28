@@ -1,0 +1,13 @@
+{
+  "name": "The switch is pressed, and before the server heard of it the person goes to another machine's page and comes back: the page says that it wasn't turned.",
+  "walker": "page",
+  "steps": [
+    {"do": "outside", "what": "Erudition starts on the paired machine", "n": 0, "then": 0},
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines"},
+    {"do": "net", "tab": 0, "on": "write", "how": "held", "ms": 4000, "then": 0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click", "then": 0},
+    {"do": "press", "tab": 0, "k": "rail machine desk-pc", "how": "click", "then": 3.0},
+    {"do": "press", "tab": 0, "k": "back to visitor", "how": "click", "then": 8}
+  ]
+}

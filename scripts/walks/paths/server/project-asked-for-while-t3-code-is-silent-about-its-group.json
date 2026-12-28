@@ -1,0 +1,10 @@
+{
+  "name": "a group is changed, T3 Code falls silent, and the threads of a project are asked for: only the running server can still know the group's other threads",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "outside", "what": "a thread joins, leaves or renames a group", "n": 41, "about": "01-Projects/Bakery/Bakery.md"},
+    {"do": "outside", "what": "T3 Code is silent", "n": 2095},
+    {"do": "read", "tab": 0, "what": "activity 01-Projects/Bakery/Bakery.md"}
+  ]
+}

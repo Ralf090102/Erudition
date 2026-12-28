@@ -249,6 +249,36 @@ def test_a_config_in_the_working_folder_makes_nobody_personal(machine, monkeypat
         assert outcome(capsys, command) == (said if reads_it else "runs")
 
 
+NOT_VALID = pytest.mark.parametrize("broken", [b"not = [toml\n", "vault_path = 'x'\n".encode("utf-16")], ids=["no TOML", "utf-16"])
+
+
+@NOT_VALID
+def test_a_config_in_the_working_folder_that_isnt_valid_makes_nobody_personal(machine, monkeypatch, capsys, broken):
+    (Path.cwd() / "erudition.toml").write_bytes(broken)
+    assert outcome(capsys, "pending") == "nobody says"
+    for own, said in (("works", "acme"), ("strange", "foreign"), ("spoiled", "nobody says"), ("mine", "runs")):
+        names_its_vault(monkeypatch, "the home's config", machine.vault(own))
+        assert (own, outcome(capsys, "pending")) == (own, said)
+
+
+@NOT_VALID
+@pytest.mark.parametrize("command", ["pending", "lint", "digest --stats"])
+def test_a_command_says_which_config_isnt_valid_to_the_personal_account_alone(shell, monkeypatch, capsys, command, broken):
+    """And ends there, whatever the vault of this machine holds."""
+    config = Path.cwd() / "erudition.toml"
+    config.write_bytes(broken)
+    for own in ("works", "mine"):
+        names_its_vault(monkeypatch, "the home's config", shell.vault(own))
+        capsys.readouterr()
+        with pytest.raises(SystemExit) as end:
+            cli.main(command.split())
+        said = "".join(capsys.readouterr())
+        assert end.value.code != 0 or (own, command) == ("works", "lint"), said
+        assert (str(config) in said) is (own == "mine"), said
+    lines = [line for line in said.splitlines() if line]
+    assert len(lines) == 1 and lines[0].startswith("⚠️ ") and "line 1" in lines[0], said
+
+
 @pytest.mark.parametrize("command, reads_it", [("doctor", True), ("bootstrap", True), ("upgrade", True), ("pending", False)])
 def test_the_vault_a_command_finds_by_itself_is_asked(machine, monkeypatch, capsys, command, reads_it):
     """`doctor`, `bootstrap` and `upgrade` take the folder they are run in,

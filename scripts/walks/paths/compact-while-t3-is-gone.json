@@ -1,0 +1,12 @@
+{
+  "name": "a thread is to be compacted while T3 Code is gone",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "press", "tab": 0, "k": "compact thread-garden"},
+    {"do": "type", "tab": 0, "k": "compact text thread-garden", "text": "Keep typedx1x"},
+    {"do": "outside", "what": "T3 Code is gone", "n": 1},
+    {"do": "press", "tab": 0, "k": "compact thread-garden"},
+    {"do": "wait", "then": 6}
+  ]
+}

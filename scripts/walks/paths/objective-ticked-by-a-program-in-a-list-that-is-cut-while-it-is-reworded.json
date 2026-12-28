@@ -1,0 +1,12 @@
+{
+  "name": "an objective whose form is open is ticked by another program: it stays in this tab's list, which is cut, and is counted by its Show all",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/objectives"},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Clean the oven", "how": "click"},
+    {"do": "press", "tab": 0, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Clean the oven", "how": "click"},
+    {"do": "outside", "what": "an objective is ticked", "n": 27803, "about": "01-Projects/Bakery/Bakery.md - [ ] Clean the oven"},
+    {"do": "outside", "what": "many objectives are added", "n": 90717}
+  ]
+}

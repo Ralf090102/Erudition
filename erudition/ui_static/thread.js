@@ -3,10 +3,10 @@
    project and drafts. */
 
 import {S, address, draw, drawSoon, passFocus, say} from "./state.js";
-import {h, btn, title, card, muted, bad, failed, reason} from "./dom.js";
+import {h, btn, title, card, muted, bad, failed, failure, reason} from "./dom.js";
 import {plain, plural, shortDay, t3Link, when} from "./format.js";
 import {call, read, keep, kept as stored} from "./server.js";
-import {loading} from "./live.js";
+import {beside, loading} from "./live.js";
 import {panel, breakdown, unusedKey} from "./context.js";
 import {howItGotHere, swapTo} from "./loadtree.js";
 import {homeDoc} from "./rail.js";
@@ -77,15 +77,17 @@ function keepSplit(t) {
   if (context?.split) t.split = {parts: context.split, compactions: context.compactions};
   else if (context && t.split?.compactions === context.compactions) t.doc.context = {...context, split: t.split.parts, stale: true};
 }
-async function askSplit(thread, t) {
+const isShown = thread => S.route.name === "thread" && id() === thread;
+async function askSplit(thread, t, limit = undefined) {
   const context = t.doc?.context;
   if (!context || !context.tokens || (context.split && !context.stale) || t.asking) return;
   const at = `${context.tokens} ${context.compactions}`;
   if (t.askedAt === at) return;
   [t.asking, t.askedAt] = [true, at];
   if (!context.split) drawSoon();
-  const {split} = await call("/api/split", {thread});
+  const said = await read("/api/split", {thread}, limit), {split} = said;
   t.asking = false;
+  beside(`split ${thread}`, said, longer => { t.askedAt = null; askSplit(thread, t, longer); }, () => isShown(thread));
   if (split && t.doc.context?.compactions === context.compactions) {
     t.split = {parts: split, compactions: context.compactions};
     t.doc.context = {...t.doc.context, split, stale: false};
@@ -96,12 +98,14 @@ async function askSplit(thread, t) {
 
 /* How the context came to hold it: asked only while that shows, once for
    each change of the thread (its size, a compaction, the agent starting or
-   ending, how far its subagents got while one has no end) and at most
-   every `TREE_MS`; `again` is a person's second try. */
-async function askTree(thread, t, again = false) {
+   ending, how far its subagents got while one has no end) and of the answer
+   to what fills it, which some of its numbers rest on, and at most every
+   `TREE_MS`; `again` is a person's second try. */
+async function askTree(thread, t, again = false, limit = undefined) {
   const context = t.doc?.context, tree = t.tree;
-  if (!how || !context?.messages || tree.asking || S.route.name !== "thread" || id() !== thread) return;
-  const at = [context.tokens, context.compactions, t.doc.thread_state, ...Object.values(t.doc.subagents ?? {})].join(" ");
+  if (!how || !context?.messages || !isShown(thread)) return;
+  if (tree.asking) return again ? draw() : undefined;
+  const at = [context.tokens, context.compactions, t.doc.thread_state, context.split?.tokens, context.stale, ...Object.values(t.doc.subagents ?? {})].join(" ");
   if (tree.at === at && !again) return;
   const early = again ? 0 : (tree.askedAt ?? 0) + TREE_MS - Date.now();
   if (early > 0) {
@@ -110,8 +114,9 @@ async function askTree(thread, t, again = false) {
   }
   Object.assign(tree, {asking: true, at, askedAt: Date.now(), error: null});
   if (again) draw();
-  const said = await call("/api/load-tree", {thread});
+  const said = await read("/api/load-tree", {thread}, limit);
   Object.assign(tree, {asking: false}, said.error ? {error: said.error} : {tree: said.tree});
+  beside(`tree ${thread}`, said, longer => { tree.at = null; askTree(thread, t, false, longer); }, () => how && isShown(thread));
   drawSoon();
   askTree(thread, t);
 }
@@ -144,7 +149,7 @@ async function change(thread, t, kind, key, state) {
 async function undo(thread, t, id) {
   const said = await call("/api/context-setting/undo", {thread, change: id});
   const refused = said.refused ?? said.error;
-  refused ? notify(`Not undone: ${reason(refused)}.`) : say("Undone.");
+  refused ? notify(failure("Not undone", said, reason(refused))) : say("Undone.");
   await askSettings(thread, t);
   draw();
 }
@@ -224,15 +229,17 @@ function question(doc) {
 }
 /* The routine commands: asked for only while they show, and once for each
    change of the thread's commands; `again` is a person's second try. */
-async function askRoutine(thread, t, again = false) {
+async function askRoutine(thread, t, again = false, limit = undefined) {
   const {story} = t.doc ?? {}, own = t.routine ??= {};
-  if (!commands || !routine || !story?.routine || own.asking) return;
+  if (!commands || !routine || !story?.routine) return;
+  if (own.asking) return again ? (own.again = true, draw()) : undefined;
   const at = `${story.routine} ${story.commands.length} ${story.commands_more}`;
   if (own.at === at && !again) return;
   Object.assign(own, {asking: true, at, again, error: null});
   if (again) draw();
-  const said = await call("/api/routine", {thread});
+  const said = await read("/api/routine", {thread}, limit);
   Object.assign(own, {asking: false, again: false}, said.error ? {error: said.error} : {said});
+  beside(`routine ${thread}`, said, longer => { own.at = null; askRoutine(thread, t, false, longer); }, () => routine && isShown(thread));
   drawSoon();
   askRoutine(thread, t);
 }
@@ -259,7 +266,7 @@ function story(doc, t) {
 /* What fills the context, or, once this tab asks for it, how it got here.
    A program that keeps no steps can't say that. */
 function filling(context, t, own) {
-  const thread = id(), swap = () => { how = !how; keep("how", how ? "shown" : ""); draw(); askTree(thread, t); };
+  const thread = id(), swap = () => { how = !how; keep("how", how ? "shown" : ""); draw(); askTree(thread, t, !!t.tree.error); };
   if (how && context.messages) return howItGotHere(context, t.tree, () => askTree(thread, t, true), swapTo("What fills it", swap));
   return breakdown(context, t.asking, own, context.messages ? swapTo("How it got here", swap) : null);
 }

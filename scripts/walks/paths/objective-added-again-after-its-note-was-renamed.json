@@ -1,0 +1,14 @@
+{
+  "name": "An objective is added and its answers are lost, another program renames the note, and the same press again gets the answer of the first: the objective stands in the renamed note",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md", "then": 3.0},
+    {"do": "net", "tab": 0, "on": "write", "how": "lost", "then": 0, "times": 2},
+    {"do": "press", "tab": 0, "k": "add 01-Projects/Bakery/Bakery.md", "how": "click"},
+    {"do": "type", "tab": 0, "k": "text add 01-Projects/Bakery/Bakery.md", "text": "typedx1x"},
+    {"do": "press", "tab": 0, "k": "save add 01-Projects/Bakery/Bakery.md", "how": "click"},
+    {"do": "outside", "what": "a note is renamed", "n": 59781, "about": "01-Projects/Bakery/Bakery.md", "then": 0},
+    {"do": "press", "tab": 0, "k": "save add 01-Projects/Bakery/Bakery.md", "how": "click"}
+  ]
+}

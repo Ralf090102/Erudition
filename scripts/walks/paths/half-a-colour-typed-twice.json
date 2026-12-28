@@ -1,0 +1,11 @@
+{
+  "name": "Half a colour is typed and refused, and the same is typed over it: nothing changed, so nothing is asked and nothing more is said",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/settings/appearance", "then": 1.0},
+    {"do": "type", "tab": 0, "k": "accent hex", "text": "#12", "then": 1.0},
+    {"do": "type", "tab": 0, "k": "accent hex", "text": "#12", "then": 1.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

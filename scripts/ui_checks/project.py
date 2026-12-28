@@ -12,6 +12,7 @@ from __future__ import annotations
 import shutil
 
 from ui_check import *  # noqa: F403
+from ui_checks.home import baking, folds, group, is_unfolded
 from ui_checks.shell import from_the_top, settled
 from ui_checks.views import peek_of, peeks, read_on
 
@@ -109,7 +110,7 @@ def check_nothing_waiting_starts_the_work_with_objectives(site: Callable[..., Si
     assert count.text_content() == "0" and "accent" not in (count.get_attribute("class") or "")
 
 
-def check_ticking_an_objective_moves_it_to_done_and_undo_puts_it_back(site: Callable[..., Site]) -> None:
+def check_a_ticked_objective_is_done_at_once_and_among_the_done_ones_on_the_next_visit(site: Callable[..., Site]) -> None:
     s = site(normal, page_world)
     page = s.page
     go(page, PROJECT)
@@ -119,15 +120,45 @@ def check_ticking_an_objective_moves_it_to_done_and_undo_puts_it_back(site: Call
     toast(page, "Ticked.")
     today = ui_world.NOW.date().isoformat()
     soon(page, lambda: f"- [x] Holiday menu page ✅ {today}\n" in note_of(s))
-    soon(page, lambda: said(rows)[0] == "Photos of the cakes NEXT")
+    soon(page, lambda: said(rows) == ["Holiday menu page TODAY", "Photos of the cakes NEXT", "Order form TODAY"])
     holiday = objective(page, "Holiday menu page")
-    assert holiday.get_by_role("checkbox").is_checked() and squeeze(holiday.inner_text()) == "Holiday menu page TODAY"
+    soon(page, lambda: squeeze(holiday.inner_text()) == "Holiday menu page TODAY")
+    assert holiday.get_by_role("checkbox").is_checked()
     assert "done" in (holiday.get_attribute("class") or "")
     assert view_of(page).locator(".goals .head").text_content().endswith("2 of 3")
     page.get_by_role("button", name="Undo").click()
     toast(page, "Unticked.")
     soon(page, lambda: "- [ ] Holiday menu page\n" in note_of(s) and said(rows)[0] == "Holiday menu page NEXT")
     assert not objective(page, "Holiday menu page").get_by_role("checkbox").is_checked()
+    objective(page, "Holiday menu page").get_by_role("checkbox").check()
+    soon(page, lambda: f"- [x] Holiday menu page ✅ {today}\n" in note_of(s))
+    go(page, "#/")
+    go(page, PROJECT)
+    soon(page, lambda: said(rows)[0] == "Photos of the cakes NEXT" and "Holiday menu page TODAY" in said(rows)[1:])
+
+
+def check_only_what_was_ticked_here_keeps_its_place(site: Callable[..., Site]) -> None:
+    """The rest follows the note: one that another program ticks goes among
+    the done ones. One that was unticked here stays where it was, and in sight
+    when that is past the done ones the page shows."""
+    def many(vault: Path) -> None:
+        normal(vault)
+        done = "".join(f"- [x] Tray {i} \u2705 2026-03-0{9 - i}\n" for i in range(5))
+        write_objectives(vault, "- [ ] Holiday menu page\n", f"- [ ] Holiday menu page\n- [ ] Rye loaf\n{done}")
+
+    s = site(many, page_world)
+    page = s.page
+    go(page, PROJECT)
+    rows = view_of(page).locator(".goal-list .objective")
+    assert said(rows) == ["Holiday menu page NEXT", "Rye loaf", "Photos of the cakes", "Order form TODAY", "Tray 0 9 MAR", "Tray 1 8 MAR"], said(rows)
+    objective(page, "Tray 1").get_by_role("checkbox").uncheck()
+    toast(page, "Unticked.")
+    soon(page, lambda: said(rows)[-1] == "Tray 1")
+    write_objectives(s.vault, "- [ ] Rye loaf\n", f"- [x] Rye loaf \u2705 {ui_world.NOW.date().isoformat()}\n")
+    poll(page)
+    soon(page, lambda: "Rye loaf TODAY" in said(rows))
+    assert said(rows)[:2] == ["Holiday menu page NEXT", "Photos of the cakes"], said(rows)
+    assert not objective(page, "Tray 1").get_by_role("checkbox").is_checked()
 
 
 def busy(vault: Path) -> None:
@@ -176,6 +207,80 @@ def check_a_note_changed_under_a_tick_says_so_and_reads_the_list_again(site: Cal
     for route in held:
         with maybe_given_up():
             route.continue_()
+
+
+def check_a_box_holds_still_while_its_tick_is_on_its_way(site: Callable[..., Site]) -> None:
+    """A second click would name the line as it was before the first. The box
+    shows the tick until the list is read again, however slow the line is, and
+    then takes the next click."""
+    s = site(normal, page_world)
+    page = s.page
+    go(page, PROJECT)
+    box = objective(page, "Holiday menu page").get_by_role("checkbox")
+    ticks, lists = list[Route](), list[Route]()
+    page.route("**/api/objectives", ticks.append)
+    page.route(re.compile(r"/api/project(\?.*)?$"), lists.append)
+    box.click()
+    soon(page, lambda: len(ticks) == 1)
+    box.click(force=True)
+    page.wait_for_timeout(300)
+    assert box.is_checked() and box.get_attribute("aria-disabled") == "true" and len(ticks) == 1
+    ticks[0].continue_()
+    toast(page, "Ticked.")
+    soon(page, lambda: len(lists) > 0)
+    box.click(force=True)
+    page.wait_for_timeout(300)
+    assert box.is_checked() and len(ticks) == 1
+    page.unroute("**/api/objectives")
+    page.unroute(re.compile(r"/api/project(\?.*)?$"))
+    for route in lists:
+        with maybe_given_up():
+            route.continue_()
+    soon(page, lambda: box.get_attribute("aria-disabled") is None)
+    box.click()
+    toast(page, "Unticked.")
+    soon(page, lambda: "- [ ] Holiday menu page\n" in note_of(s) and not box.is_checked())
+    assert view_of(page).get_by_text("This changed meanwhile").count() == 0
+
+
+def check_a_click_that_began_before_the_ticked_list_came_changes_nothing(site: Callable[..., Site]) -> None:
+    """A double click: the list comes while the button is down for the second
+    press, so it is drawn after it. The box that takes the press is the old
+    one, and its line is no longer in the note. Until the view is left the
+    ticked objective stays where it was: the second press ticked the one that
+    came into its place."""
+    s = site(normal, page_world)
+    page = s.page
+    go(page, PROJECT)
+    box = objective(page, "Holiday menu page").get_by_role("checkbox")
+    goals = view_of(page).locator(".goal-list > li")
+    were = [text.split("\n")[0] for text in goals.all_inner_texts()]
+    lists, ticks = list[Route](), list[str]()
+    page.on("request", lambda asked: ticks.append(asked.url) if asked.url.endswith("/api/objectives") else None)
+    page.route(re.compile(r"/api/project(\?.*)?$"), lists.append)
+    box.click()
+    toast(page, "Ticked.")
+    soon(page, lambda: len(lists) > 0)
+    page.mouse.down()
+    page.unroute(re.compile(r"/api/project(\?.*)?$"))
+    for route in lists:
+        with maybe_given_up():
+            route.continue_()
+    page.wait_for_timeout(700)
+    page.mouse.up()
+    page.wait_for_timeout(300)
+    assert len(ticks) == 1 and view_of(page).get_by_text("This changed meanwhile").count() == 0
+    soon(page, lambda: box.get_attribute("aria-disabled") is None and box.is_checked())
+    box.click()
+    toast(page, "Unticked.")
+    soon(page, lambda: "- [ ] Holiday menu page\n" in note_of(s) and not box.is_checked())
+    box.click()
+    soon(page, lambda: "- [x] Holiday menu page" in note_of(s) and box.get_attribute("aria-disabled") is None)
+    assert [text.split("\n")[0] for text in goals.all_inner_texts()] == were
+    go(page, "#/")
+    go(page, PROJECT)
+    soon(page, lambda: goals.count() and not goals.first.inner_text().startswith("Holiday menu page"))
+    assert box.is_checked()
 
 
 def check_objectives_the_account_may_not_change_cant_be_ticked(site: Callable[..., Site]) -> None:
@@ -262,12 +367,11 @@ def check_an_answer_after_leaving_asks_for_no_project(site: Callable[..., Site])
 
 
 def check_an_objective_is_added_only_where_it_can_be(site: Callable[..., Site]) -> None:
-    """`writable` false in both answers stands in for an account that may
-    only read the note, a 503 for a vault that can't be read just then."""
+    """`writable` false in the answer stands in for an account that may only
+    read the note, a 503 for a vault that can't be written just then: what
+    was typed stays."""
     s = site(normal, page_world)
-    read_only = [lambda said: said["objectives"].update(writable=False), lambda said: said.update(writable=False)]
-    for path, change in zip(("/api/project", "/api/objectives"), read_only, strict=True):
-        answers(s.page, path, change)
+    answers(s.page, "/api/project", lambda said: said["objectives"].update(writable=False))
     go(s.page, PROJECT)
     view_of(s.page).get_by_text("This account may read this note but not change it").wait_for()
     s.page.wait_for_timeout(300)
@@ -277,9 +381,11 @@ def check_an_objective_is_added_only_where_it_can_be(site: Callable[..., Site]) 
     s = site(normal, page_world)
     s.page.route("**/api/objectives", lambda route: route.fulfill(status=503, json={"error": "The vault is busy."}))
     go(s.page, PROJECT)
-    objective(s.page, "Holiday menu page").wait_for()
-    s.page.wait_for_timeout(300)
-    assert adder_of(s.page).count() == 0
+    adder_of(s.page).click()
+    s.page.keyboard.type("Ask the baker")
+    s.page.keyboard.press("Enter")
+    view_of(s.page).get_by_text("Not saved: The vault is busy.").wait_for()
+    assert s.page.get_by_label("New objective").input_value() == "Ask the baker"
     s.trouble[:] = [text for text in s.trouble if "503" not in text]
     s.close()
 
@@ -387,6 +493,50 @@ def check_decisions_that_cant_be_read_leave_the_newest(site: Callable[..., Site]
     s.trouble.clear()
 
 
+def check_an_old_decision_that_is_reworded_shows_in_the_list_that_is_open(site: Callable[..., Site]) -> None:
+    """Another program rewords one of last year's: the newest three, which the
+    project brings, stay as they were, and so do the places of all others.
+    The same for a line of the activity on a page that a person opened."""
+    s = site(decided, page_world)
+    page, note = s.page, s.vault / BAKERY
+    go(page, PROJECT)
+    decisions_of(page).get_by_role("button", name="All 82").click()
+    soon(page, lambda: decisions_say(page) == (82, ["Close"]))
+    activity = view_of(page).locator(".activity")
+    while (more := activity.locator(".earlier button")).count():
+        shown = activity.locator(".timeline li").count()
+        more.click()
+        soon(page, lambda shown=shown: activity.locator(".timeline li").count() > shown)
+    assert activity.get_by_text("Decided: old way number 3.").count() == 1
+    text = note.read_text(encoding="utf-8")
+    note.write_text(text.replace("old way number 3. Why: it was at hand.", "old way number 3. Why: nobody knew better."), encoding="utf-8")
+    soon(page, lambda: decisions_of(page).get_by_text("nobody knew better.").count() == 1)
+    note.write_text(text.replace("old way number 3.", "third old way."), encoding="utf-8")
+    soon(page, lambda: decisions_of(page).get_by_text("third old way.").count() == 1)
+    soon(page, lambda: activity.get_by_text("Decided: third old way.").count() == 1)
+    assert decisions_say(page) == (82, ["Close"]) and page.get_by_text("old way number 3.").count() == 0
+
+
+def check_a_projects_objectives_come_with_the_project(site: Callable[..., Site]) -> None:
+    """In one request, each text once; a line that holds a date in the middle
+    of its text can be ticked as the others."""
+    odd = "- [ ] Water daily \u27052026-01-01 \U0001f4c5 2027-01-01 ^water"
+
+    def with_an_odd_one(vault: Path) -> None:
+        normal(vault)
+        note = vault / BAKERY
+        note.write_text(note.read_text(encoding="utf-8").replace("- [ ] Holiday menu page\n", f"- [ ] Holiday menu page\n{odd}\n"), encoding="utf-8")
+
+    s = site(with_an_odd_one, page_world)
+    page, asked = s.page, []
+    page.on("request", lambda request: asked.append(request.url.rpartition("/")[2]))
+    go(page, PROJECT)
+    exactly(page, "Water daily \U0001f4c5 2027-01-01").get_by_role("checkbox").click()
+    toast(page, "Ticked.")
+    soon(page, lambda: "- [x] Water daily" in note_of(s) and exactly(page, "Water daily \U0001f4c5 2027-01-01").get_by_role("checkbox").is_checked())
+    assert asked.count("objectives") == 1 and "project" in asked, asked
+
+
 def check_opened_decisions_stay_open_over_a_change_that_arrives(site: Callable[..., Site]) -> None:
     """The project is loaded again and its decisions after it: until those are
     there the ones that are open stay, and a refusal leaves them too."""
@@ -402,7 +552,7 @@ def check_opened_decisions_stay_open_over_a_change_that_arrives(site: Callable[.
         text = note.read_text(encoding="utf-8")
         note.write_text(text.replace("## Decisions\n", f"## Decisions\n- 2026-03-10: {words}.\n"), encoding="utf-8")
         poll(page)
-        soon(page, lambda: len(asked) == 1)
+        soon(page, lambda: len(asked) >= 1)
         assert decisions_say(page) == (82, ["Close"])
 
     decide("candles too")
@@ -410,7 +560,9 @@ def check_opened_decisions_stay_open_over_a_change_that_arrives(site: Callable[.
     decisions_of(page).get_by_text("The decisions couldn't be read: The vault is busy.").wait_for()
     assert decisions_say(page) == (82, ["Close"])
     decide("no candles after all")
-    asked.pop().continue_()
+    page.unroute("**/api/decisions")
+    for route in asked:
+        route.continue_()
     soon(page, lambda: decisions_say(page) == (84, ["Close"]))
     assert "no candles after all" in inner_texts(decisions_of(page).locator(".decisions li"))[0]
     assert decisions_of(page).get_by_text("couldn't be read").count() == 0
@@ -643,8 +795,10 @@ def mill_links(page: Page) -> dict:
 
 def check_the_links_graph_draws_the_same_picture_on_every_load(site: Callable[..., Site]) -> None:
     """Two loads of one world, and the same world built again, put every
-    node, dot and label on the same pixel."""
+    node, dot and label on the same pixel, once the fonts are there: until
+    then a label has another font's width."""
     def picture(page: Page) -> list:
+        page.evaluate("document.fonts.ready.then(() => null)")
         return graph_of(page).locator(".node-link, .dot, .label, .node").evaluate_all(
             "els => els.map(el => { const r = el.getBoundingClientRect(); return [el.getAttribute('class'), r.left, r.top, r.width, r.height]; })")
 
@@ -1261,9 +1415,10 @@ def check_a_project_without_a_roadmap_says_why(site: Callable[..., Site]) -> Non
     s.trouble[:] = [text for text in s.trouble if "503" not in text]
 
 
-def check_the_roadmap_is_asked_once_a_visit(site: Callable[..., Site]) -> None:
+def check_the_roadmap_is_asked_once_a_visit_and_once_a_minute(site: Callable[..., Site]) -> None:
     """A project that changed, a tab shown again and an older Activity page
-    leave the roadmap; until its answer nothing is drawn."""
+    leave the roadmap; until its answer nothing is drawn. One that comes once
+    the view was left counts for no minute."""
     s = site(busy, page_world)
     page, asked = s.page, []
     page.on("request", lambda request: asked.append(request.url.rpartition("/")[2]))
@@ -1282,16 +1437,37 @@ def check_the_roadmap_is_asked_once_a_visit(site: Callable[..., Site]) -> None:
         soon(page, lambda before=before, route=route: asked.count(route) > before)
         page.wait_for_timeout(100)
     assert asked.count("roadmap") == 1, asked
-    page.unroute("**/api/roadmap")
+    page.clock.fast_forward(60_000)
+    soon(page, lambda: len(held) == 2)
     go(page, "#/memories")
+    with page.expect_response("**/api/roadmap") as late:
+        held[1].continue_()
+    late.value.finished()
+    news: list[Route] = []
+    page.route("**/api/changes", news.append)
+    page.clock.fast_forward(60_000)
+    soon(page, lambda: len(news) > 0)
     go(page, PROJECT)
-    soon(page, lambda: asked.count("roadmap") == 2)
+    soon(page, lambda: len(held) >= 3)
+    page.unroute("**/api/changes")
+    with page.expect_response("**/api/changes"):
+        news[-1].continue_()
+    page.wait_for_timeout(300)
+    assert asked.count("roadmap") == 3, "an answer that came after its view was left has it asked twice"
+    held[2].continue_()
+    roadmap_of(page).wait_for()
 
 
 def check_a_work_account_sees_the_roadmap_of_its_own_repo(site: Callable[..., Site]) -> None:
     s = site(normal, page_world)
     theirs = s.beside("thread-bakery", "acme", at=PROJECT)
     version_of(theirs, "v2").get_by_text("menu-page").wait_for()
+
+
+HEIGHTS = """() => Object.fromEntries([...document.querySelectorAll(".timeline .version")]
+    .map(line => [line.querySelector("b").textContent, line.getBoundingClientRect().height]))"""
+"""Each version's line, measured in one step: a redraw can take a line away
+between finding and measuring it."""
 
 
 def check_the_roadmap_reads_well_wide_and_narrow(site: Callable[..., Site], shots: Path) -> None:
@@ -1305,10 +1481,9 @@ def check_the_roadmap_reads_well_wide_and_narrow(site: Callable[..., Site], shot
         for width in WIDTHS:
             page.set_viewport_size({"width": width, "height": 900})
             page.wait_for_timeout(80)
-            closed = version_of(page, "v10").locator(".version").bounding_box()
             version_of(page, "v5").locator("summary").click()
-            folded = version_of(page, "v5").locator(".version").bounding_box()
-            assert closed and folded and folded["height"] <= closed["height"] + 1, (width, closed, folded)
+            high = page.evaluate(HEIGHTS)
+            assert 0 < high["v5"] <= high["v10"] + 1, (width, high)
             version_of(page, "v5").locator("summary").click()
             fits(page, f"roadmap at {width}")
             no_findings(page)
@@ -1482,7 +1657,7 @@ def check_each_state_of_the_inputs_says_what_it_is(site: Callable[..., Site]) ->
     s.trouble[:] = [text for text in s.trouble if "503" not in text]
 
 
-def check_the_inputs_are_asked_once_a_visit(site: Callable[..., Site]) -> None:
+def check_the_inputs_are_asked_once_a_visit_and_once_a_minute(site: Callable[..., Site]) -> None:
     """The home poll asks for the project and leaves the inputs; until their
     answer nothing is drawn."""
     s = site(declaring, page_world)
@@ -1503,14 +1678,49 @@ def check_the_inputs_are_asked_once_a_visit(site: Callable[..., Site]) -> None:
         page.wait_for_timeout(100)
     assert asked.count("inputs") == 1, asked
     page.unroute("**/api/inputs")
-    go(page, "#/memories")
-    go(page, PROJECT)
+    tells(page, told())
+    page.clock.fast_forward(60_000)
     soon(page, lambda: asked.count("inputs") == 2)
+    go(page, "#/memories")
+    page.clock.fast_forward(60_000)
+    go(page, PROJECT)
+    soon(page, lambda: asked.count("inputs") == 3)
+
+
+def check_the_inputs_stay_when_a_later_look_fails(site: Callable[..., Site]) -> None:
+    """An answer that didn't come takes nothing from the list. One that
+    refuses it does: the project may be somebody else's by now."""
+    s = site(shop, page_world)
+    page = s.page
+    tells(page, told())
+    go(page, PROJECT)
+    rows = inputs_of(page).locator(".declared > li")
+    rows.first.wait_for()
+    shown = rows.count()
+
+    def then(status: int) -> None:
+        page.unroute("**/api/inputs")
+        page.route("**/api/inputs", lambda route: route.fulfill(status=status, json={"error": "The disk is full."}))
+        page.clock.fast_forward(60_000)
+        inputs_of(page).get_by_text("The inputs couldn't be read: The disk is full.", exact=True).wait_for()
+
+    then(500)
+    assert shown == rows.count() == 5
+    page.unroute("**/api/inputs")
+    tells(page, told())
+    page.clock.fast_forward(5_000)
+    inputs_of(page).get_by_text("couldn't be read").wait_for(state="hidden")
+    then(404)
+    assert rows.count() == 0
+    s.trouble[:] = [text for text in s.trouble if "500" not in text and "404" not in text]
 
 
 def check_the_inputs_read_well_wide_and_narrow(site: Callable[..., Site], shots: Path) -> None:
     """Night and day axe finds nothing serious, nothing scrolls sideways,
-    and nothing in the section is red but the mark every section's name has."""
+    and nothing in the section is red but the mark every section's name has.
+    It looks once the page is at rest, and the page's next question, which it
+    has while the inputs are read, gets no answer: a section that is drawn
+    anew while its picture is taken fails the picture."""
     for scheme, name in (("dark", "night"), ("light", "day")):
         s = site(shop, page_world, color_scheme=scheme)
         page = s.page
@@ -1521,6 +1731,9 @@ def check_the_inputs_read_well_wide_and_narrow(site: Callable[..., Site], shots:
             with page.expect_response("**/api/inputs"):
                 go(page, PROJECT)
             inputs_of(page).wait_for()
+            page.unroute("**/api/inputs")
+            page.route("**/api/inputs", lambda route: None)
+            settled(page)
             for width in WIDTHS:
                 page.set_viewport_size({"width": width, "height": 900})
                 page.wait_for_timeout(80)
@@ -1638,3 +1851,38 @@ def check_a_button_of_the_projects_card_stays_under_the_focus(site: Callable[...
     assert focused(page) == "approve d2" and "Labelled the photos" in (card.text_content() or ""), (focused(page), card.text_content())
     page.get_by_role("link", name="Open the note").first.focus()
     page.locator("#app .first-wait", has_text="No rain yet").wait_for(timeout=WITHIN)
+
+
+# --- the groups of T3 Code (v22/07) ----------------------------------------------------------
+
+
+def check_a_project_shows_its_own_threads_of_a_group(site: Callable[..., Site], shots: Path) -> None:
+    """The Bakery's page counts the Bakery's, says how many are elsewhere at
+    the end of the open row, and opens it for Home too."""
+    s = site(baking, page_world)
+    page = s.page
+    go(page, "#/project/01-Projects/Bakery/Bakery.md")
+    row = group(page)
+    row.locator(".where", has_text="3 threads").wait_for(timeout=8_000)
+    assert "elsewhere" not in row.inner_text() and "other projects" not in row.inner_text()
+    folds(page).click()
+    row.locator("h4").first.wait_for()
+    assert inner_texts(row.locator("h4")) == ["Mix the dough", "Score the crust"]
+    assert row.locator("> p").last.inner_text() == "1 more in other projects"
+    row.get_by_role("button", name="1 more open").click()
+    assert inner_texts(row.locator(".others a")) == ["Order the flour"]
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        for width in WIDTHS:
+            page.set_viewport_size({"width": width, "height": 900})
+            page.wait_for_timeout(50)
+            fits(page, "a project's group")
+            page.screenshot(path=shots / f"project-group-{'day' if scheme == 'light' else 'night'}-{width}.png", full_page=True)
+        no_findings(page)
+    page.set_viewport_size({"width": 1280, "height": 900})
+    go(page, "#/project/01-Projects/Garden/Garden.md")
+    group(page).locator(".where", has_text="1 thread").wait_for(timeout=8_000)
+    assert squeeze(group(page).locator("> p").last.inner_text()) == "3 more in other projects", group(page).inner_text()
+    go(page, "#/")
+    folds(page).wait_for()
+    assert is_unfolded(page), "it is one group, wherever it was opened"

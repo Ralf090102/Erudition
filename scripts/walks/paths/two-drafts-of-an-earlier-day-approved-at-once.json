@@ -1,0 +1,10 @@
+{
+  "name": "The last two drafts of an earlier day are approved with one press: the heading of what waits goes with them",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "press", "k": "tick d9", "tab": 0, "how": "click"},
+    {"do": "press", "k": "tick d1", "tab": 0, "how": "click"},
+    {"do": "press", "tab": 0, "k": "bulk approve d1 d9", "how": "click"}
+  ]
+}

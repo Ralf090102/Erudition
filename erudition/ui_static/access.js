@@ -8,13 +8,14 @@
    The table is `/api/access`, which only the owner's page gets, on a server
    the owner started. What is ticked and not applied is an open edit, so the
    page doesn't reload over it. A plan is good for the ticks it was asked for:
-   another tick, or news of the table, ends it. */
+   another tick, or news of the table, ends it. On another machine's page
+   nothing is ticked: what is in force there is Home's word on it. */
 
 import {S, draw, drawSoon, edits, passFocus, say} from "./state.js";
-import {h, btn, muted, bad, limited, failed, reason} from "./dom.js";
+import {h, btn, muted, bad, limited, failed, reason, stateText, doItThere} from "./dom.js";
 import {plural} from "./format.js";
 import {call, read} from "./server.js";
-import {loading} from "./live.js";
+import {beside, loading} from "./live.js";
 import {homeDoc, refresh} from "./rail.js";
 import {syncLine, watch} from "./sync.js";
 
@@ -28,12 +29,13 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /* --- the table, and what is ticked in it --- */
 
-const isHere = () => homeDoc()?.access_here === true;
-export async function load() {
+const isHere = () => homeDoc()?.access_here === true && !S.elsewhere;
+export async function load(limit = undefined) {
   if (!isHere()) return;
-  A.seen = JSON.stringify(homeDoc().access);
-  const said = await loading("access", read("/api/access", {}));
+  A.seen = inHome();
+  const said = await loading("access", read("/api/access", {}, limit));
   if (!said) return;
+  beside("access", said, load, () => S.route.name === "settings");
   A.error = said.error ?? null;
   if (!said.error) {
     if (A.plan && A.sending !== "apply" && A.doc && !same(said, A.doc)) {
@@ -45,9 +47,11 @@ export async function load() {
   }
   drawSoon();
 }
-/* Home names the access of every account: when that is another, so is the table. */
+/* Home names the access of every account, and has a mark that is another one
+   when anything else of the table is. */
+const inHome = () => JSON.stringify([homeDoc().access, homeDoc().access_mark]);
 export function news() {
-  if (isHere() && JSON.stringify(homeDoc().access) !== A.seen) load();
+  if (isHere() && inHome() !== A.seen) load();
 }
 export function arrive() {
   if (!A.sending) Object.assign(A, {done: null, told: null, unsure: false});
@@ -150,7 +154,10 @@ function counted(one, key, says = "", names = "small muted") {
       ? muted(`And ${one.count - one.names.length} more, which aren't named here.`) : null);
 }
 
-function zoneRow(account, {zone, holds}) {
+/* Log is about a zone's projects. Where there is none its box does nothing,
+   and stands only for a right that is there already, to take it back. */
+const isOffered = (action, hasProject, ...held) => action !== "log" || hasProject || held.some(actions => actions.includes(action));
+function zoneRow(account, {zone, holds, has_project}) {
   const now = given(account.account, zone), inForce = account.in_force[zone] ?? [], isChanged = !same(ticked(account.account, zone), now);
   const state = isChanged ? "Changed here, not applied yet" : same(now, inForce) ? null
     : `Waits for your approval. In force now: ${inForce.join(", ") || "nothing"}`;
@@ -158,6 +165,7 @@ function zoneRow(account, {zone, holds}) {
     h("small", {class: "muted"}, holds.slice(0, HOLDS).join(", "), holds.length > HOLDS ? ` and ${holds.length - HOLDS} more` : ""),
     state ? h("small", {}, state) : null),
     ACTIONS.map(([action]) => {
+      if (!isOffered(action, has_project, now, inForce, ticked(account.account, zone))) return h("td", {}, h("span", {class: "unseen"}, "No project to log about"));
       const box = h("input", {type: "checkbox", "data-k": `tick ${account.account} ${zone} ${action}`, "aria-label": `${account.account}: ${action} ${zone}`,
         disabled: A.sending === "apply", onchange: event => tick(account.account, zone, action, event.target.checked)});
       box.checked = ticked(account.account, zone).includes(action);
@@ -209,7 +217,7 @@ function planPart() {
       muted("Tick what is to be opened too. What isn't ticked stays closed."), offers.map(offer => offered(offer, key)), more) : null,
     all(plan.others, "others", "small muted"),
     h("div", {class: "acts"}, btn(A.sending === "apply" ? "Applying…" : "Apply", apply, "access apply", "main"),
-      A.sending ? null : btn("Not now", notNow, "access not now")));
+      A.sending ? null : [btn("Not now", notNow, "access not now"), muted("Nothing has changed yet.")]));
 }
 function offered(offer, key) {
   const box = h("input", {type: "checkbox", "data-k": `offer ${offer.number}`, disabled: A.sending === "apply",
@@ -232,17 +240,31 @@ function donePart() {
     lines("access done", did, "small muted"), syncLine(sync, "access sync"));
 }
 
-const TAKE_OVER = ["Access can't be changed here: this page was started by a work session. Run ", h("code", {}, "erudition ui"), " in your own terminal, and this page takes over."];
+export const takeOver = what => [`${what} can't be changed here: this page was started by a work session. Run `, h("code", {}, "erudition ui"), " in your own terminal, and this page takes over."];
+function seenFromElsewhere() {
+  const panel = homeDoc()?.access;
+  if (panel?.state !== "ok") return stateText(panel ?? {state: "error", message: null}, "access");
+  const others = panel.in_force.filter(account => !account.everything), told = homeDoc().waiting?.items?.find(item => item.kind === "access")?.detail;
+  const waiting = panel.pending_lines.length && told ? told.split("\n") : panel.pending_lines;
+  return [
+    part("Other accounts", "access of", muted(`Access is changed at ${S.elsewhere.host} only.`), others.length ? others.map(({account, zones}, at) => h("section", {class: "access-of", "aria-labelledby": `access-of-${at}`},
+      h("h4", {id: `access-of-${at}`}, account), zones.length ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {scope: "col"}, "Zone"), ACTIONS.map(([, word]) => h("th", {scope: "col"}, word)))),
+        h("tbody", {}, zones.map(({zone, allow}) => h("tr", {}, h("th", {scope: "row"}, zone), ACTIONS.map(([action]) => h("td", {}, allow.includes(action) ? "Yes" : "No")))))) : muted("Nothing.")))
+      : h("p", {}, "There's no other account yet, so nobody else reads anything here.")),
+    waiting.length ? part("Waiting for your approval", "access waiting", lines("access waiting", waiting), doItThere()) : null,
+  ];
+}
 /* What Settings shows below the owner's own row. */
 export function accessPart() {
-  if (!isHere()) return h("p", {}, TAKE_OVER.map(one => typeof one === "string" ? one : one.cloneNode(true)));
-  if (A.error) return [failed("Who may do what couldn't be loaded.", `${reason(A.error)}.`, load), A.unsure ? bad(NOT_KNOWN) : null];
+  if (S.elsewhere) return seenFromElsewhere();
+  if (!isHere()) return h("p", {}, takeOver("Access"));
+  if (A.error) return [failed("Who may do what couldn't be loaded.", `${reason(A.error)}.`, () => load()), A.unsure ? bad(NOT_KNOWN) : null];
   if (!A.doc) return muted("Loading");
-  if (A.doc.state === "error") return failed("Access can't be changed here until the vault's list of accounts (System/machines.toml) is put right.", A.doc.message, load);
+  if (A.doc.state === "error") return failed("Access can't be changed here until the vault's list of accounts (System/machines.toml) is put right.", A.doc.message, () => load());
   const {accounts, waiting} = A.doc;
   return [
     part("Other accounts", "access of", accounts.length ? [
-      muted("Read opens a zone's notes and repos, Write changes them, Log adds Log lines about its projects."), accounts.map(accountTable)]
+      muted("Read opens a zone's notes and repos, Write changes them, Log adds Log lines about its projects. A zone without a project has no box for Log."), accounts.map(accountTable)]
       : h("p", {}, "There's no other account yet, so nobody else reads anything here. ", h("code", {}, "erudition scope add <name>"), " in your own terminal adds one.")),
     waiting.length && !A.plan ? part("Waiting for your approval", "access waiting", waiting.length > NAMES ? h("p", {}, plural(waiting.length, "change")) : null, lines("access waiting", waiting)) : null,
     A.plan ? planPart() : A.done ? [donePart(), accounts.length ? lookPart() : null] : accounts.length || waiting.length ? h("section", {class: "access-part"}, lookPart()) : null,

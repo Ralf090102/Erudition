@@ -1,0 +1,12 @@
+{
+  "name": "a program changes a draft while a person rewrites it: the words stay and nothing is written",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "press", "tab": 0, "k": "edit d2"},
+    {"do": "type", "tab": 0, "k": "what draft d2", "text": "Labelled typedx1x"},
+    {"do": "outside", "what": "a draft changes", "n": 0},
+    {"do": "press", "tab": 0, "k": "save draft d2"},
+    {"do": "wait", "then": 7}
+  ]
+}

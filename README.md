@@ -4,7 +4,7 @@ Portable, typed, git-friendly memory for AI agents.
 
 Claude Code's built-in memory is local-only and opaque. It lives inside Claude Code itself, isn't portable across machines, and isn't something you can casually read, diff, or edit by hand. Erudition is an [MCP](https://modelcontextprotocol.io) server that gives an agent read/write access to a memory store that's none of those things: a plain folder of markdown files, organized around a real taxonomy instead of a junk drawer, editable in whatever notes app you already use, and portable across every machine you own via git.
 
-This README covers what Erudition does and how to install it. For the reasoning behind why it's built this way, and just as importantly, why it isn't built several other, more obvious ways, see [WHY.md](./WHY.md).
+This README covers what Erudition does and how to install it. For the reasoning behind why it's built this way, and just as importantly, why it isn't built several other, more obvious ways, see [WHY.md](https://github.com/Ralf090102/Erudition/blob/main/WHY.md).
 
 ## What it is
 
@@ -24,11 +24,19 @@ This README covers what Erudition does and how to install it. For the reasoning 
 
 ### 1. Install
 
+With [uv](https://docs.astral.sh/uv/), on macOS, Linux and Windows:
+
 ```bash
-pip install erudition-mcp
+uv tool install erudition-mcp
 ```
 
-Or, for local development:
+This installs the `erudition` command (the PyPI distribution is named `erudition-mcp`; the import path and CLI command stay `erudition`) in the folder that `uv tool dir --bin` prints. If uv says that this folder isn't on your `PATH`, run `uv tool update-shell` and open a new terminal.
+
+On a Mac with an Intel processor, one package that comes with the MCP SDK (`cryptography`) has had no ready-made build since June 2026. It is compiled there, which takes a few minutes and needs Rust and OpenSSL: `brew install rust openssl@3`.
+
+`pip install erudition-mcp` works too, best in a virtual environment. The command is then only in that environment's folder, so in step 3 put the full path that `which erudition` prints there (`where.exe erudition` on Windows) in place of `$(uv tool dir --bin)/erudition`, and [`erudition upgrade`](#upgrading) needs the install by uv.
+
+For local development:
 
 ```bash
 git clone https://github.com/Ralf090102/Erudition.git
@@ -36,29 +44,35 @@ cd Erudition
 pip install -e .
 ```
 
-Either way, this installs the `erudition` command (the PyPI distribution is named `erudition-mcp`; the import path and CLI command stay `erudition`).
-
 To move to a newer version later, see [Upgrading](#upgrading).
 
-### 2. Point it at a vault
+### 2. Choose a vault
 
-Erudition needs to know which folder is your vault:
+A vault is a folder; an empty one will do. Name it in `~/.config/erudition/erudition.toml` (on Windows `C:\Users\<you>\.config\erudition\erudition.toml`), which the server, the commands and most hooks read wherever they run:
 
-```bash
-export ERUDITION_VAULT_PATH="/path/to/my-vault"
+```toml
+vault_path = "~/my-vault"
 ```
 
-That's a complete, valid setup on its own. If you want the auto-commit toggle or a custom taxonomy, write an `erudition.toml` instead (or alongside). Copy [`erudition.example.toml`](./erudition.example.toml) and see the [Configuration](#configuration) table below for every option.
+A path written with backslashes goes in single quotes: `vault_path = 'D:\Notes\my-vault'`. For the auto-commit toggle or a taxonomy of your own, copy [`erudition.example.toml`](https://github.com/Ralf090102/Erudition/blob/main/erudition.example.toml); [Configuration](#configuration) lists every option.
+
+That is enough for the server. `erudition doctor` and [`erudition bootstrap`](#bootstrap-and-doctor) want a folder that is an Obsidian vault or holds a [machine manifest](#machine-manifest).
 
 ### 3. Connect it to your MCP client
 
-For Claude Code, add it to your MCP server config:
+For Claude Code, in every folder you open it in:
+
+```bash
+claude mcp add --scope user erudition -- "$(uv tool dir --bin)/erudition"
+```
+
+The full path is there because a client that wasn't started from your terminal may have another `PATH`. For another client, add the same to its MCP server config. There you can name the vault in the entry itself, which wins over the file:
 
 ```json
 {
   "mcpServers": {
     "erudition": {
-      "command": "erudition",
+      "command": "/home/me/.local/bin/erudition",
       "env": {
         "ERUDITION_VAULT_PATH": "/path/to/my-vault"
       }
@@ -67,7 +81,9 @@ For Claude Code, add it to your MCP server config:
 }
 ```
 
-Restart your client. You should see all fifteen tools below available. The server takes no arguments: `erudition` followed by anything that isn't one of its commands (`erudition --help` lists them) exits 2 instead of starting it, so give the vault through `env`, not `args`.
+In JSON a Windows path needs forward slashes or doubled backslashes (`C:/Users/me/my-vault`); with single ones the whole file can't be read.
+
+Restart your client. You should see all fifteen tools below available. To try them, say "Remember that my sister's bakery opens at 6:40 on Saturdays, with Erudition", and ask for it in a new session in another folder. The server takes no arguments: `erudition` followed by anything that isn't one of its commands (`erudition --help` lists them) exits 2 instead of starting it, so name the vault in the file or through `env`, not in `args`.
 
 Erudition keeps its search index and what belongs to this machine in `{vault}/.erudition/`, which git ignores: see [What is stored where](#what-is-stored-where).
 
@@ -82,20 +98,20 @@ erudition upgrade
 The new version is installed in a folder of its own beside the one in use, compared with the wheel that PyPI has, and checked: its version, its MCP server, and `doctor` for each account. Only then do new sessions get it. If a check fails, the version in use stays as it was and the message names the check. Nothing has to be closed, on Windows either: an open session keeps its version until it ends.
 
 - `erudition upgrade --check` prints the plan and installs nothing.
-- `erudition upgrade --back` returns to the version before, without the network; the page has a button for it too. The version you left is then *held*: nobody is asked to install it again until the vault pins a newer one, or `erudition upgrade` runs without `--back`. `--back` a second time goes forward again.
+- `erudition upgrade --back` returns to the version before, without the network; the page has a button for it too. The version you left is then *held*: nobody is asked to install it again until the vault pins a newer one, or `erudition upgrade` runs without `--back`. `--back` a second time goes forward again. After going back to 0.24.1 or older, the session start of a work account asks for that version's `bootstrap`. You needn't run it, since the hooks work as they are, though that version's `doctor --scope` fails `hooks` and `reach` (it doesn't know their new form, which works all the same); if you do, the guard runs twice until the next `bootstrap` of a newer version.
 - `erudition upgrade --to <version>` installs that version instead of the pin; one below the installed version needs `--older` as well. Versions before 0.22.0 have no folders of their own, so `uv tool install --force erudition-mcp==<version>` goes back to those.
 - `erudition --version` prints the version in use.
 - The versions are in `~/.local/share/erudition/` (macOS, Linux) or `%LOCALAPPDATA%\erudition\` (Windows), about 45 MB each. The one in use, the two before it and the pinned one are kept.
 - An upgrade that was cut short is finished or tidied up by the next `erudition upgrade`, also when there is nothing to install.
-- An upgrade changes no account's settings. A hook that is new in a version reaches them through [`erudition bootstrap`](#bootstrap-and-doctor), once per account; `erudition doctor` says when one is missing.
+- An upgrade changes no account's settings. A hook that is new in a version reaches them through [`erudition bootstrap`](#bootstrap-and-doctor), once per account; the last lines of an upgrade name each account that needs it, or say that there is nothing to do. 0.25.0 is such a version for every work account: `erudition bootstrap --scope <name>`.
 
-Upgrading needs [uv](https://docs.astral.sh/uv/) 0.8.4 or newer and an Erudition that was installed with `uv tool install erudition-mcp`. An install from source is replaced by the release first; a second `erudition upgrade` gives it its folder.
+Upgrading needs [uv](https://docs.astral.sh/uv/) 0.8.4 or newer and an Erudition that was installed with `uv tool install erudition-mcp`. An install from source is replaced by the release first; a second `erudition upgrade` gives it its folder. On Windows that first step finishes in the background: start no `erudition` and no Claude session for a minute, then run `erudition upgrade --check` for the result.
 
 ### The version a vault wants
 
 ```bash
 erudition pin            # the pin, where it comes from, the floor, and what is installed
-erudition pin 0.24.1     # raise it; with --check, only say what would happen
+erudition pin 0.25.0     # raise it; with --check, only say what would happen
 ```
 
 The pin is `version` under `[erudition]` in the vault's `System/pins.toml`. The manifest's `erudition_version` is the floor: a file that names less, or no version, doesn't count, and `erudition doctor` says why. Without the file, the floor is the pin. To lower the pin, edit the file.
@@ -119,7 +135,7 @@ While the page is open, it asks PyPI once a day for the newest version and says 
 One command moves a machine, whatever version it has and with sessions open:
 
 ```bash
-uvx --from erudition-mcp==0.24.1 erudition upgrade
+uvx --from erudition-mcp==0.25.0 erudition upgrade
 ```
 
 It leaves uv's old install in place for the sessions that still run from it, and ends with the command that deletes that folder once they have ended. Don't use `uv tool uninstall` for it: that would delete the new `erudition` as well. If a later `uv tool upgrade --all` puts uv's own program back, `erudition doctor` says so and `erudition upgrade` mends it.
@@ -129,7 +145,7 @@ On Windows a session from before the move can hold `erudition.exe` open. New ses
 **From 0.19 or older with a work or client account,** give that account's settings the new hooks first. Its `doctor` fails without them, and an upgrade stops when a check fails that passed before:
 
 ```bash
-uvx --from erudition-mcp==0.24.1 erudition bootstrap --yes --scope <account>
+uvx --from erudition-mcp==0.25.0 erudition bootstrap --yes --scope <account>
 ```
 
 **From 0.19 or older in general,** run `erudition bootstrap` once on each machine after the upgrade. It adds the hooks that [name a project's declared inputs](#declared-inputs), [sync the vault from other repos](#syncing-from-other-repos) and open the [page](#the-page-of-a-thread). A tab of the page that is still open from 0.20 or older has to be opened once more. The page changed after 0.17: see [what changed for you](#coming-from-017).
@@ -214,17 +230,18 @@ A session runs as the account whose config folder holds its `CLAUDE_CONFIG_DIR` 
 
 What a work account writes outside its own professional zone is stamped: the note gets `touched_by: [acme]` in its frontmatter, and its Log lines end `(manual, acme)`.
 
-The hooks follow the account too. `session-start` injects a short brief about the current repo's project instead of `CURRENT.md`, and `stop` lints and commits only what the account may write. `session-end` digests only the account's own sessions. A problem shows as a fixed sentence ("open a personal session"), never the detail. `git-guard` blocks a commit or push in a repo the account can't write: a personal repo, a zone without `write`, or a repo it can't place (`cd "$X" && git push`). It also blocks changes to a repo's remotes, and any command that opens or changes the vault's `machines.toml` or `access.lock`; a command may still mention those names, or use a repo's own file called that. Bootstrap writes the account's Claude Code `permissions.deny` rules for the vault, every repo it may not open (T3 Code's worktrees of it included), the other accounts' saved Claude Code conversations and T3 Code's own records, plus an `Edit` rule for every repo it may read but not write, and the hooks keep them in line with the lock. What a link leads to is denied there too, so the account's settings name the full path that a personal repo's link leads to, not only the names of repo folders. `thread-filter` runs after T3 Code's tools that read threads and leaves out what the account may not see. Read-only means the account's file tools can open the repo but not change it, and git-guard refuses its commits and pushes. Bash is outside these rules: the guardrail is against accidental exposure, not a sandbox.
+The hooks follow the account too. `session-start` injects a short brief about the current repo's project instead of `CURRENT.md`, and `stop` lints and commits only what the account may write. `session-end` digests only the account's own sessions. A problem shows as a fixed sentence ("open a personal session"), never the detail. `git-guard` blocks a commit or push in a repo the account can't write: a personal repo, a zone without `write`, or a repo it can't place (`cd "$X" && git push`). It also blocks changes to a repo's remotes, and any command that opens or changes the vault's `machines.toml` or `access.lock`; a command may still mention those names, or use a repo's own file called that, and a search or a commit message may name a module of Erudition's that changes access beside the word "python". Bootstrap writes the account's Claude Code `permissions.deny` rules for the vault, every repo it may not open (T3 Code's worktrees of it included), the other accounts' saved Claude Code conversations and T3 Code's own records, plus an `Edit` rule for every repo it may read but not write, and the hooks keep them in line with the lock. What a link leads to is denied there too, so the account's settings name the full path that a personal repo's link leads to, not only the names of repo folders. `thread-filter` runs after T3 Code's tools that read threads and leaves out what the account may not see. Read-only means the account's file tools can open the repo but not change it, and git-guard refuses its commits and pushes. Bash is outside these rules: the guardrail is against accidental exposure, not a sandbox.
 
 **What the guard reads.** `git-guard` reads a command as the shell does, including code handed to `bash -c`, `eval`, a heredoc or `tmux`, three levels deep. For a work account it refuses, besides the above:
 
 - code it can't read there (a variable, a substitution, a quote that doesn't close) when it names something a rule is about. Write it without nesting, or as separate commands
-- `erudition ui` with `CLAUDE_CONFIG_DIR` unset or changed, and a command that opens the vault's `ui.json` or `ui-logins.json`, or its `.erudition` folder as a whole
-- a command that reads the vault as a whole, there or from a folder above it (`grep -r x <vault>`, `cd ~ && rg x`, `cp -r ~ /tmp/x`), with the advice to name the folder that is meant. Listings (`ls ~`, `find ~ -name x`) run, and `cd`, `git -C` and Erudition's own commands may name the vault
+- `erudition ui` with `CLAUDE_CONFIG_DIR` unset or changed, and a command that opens the vault's `ui.json`, `ui-logins.json`, `ui-machines.json` or `ui-paired.json`, or its `.erudition` folder as a whole
+- `tailscale`, but for reading (`status`, `ip`, `ping`, `serve status`): with `serve` it could put a program between two of your machines
+- a command that reads the vault as a whole, there or from a folder above it (`grep -r x <vault>`, `cd ~ && rg x`, `cp -r ~ /tmp/x`), with the advice to name the folder that is meant. Listings (`ls ~`, `find ~ -name x`) run, but not a `find` from above the vault that hands what it finds to a program that shows it (`-exec cat`, `| xargs grep`); `-not -path '*/<the vault's folder>/*'` before the other tests leaves the vault out. `cd`, `git -C` and Erudition's own commands may name the vault. git may show its state and history there (`status`, `log --oneline`, `diff --stat`), and lines of its files only for a file or folder that is named (`git show HEAD:<note>`)
 - Python code that starts Erudition's own command line or its page (`from erudition.cli import main`), whether it comes by `python -c`, `py`, `ipython`, `pypy3`, a heredoc or `uv run -`. The `erudition` command is the way in. A script that only edits or prints such text runs
 - a command that takes more than about a second to judge, or whose git doesn't answer within about three: "run it again"
 
-When git-guard itself can't load (a cut-off installation), a work account's hook refuses every shell command and says to reinstall Erudition. The personal account's commands run, with a warning.
+When Erudition is broken or missing, a work account's `git-guard` refuses every shell command and its `thread-filter` hides every thread; the refusal says what to run ([Recovery](#recovery)). An account that was set up before 0.25.0 gets this with `erudition bootstrap --scope <name>`, which `doctor` and the session start ask for. With Claude Code 2.1.295 or newer the command is refused as well when the guard hangs or is killed; an older one runs it. The personal account's commands run, with a warning.
 
 **Credentials.** Erudition blocks a commit to an ungranted repo in the hook, but the git identity is yours to set: give the work config its own git email and token (or SSH key), so its pushes never go out as you. `erudition doctor --scope acme` warns when they match the personal ones. If they are meant to match, `[checks] shared_identity = ["acme"]` in the manifest says so, and the check is ok. A remote through an SSH host alias (`git@github-acme:acme-corp/app.git`) is recognised as long as `ssh -G` resolves it. In a new work repo, add the remote (or a `repos` claim) before the first commit: a repo with no remote counts as personal, so the guard blocks the work account's commit.
 
@@ -250,6 +267,7 @@ What still gets through:
 - a command put together from pieces (`$cmd`, `cp -r "$HOME/vault" x`), a script that a command writes and then runs, a copied program, and a search from a folder above the vault that a variable names (`D=~; grep -r x $D`)
 - on Windows, a PowerShell command put together from pieces, and this machine named by another loopback address or a share
 - the personal page, when you open it yourself in a work thread's browser (a thread's own page does end when another account's session starts in that thread)
+- your personal page on [another machine](#your-other-machine) that this one is paired with, by a script that uses the pairing's file: it can read and change there what you can from here
 - a thread you switch from one account to another: T3 Code hands its history over itself
 - a reply in a shared project's thread that quotes a personal note
 - thread titles, repo folder names, and the prompts of T3 Code's scheduled tasks
@@ -318,13 +336,13 @@ $ erudition access approve --yes
 + grant acme shared/garden read,write,log
 ```
 
-`erudition zone revoke acme shared/garden` takes it back, after the next approve.
+`zone add` refuses a folder that isn't there, since a wrong name would protect nothing; `--allow-missing` says that it is meant (a folder still to come, or one on another machine). `erudition zone revoke acme shared/garden` takes a grant back, after the next approve.
 
 **Linked notes.** A zone's notes often link to files its readers still can't read. `zone grant` (with `read`) and `access approve` (for each zone its diff widens) offer those links one `[y/N]` at a time. A personal file joins the zone's `notes`, flagged `⚠ widens into personal` because `access export` will then carry it, and only after the same personal-content scan. A file in another `shared/*` zone becomes `read` on that zone for each reader that lacks it. An accepted offer is an ordinary manifest change that shows in the approve diff. Unresolved and ambiguous links, hard-denied paths, another org's `professional/*` zone and a file a reader's own `deny` blocks are listed and never offered. `erudition access suggest shared/garden` offers a zone's links at any time, and `access show` lists them under `Linked, not granted`. Under `--yes` or without a terminal nothing is accepted. Accepting rewrites the `[accounts.<id>]` or `[zones.<id>]` table it changes, without the comments inside that table.
 
 ### Offboarding
 
-Delete that client's clones first: a repo that no zone claims is open to every account. Then take the record with you, see what the account left in shared notes, then remove its traces:
+Delete that client's clones first: a repo that no zone claims is open to every account (`erudition access show <account>` names those on this machine). Then take the record with you, see what the account left in shared notes, then remove its traces:
 
 ```console
 $ erudition access export professional/acme ~/acme-export
@@ -391,7 +409,7 @@ Separately from durability, `write_note`, `append_to_note`, and `save_memory` al
 
 Claude-Code-specific and optional: a companion to the MCP server, not a change to it. If you don't use Claude Code, skip this section.
 
-Two problems this solves: remembering to read a "where we left off" note at the start of every session, and remembering to call `sync_memory()` after making changes. Claude Code's own hook system (separate from MCP) covers both: `SessionStart` injects context when a session begins, and `Stop` runs after every turn. The hooks are subcommands of the `erudition` command, so the same settings work on every OS. Add this to `~/.claude/settings.json` (or let `erudition bootstrap` merge it in, see below):
+Two problems this solves: remembering to read a "where we left off" note at the start of every session, and remembering to call `sync_memory()` after making changes. Claude Code's own hook system (separate from MCP) covers both: `SessionStart` injects context when a session begins, and `Stop` runs after every turn. The hooks are subcommands of the `erudition` command, so the same settings work on every OS. Add this to `~/.claude/settings.json` (or let `erudition bootstrap` merge it in, see below). Claude Code looks for `erudition` on the `PATH` it was started with, so write the full path if its folder isn't there:
 
 ```json
 {
@@ -414,7 +432,7 @@ Two problems this solves: remembering to read a "where we left off" note at the 
 }
 ```
 
-- `session-start` injects the note at `session_start_note` (default `Memory/CURRENT.md`) as session context, and says so when the installed Erudition is older than [the version the vault pins](#upgrading). With a [note interface](#note-interface), it first renders `CURRENT.md`, `Dashboard.md` and `Installed.md`, and injects the fresh `CURRENT.md` instead.
+- `session-start` injects the note at `session_start_note` (default `Memory/CURRENT.md`) as session context when the session is opened in the vault. In any other folder it adds nothing, unless `ERUDITION_VAULT_PATH` is set where Claude Code starts. It also says so when the installed Erudition is older than [the version the vault pins](#upgrading). With a [note interface](#note-interface), it first renders `CURRENT.md`, `Dashboard.md` and `Installed.md`, and injects the fresh `CURRENT.md` instead.
 - `stop` copies the vault's memories into the `memory` folder next to the session transcript, which is where Claude Code reads memory from. It does so for sessions opened in the vault, and leaves every file it didn't write alone ([the rules](#saving-and-syncing-memories)). With a note interface, it also lints the vault (showing only findings that are new in files that changed) and re-renders `Dashboard.md` when a note changed.
 - `session-end` starts the [transcript digest](#transcript-digest) for the session that just ended, in the background, when the vault turns it on. It belongs in the user-level settings, since work happens in every repo; it reads the vault from the user-level config, not the project folder.
 - `repo-start` and `repo-stop` [sync the vault](#syncing-from-other-repos) from sessions in every other repo. `erudition bootstrap` adds them to the personal account's settings, with timeouts long enough for git.
@@ -471,7 +489,7 @@ A session opened in the vault itself still pushes access files at its `stop`, as
 
 ## Machine manifest
 
-A vault can carry `System/machines.toml`, which describes the Claude Code setup it expects on every machine that uses it. Every part is optional; a vault without one gets defaults and nothing enabled.
+A vault can carry `System/machines.toml`, which describes the Claude Code setup it expects on every machine that uses it. Every part is optional, and the server and the page work without the file, with defaults and nothing enabled. `erudition doctor` fails until the file lists the machine it runs on.
 
 ```toml
 erudition_version = "0.22.0"       # the lowest version this vault takes
@@ -522,15 +540,17 @@ erudition doctor
 
 Run from another folder, bootstrap takes `--vault <path>`, else the vault this machine is already set up for (`ERUDITION_VAULT_PATH`, then `~/.config/erudition/erudition.toml`), and says so: `vault: <path> (configured)`.
 
-Bootstrap checks the commands under `[checks.commands]` and adds a `[hosts.<this machine>]` section if there isn't one, asking for each value the other hosts define (with another host's value as an example). On a machine that already has a section, it asks only for the values the settings fragment needs and the section lacks, and writes them in. It points `~/.config/erudition/erudition.toml` at the vault, and adds the [`repo-start` and `repo-stop` hooks](#syncing-from-other-repos) to `~/.claude/settings.json` unless `repo_hooks = false`. When `[bootstrap]` asks for them, it also:
-- registers the MCP server
+Bootstrap checks the commands under `[checks.commands]` and adds a `[hosts.<this machine>]` section if there isn't one, asking for each value the other hosts define (with another host's value as an example). It can't ask with `--yes`, and has nothing to ask while the file lists no machine and no settings fragment needs a value: then write the section yourself, an empty `[hosts.my-laptop]` with the name that `doctor` gives. On a machine that already has a section, it asks only for the values the settings fragment needs and the section lacks, and writes them in. It points `~/.config/erudition/erudition.toml` at the vault, and adds the [`repo-start` and `repo-stop` hooks](#syncing-from-other-repos) to `~/.claude/settings.json` unless `repo_hooks = false`. When `[bootstrap]` asks for them, it also:
+- registers the MCP server as plain `erudition`, also in place of an entry with a full path: its folder has to be on the `PATH` that Claude Code starts with
 - writes `~/.claude/CLAUDE.md` as an import of the vault's copy
 - links each vault skill folder into `~/.claude/skills/` (a junction on Windows, a symlink elsewhere)
 - merges the settings fragment into `~/.claude/settings.json` (placeholders: `{vault_path}`, `{home}`, `{vault_rule}`, and any key of the host's section; objects merge, lists union). `{vault_rule}` is the vault in Claude Code's permission-rule form, e.g. `Read({vault_rule}/**)`: `//d/Notes/vault` on Windows, `//Users/me/vault` on macOS, `//home/me/vault` on Linux. A host can still set its own.
 
 Every file it replaces is backed up first, and running it again on a set-up machine changes nothing. It never installs system packages; it prints where to get them. `--yes` never prompts; `--home <dir>` sets up a different home folder.
 
-`erudition doctor` checks the same things without changing anything and prints one line per check: `✅` fine, `⚠️` works but has drifted, `❌ <problem> → <fix>`. It exits 1 if anything is `❌`. The personal run ends by naming the command that checks each other account set up on the machine. Run it after bootstrap, after pulling manifest changes, or whenever a session behaves oddly. `--json` prints the same checks as one JSON document for an agent to read, with the same exit code:
+With `--dry-run` it says what would change in each file: the keys, the hooks and how many entries of a list, but no value except the vault's path. Files that Windows saved with a byte order mark are read; Erudition writes them back without it, except the deny rules in an account's settings.
+
+`erudition doctor` checks the same things without changing anything and prints one line per check: `✅` fine, `⚠️` works but has drifted, `❌ <problem> → <fix>`. It exits 1 if anything is `❌`. The personal run ends by naming the command that checks each other account set up on the machine. Run it after bootstrap, after pulling manifest changes, or whenever a session behaves oddly. It also warns when Claude Code's hooks are switched off, or when one of Erudition's runs in the background, where it can stop nothing. `--json` prints the same checks as one JSON document for an agent to read, with the same exit code:
 
 ```json
 {
@@ -554,7 +574,7 @@ Every file it replaces is backed up first, and running it again on a set-up mach
 
 Every personal-account run (text or `--json`, without `--home`) also saves this document to `<vault>/.erudition/doctor/<host>/<account>.json`, which git ignores. A session start reads its own account's file and adds one line when doctor last found a problem, a result is missing or over 7 days old: `doctor (today): ❌ skills → run erudition doctor --scope acme from the personal account`. It never runs doctor itself and never shows a check's details.
 
-When the vault's manifest turns on `[git_sync]` and lists this machine, those runs also write a summary to `health/<host>.json` beside the manifest (`System/health/` by default): the Erudition version, and for each account the time of the check and the IDs of the checks that failed or warned. It holds no details and no paths. The vault's own sync carries it, so the [page](#the-page) on one machine can say that another one has a problem or has been silent for over 7 days. Each machine writes only its own file, and only when the result changed or the file is a day old.
+When the vault's manifest turns on `[git_sync]` and lists this machine, those runs also write a summary to `health/<host>.json` beside the manifest (`System/health/` by default): the Erudition version, and for each account the time of the check and the IDs of the checks that failed or warned. It holds no details and no paths. While this machine's page is [open to your others](#your-other-machine), it holds that page's address as well. The vault's own sync carries it, so the [page](#the-page) on one machine can say that another one has a problem or has been silent for over 7 days. Each machine writes only its own file, and only when the result changed, the file is a day old, or the page was opened to the other machines or closed.
 
 Both refuse a folder that holds neither the manifest (`System/machines.toml`, or the config's `manifest_path`) nor an Obsidian `.obsidian/` folder, so a parent folder typed by mistake never becomes the vault.
 
@@ -782,7 +802,7 @@ Every view sits in one frame. The rail on the left holds the banner, which leads
 
 The band at the top names the day and counts the threads working, what waits on you, the objectives open and today's Log lines.
 
-- **Working now**: this machine's threads that are working, waiting or lately idle, fullest first. The fullest one leads as the panel, with its share full, its context bar coloured by what fills it, how it grew, and Compact. The others are cards, each with its bar. A thread opens its own page.
+- **Working now**: this machine's threads that are working, waiting or lately idle, fullest first. The fullest one leads as the panel, with its share full, its context bar coloured by what fills it, how it grew, and, on a thread of the account whose page it is, Compact. The others are cards, each with its bar. A thread opens its own page. Threads that T3 Code has in one group share one card, with the group's name, how many of its threads are open, and its fullest thread. Press it to see them all; the page remembers which groups you left open, and an account sees only its own threads of a group. A group of which one thread is known is an ordinary card with the group's name on it; on a project's page a group counts that project's threads and says, once it is open, how many are in other projects. A thread that works or waits shows a new group within 20 seconds, a quiet one within 70 when its project has something on Home, any other within ten minutes.
 - **Waiting on you**: a thread that stopped to ask, a source that couldn't be read, failed checks, an access change to approve, blocked projects, machines that stopped reporting, and draft Log lines from the [transcript digest](#transcript-digest), in that order, five of a kind on Home and every one in the Waiting view. A waiting thread has "Open in T3 Code", which opens the thread so you answer it there; Erudition never answers for you. Its question is shown when the thread's transcript holds it, otherwise "<thread> is waiting on your answer". Drafts can be approved, edited or discarded, one by one or several at once, with a few seconds to undo. Everything else is shown with the command to copy or the note to open; the page never runs it for you. An item about another machine goes away once that machine runs `erudition doctor` on 0.13.0 or newer and the vault syncs; for a machine that was renamed or is gone, remove its `[hosts.<name>]` section from the manifest.
 - **Today**: today's `## Log` lines, newest first, with the last few of yesterday's. The Log view holds the last 14 days, with the lines added since your last visit marked.
 
@@ -896,7 +916,7 @@ When the view is narrower than 980 px, the columns stack in reading order: the f
 
 **Notes** show text, tables, checkboxes, images, links and the notes that link to them, with a contents list on a long note. What only Obsidian can draw, such as a canvas or a Dataview block, shows as its source with "Open in Obsidian". There is no note editor. A note named in a thread's Story, a project's Links or a search result opens in a panel beside the view, so you keep your place: Escape closes it, and "Open note" goes to the note's own view.
 
-**Objectives** of a project or area note can be ticked, unticked, added, reworded and moved between Now and Later, but not deleted. If someone changed the line in the meantime, the page shows the new text and writes nothing.
+**Objectives** of a project or area note can be ticked, unticked, added, reworded and moved between Now and Later, but not deleted. A ticked one stays in its place, greyed, until you leave the project's page. If someone changed the line in the meantime, the page shows the new text and writes nothing; if another program holds the file, it says so, and nothing was changed.
 
 **Memories** lists the vault's and the ones Claude Code keeps per project in its own folder, grouped by the project their sessions work on; a folder whose sessions work on no project you can see keeps its folder's name (`code-garden` for `-code-garden`). You can correct or delete one. Deleting asks first, and "Deleted in the last 30 days" brings it back, with its line in `MEMORY.md`. At the top is what is **new since you last looked**: memories saved and decisions recorded since you last pressed "Mark seen" (before the first time, those of the last 7 days), also counted beside Memories in the rail.
 
@@ -914,7 +934,7 @@ Six tabs across the full width. A change shows at once and holds for this accoun
 | Home | Idle threads (0 to 24 hours, 2 by default), Lines in Today (5 to 50, 12 by default), Open the page beside every new thread. Threads on other machines are not shown |
 | Context window | Near its limit (50 to 95 %, 80 by default), How What fills it opens (Largest, All or None) |
 | Account and access | which account this page is, and what it Reads and Writes. On the personal account's page also what every other account may do, to [change and approve](#access-from-the-page) |
-| Machines | each machine, its state (Fine, Failed checks, Silent, Never reported, Report can't be read) and when it last reported |
+| Machines | each machine, its state (Fine, Failed checks, Silent, Never reported, Report can't be read) and when it last reported; and who may [open this page from another machine](#your-other-machine) |
 | About | the running version, what is ready to [install](#upgrading), Look for new versions (daily or off), Health, the fonts and their licences, and Sign out of this page |
 
 ### Themes
@@ -961,7 +981,7 @@ The [account](#access) that runs the command, or whose session opened the page, 
 
 **Inputs and How it got here** follow the same rules on a work account's page. Only the account's own sessions are counted, a note it may not read isn't listed or counted, and of a repo its zones don't let it read, Inputs says only what the note itself declares and how many of the account's own sessions read it. How it got here names a file there only in a thread whose own project has that repo, and it reads who or what started a turn, not the text of a prompt. Of the notes and files that a compaction's summary doesn't name, those the account may not know of are neither listed nor counted, and change nothing in the list.
 
-**Who can open it.** The server listens on `127.0.0.1`, so no other computer reaches it. A link works once, within a minute (15 minutes for a thread's), and logs in that browser tab only, for 7 days: a reload keeps it, and so does a restart of the server. Any other tab or browser on the same address is asked to run `erudition ui` again. So another user of the computer who finds the address, a website you have open, or an agent that opens the page in its own tab gets nothing. It doesn't protect against programs running as you. They can read the vault's files without it.
+**Who can open it.** The server listens on `127.0.0.1`, so no other computer reaches it, unless you open the page to [your other machines](#your-other-machine). A link works once, within a minute (15 minutes for a thread's), and logs in that browser tab only, for 7 days: a reload keeps it, and so does a restart of the server. Any other tab or browser on the same address is asked to run `erudition ui` again. So another user of the computer who finds the address, a website you have open, or an agent that opens the page in its own tab gets nothing. It doesn't protect against programs running as you. They can read the vault's files without it.
 
 A tab sends its key only to a server that has just proved it knows the login, and a tab that closes or reloads never sends it, so another program that took the address doesn't get it. On disk are only hashes of the keys. What is left open:
 
@@ -971,11 +991,35 @@ A tab sends its key only to a server that has just proved it knows the login, an
 
 An agent in a T3 Code thread can read a tab you leave open there, so in a work thread open the work account's page, never the personal one. A terminal you open yourself counts as personal unless it sets `CLAUDE_CONFIG_DIR`.
 
+### Your other machine
+
+You can open the page of one of your machines from another one, say the desktop's from the laptop. It is off until you turn it on. Both machines need:
+
+- Erudition 0.25.0 or newer;
+- [Tailscale](https://tailscale.com), signed in as you, with MagicDNS and HTTPS certificates turned on for your tailnet (in its admin console, under DNS);
+- the same vault, with a [machine manifest](#machine-manifest) that has `[git_sync] enabled = true` and a `[hosts.<name>]` section for each of the two. The address travels with the vault's sync; without these the page knows of no other machine and shows no switch.
+
+On Linux, Tailscale changes this only for root or a named login, so run `sudo tailscale set --operator=$USER` once on the machine whose page you want to open. Then, on the personal account's page:
+
+1. On the machine whose page you want to open: Settings, Machines, "Open this machine's page from your other machines". The tab then shows its address.
+2. There, "Show a code". It is good for one machine and for ten minutes.
+3. On the other machine: Settings, Machines, "Enter a code". Type it beside the first machine's name and press Pair. If there is no field yet, the address hasn't come with a sync: press "Look again".
+
+From then on that machine's name in the sidebar is a link. It opens in the same tab, with a strip on top that says whose page it is and leads back; the browser's Back does the same. If it doesn't open, the page says why: the switch is off there, Erudition isn't running there, or the machine can't be reached. To go both ways, do it once in each direction. Each account sees what it sees at that machine's own page. A tab that belongs to a T3 Code thread leads to no other machine.
+
+Everything works there but changing access, installing a version, and opening the page to machines or pairing them: the page says at which machine that is done. "Open in Obsidian" opens the note in the vault you sit at. While the switch is on, that machine's server keeps running without a page. A restart, or Ctrl-C, still ends it: the page then says to start a thread there, or run `erudition ui`.
+
+A pairing ends 30 days after its last use, or when you press Remove at the machine whose page it opens (Settings, Machines, "Paired machines"); the other machine's open tab ends with it. Turning the switch off keeps the pairings and closes the page to all of them.
+
+**What it gives away.** Only devices signed in to your tailnet as you get an answer: nobody you share a machine with, no tagged device, nothing from the internet. The first time also takes the code. After that the pairing is kept in a file on the other machine (`.erudition/ui-paired.json`), and with it whatever runs there under your login can use your personal page as you do, without a code: read every note, approve drafts, change memories, compact a thread. What it changed stays when the pairing is gone. `git-guard` refuses a work account's plain commands on the file (`cat`, `cp`, `grep -r`, a line of Python that opens it), but not every program that can read a file, and never what a script does. So pair a machine only if you'd leave your personal page open on it. If one is lost, press Remove at the machine that it could open, and take it out of your tailnet. Tailscale's HTTPS certificates put your machines' names and your tailnet's name on a public list.
+
+**Closing it by hand,** when the page doesn't start: `tailscale serve status` shows the entry, on a port from 21700 to 21799, and `tailscale serve --https=<that port> off` takes it out. Then delete `.erudition/ui-machines.json` in the vault while no `erudition ui` runs: it says that the switch is on, and the next start would open the page again. That also ends the pairing of every machine that may open this one's page; what this machine may open stays. Leave the other entries: T3 Code has one of its own.
+
 ### Opening and stopping
 
-`erudition ui` stays in the terminal. It ends about 10 seconds after the last page is closed, or after 10 minutes without a sign of one (a crashed or force-quit browser). Ctrl-C ends it at once. A server started for a thread runs in the background and ends 8 hours after its last use. An action whose undo time was still running when the browser was killed isn't saved: a draft is still there next time, a line typed for the inbox is lost. Closing the page the usual way sends both. Running `erudition ui` again while it runs opens another page on the same server. `--no-open` prints the link instead of opening the browser.
+`erudition ui` stays in the terminal. Unless the page is open to your other machines, it ends about 10 seconds after the last page is closed, or after 10 minutes without a sign of one (a crashed or force-quit browser). Ctrl-C ends it at once. A server started for a thread runs in the background and ends 8 hours after its last use, with the same exception. An action whose undo time was still running when the browser was killed isn't saved: a draft is still there next time, a line typed for the inbox is lost. Closing the page the usual way sends both. When a change gets no answer, the page asks once more, and the same server doesn't do it twice; if there is still none, the page says that it may be saved already. Running `erudition ui` again while it runs opens another page on the same server. `--no-open` prints the link instead of opening the browser.
 
-**The address stays.** A vault's page keeps one address, so a tab works again once a server runs: when the server stops, the tab says so and comes back by itself. If another program holds the port by then, the server takes the next free one, and tabs log in again, since a login counts only at the address it was made at. After an update of Erudition the page reloads by itself, once no text you typed is unsaved.
+**The address stays.** A vault's page keeps one address, so a tab works again once a server runs: when the server stops, the tab says so and comes back by itself. If another program holds the port by then, the server takes the next free one, and tabs log in again, since a login counts only at the address it was made at. After an update of Erudition, or when an account's access changed, the page reloads by itself, once no text you typed is unsaved.
 
 **Signing out** (Settings, About) first sends the drafts still held. If one gets no answer within 5 seconds or is refused, the page stays and says so; signing out again leaves anyway. The same when the server doesn't take the sign-out itself: the login then ends by itself within 7 days.
 
@@ -989,7 +1033,8 @@ Notes, objectives, Log lines and the vault's memories are markdown in the vault.
 | `threads/` | which session runs in which T3 Code thread, for 60 days |
 | `memory-trash/` | memories deleted in the page, for 30 days; often the only copy left |
 | `ui-address.json`, `ui-logins.json` | the page's address, and the logins of its tabs as hashes of their keys, for 7 days |
-| `ui-settings.json` | the page's settings, per account |
+| `ui-machines.json`, `ui-paired.json` | whether [your other machines](#your-other-machine) may open this page, and which are paired (hashes of their secrets); and this machine's own secrets for the pages it may open |
+| `ui-settings.json` | the page's settings and the groups left open, per account |
 | `ui-seen.json`, `ui-seen-<account>.json` | the Log lines your last visit showed, one file per account |
 | `ui-marked.json`, `ui-marked-<account>.json` | when you last pressed "Mark seen" in Memories, one file per account |
 | `ui-counts.json`, `ui-counts-<account>.json` | how often you opened the page, searched, and went to Obsidian, per day for 60 days, one file per account; sent nowhere |
@@ -1016,7 +1061,7 @@ Notes, objectives, Log lines and the vault's memories are markdown in the vault.
 | Host key | `ERUDITION_HOST` | — | short hostname, lowercased |
 | [Account](#access) | `ERUDITION_SCOPE` | — | unset (the account comes from `CLAUDE_CONFIG_DIR`; set, it narrows the personal account to that account) |
 
-An env var always wins over the config file for the setting it covers. Hooks also take the vault from the Claude Code project folder, after `ERUDITION_VAULT_PATH` and before the config file. The `erudition.toml` in the working folder counts for commands and for the personal account's MCP server; the hooks, the digest that a session's end starts and a work account's server read the machine's file only. Full example with every option: [`erudition.example.toml`](./erudition.example.toml).
+An env var always wins over the config file for the setting it covers. Hooks also take the vault from the Claude Code project folder, after `ERUDITION_VAULT_PATH` and before the config file. The `erudition.toml` in the working folder counts for commands and for the personal account's MCP server; the hooks, the digest that a session's end starts and a work account's server read the machine's file only. Full example with every option: [`erudition.example.toml`](https://github.com/Ralf090102/Erudition/blob/main/erudition.example.toml).
 
 ## Development
 
@@ -1061,14 +1106,14 @@ Every Release step is safe to repeat: files already on PyPI are skipped, and an 
 - **A bad release.** Yank it on PyPI, then open a new release PR with the next patch version. A version number is never reused.
 - **Rolling a machine back.** `erudition upgrade --back`, or for any other version `erudition upgrade --to <x> --older`; see [Upgrading](#upgrading). While the vault pins a newer version than `--to` installed, doctor's version check fails; lower the pin to clear it.
 - **An upgrade that was killed.** Run `erudition upgrade` again: it finishes or undoes what was begun, and starts the page's server again if that run had stopped it.
-- **`erudition` says that no version can run.** `uv tool install --force erudition-mcp`, then `erudition upgrade`.
-- **There is no `erudition` any more, or it doesn't start.** `uvx --from erudition-mcp erudition upgrade` puts one in its place.
+- **`erudition` isn't there, doesn't start, or says that it is damaged or that no version can run; or every command of a work account is refused because Erudition couldn't check it.** Close every session and run `uv tool install --force --no-cache erudition-mcp`, then `erudition upgrade`, which makes the version in use anew, whatever of it was damaged. `--no-cache` is needed where uv makes hard links, as on Windows: a file that was damaged in place is damaged in uv's cache too, and an install from there brings it back, also with `--reinstall`. `uv cache clean` empties that cache, for every program that uses it.
+- **uv's cache is damaged.** `erudition upgrade` notices it: a new version that isn't what was released, or fails a check, is made once more without the cache. That downloads the dependencies again, so it needs the network.
 - **An `erudition-mcp.prev` beside the uv tools folder** (`uv tool dir`, one level up) is left from an upgrade by 0.21 or older that was killed. If `erudition-mcp` is missing in the tools folder, or has no `uv-receipt.toml`, delete what is there and rename `erudition-mcp.prev` to `erudition-mcp` in its place.
 
 ## Status
 
-Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock; 0.8.0 adds grant suggestions for linked notes and `doctor --json`; 0.9.0 publishes each release from a merged release PR and adds `erudition upgrade`. 0.10.0 counts commits on every local branch and worktree once, and keeps each reviewed digest draft with its verdict. 0.11.0 drafts session lines with a prompt chosen by an eval of the summariser, in safe mode. 0.12.0 is a smaller codebase with the same interface: failures that used to be swallowed now surface, and 0.6.x manifests are no longer migrated. 0.13.0 adds [the home screen](#the-page) and stops the memory sync from touching files it didn't write. 0.14.0 gives every account its own home screen and keeps other accounts' conversations, in Claude Code's files and in T3 Code's threads, [out of a work account](#what-it-protects-against-and-what-it-doesnt). 0.15.0 gives each thread [its own page](#the-page-of-a-thread), adds search, reading, objectives and memories to the home screen, and syncs the vault [from sessions in any repo](#syncing-from-other-repos). 0.18.0 redraws [the page](#the-page): Home lists the threads working now with what fills each, a project opens as a view of its parts with its links as a graph, and a Settings view holds the look. 0.19.0 lets you act from it: a line for the inbox, an objective on a project's page, the project's roadmap, a thread's commands, and notes read beside the page. 0.20.0 lets a project's note [declare what a session on it should read](#declared-inputs), names it to the session when a prompt calls for it, and shows whether it was read and how a thread's context came to hold what it holds. 0.21.0 keeps [the page](#the-page) current while it is open, at an address that stays, answers faster, shows in a thread's story which files outside the vault it read, and never starts a program from the folder a session was opened in. 0.22.0 keeps each version in a folder of its own, so that [an upgrade](#upgrading) needs nothing closed and can be taken back, installs from the page what [the vault pins](#the-version-a-vault-wants), and reads a shell command as the shell does before a work account runs it; the page lists memories to tidy, and the notes and files that a compaction's summary left out. 0.23.0 counts what a subagent read apart from the session's own reading, says before an approval what every account gains and loses, and lets a work account lint its own notes. 0.24.0 changes [access](#access) from the page, judges PowerShell commands as it does the shell's, and refuses a commit with a token in it. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
+Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock; 0.8.0 adds grant suggestions for linked notes and `doctor --json`; 0.9.0 publishes each release from a merged release PR and adds `erudition upgrade`. 0.10.0 counts commits on every local branch and worktree once, and keeps each reviewed digest draft with its verdict. 0.11.0 drafts session lines with a prompt chosen by an eval of the summariser, in safe mode. 0.12.0 is a smaller codebase with the same interface: failures that used to be swallowed now surface, and 0.6.x manifests are no longer migrated. 0.13.0 adds [the home screen](#the-page) and stops the memory sync from touching files it didn't write. 0.14.0 gives every account its own home screen and keeps other accounts' conversations, in Claude Code's files and in T3 Code's threads, [out of a work account](#what-it-protects-against-and-what-it-doesnt). 0.15.0 gives each thread [its own page](#the-page-of-a-thread), adds search, reading, objectives and memories to the home screen, and syncs the vault [from sessions in any repo](#syncing-from-other-repos). 0.18.0 redraws [the page](#the-page): Home lists the threads working now with what fills each, a project opens as a view of its parts with its links as a graph, and a Settings view holds the look. 0.19.0 lets you act from it: a line for the inbox, an objective on a project's page, the project's roadmap, a thread's commands, and notes read beside the page. 0.20.0 lets a project's note [declare what a session on it should read](#declared-inputs), names it to the session when a prompt calls for it, and shows whether it was read and how a thread's context came to hold what it holds. 0.21.0 keeps [the page](#the-page) current while it is open, at an address that stays, answers faster, shows in a thread's story which files outside the vault it read, and never starts a program from the folder a session was opened in. 0.22.0 keeps each version in a folder of its own, so that [an upgrade](#upgrading) needs nothing closed and can be taken back, installs from the page what [the vault pins](#the-version-a-vault-wants), and reads a shell command as the shell does before a work account runs it; the page lists memories to tidy, and the notes and files that a compaction's summary left out. 0.23.0 counts what a subagent read apart from the session's own reading, says before an approval what every account gains and loses, and lets a work account lint its own notes. 0.24.0 changes [access](#access) from the page, judges PowerShell commands as it does the shell's, and refuses a commit with a token in it. 0.25.0 puts the threads that T3 Code groups on one card, opens the page from [your other machine](#your-other-machine), refuses a work account's commands also when Erudition itself is broken there, and asks again when an answer is lost, so that nothing is called done that isn't. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
 
 ## License
 
-MIT. See [LICENSE](./LICENSE).
+MIT. See [LICENSE](https://github.com/Ralf090102/Erudition/blob/main/LICENSE).

@@ -1,0 +1,11 @@
+{
+  "name": "Who writes on in the form while the first objective is on its way keeps the form, with the second one in it",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "tab": 0, "k": "add 01-Projects/Bakery/Bakery.md", "how": "click"},
+    {"do": "net", "tab": 0, "on": "write", "how": "slow", "ms": 3000},
+    {"do": "type", "tab": 0, "k": "text add 01-Projects/Bakery/Bakery.md", "text": "typedx1x", "send": true, "then": 0},
+    {"do": "type", "tab": 0, "k": "text add 01-Projects/Bakery/Bakery.md", "text": "typedx3n5033x and more"}
+  ]
+}

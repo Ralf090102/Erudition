@@ -1,0 +1,14 @@
+{
+  "name": ["R4", "thread/unnamed again, as its view was left while it was asked for", ""],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/thread/thread-shop"},
+    {"do": "net", "how": "failed", "on": "/api/unnamed", "times": 1, "tab": 0},
+    {"do": "press", "k": "fold unnamed 2026-03-10T07:10:00.000Z", "tab": 0, "how": "click", "then": 0},
+    {"do": "go", "at": "#/", "tab": 0},
+    {"do": "go", "tab": 0, "at": "#/thread/thread-shop"}
+  ],
+  "expected": "what couldn't be loaded is there soon after the server is well",
+  "seen": "the list of what a summary leaves out failed to load just before the thread's page was left: back there it still offers “Try again” a minute later, and nobody asks again but a person"
+}

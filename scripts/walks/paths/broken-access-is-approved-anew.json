@@ -1,0 +1,12 @@
+{
+  "name": "the approved access can't be read, the owner approves it anew, and the account's thread is up to date",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/settings/access"},
+    {"do": "outside", "what": "the approved access is broken", "n": 11337},
+    {"do": "press", "k": "access look", "tab": 0, "how": "click"},
+    {"do": "press", "tab": 0, "k": "access apply", "how": "click"},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"}
+  ]
+}

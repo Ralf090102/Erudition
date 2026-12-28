@@ -12,9 +12,10 @@ again is replaced, which is how a resumed session updates its draft.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -43,11 +44,23 @@ class ResolveReport:
     approved: list[str] = field(default_factory=list)
     discarded: list[str] = field(default_factory=list)
     unknown: list[str] = field(default_factory=list)
+    unread: list[str] = field(default_factory=list)
     paths: list[str] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)
+    untold: list[str] = field(default_factory=list)
     unrecorded: str = ""
     changed: list[str] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)
+
+    def is_unrecorded(self, note: str) -> None:
+        self.unrecorded = f"{self.unrecorded}; {note}" if self.unrecorded else note
+
+    def hold_for_unread(self) -> None:
+        """What wasn't found while a Daily couldn't be read may be in that one:
+        it has failed, and isn't gone."""
+        if self.unread:
+            self.failed |= dict.fromkeys(self.unknown, self.unread[0].removeprefix("⚠️ "))
+            self.unknown = []
 
     def message(self) -> str:
         parts = [
@@ -59,6 +72,18 @@ class ResolveReport:
             (self.unrecorded, f"⚠️ {self.unrecorded}"),
         ]
         return "\n".join(text for wanted, text in parts if wanted) or "Nothing to do."
+
+
+def _tell_the_digest(vault: Path, report: ResolveReport, decided: dict[str, str]) -> None:
+    """The notes are written by now, so this failing is no failure of the
+    decision. Once it failed it isn't tried for the next Daily: every other
+    writer of the vault waits meanwhile."""
+    if not report.untold:
+        try:
+            return state.mark(vault, decided)
+        except OSError:
+            pass
+    report.untold += decided
 
 
 def _copies(lines: list[str], id: str) -> list[int]:
@@ -183,6 +208,14 @@ class ScopedReview:
     discard: list[str]
     edits: dict[str, str]
     refused: list[RefusedReview]
+    is_daily_unread: bool = False
+    is_project_held: bool = False
+
+    @property
+    def is_unsure(self) -> bool:
+        """Whether what was refused may be there, in a note that can't be
+        read now."""
+        return self.is_daily_unread or self.is_project_held
 
 
 def scope_review(
@@ -190,9 +223,22 @@ def scope_review(
     edits: dict[str, str], days: int = 60, today: dt.date | None = None,
 ) -> ScopedReview:
     """The account's share of a `resolve_pending` request. An id it can't
-    log to and an id that doesn't exist are refused alike."""
+    log to and an id that doesn't exist are refused alike, after a wait for
+    the notes that are held: a project whose note is counts as none."""
+    share = _scope_review(vault, interface, view, approve, discard, edits, days, today)
+    if not share.refused:
+        return share
+    if any(unread_projects(view, interface.folders.projects)):
+        return dataclasses.replace(share, is_project_held=True)
+    return _scope_review(vault, interface, view, approve, discard, edits, days, today)
+
+
+def _scope_review(
+    vault: Path, interface: Interface, view: AccountView, approve: Sequence[str], discard: Sequence[str],
+    edits: dict[str, str], days: int, today: dt.date | None,
+) -> ScopedReview:
     root = interface.folders.projects
-    items, _ = list_pending(vault, interface, days, today)
+    items, errors = list_pending(vault, interface, days, today)
     allowed = [item.id for item in scope_lines(items, view, root)]
     projects = {p.casefold() for p in view.projects(root)}
     refused: list[RefusedReview] = []
@@ -216,7 +262,34 @@ def scope_review(
                 refused.append(RefusedReview(id, target))
                 continue
         kept_edits[id] = text
-    return ScopedReview(kept_approve, kept_discard, kept_edits, refused)
+    return ScopedReview(kept_approve, kept_discard, kept_edits, refused, bool(refused and errors))
+
+
+def unread_projects(view: AccountView, projects_root: str) -> Iterator[str]:
+    """The notes that can't be read now of those the account may log to, by
+    where they are and their name: `view.projects` leaves such a project out,
+    and what is in a folder that can't be listed. In the view's `scan`, or from
+    disk, where each that is held is waited for."""
+    vault, scan, root = Path(view.vault_path), view.scan, projects_root.strip("/")
+
+    def folders(rel: str) -> list[str]:
+        try:
+            names = scan.folders_in(rel) if scan else [one.name for one in (vault / rel).iterdir() if one.is_dir()]
+        except OSError:
+            return []
+        return [f"{rel}/{name}" for name in sorted(names)]
+
+    if scan is None and not (vault / root).is_dir():
+        return
+    for first in folders(root):
+        for folder in (first, *folders(first)):
+            note = f"{folder}/{folder.rpartition('/')[2]}.md"
+            if not (scan.has(note) if scan else (vault / note).is_file()) or not view.may(note, "log"):
+                continue
+            try:
+                scan.raw(note) if scan else dailynote.bytes_in(vault / note)
+            except OSError:
+                yield note
 
 
 def unread_count(errors: list[str]) -> list[str]:
@@ -296,7 +369,7 @@ def resolve_pending(
     whose line differs by now is left alone and reported as `changed`."""
     edits = edits or {}
     report = ResolveReport()
-    items, _ = list_pending(vault, interface, days, today)
+    items, report.unread = list_pending(vault, interface, days, today)
     by_id = {item.id: item for item in items}
     want_approve = list(by_id) if list(approve) == ["all"] else list(approve)
     want_discard = list(by_id) if list(discard) == ["all"] else list(discard)
@@ -343,15 +416,15 @@ def resolve_pending(
             report.paths.append(rel)
             for id, _, final in resolved:
                 (report.discarded if final is None else report.approved).append(id)
-                state.mark(vault, id, "discarded" if final is None else "approved")
+            _tell_the_digest(vault, report, {id: "discarded" if final is None else "approved" for id, _, final in resolved})
             when = dt.datetime.now().astimezone().isoformat(timespec="seconds")
             records = [_verdict(by_id[id], draft, final, when) for id, draft, final in resolved]
             try:
                 verdicts.append(vault, records)
             except OSError as exc:
-                ids = ", ".join(r.id for r in records)
-                note = f"Verdict not recorded for {ids} ({exc.__class__.__name__})"
-                report.unrecorded = f"{report.unrecorded}; {note}" if report.unrecorded else note
+                report.is_unrecorded(f"Verdict not recorded for {', '.join(r.id for r in records)} ({exc.__class__.__name__})")
+    if report.untold:
+        report.is_unrecorded(f"The digest can't be told of {', '.join(report.untold)} now, so they may be drafted again")
     return report
 
 

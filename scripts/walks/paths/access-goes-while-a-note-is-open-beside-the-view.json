@@ -1,0 +1,11 @@
+{
+  "name": "a note is read beside a project, and the access to it is taken away: the note goes",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "outside", "what": "sessions read a note that nobody named", "n": 4298},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"do": "press", "tab": 0, "k": "undeclared 01-Projects/Bakery/Bakery.md 01-Projects/Menu/Menu.md", "how": "click"},
+    {"do": "outside", "what": "a part of its access is taken away", "n": 10125, "about": "access look"}
+  ]
+}

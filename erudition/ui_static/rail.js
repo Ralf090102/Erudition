@@ -1,19 +1,20 @@
 /* The frame every view sits in: the rail (places, projects, machines, the
    account and day or night), the header band (the way back, the view's
-   name, its counts), the tab's title and, under 900 px, the rail as a sheet
+   name, its counts), the tab's title, the strip above it all when another
+   machine's page is shown, and, under 900 px, the rail as a sheet
    the band's menu opens. It reads `/api/home`'s `rail` key; while that is
    absent or the route fails it still names its places. */
 
-import {S, $, address, drawSoon} from "./state.js";
-import {h} from "./dom.js";
+import {S, $, address, drawSoon, say, wouldLose} from "./state.js";
+import {h, bad, failure, reason} from "./dom.js";
 import {plural} from "./format.js";
-import {read} from "./server.js";
+import {call, read} from "./server.js";
 import {loading, redraw} from "./live.js";
 import {needs, held} from "./drafts.js";
 import * as look from "./look.js";
 
 const PLACES = [["home", "Home"], ["memories", "Memories"], ["log", "Log"], ["health", "Health"], ["settings", "Settings"]];
-const R = {doc: null, failed: null, railKey: "", bandKey: "", part: "", open: false, shown: false};
+const R = {doc: null, failed: null, railKey: "", bandKey: "", stripKey: "null", part: "", open: false, shown: false};
 const narrow = matchMedia("(max-width: 899.98px)");
 
 /* --- what it reads --- */
@@ -21,6 +22,8 @@ const narrow = matchMedia("(max-width: 899.98px)");
 /* The newest `/api/home` answer, from the rail's own asking or from Home's. */
 export const homeDoc = () => R.doc;
 export const homeFailed = () => R.failed;
+/* For a view that goes on showing what an older answer said. */
+export const notUpToDate = () => R.doc && R.failed ? bad(`Not up to date: ${R.failed}.`) : null;
 export function heard(doc) {
   R.doc = doc;
   R.failed = null;
@@ -40,6 +43,7 @@ export async function refresh(visit = false, limit = undefined) {
 /* app.js draws the rail with it, once nothing would move under a person. */
 function news() {
   document.title = tabTitle(R.part);
+  isPairedByNow();
   dispatchEvent(new Event("home-changed"));
 }
 export const followed = {name: "home", held: homeDoc, load: limit => refresh(false, limit), lost() {}};
@@ -50,29 +54,31 @@ const isCount = n => Number.isInteger(n) && n >= 0;
 
 /* D18: "(N) Erudition" for N things waiting, "Near limit · " before it while a
    thread is near its limit, then the view's own part. Before `rail` exists
-   the waiting count is 0.17's list. */
+   the waiting count is 0.17's list. Another machine's page is named first. */
 export function tabTitle(part) {
   R.part = part ?? "";
   const {waiting, near} = counts();
   const count = isCount(waiting) ? Math.max(0, waiting - held()) : R.doc?.needs_you ? needs(R.doc).length : 0;
-  return `${near > 0 ? "Near limit · " : ""}${count ? `(${count}) ` : ""}Erudition${R.part ? ` · ${R.part}` : ""}`;
+  return `${S.elsewhere ? `${S.elsewhere.host} \u00b7 ` : ""}${near > 0 ? "Near limit · " : ""}${count ? `(${count}) ` : ""}Erudition${R.part ? ` · ${R.part}` : ""}`;
 }
 
 /* --- the rail --- */
 
-const VERSION = /^(\d+)\.(\d+)\./;
+const VERSION = /^\d+(\.\d+)+\S*$/;
 const currentPlace = () => S.route.name === "project" ? `project ${S.route.arg}` : S.route.name;
 
 /* Drawn again only when what it shows changed; the focus stays on the same
-   control. */
+   control. That this machine's own server was gone said nothing of another
+   machine, and goes once it is there. */
 export function drawRail() {
+  if (O.told?.isGone && !S.gone) O.told = null;
   const data = rail(), appearance = shownAppearance();
-  const key = JSON.stringify([data, R.doc?.erudition, currentPlace(), appearance]);
+  const key = JSON.stringify([data, R.doc?.erudition, currentPlace(), appearance, S.thread, S.elsewhere, O.to, O.told, S.unkept]);
   if (key === R.railKey) return;
   R.railKey = key;
   if (typeof data?.capture === "boolean") $("capture").hidden = !data.capture;
-  const version = VERSION.exec(R.doc?.erudition ?? "");
-  $("version").textContent = version ? `${version[1]}.${version[2]}` : "";
+  const version = R.doc?.erudition ?? "";
+  $("version").textContent = VERSION.test(version) ? version : "";
   keepFocus($("rail-body"), () => [places(data?.counts ?? {}), data?.projects?.length ? projects(data.projects) : null,
     data?.machines?.length ? machines(data.machines) : null, account(data?.account, appearance)]);
 }
@@ -118,14 +124,105 @@ function projects(list) {
       total ? h("span", {class: "done"}, h("span", {class: "mono muted"}, `${done}/${total}`), h("span", {class: "mini", "aria-hidden": "true"}, filled)) : null));
   })));
 }
+
+/* --- the machines: each that this one is paired with leads to its page --- */
+
+/* `to` is the machine whose page was asked for by the click with the number
+   `turn`: only the last click's answer is followed. `going` once the tab is on
+   its way there. `told` is the machine that didn't open, and why. */
+const O = {to: null, turn: 0, going: false, told: null}, GOING_MS = 10_000, STAYED_MS = 1_000;
+const canOpen = machine => machine.has_page && machine.paired;
+/* A thread's tab is its agent's too, so no machine leads anywhere there, and
+   on another machine's page the list is that machine's (v22 D20). */
+const leadsTo = machine => canOpen(machine) && !S.elsewhere && !S.thread;
+/* The machines whose page can be opened from this tab, by name. */
+export const opensHere = () => (rail()?.machines ?? []).filter(leadsTo).map(({name}) => name);
 function machines(list) {
+  const others = list.filter(machine => !machine.this_machine), isOpen = others.some(canOpen);
+  const note = S.elsewhere ? others.length ? `Other machines open from ${S.elsewhere.visitor}` : null
+    : S.thread && isOpen ? ["Open Erudition with ", h("code", {}, "erudition ui"), " to go to another machine's page."] : null;
   return h("section", {class: "machines"}, label("Machines", "Threads"), h("ul", {}, list.map(machine => {
-    const ok = machine.state === "ok";
-    return h("li", {}, h("span", {class: ok ? "dot ok" : "dot quiet", "aria-hidden": "true"}),
-      h("span", {class: "name"}, ok ? machine.name : `${machine.name}, ${machine.state}`),
-      isCount(machine.threads) ? h("span", {class: "mono muted"}, String(machine.threads)) : null);
-  })));
+    const ok = machine.state === "ok", state = ok ? null : `, ${machine.state}`;
+    const isShown = machine.this_machine && (S.elsewhere || isOpen), why = O.told?.machine === machine.name ? whyNot(O.told) : null;
+    return h("li", {"aria-current": isShown ? "true" : null}, h("span", {class: ok ? "dot ok" : "dot quiet", "aria-hidden": "true"}),
+      h("span", {class: "name"}, leadsTo(machine) ? leadTo(machine.name) : machine.name, state),
+      isCount(machine.threads) ? h("span", {class: "mono muted"}, String(machine.threads)) : null, why ? h("p", {class: "bad small"}, why) : null);
+  })), note ? h("p", {class: "small muted"}, note) : null);
 }
+/* A link without an address: the one there is opens the page once. */
+function leadTo(name) {
+  const isOpening = O.to === name;
+  return h("button", {type: "button", role: "link", "data-k": `rail machine ${name}`, "aria-label": isOpening ? null : `Open ${name}'s page`, onclick: () => openMachine(name)},
+    isOpening ? `Opening ${name}\u2026` : name);
+}
+/* Why another machine's page didn't open, and what to do about it. */
+const WHY = {
+  here: () => "Tailscale isn't running on this machine.",
+  off: name => `${name}'s page isn't open to other machines. Turn it on in Settings there.`,
+  stopped: name => `Erudition isn't running on ${name}. Start a thread there, or run \`erudition ui\`.`,
+  away: name => `${name} can't be reached. It may be asleep or off.`,
+  account: name => `This account has no access on ${name}.`,
+  other: (name, detail) => `${name}'s page couldn't be opened.${detail ? ` ${detail}` : ""}`,
+};
+export const whyNotOpen = (reason, name, detail) => (WHY[reason] ?? WHY.other)(name, detail);
+const whyNot = ({machine, reason: cause, detail, error}) => error ? `${reason(error)}.`
+  : cause === "unpaired" ? [`This machine isn't paired with ${machine} any more. `, h("a", {href: address("settings", "machines"), "data-k": "rail pair again", onclick: closeOnNarrow}, "Pair it again in Settings")]
+  : whyNotOpen(cause, machine, detail);
+async function openMachine(name) {
+  if (O.to === name && !O.going) return;
+  const turn = ++O.turn;
+  Object.assign(O, {to: name, going: false, told: null});
+  say(`Opening ${name}\u2026`);
+  drawRail();
+  const said = await call("/api/machines/open", {machine: name});
+  if (turn !== O.turn || S.out) return;
+  if (said.link && new URL(said.link).protocol === "https:") return goThere(said.link);
+  Object.assign(O, {to: null, told: {machine: name, reason: said.reason, detail: said.detail, error: said.error, isGone: S.gone}});
+  say([whyNot(O.told)].flat().map(part => part.textContent ?? part).join(""));
+  if (said.reason === "unpaired") refresh();
+  drawRail();
+}
+/* "Not paired any more" ends once this machine is paired with that one again:
+   by a code typed in this tab, which says so, or in another one. That is seen
+   by the list, which has it unpaired first. When the visitor couldn't write
+   its file, the list has it paired all along, and that says nothing. */
+export function pairedAgain(name) {
+  if (O.told?.reason === "unpaired" && O.told.machine === name) O.told = null;
+}
+function isPairedByNow() {
+  const machine = O.told && (rail()?.machines ?? []).find(({name}) => name === O.told.machine);
+  if (!machine) return;
+  if (!machine.paired) O.told.wasUnpaired = true;
+  else if (O.told.wasUnpaired) pairedAgain(machine.name);
+}
+/* The link opens the page once, so it is followed and kept nowhere. */
+function goThere(link) {
+  O.going = true;
+  setTimeout(stay, GOING_MS, O.turn);
+  location.assign(link);
+}
+/* Whether the tab is leaving for another machine's page. */
+export const isGoing = () => O.going;
+export function stay(turn = O.turn) {
+  if (turn !== O.turn || !O.to) return;
+  Object.assign(O, {to: null, going: false});
+  drawRail();
+}
+/* The browser asks before something is lost, and tells no page that its
+   person stayed. */
+addEventListener("beforeunload", () => { if (O.going && wouldLose()) setTimeout(stay, STAYED_MS, O.turn); });
+
+/* --- the strip above another machine's page: whose it is, and the way back --- */
+
+export function drawStrip() {
+  const from = S.elsewhere, key = JSON.stringify(from);
+  if (key === R.stripKey) return;
+  R.stripKey = key;
+  $("away").hidden = !from;
+  $("away").replaceChildren(...(from ? [h("p", {class: "whose"}, from.host), h("a", {href: from.page, "data-k": "back to visitor"}, `Back to ${from.visitor}`)] : []));
+}
+/* What sticks to the top of the page sticks below it. */
+new ResizeObserver(() => document.documentElement.style.setProperty("--strip", `${$("away").offsetHeight}px`)).observe($("away"));
 
 /* Day or night: what the page shows now, also when it follows the system. */
 function shownAppearance() {
@@ -133,12 +230,18 @@ function shownAppearance() {
   return set === "light" || set === "dark" ? set : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => drawRail());
+addEventListener("serverback", () => drawRail());
 function account(given, appearance) {
   const kind = given?.name ? (/account$/i.test(given.name) ? given.name : `${given.name} account`) : null;
   const reads = isCount(given?.reads) ? `reads ${plural(given.reads, "folder")}` : null;
-  const choose = value => () => look.change({appearance: value}, () => { drawRail(); drawSoon(); });
+  const choose = value => () => look.change({appearance: value}, answer => {
+    if (answer.error) say(S.unkept = failure("Not saved", answer, reason(answer.error)));
+    drawRail();
+    drawSoon();
+  });
   return h("section", {class: "account"}, given?.vault ? h("p", {class: "vault"}, given.vault) : null,
     kind || reads ? h("p", {class: "small muted"}, [kind, reads].filter(Boolean).join(" · ")) : null,
+    S.unkept ? h("p", {class: "bad small"}, S.unkept) : null,
     h("div", {class: "switch mono", role: "group", "aria-label": "Day or night"},
       [["light", "Day"], ["dark", "Night"]].map(([value, word]) => h("button", {type: "button", "aria-pressed": String(appearance === value),
         "data-k": `rail ${value}`, onclick: choose(value)}, word))));

@@ -1,0 +1,16 @@
+{
+  "name": "two memories are deleted, and the first one's refusal comes after the word that the second is gone",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/memories", "then": 1.2},
+    {"do": "press", "k": "fold memory 3f9847c3a7a411fad32272c018a32910", "tab": 0, "how": "Enter"},
+    {"do": "press", "k": "delete 3f9847c3a7a411fad32272c018a32910", "tab": 0, "how": "click"},
+    {"do": "outside", "what": "a file is held", "n": 44858, "about": "home/.claude-acme/projects/-code-shop/memory/deploy.md", "then": 0},
+    {"do": "press", "tab": 0, "k": "sure 3f9847c3a7a411fad32272c018a32910", "how": "click", "then": 1.2},
+    {"do": "press", "k": "fold to tidy", "tab": 0, "how": "click", "then": 0},
+    {"do": "press", "k": "same delete 1499bed4c8c9ca8e11baebe749831c86", "tab": 0, "how": "click"},
+    {"do": "press", "tab": 0, "k": "same sure 1499bed4c8c9ca8e11baebe749831c86", "how": "click", "then": 0},
+    {"do": "go", "tab": 0, "at": "#/"}
+  ]
+}

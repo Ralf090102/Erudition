@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from test_transcript import T3_NOTICES
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "corrections.py"
 
@@ -84,18 +85,9 @@ def test_a_typed_correction_is_picked_with_the_two_messages_before_it(account, p
     user("no, wrong again", cwd="/private/tmp/trial"),
     user("no, wrong again", cwd="/private/var/folders/aa/bb/T/trial"),
     user("no, wrong again", cwd="C:\\Users\\sam\\AppData\\Local\\Temp\\trial"),
-    user('Delegated task "check the build" [failed] (…0b7c): no, wrong again'),
-    user("Delegated task node:delegated-task:1 (Check) [completed]:\nno, wrong again"),
-    user("The thread you launched, [Check](t3-thread://v2/1/2), ended: no, wrong again"),
-    user("Update on pull request #4 (https://example.com/pull/4): no, wrong again"),
-    user("Pull request #4 (https://example.com/pull/4) was merged; no, wrong again"),
-    user("Note: the T3 server restarted, and this background work was cancelled. no, wrong again"),
-    user("Continue where you left off. Your last turn was cut short, so no, wrong again"),
-    user("The user linked laptop with full access. no, wrong again"),
-    user("Context handoff (delta): no, wrong again"),
+    *(user(f"{notice}\nno, wrong again") for notice in T3_NOTICES.values()),
 ], ids=["relayed", "task-report", "slash-command", "interruption", "meta", "subagent", "compaction", "tool-result",
-        "headless-tmp", "headless-mac", "headless-windows", "t3-delegate", "t3-delegate-node", "t3-thread-ended",
-        "t3-pr-update", "t3-pr-merged", "t3-restart", "t3-continue", "t3-linked", "t3-handoff"])
+        "headless-tmp", "headless-mac", "headless-windows", *T3_NOTICES])
 def test_what_no_person_typed_is_not_counted(account, pick, capsys, record):
     session(account, "s1", assistant("Done."), record)
     assert "wrong again" not in pick()
@@ -351,3 +343,13 @@ def test_a_correction_is_picked_however_it_is_spelled(account, pick, prompt):
     text = pick()
     assert f"[PROMPT] {prompt}" in text
     assert text.count("===") == 1
+
+
+def test_what_a_person_typed_under_a_notice_is_picked_without_the_notice(account, pick):
+    session(account, "s1", assistant("Done."), user(T3_NOTICES["a hand-over"] + "\n\nUser message:\nno, wrong again"))
+    assert "[PROMPT] no, wrong again\n" in pick()
+
+
+def test_a_prompt_that_begins_like_a_notice_is_picked(account, pick):
+    session(account, "s1", assistant("Done."), user("The user linked list in the docs is wrong again"))
+    assert "[PROMPT] The user linked list" in pick()

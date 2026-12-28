@@ -20,7 +20,7 @@ import pytest
 import erudition
 import page_world
 import ui_world
-from erudition import logline, refusals, syncing, themes, threadpage, ui
+from erudition import logline, refusals, syncing, themes, threadpage, ui, updates
 from erudition.access import LOCK_PATH, AccountView, load_lock
 from erudition.config import load_config
 from erudition.manifest import DEFAULT_MANIFEST_PATH
@@ -116,6 +116,8 @@ def plain(answer: object, vault: Path) -> object:
             return "<plan>"
         if key in ("at", "generated_at", "deleted") and TIME.fullmatch(value):
             return "<time>"
+        if key in ("access_mark", "machines_mark") and re.fullmatch(r"[0-9a-f]{16}", value):
+            return "<mark>"
         return "<version>" if key in ("erudition", "installed", "version") and value == erudition.__version__ else value
 
     return put(answer)
@@ -210,6 +212,15 @@ def test_half_a_character_in_a_request_breaks_no_answer(visit, account, path, bo
     assert post(visit(account), path, body)[0] != 500
 
 
+def test_a_project_note_that_ends_in_capitals_opens_without_boxes_to_tick(visit, vault):
+    server = visit("")
+    note = vault / "01-Projects/Bakery/PLAN.MD"
+    note.write_text((vault / BAKERY).read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+    status, said = post(server, "/api/note", {"path": "01-Projects/Bakery/PLAN.MD"})
+    assert (status, said["path"], said["objectives"]) == (200, "01-Projects/Bakery/PLAN.MD", None)
+    assert post(server, "/api/note", {"path": BAKERY})[1]["objectives"]["sections"]
+
+
 def test_a_split_runs_under_the_login_of_the_threads_account(visit, vault, tmp_path):
     """The stand-in for `claude` writes down the config folder it was given."""
     told = tmp_path / "told"
@@ -254,6 +265,9 @@ def test_a_tick_is_stamped_with_the_servers_day(visit):
     ("/api/memories/undo", {"undo": None}), ("/api/sync", {"push_access": 1}), ("/api/settings", {}),
     ("/api/settings", {"open_in_threads": "no"}), ("/api/settings", {"accent": "blue"}), ("/api/settings", {"appearance": "sepia"}),
     ("/api/settings", {"theme": ""}), ("/api/settings", {"theme": "x", "accent": "#zzzzzz"}), ("/api/count", {"what": "steps"}), ("/api/ping", {"page": "a", "thread": 3}),
+    ("/api/fold-group", {}), ("/api/fold-group", {"group": "bread"}), ("/api/fold-group", {"group": "bread", "open": 1}), ("/api/fold-group", {"open": True}),
+    ("/api/fold-group", {"group": 3, "open": True}), ("/api/fold-group", {"group": "", "open": True}), ("/api/fold-group", {"group": "a b", "open": True}),
+    ("/api/fold-group", {"group": "g" * 129, "open": True}),
     ("/api/capture", {"id": "a"}), ("/api/capture", {"text": "x"}), ("/api/capture", {"id": "a", "text": " \n"}),
     ("/api/capture", {"id": "a", "text": "x" * 501}), ("/api/capture", {"id": "a" * 129, "text": "x"}),
     ("/api/memory-keep", {}), ("/api/memory-keep", {"id": "a"}), ("/api/memory-keep", {"id": "a", "keep": "yes"}),
@@ -297,6 +311,14 @@ def test_a_vault_another_program_writes_to_is_busy_and_answered(visit, vault):
     with logline.vault_lock(vault):
         status, answer = post(server, "/api/objectives", {"path": BAKERY, "request": {"do": "add", "text": "Late"}})
     assert (status, answer["state"]) == (200, "busy")
+
+
+def test_an_objective_added_twice_by_one_id_is_there_once(visit, vault):
+    """As the page asks again when no answer came."""
+    server, body = visit(), {"path": BAKERY, "request": {"do": "add", "text": "Order flour"}}
+    said = [server.ask("POST", "/api/objectives", body, X_Erudition_Change="11111111-1111-4111-8111-111111111111")[:2] for _ in range(2)]
+    assert said[0] == said[1] and json.loads(said[0][1])["state"] == "done"
+    assert (vault / BAKERY).read_text(encoding="utf-8").count("Order flour") == 1
 
 
 def test_a_capture_is_written_and_synced_once(visit, vault):
@@ -531,13 +553,14 @@ def test_a_threads_link_outlives_the_wait_for_a_page_and_a_closed_tab(closes_a_t
 
 
 def test_a_threads_link_runs_out_and_the_server_with_it():
-    begun = time.monotonic()
+    """By the clock that a login ends by: on Windows two clocks can be 16 ms apart."""
+    begun = time.time()
     session = ui.Session(ui.Limits(no_page=0.1, thread_login=0.6, tick=0.02))
     token = session.new_token("personal", "thread-garden")
     ending = threading.Thread(target=session.wait, daemon=True)
     ending.start()
     ending.join(20)
-    assert not ending.is_alive() and time.monotonic() - begun > 0.6
+    assert not ending.is_alive() and time.time() >= begun + 0.6
     assert session.log_in(token) is None
 
 
@@ -685,6 +708,18 @@ def test_a_keep_while_another_is_written_is_busy_and_answered(visit, vault, monk
     with logline.file_lock(vault / ".erudition/memory-keep-personal.lock"):
         status, answer = post(server, "/api/memory-keep", asked)
     assert status == 503 and "Try again" in answer["error"]
+
+
+def test_an_upgrade_that_began_is_said_though_its_row_cant_be_told(vault, monkeypatch):
+    """The page asks for the row again with the Home document."""
+    begun = []
+    monkeypatch.setattr(updates, "begin", lambda *args: begun.append(args[2]))
+    monkeypatch.setattr(updates, "row", lambda *args: (_ for _ in ()).throw(PermissionError(13, "in use", "state.json")))
+    server = ui.Server(load_config(in_cwd=False), ui.Limits(), ("true",), started_as="personal")
+    try:
+        assert server.upgrade({"to": "9.9.9"}, None) == {"update": None} and begun == ["9.9.9"]
+    finally:
+        server.server_close()
 
 
 # --- what a summary doesn't name (v21/13) --------------------------------------------------

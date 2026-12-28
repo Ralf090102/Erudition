@@ -6,7 +6,8 @@ from __future__ import annotations
 
 from playwright.sync_api import Error as PlaywrightError
 from ui_check import *  # noqa: F403
-from ui_checks.shell import ANSWER_503, RED_ALLOWED, add_line, another_version, expected_trouble, loads, without_a_server
+from ui_checks.shell import ANSWER_503, RED_ALLOWED, add_line, another_version, expected_trouble, loads, settled, without_a_server
+from ui_checks.views import NOTHING, THEIRS, caret, peek_of, typed_in
 
 import erudition
 from erudition.access import load_lock
@@ -267,6 +268,33 @@ def check_an_invalid_hex_is_refused_in_place(site: Callable[..., Site]) -> None:
     assert page.get_by_role("radio", name="Blue").is_checked()
 
 
+def check_a_colour_that_is_wrong_is_told_whatever_comes_of_the_one_before(site: Callable[..., Site]) -> None:
+    """The one before is on its way as the next is typed. That it was saved
+    says nothing of what stands in the field, and that it failed is told too."""
+    s = site(themed("ridge", accent=themes.ACCENTS["Blue"]), page_world)
+    page, wrong = appearance_tab(s), "Not a colour: write it as #rrggbb, like #d42a20."
+    field, how, said = page.get_by_label("Accent as a hex colour"), page.locator("#set-accent .how .said"), page.locator("#said")
+    for end, tells, to_all in ((None, wrong, ""), (ANSWER_503, f"Not saved: Another program is writing to the vault. Try again. {wrong}", "Not saved: ")):
+        held = list[Route]()
+        page.route("**/api/settings", held.append)
+        page.evaluate("document.getElementById('said').textContent = ''")
+        for text in ("#00ff88", "red"):
+            field.fill(text)
+            field.press("Enter")
+            soon(page, lambda text=text: len(held) == 1 or text == "red")
+        assert how.inner_text() == wrong
+        held[0].fulfill(**end) if end else held[0].continue_()
+        page.wait_for_timeout(500)
+        assert how.inner_text() == tells and field.input_value() == "red" and field.get_attribute("aria-invalid") == "true"
+        assert said.inner_text().startswith(to_all) and "Saved" not in said.inner_text(), said.inner_text()
+        page.unroute("**/api/settings")
+    assert threadpage.settings(s.vault, "personal")["accent"] == "#00ff88"
+    field.fill("#00ff99")
+    field.press("Enter")
+    how.filter(has_text=re.compile("^Saved$")).wait_for()
+    expected_trouble(s, "503")
+
+
 def check_a_refused_save_puts_the_control_back(site: Callable[..., Site]) -> None:
     """With the settings route failing the choice returns to the stored one
     and its row says why; a number the server refuses is put back with the
@@ -331,6 +359,29 @@ def check_a_second_tab_takes_a_changed_accent_within_10_s(site: Callable[..., Si
     saved = time.monotonic()
     until(lambda: other.evaluate(ACCENT_NOW) == blue, within=10)
     print(f"  the other tab took it after {time.monotonic() - saved:.1f} s")
+
+
+def check_the_themes_follow_the_vault(site: Callable[..., Site]) -> None:
+    """A theme's file comes and goes while Appearance is open. A colour that
+    is half typed stays as it is, with the caret in it."""
+    s = site(shop, page_world)
+    page = appearance_tab(s)
+    dusky_there = page.get_by_label("Theme", exact=True).locator("option", has_text="Dusky")
+    assert dusky_there.count() == 0
+    ui_world.write(s.vault, f"{themes.FOLDER}/Dusky.json", DUSKY)
+    dusky_there.wait_for(state="attached", timeout=WITHIN)
+    field = page.get_by_label("Accent as a hex colour")
+    field.fill("#84")
+    page.keyboard.press("ArrowLeft")
+    now = "[document.activeElement.getAttribute('aria-label'), document.activeElement.value, document.activeElement.selectionStart]"
+    before, element = page.evaluate(now), field.element_handle()
+    assert before == ["Accent as a hex colour", "#84", 2]
+    (s.vault / themes.FOLDER / "Dusky.json").unlink()
+    page.wait_for_timeout(WITHIN + 500)
+    assert page.evaluate(now) == before and element.evaluate("el => el === document.activeElement")
+    page.keyboard.press("Tab")
+    dusky_there.wait_for(state="detached", timeout=WITHIN)
+    assert field.input_value() == "#84"
 
 
 def check_settings_that_cant_be_loaded_say_why(site: Callable[..., Site]) -> None:
@@ -453,7 +504,7 @@ def check_machine_names_stay_out_of_element_ids(site: Callable[..., Site]) -> No
     page = s.open(s.new_link())
     go(page, "#/settings/machines")
     page.locator(".settings-tab .set").first.wait_for()
-    assert page.locator(".settings-tab .set").count() == len(names)
+    assert page.locator(".settings-tab .set[id^=set-machine-]").count() == len(names)
     ids = page.evaluate("[...document.querySelectorAll('[id]')].map(el => el.id)")
     assert len(ids) == len(set(ids)), sorted(ids)
     assert not [id for id in ids if any(name.lower().replace(" ", "-") in id.lower() or name in id for name in names[:3])], ids
@@ -934,6 +985,57 @@ def check_access_is_granted_from_the_page(site: Callable[..., Site], shots: Path
     theirs.get_by_text("Check the two beds").first.wait_for()
 
 
+def check_until_apply_is_pressed_it_says_that_nothing_changed(site: Callable[..., Site]) -> None:
+    """Beside the button, as long as that is so."""
+    s = site(granting)
+    page, before = access_tab(s), access_files(s)
+    box(page, "shared/recipes", "read").check()
+    look_at_it(page)
+    beside = page.locator(".acts", has=page.get_by_role("button", name="Apply", exact=True)).get_by_text("Nothing has changed yet.", exact=True)
+    assert beside.is_visible() and access_files(s) == before
+    held: list[Route] = []
+    page.route("**/api/access/apply", held.append)
+    page.get_by_role("button", name="Apply", exact=True).click()
+    page.get_by_role("button", name="Applying…").wait_for()
+    soon(page, lambda: len(held) == 1)
+    assert beside.count() == 0 and page.get_by_text("Nothing has changed yet.").count() == 0, "said of an apply that is on its way"
+    held[0].continue_()
+    access_part(page, "Applied").wait_for()
+    assert page.get_by_text("Nothing has changed yet.").count() == 0 and has_now(s)["shared/recipes"] == ("read",)
+
+
+def granting_a_shelf(vault: Path) -> None:
+    """Beside `granting`'s zones one without a project, and one that acme
+    may log to and that has none any more."""
+    granting(vault)
+    text = manifest_of(vault).read_text(encoding="utf-8")
+    ui_world.write(vault, "System/machines.toml", text.replace('"log"] }]', '"log"] }, { zone = "shared/attic", allow = ["read", "log"] }]')
+                   + '\n[zones."shared/shelf"]\nnotes = ["Ideas"]\n\n[zones."shared/attic"]\nnotes = ["01-Projects/Attic"]\n')
+    ui_world.write(vault, "01-Projects/Attic/Boxes.md", "# Boxes\n")
+    approve_all(vault)
+
+
+def check_log_has_a_box_only_where_it_does_something(site: Callable[..., Site], shots: Path) -> None:
+    """In a zone with a project, and where the right is there already, to
+    take it back. A project that comes brings the box."""
+    s = site(granting_a_shelf)
+    page = access_tab(s)
+    boxes = {zone: [action for action in ("read", "write", "log") if box(page, zone, action).count()]
+             for zone in ("professional/acme", "shared/recipes", "shared/tools", "shared/shelf", "shared/attic")}
+    assert boxes == {**dict.fromkeys(boxes, ["read", "write", "log"]), "shared/shelf": ["read", "write"]}, boxes
+    row = page.locator(".access-of tbody tr", has_text="shared/shelf")
+    assert row.locator("td").count() == 3 and "No project to log about" in (row.locator("td").last.text_content() or "")
+    page.get_by_text("A zone without a project has no box for Log.").wait_for()
+    seen_at_every_width(page, shots, "no-log-box")
+    box(page, "shared/attic", "log").uncheck()
+    assert box(page, "shared/attic", "log").count() == 1 and page.get_by_text("Changed here, not applied yet").count() == 1
+    text = look_at_it(page)
+    assert "acme's access to shared/attic changes to: read (before: read, add Log lines)" in text, text
+    apply_it(page)
+    assert has_now(s)["shared/attic"] == ("read",)
+    soon(page, lambda: box(page, "shared/attic", "log").count() == 0)
+
+
 def check_what_waits_is_seen_before_it_is_approved(site: Callable[..., Site], shots: Path) -> None:
     """A change somebody made to the manifest waits. It leads from Home to
     the tab, is listed before anything is ticked and first in every plan;
@@ -1011,6 +1113,196 @@ def check_access_is_taken_away_from_the_page(site: Callable[..., Site], shots: P
     expected_trouble(s, "404", "403")
 
 
+def check_what_an_account_may_no_longer_see_is_gone_from_its_open_views(site: Callable[..., Site]) -> None:
+    """Four tabs of acme's, open side by side: in one a person has chosen
+    words of the note, in another they type. The owner takes the project away
+    in another program, and then the account's own folder."""
+    s = site(shop, page_world)
+    at = {"note": f"#/note/{BAKERY}", "other note": f"#/note/{OVEN}", "objectives": "#/objectives", "memories": "#/memories"}
+    tabs = {name: s.beside("thread-bakery", "acme", at=hash) for name, hash in at.items()}
+    words = {"note": "Holiday menu page", "other note": "220 degrees", "objectives": "Holiday menu page"}
+    for name, word in words.items():
+        tabs[name].get_by_text(word).first.wait_for()
+    memory(tabs["memories"], "Deploying the shop").wait_for()
+    tabs["note"].locator(".note .text p").first.select_text()
+    typing = tabs["objectives"]
+    typing.locator(".project-objectives", has_text="Bakery").get_by_role("button", name="Add an objective").first.click()
+    typing.keyboard.type("Half a thought")
+    typing.keyboard.press("ArrowLeft")
+    before = caret(typing)
+    typing.wait_for_timeout(WITHIN)
+
+    def approved(old: str, new: str) -> float:
+        manifest_of(s.vault).write_text(re.sub(old, new, manifest_of(s.vault).read_text(encoding="utf-8"), count=1, flags=re.MULTILINE), encoding="utf-8")
+        approve_all(s.vault)
+        return time.monotonic()
+
+    def gone(what: dict[str, str], since: float) -> None:
+        left, took = dict(what), {}
+        while left:
+            assert time.monotonic() - since < 6, f"still there after 6 s: {left}"
+            for name in [*left]:
+                try:
+                    is_gone = left[name] not in tabs[name].evaluate(HELD)
+                except PlaywrightError:  # the page is made anew just now
+                    continue
+                if is_gone:
+                    took[name] = time.monotonic() - since
+                    del left[name]
+            typing.wait_for_timeout(20)
+        print("  gone after " + ", ".join(f"{seconds:.1f} s ({name})" for name, seconds in took.items()))
+        assert max(took.values()) < WITHIN / 1000 + 0.5, took
+
+    gone(words, approved("^grants = .*$", 'grants = [{ zone = "shared/recipes", allow = ["read"] }]'))
+    assert typed_in(typing) == ["Half a thought"] and typing.get_by_text(THEIRS).count() == 1
+    assert caret(typing) == before, "they can't go on where they were"
+    for name in ("note", "other note"):
+        tabs[name].get_by_text(NOTHING).wait_for(timeout=1_000)
+    gone({"memories": "Deploying the shop"}, approved("claude-acme", "claude-baker"))
+    expected_trouble(s, "404")
+
+
+RIGHTS = "This account's access may have changed. This page reloads once your text is saved."
+
+
+def check_what_is_lost_goes_while_a_person_types(site: Callable[..., Site]) -> None:
+    """The garden was lent to acme and is taken back. Where a line is typed,
+    the garden goes from around it, the text and the caret stay, and the page
+    is made anew once that is given up; elsewhere it is at once, with the note
+    beside the view."""
+    s = site(shop, page_world)
+    approve_all(s.vault)
+    typing, reading = s.beside("thread-bakery", "acme", at="#/"), s.beside("thread-bakery", "acme", at="#/search/seeds")
+    gardens = typing.locator("#rail").get_by_role("link", name="Garden")
+    gardens.wait_for()
+    typing.locator("#app [data-k^='edit ']").first.click()
+    typing.keyboard.type(" and more")
+    typing.keyboard.press("ArrowLeft")
+    before = caret(typing), typed_in(typing)
+    noting = s.beside("thread-bakery", "acme", at=f"#/note/{BAKERY}")
+    noting.get_by_role("button", name="Add an objective").first.click()
+    noting.keyboard.type("Half a thought")
+    reading.locator(".hit a").first.click()
+    peek_of(reading).get_by_text("Order seeds").first.wait_for()
+    for page in (typing, noting, reading):
+        settled(page)
+    left, new = loads(typing), loads(reading)
+    manifest_of(s.vault).write_text(manifest_of(s.vault).read_text(encoding="utf-8").replace(WAITING_GRANT, ""), encoding="utf-8")
+    approve_all(s.vault)
+    gardens.wait_for(state="hidden", timeout=WITHIN + 500)
+    noting.locator("#rail").get_by_role("link", name="Garden").wait_for(state="hidden", timeout=1_500)
+    assert typed_in(noting) == ["Half a thought"]
+    typing.locator("#gone", has_text=RIGHTS).wait_for(timeout=1_000)
+    assert "Order seeds" not in typing.evaluate(HELD) and (caret(typing), typed_in(typing)) == before
+    soon(reading, lambda: len(new) == 1)
+    settled(reading)
+    assert "Order seeds" not in reading.evaluate(HELD) and peek_of(reading).count() == 0 and reading.locator("#gone").is_hidden()
+    assert not left, "the text went with a reload"
+    typing.get_by_role("button", name="Cancel").first.click()
+    soon(typing, lambda: len(left) == 1)
+    typing.locator("#rail").get_by_role("link", name="Bakery").wait_for()
+    assert gardens.count() == 0 and typing.locator("#gone").is_hidden()
+
+
+HERBS = "01-Projects/Garden/Herbs.md"
+
+
+def lends_a_plan(vault: Path) -> None:
+    shop(vault)
+    ui_world.write(vault, HERBS, "---\ntype: note\n---\n\n# Mint under the window\n\nWater it.\n")
+
+
+def garden_is_taken_back(s: Site) -> None:
+    manifest_of(s.vault).write_text(manifest_of(s.vault).read_text(encoding="utf-8").replace(WAITING_GRANT, ""), encoding="utf-8")
+    approve_all(s.vault)
+
+
+def check_the_way_back_names_a_note_by_its_file_alone(site: Callable[..., Site]) -> None:
+    """A title would stand there on, and in the browser's history, once the
+    account lost the garden: while a text holds back the reload and after it.
+    The way still leads back, to the page's refusal."""
+    s = site(lends_a_plan, page_world)
+    approve_all(s.vault)
+    typing, reading = (s.beside("thread-bakery", "acme", at=f"#/note/{HERBS}") for _ in range(2))
+    for page in (typing, reading):
+        title(page, "Mint under the window")
+        go(page, f"#/note/{BAKERY}")
+        page.locator("#bar .crumbs").get_by_role("link", name="Herbs").wait_for(timeout=1_000)
+    typing.get_by_role("button", name="Add an objective").first.click()
+    typing.keyboard.type("Half a thought")
+    typing.keyboard.press("ArrowLeft")
+    before = caret(typing), typed_in(typing)
+    settled(typing)
+    settled(reading)
+    left, new = loads(typing), loads(reading)
+    garden_is_taken_back(s)
+    typing.locator("#gone", has_text=RIGHTS).wait_for()
+    soon(reading, lambda: len(new) == 1)
+    settled(reading)
+    for page in (typing, reading):
+        page.locator("#bar .crumbs").get_by_role("link", name="Herbs").wait_for(timeout=1_000)
+        assert "Mint" not in page.evaluate(HELD) + page.evaluate("JSON.stringify(history.state)")
+    assert (caret(typing), typed_in(typing)) == before and not left
+    reading.locator("#bar .crumbs").get_by_role("link", name="Herbs").click()
+    reading.get_by_text(NOTHING).wait_for()
+    title(reading, "Herbs")
+    expected_trouble(s, "404")
+
+
+def check_a_card_that_a_text_keeps_shows_nothing_that_was_lost(site: Callable[..., Site], shots: Path) -> None:
+    """Home keeps the card of a thread that is off its list while a text for
+    its compaction isn't sent, and it is sent from there. Its chart named a
+    note of a folder for which the account gets another one: nothing else on
+    Home changes by that. The answer to Home's list stands in for a day later."""
+    s = site(shop, page_world)
+
+    def lends(folder: str) -> None:
+        text = manifest_of(s.vault).read_text(encoding="utf-8")
+        manifest_of(s.vault).write_text(re.sub(r'(?<=\[zones."shared/recipes"\]\nnotes = ).*', f'["{folder}"]', text), encoding="utf-8")
+        approve_all(s.vault)
+
+    lends("Ideas")
+    lent, sent = [True], list[Route]()
+
+    def told(said: dict) -> None:
+        marks = [{"at": "2026-03-10T07:30:00Z", "tokens": 30_000, "label": "Read Shelf.md", "kind": "step"}]
+        ridge = {"points": [["2026-03-10T07:20:00Z", 20_000], ["2026-03-10T07:30:00Z", 30_000], ["2026-03-10T07:49:00Z", 49_000]], "marks": marks}
+        said.update(threads=[{**row, "ridge": ridge} for row in said["threads"]] if lent else [])
+
+    answers(s.context, "/api/active", told)
+    s.context.route("**/api/compact", sent.append)
+    page = s.beside("thread-bakery", "acme", at="#/")
+    card, text = page.locator("#working .feature"), page.get_by_label("What the compaction should keep, if anything")
+    card.get_by_text("Bakery · my-laptop").wait_for()
+    assert "Shelf.md" in page.evaluate(HELD)
+    text.click()
+    page.keyboard.type("keep the prices")
+    page.get_by_role("link", name="Whole log").focus()
+    lent.clear()
+    poll(page)
+    card.get_by_text("Not running any more").wait_for()
+    text.click()
+    page.keyboard.press("End")
+    page.keyboard.press("ArrowLeft")
+    before = caret(page), typed_in(page)
+    settled(page)
+    left = loads(page)
+    assert "Shelf.md" in page.evaluate(HELD)
+    lends("Attic")
+    page.locator("#gone", has_text=RIGHTS).wait_for()
+    page.wait_for_timeout(300)
+    page.screenshot(path=shots / "home-card-kept-by-a-text.png")
+    held = page.evaluate(HELD)
+    assert "Shelf.md" not in held and card.locator(".ridge").count() == 0 and "Bakery" not in card.inner_text()
+    assert card.locator("h3").inner_text() == "Order form" and (caret(page), typed_in(page)) == before and not left
+    page.keyboard.press("Enter")
+    soon(page, lambda: len(sent) == 1)
+    assert sent[0].request.post_data_json == {"thread": "thread-bakery", "instructions": "keep the prices"}
+    sent[0].abort()
+    s.context.unroute_all(behavior="ignoreErrors")
+    expected_trouble(s, "ERR_FAILED")
+
+
 BAKERY_NOTE = "01-Projects/Bakery/Bakery.md"
 
 
@@ -1038,6 +1330,27 @@ def check_a_change_made_after_the_look_ends_the_plan(site: Callable[..., Site], 
     poll(page)
     told(page, "Access changed since you looked. Look again.")
     assert access_part(page, "What changes").count() == 0 and box(page, "shared/tools", "read").is_checked()
+
+
+def check_the_table_follows_the_vault(site: Callable[..., Site]) -> None:
+    """Without a plan and without a press: a grant that another program writes
+    into the manifest waits here, and is gone when it is taken out; a zone
+    whose project is one no longer loses its box for Log. A box that was
+    ticked meanwhile stays ticked."""
+    s = site(granting)
+    page = access_tab(s)
+    box(page, "shared/tools", "read").check()
+    text = manifest_of(s.vault).read_text(encoding="utf-8")
+    for now, is_there in ((text.replace('"log"] }]', f'"log"] }}{WAITING_GRANT}]'), "visible"), (text, "detached")):
+        ui_world.write(s.vault, "System/machines.toml", now)
+        access_part(page, "Waiting for your approval").wait_for(state=is_there, timeout=WITHIN)
+        assert box(page, "shared/tools", "read").is_checked()
+    tools, log = s.vault / "01-Projects/Tools/Tools.md", box(page, "shared/tools", "log")
+    text = tools.read_text(encoding="utf-8")
+    for now, is_there in ((text.replace("type: project", "type: note"), "detached"), (text, "visible")):
+        tools.write_text(now, encoding="utf-8", newline="\n")
+        log.wait_for(state=is_there, timeout=WITHIN)
+        assert box(page, "shared/tools", "read").is_checked()
 
 
 def check_a_plan_that_is_over_says_so(site: Callable[..., Site]) -> None:

@@ -26,7 +26,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from erudition.manifest import DEFAULT_MANIFEST_PATH
+from erudition.manifest import DEFAULT_MANIFEST_PATH, not_utf8, text_in
 
 
 @dataclass(frozen=True)
@@ -107,7 +107,8 @@ def _file_data(in_cwd: bool) -> dict:
     `in_cwd`; else the user-level file `erudition bootstrap` writes, the last
     place Erudition looks, so a set-up machine needs no env vars at all. That
     one is in the same location on every OS, so `--home` redirection and
-    tests behave the same everywhere."""
+    tests behave the same everywhere. Raises EruditionConfigError for a file
+    that isn't valid, which says where."""
     explicit = os.environ.get("ERUDITION_CONFIG")
     if explicit:
         path = Path(explicit).expanduser()
@@ -117,7 +118,12 @@ def _file_data(in_cwd: bool) -> dict:
         path = Path.home() / ".config" / "erudition" / "erudition.toml"
         if not path.is_file():
             return {}
-    return tomllib.loads(path.read_bytes().decode())
+    try:
+        return tomllib.loads(text_in(path.read_bytes()))
+    except UnicodeDecodeError as exc:
+        raise EruditionConfigError(f"{path} {not_utf8(exc)}. Save it as UTF-8.") from exc
+    except tomllib.TOMLDecodeError as exc:
+        raise EruditionConfigError(f"Can't read {path}: {exc}") from exc
 
 
 def _vault_dir(raw: object) -> Path:

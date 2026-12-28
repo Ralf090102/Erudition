@@ -1,0 +1,10 @@
+{
+  "name": "A draft is approved whose text names another project in brackets: the product writes that name without its link on purpose",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "press", "k": "edit d2", "tab": 0, "how": "click"},
+    {"do": "type", "tab": 0, "k": "outcome draft d2", "text": "[[Bakery]] typedx1n10x **now**"},
+    {"do": "press", "tab": 0, "k": "save draft d2", "how": "click", "then": 9.0}
+  ]
+}

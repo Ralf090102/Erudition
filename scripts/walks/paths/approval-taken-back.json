@@ -1,0 +1,10 @@
+{
+  "name": "an approval is taken back in time, and nothing was written",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "press", "tab": 0, "k": "approve d3", "then": 1},
+    {"do": "press", "tab": 0, "k": "undo d3"},
+    {"do": "wait", "then": 7}
+  ]
+}

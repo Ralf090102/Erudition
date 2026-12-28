@@ -1,0 +1,11 @@
+{
+  "name": "memories are filtered, and the menu of a narrow window lies over them",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-shop"},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "type", "tab": 0, "k": "filter", "text": "oven"},
+    {"do": "window", "tab": 0, "width": 700},
+    {"do": "press", "tab": 0, "k": "rail menu", "how": "click"}
+  ]
+}

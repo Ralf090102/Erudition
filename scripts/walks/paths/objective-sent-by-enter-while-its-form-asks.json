@@ -1,0 +1,13 @@
+{
+  "name": "The form of a new objective asks whether to drop what was typed, and Enter adds it all the same: once, though its note is held by another program then.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Menu/Menu.md"},
+    {"do": "press", "tab": 0, "k": "add 01-Projects/Menu/Menu.md", "how": "click"},
+    {"do": "type", "tab": 0, "k": "text add 01-Projects/Menu/Menu.md", "text": "typedx1x"},
+    {"do": "outside", "what": "a note is written and held", "n": 90728, "about": "01-Projects/Menu/Menu.md", "then": 0.6},
+    {"do": "key", "key": "Escape", "tab": 0},
+    {"do": "type", "tab": 0, "k": "text add 01-Projects/Menu/Menu.md", "text": "typedx32n29x → done", "send": true}
+  ]
+}

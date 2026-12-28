@@ -1,0 +1,16 @@
+{
+  "name": "another program holds the Daily, a project's note and the settings, and a line that is written meanwhile isn't lost",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "outside", "what": "a file is held", "n": 1},
+    {"do": "outside", "what": "a file is held", "n": 0},
+    {"do": "write", "tab": 0, "what": "capture", "text": "typedx1n1x", "n": 1},
+    {"do": "wait", "then": 6},
+    {"do": "write", "tab": 0, "what": "set today_lines 20"},
+    {"do": "outside", "what": "a file is held", "n": 3},
+    {"do": "wait", "then": 7},
+    {"do": "write", "tab": 0, "what": "set today_lines 5"}
+  ]
+}

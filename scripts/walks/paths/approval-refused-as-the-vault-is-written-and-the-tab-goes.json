@@ -1,0 +1,12 @@
+{
+  "name": "A draft is approved while another session writes to the vault, and the tab closes: the refusal reaches nobody (R2-6)",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "press", "tab": 0, "k": "approve d4", "how": "click", "then": 1.2},
+    {"do": "outside", "what": "the vault is being written", "n": 69579, "then": 0},
+    {"do": "close", "tab": 0, "then": 1.0},
+    {"do": "open", "account": "", "thread": null},
+    {"do": "wait", "then": 9.0}
+  ]
+}

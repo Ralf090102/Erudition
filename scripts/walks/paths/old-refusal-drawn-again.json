@@ -1,0 +1,14 @@
+{
+  "name": "an objective is unticked while the page still shows why its tick failed, and the tab is hidden and shown before the answer",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Garden/Garden.md", "then": 0},
+    {"do": "net", "tab": 0, "on": "write", "how": "lost", "then": 0},
+    {"do": "press", "tab": 0, "k": "objective 01-Projects/Garden/Garden.md - [ ] Check the two beds zqh7beds", "how": "click"},
+    {"do": "net", "tab": 0, "on": "write", "how": "never"},
+    {"do": "press", "tab": 0, "k": "objective 01-Projects/Garden/Garden.md - [x] Check the two beds zqh7beds ✅ 2026-03-10", "how": "click"},
+    {"do": "hide", "tab": 0},
+    {"do": "show", "tab": 0}
+  ]
+}

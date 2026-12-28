@@ -230,3 +230,67 @@ def test_record_for_llm_limits(session_file):
     assert "\nCommits:\n- Fix login redirect\n- Add login test\n" in text
     s.prompts = ["two\nlines"]
     assert "\n- two lines\n" in record_for_llm(s, ROOT)
+
+
+T3_NOTICES = {
+    "a delegate's report": 'Delegated task "Check the \"beds\"" [completed] in child thread thread:delegated-task:7c1e (…4d1b):\nAll is well.',
+    "a delegate that failed": "Delegated task [failed] (…4d1b). Use task_status with taskId node:7c1e to read the result.",
+    "a delegate's report before": "Delegated task node:delegated-task:7c1e (Check [round 2]) in child thread thread:7c1e [completed]:\nAll is well.",
+    "a delegate that is gone": "Delegated task node:7c1e reached a terminal state. Use task_status with taskId node:7c1e to read the result.",
+    "a delegate that asks": "Delegated task node:7c1e is blocked on a question and cannot continue until it is answered. "
+                            "Read it with t3_pending_request action read, threadId thread:7c1e.",
+    "delegates, by name": 'Delegated tasks finished. Call task_status once per taskId in ["node:7c1e","node:7c1f"]',
+    "a thread that ended": "The thread you launched, [Paint, then dry](t3-thread://v2/1/2), ended: completed. "
+                           "Read it with t3_thread_read threadId 2.",
+    "a pull request's news": "Update on pull request #4 (https://example.com/pull/4), which T3 Code is watching for you:\n- All checks passed",
+    "a pull request that was merged": "Pull request #4 (https://example.com/pull/4) was merged into main by sam as 0a1b2c3, "
+                                      "so T3 Code stopped watching it.",
+    "a pull request that was closed": "Pull request #4 (https://example.com/pull/4) was closed without merging, "
+                                      "so T3 Code stopped watching it. If it is reopened, call watch_pull_request to watch it again.",
+    "a restart": "Note: the T3 server restarted, and this background work was cancelled before it finished. It will not report back on its own.",
+    "a program that ended": "Note: the agent runtime process exited, and this background work was cancelled before it finished.",
+    "a turn cut short": "Continue where you left off. Your last turn was cut short, so a command or other action it started may have "
+                        "finished or may still be running.",
+    "a linked machine": "The user linked my laptop with full-access access. Pass environmentId 7c1e to act there: to run a task there, use delegate_task.",
+    "a hand-over": "Context handoff (delta_since_target_last_seen):\nDelivered 2 thread items. Historical material is context.",
+    "hand-overs": "Context handoff (delta_since_target_last_seen, full_thread). 3 handoff records; detailed coverage references omitted.",
+}
+"""What T3 Code writes into a thread by itself, word for word as its build of
+2026-12-22 does; the third is an older one's, as transcripts have it. The
+names, ids and results are made up."""
+
+TYPED_LIKE_A_NOTICE = [
+    'Delegated task "Check the beds" [failed] again, why?',
+    "Delegated task lists are hard to read",
+    "Delegated task 4 is blocked on a question, please look",
+    "Delegated tasks finished. What now?",
+    "The thread you launched, did it end?",
+    "Pull request #4 (https://example.com/pull/4) was merged into main, so go on with the next one",
+    "Update on pull request #4 (https://example.com/pull/4): I rebased it",
+    "Note: the T3 server restarted, look whether your work is still there",
+    "Continue where you left off.",
+    "Continue where you left off. Your last turn was good",
+    "The user linked list in the docs is wrong",
+    "Context handoff (delta) is what I want to read about",
+    "What does this mean?\n\nUpdate on pull request #4 (https://example.com/pull/4), which T3 Code is watching for you:",
+]
+
+
+@pytest.mark.parametrize("notice", T3_NOTICES.values(), ids=T3_NOTICES)
+def test_a_notice_of_t3_code_is_no_prompt(tmp_path, notice):
+    assert parse(write_jsonl(tmp_path / "p" / "notice.jsonl", [user(notice), user([{"type": "text", "text": notice}])])) is None
+
+
+def test_a_prompt_that_begins_like_a_notice_is_one(tmp_path):
+    session = parse(write_jsonl(tmp_path / "p" / "typed.jsonl", [user(text) for text in TYPED_LIKE_A_NOTICE]))
+    assert session.prompts == TYPED_LIKE_A_NOTICE
+
+
+@pytest.mark.parametrize("above", ["a hand-over", "a delegate's report"])
+def test_what_stands_under_a_notice_is_the_prompt(tmp_path, above):
+    """T3 Code puts a message that waited, and the one a handed-over thread
+    goes on with, in one turn with its own text."""
+    notice = T3_NOTICES[above] + "\n\n[historical user; user_message]\nUser message:\nan older one\n\nUser message:\n"
+    session = parse(write_jsonl(tmp_path / "p" / "both.jsonl", [
+        user(notice + "Paint the fence\n\nand the gate"), user(notice + AGENT_SENT), user(notice + T3_NOTICES["a restart"])]))
+    assert session.prompts == ["Paint the fence\n\nand the gate"]

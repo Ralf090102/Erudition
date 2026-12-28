@@ -153,7 +153,7 @@ def test_two_grants_at_once_lose_nothing_unsaid(world, left, right):
 
 
 @pytest.mark.parametrize("other", [
-    ("zone", "add", "professional/new{n}", "--notes", "New/{n}"),
+    ("zone", "add", "professional/new{n}", "--notes", "New/{n}", "--allow-missing"),
     ("scope", "add", "New{n}"),
 ], ids=["zone add", "scope add"])
 def test_a_grant_and_a_new_zone_at_once_lose_nothing_unsaid(world, other):

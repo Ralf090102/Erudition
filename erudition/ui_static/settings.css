@@ -27,6 +27,9 @@
    is a name, one line about it and its control on the right. */
 .on-settings #app { max-width: none; padding-top: 0; gap: 0; }
 .on-settings #bar .counts dd { font-size: 22px; overflow-wrap: anywhere; }
+@media (min-width: 900px) and (max-width: 1099.98px) {
+  .on-settings #bar .counts { flex: 4 1 auto; grid-auto-columns: auto; }
+}
 .settings-tab .kept { margin: 0 0 24px; }
 .settings-tabs { display: flex; gap: var(--spacing-gutter); margin: 0 calc(-1 * var(--spacing-page)); padding: 0 var(--spacing-page);
   border-bottom: 1px solid var(--border); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }

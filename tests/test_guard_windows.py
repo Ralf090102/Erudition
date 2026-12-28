@@ -61,6 +61,16 @@ def _reason(command: str, vault: str = VAULT, here: str = HERE, repos: list[str]
     return next(filter(None, said), None)
 
 
+@pytest.mark.parametrize(("command", "shows"), [
+    ("find ~/* -maxdepth 1 -name package.json | xargs grep version", False), ("for d in ~/*/; do find $d -maxdepth 1 -name package.json | xargs grep version; done", False),
+    ("find ~/* -not -path '*/vault/*' -name '*.ts' | xargs wc -l", False), ("find ~/* -path '*/vault/*' -prune -o -type f -exec cat {} +", False), ("find ../* -maxdepth 1 -name package.json -exec cat {} +", False),
+    ("find ~/* -name package.json | xargs grep version", True), ("find ~/* -maxdepth 2 -type f -exec cat {} +", True), ("find ~/*/* -maxdepth 0 -type f | xargs cat", True), ("find ~/vault/* -type f | xargs cat", True),
+])
+def test_a_drive_is_a_part_of_the_vaults_path_like_any_other(asked, command, shows):
+    """`C:/Users/me/vault` has no empty part before its first slash, as `/home/me/vault` has: what lies in the vault is told by its parts."""
+    assert bool(_reason(command)) is shows
+
+
 def _shares(paths: list[str]) -> set[str]:
     return {drive.lower() for path in paths if (drive := PureWindowsPath(path).drive)[:2] == "\\\\"}
 

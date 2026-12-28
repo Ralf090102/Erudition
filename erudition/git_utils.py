@@ -287,7 +287,9 @@ def unsafe_daily_lines(vault_path: Path, interface, deny_terms=()) -> list[str]:
     commit that trip a redaction rule: one "<file>: line(s) match <rules>"
     per file, never the matched text. Hand-written lines are left alone.
     In a repo with no commit yet every line of a Daily is new. Raises
-    ScanFailed when git can't be run or `git status` or a `git diff` fails."""
+    ScanFailed when git can't be run, `git status` or a `git diff` fails, or a
+    new Daily can't be read."""
+    from erudition import dailynote
     from erudition.redact import scan
 
     def output_lines(*args: str) -> list[str]:
@@ -309,9 +311,11 @@ def unsafe_daily_lines(vault_path: Path, interface, deny_terms=()) -> list[str]:
                 added = [l[1:] for l in diff if l.startswith("+") and not l.startswith("+++")]
             else:
                 try:
-                    added = (vault_path / rel).read_text(encoding="utf-8", errors="replace").splitlines()
-                except OSError:
+                    added = dailynote.bytes_in(vault_path / rel).decode("utf-8", errors="replace").splitlines()
+                except FileNotFoundError:
                     continue
+                except OSError as exc:
+                    raise ScanFailed(f"{rel} can't be read ({exc.__class__.__name__})") from exc
             rules = dict.fromkeys(rule for line in added if "(auto:" in line for rule in scan(line, deny_terms))
             if rules:
                 problems.append(f"{rel}: line(s) match {', '.join(rules)}")
@@ -330,7 +334,8 @@ def _nothing_staged(vault_path: Path) -> bool:
     return run_git(vault_path, "diff", "--cached", "--quiet").returncode == 0
 
 
-_NOTHING_TO_COMMIT = ("nothing to commit", "nothing added to commit", "no changes added to commit")
+# platform: git's words on stdout once it found nothing to commit; the last when another git commits while it writes them.
+_NOTHING_TO_COMMIT = ("nothing to commit", "nothing added to commit", "no changes added to commit", "Changes to be committed")
 # platform: every git in a repo writes its message to one file and reads it again; another that begins meanwhile empties it.
 _MESSAGE_LOST = "empty commit message"
 _RACED_COMMIT = (*_NOTHING_TO_COMMIT, *_LOCK_HELD, _MESSAGE_LOST)
@@ -597,6 +602,9 @@ def _undone(vault_path: Path) -> str:
         return f"; {exc}"
 
 
+_CUT_OFF = "a merge was cut off half-way and nothing is committed until it can be undone"
+
+
 def undo_cut_off_merge(vault_path: Path) -> list[str]:
     """Undo what a merge of ours left in the work tree when it was ended
     half-way: notes missing, cut off or already replaced, in no commit and
@@ -608,7 +616,10 @@ def undo_cut_off_merge(vault_path: Path) -> list[str]:
 
     if not cut_off_path(vault_path).exists():
         return []
-    noted = dailynote.read_json(cut_off_path(vault_path))
+    try:
+        noted = dailynote.json_to_change(cut_off_path(vault_path))
+    except dailynote.Held as exc:
+        raise OSError(f"{_CUT_OFF}: {exc.strerror}") from exc
     ids = [str(noted.get(name)) for name in ("head", "upstream", "result")]
     head, upstream, result = ids
     left: list[str] = []
@@ -621,7 +632,7 @@ def undo_cut_off_merge(vault_path: Path) -> list[str]:
                 left = _restore_half_merged(vault_path, head, result)
         except (OSError, subprocess.SubprocessError) as exc:
             why = _not_run(exc, "git timed out" + _left_lock(vault_path))
-            raise OSError(f"a merge was cut off half-way and nothing is committed until it can be undone: {why}") from exc
+            raise OSError(f"{_CUT_OFF}: {why}") from exc
     _forget_merge(vault_path)
     return [f"⚠️ A merge was cut off; {', '.join(left)} may hold what somebody typed and stays as it is"] if left else []
 

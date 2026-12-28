@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import erudition
-from erudition import access, access_cli, accesspage, capture, changes, dailynote, doctor, health, lint, logline, pending, pins, refusals, render, roadmap, updates
+from erudition import access, access_cli, accesspage, capture, changes, dailynote, doctor, door, health, lint, logline, pending, pins, refusals, render, roadmap, updates
 from erudition.changes import Sources, Stamp
 from erudition.config import EruditionConfig
 from erudition.interface import Interface
@@ -50,6 +50,8 @@ _LINE_TIME = re.compile(r"- (?:\[\[[^\]]+\]\] )?([01]?\d|2[0-3]):([0-5]\d)\b")
 _COMMAND = re.compile(r"(?:erudition|git) [^();]+")
 _BEFORE_ANY_RESULT = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
 _AFTER = dt.timedelta(milliseconds=1)
+_VERSION = "version"
+"""Doctor's check of the installed version against the vault's."""
 
 
 class PanelOff(Exception):
@@ -103,6 +105,7 @@ def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore, view: acce
         **({"viewer": view.account} if view else {}),
         "schema": SCHEMA,
         "generated_at": now.isoformat(timespec="seconds"),
+        "day": now.date().isoformat(),
         "host": host_key(),
         "erudition": erudition.__version__,
         "needs_you": home.panel(home.needs_you),
@@ -237,7 +240,39 @@ class _Home:
         found = self.sources.made("machines", read, lambda: health.read_all(
             self.declared, self.manifest_path, _BEFORE_ANY_RESULT), self.scan.version)
         return [dataclasses.replace(machine, state="silent") if self._is_silent(machine.accounts.values()) else machine
-                for machine in found]
+                for machine in map(self._with_the_version_in_use, found)]
+
+    def _with_the_version_in_use(self, machine: health.MachineHealth) -> health.MachineHealth:
+        """This machine without doctor's line on the version, once the one
+        that the vault wants is in use: a run before that asked for it, and
+        the next run can be hours away."""
+        wanted, accounts = self.pin, dict(machine.accounts)
+        if not machine.this_machine or not wanted or not any(_VERSION in (*entry.failed, *entry.warned) for entry in accounts.values()):
+            return machine
+        if pins.older(self.update["installed"], wanted):
+            return machine
+        for name, entry in accounts.items():
+            doc = doctor.read_cached(self.vault, machine.host, name)
+            is_from_before = isinstance(doc, dict) and pins.older(str(doc.get("erudition")), wanted)
+            if _VERSION in entry.failed or is_from_before:
+                accounts[name] = dataclasses.replace(entry, failed=[check for check in entry.failed if check != _VERSION],
+                                                     warned=[check for check in entry.warned if check != _VERSION])
+        return dataclasses.replace(machine, accounts=accounts, state=_state_of(accounts.values()))
+
+    def _other_pages(self) -> tuple[Collection[str], Collection[str]]:
+        """The machines whose page is open to their owner's others, and those
+        that this one is paired with. No page is told an address."""
+        self.sources.file(self.vault / dailynote.WORKDIR / door.PAIRED)
+        if not self.has_manifest:
+            return (), ()
+        manifest = self.vault / self.manifest_path
+        read = {manifest: self.sources.stamp(manifest), **self.sources.stamps(manifest.parent / "health")}
+        pages = self.sources.made("pages", read, lambda: frozenset(health.pages(self.declared, self.manifest_path)), self.scan.version)
+        try:
+            return pages, door.paired_with(self.vault)
+        except OSError as exc:
+            self.sources.part_failed(exc)
+            return pages, ()
 
     def _is_silent(self, results: Collection[health.AccountHealth]) -> bool:
         """Whether the newest of a machine's results is older than
@@ -312,12 +347,12 @@ class _Home:
     def _problems(self, machine: health.MachineHealth, status: doctor.Status) -> Iterator[dict[str, Any]]:
         """This machine's checks with `status`, with the detail and fix the
         shared summary leaves out."""
-        for account in machine.accounts:
+        for account, entry in machine.accounts.items():
             doc = doctor.read_cached(self.vault, machine.host, account)
             if not isinstance(doc, dict):
                 continue
             for check in doc["checks"]:
-                if check["status"] == status:
+                if check["status"] == status and (check["id"] != _VERSION or _VERSION in (*entry.failed, *entry.warned)):
                     yield {"account": account, "name": _check_name(check["id"]), "status": status,
                            "detail": check.get("detail"), "fix": check.get("fix"), "checked_at": doc["generated_at"]}
 
@@ -334,7 +369,7 @@ class _Home:
 
     def _waits_as_an_update(self, problem: dict[str, Any]) -> bool:
         """Whether doctor's check says what `_update` says with a button."""
-        return problem["name"] == _check_name("version") and self.update["state"] in updates.WAIT
+        return problem["name"] == _check_name(_VERSION) and self.update["state"] in updates.WAIT
 
     def _blocked(self) -> Iterator[dict[str, Any]]:
         for project in self.project_entries:
@@ -497,7 +532,9 @@ class _Home:
     def rail(self, live: Live, waiting: dict[str, Any]) -> dict[str, Any]:
         """The side rail: counts, the viewer's projects with their threads
         and objectives, its machines, whose page it is, and what couldn't
-        be found for its threads."""
+        be found for its threads. `opens_pages` stands there once a machine's
+        page can be opened from another machine."""
+        pages, paired = self._other_pages()
         return {
             "counts": {"memories": len(live.memories), "log_today": self._log_today(), "health_to_fix": self._to_fix(),
                        "new": len(self.new_items(live)), "waiting": waiting.get("total", 0),
@@ -505,8 +542,10 @@ class _Home:
             "projects": [self._rail_project(entry, live.rows) for entry in self._rail_entries()],
             "machines": [{"name": machine.host, "this_machine": machine.this_machine, "state": machine.state,
                           "threads": sum(row["machine"] == machine.host for row in live.rows) if machine.this_machine else None,
-                          "last_seen": max((entry.checked_at for entry in machine.accounts.values()), default=None)}
+                          "last_seen": max((entry.checked_at for entry in machine.accounts.values()), default=None),
+                          **({} if machine.this_machine else {"has_page": machine.host in pages, "paired": machine.host in paired})}
                          for machine in self.machines],
+            **({"opens_pages": True} if door.RELEASED else {}),
             "account": {"vault": self.vault.name, "name": self.account, "reads": self.reads()},
             "capture": self.sources.value("inbox", functools.partial(
                 capture.has_inbox, self.vault, self.view and dataclasses.replace(self.view, scan=None))),
@@ -620,6 +659,16 @@ class _AccountHome(_Home):
         found, unread = super().waiting_drafts()
         return pending.scope_lines(found, self.view, self.interface.folders.projects), pending.unread_count(unread)
 
+    def _drafts(self) -> Iterator[dict[str, Any]]:
+        """A project whose note can't be read now counts as none."""
+        for note in pending.unread_projects(self.view, self.interface.folders.projects):
+            if self.view.may(note, "read"):
+                yield _item("error", f"Couldn't read the note of {Path(note).stem}", "Its drafts aren't listed until it can be read.",
+                            project=Path(note).stem)
+            else:
+                yield _item("error", "Couldn't read a project's note", "Its drafts aren't listed until it can be read.")
+        yield from super()._drafts()
+
     def unread_message(self, dailies: list[str]) -> str:
         return "Some Daily notes couldn't be read; their lines aren't listed."
 
@@ -640,9 +689,7 @@ class _AccountHome(_Home):
         return own
 
     def _state(self, entry: health.AccountHealth) -> health.State:
-        if self._is_silent([entry]):
-            return "silent"
-        return "failed" if entry.failed else "warn" if entry.warned else "ok"
+        return "silent" if self._is_silent([entry]) else _state_of([entry])
 
     def _problems(self, machine: health.MachineHealth, status: doctor.Status) -> Iterator[dict[str, Any]]:
         """By name only: a check's detail and fix can quote the whole
@@ -753,15 +800,23 @@ class MarkStore:
         self.path = vault / dailynote.WORKDIR / (MARK_STORE if account == access.PERSONAL else f"ui-marked-{account}.json")
 
     def read(self) -> dt.datetime | None:
+        return self._marked(dailynote.read_json(self.path))
+
+    def decided(self) -> dt.date | None:
+        return self._decided(dailynote.read_json(self.path))
+
+    @staticmethod
+    def _marked(record: dict[str, Any]) -> dt.datetime | None:
         try:
-            marked = dt.datetime.fromisoformat(dailynote.read_json(self.path)["marked_at"])
+            marked = dt.datetime.fromisoformat(record["marked_at"])
         except (KeyError, TypeError, ValueError):
             return None
         return marked if marked.tzinfo else None
 
-    def decided(self) -> dt.date | None:
+    @staticmethod
+    def _decided(record: dict[str, Any]) -> dt.date | None:
         try:
-            return dt.date.fromisoformat(dailynote.read_json(self.path)["decided"])
+            return dt.date.fromisoformat(record["decided"])
         except (KeyError, TypeError, ValueError):
             return None
 
@@ -772,7 +827,8 @@ class MarkStore:
         one rename, one mark at a time."""
         dailynote.ensure_workdir(self.vault / dailynote.WORKDIR)
         with logline.file_lock(self.path.with_suffix(".lock")):
-            kept, kept_day = self.read(), self.decided()
+            before = dailynote.json_to_change(self.path)
+            kept, kept_day = self._marked(before), self._decided(before)
             marked = min(at, now) if kept is None else max(kept, min(at, now))
             day = max(filter(None, (kept_day, decided)), default=None)
             record = {"marked_at": marked.isoformat()} | ({"decided": day.isoformat()} if day else {})
@@ -806,6 +862,10 @@ def _item(kind: str, title: str, detail: str | None, note: dict[str, str] | None
 def _link_name(target: str) -> str:
     """The note name a link shows: no folder, alias or heading."""
     return lint.link_target(target).rsplit("/", 1)[-1]
+
+
+def _state_of(results: Collection[health.AccountHealth]) -> health.State:
+    return "failed" if any(entry.failed for entry in results) else "warn" if any(entry.warned for entry in results) else "ok"
 
 
 def _check_name(check: str) -> str:
@@ -876,13 +936,13 @@ class SeenStore:
         changed."""
         found = changes.stamp(self.path)
         if self._left is None or self._left[0] != found:
-            store = self._read()
+            store = self._read(dailynote.read_json)
             self._left = found, (store["baseline"], store["previous_visit"]) if store else None
         return self._left[1]
 
     def _visit(self, keys: dict[str, str], now: dt.datetime) -> Visit:
         today = now.date().isoformat()
-        store = self._read() or {"baseline": keys, "shown": keys, "visit": today, "previous_visit": today,
+        store = self._read(dailynote.json_to_change) or {"baseline": keys, "shown": keys, "visit": today, "previous_visit": today,
                                  "last_build": now.isoformat()}
         if abs(now - dt.datetime.fromisoformat(store["last_build"])) > NEW_VISIT_AFTER:
             store |= {"baseline": store["shown"], "previous_visit": store["visit"], "visit": today}
@@ -894,10 +954,10 @@ class SeenStore:
         dailynote.write_atomic(self.vault, self.path, json.dumps(store, indent=1, sort_keys=True) + "\n")
         return Visit(new, dt.date.fromisoformat(store["previous_visit"]))
 
-    def _read(self) -> dict[str, Any] | None:
+    def _read(self, by: Callable[[Path], dict[str, Any]]) -> dict[str, Any] | None:
         """None for a store that is missing or of another shape: this visit
         starts a fresh one."""
-        store = dailynote.read_json(self.path)
+        store = by(self.path)
         try:
             dt.date.fromisoformat(store["previous_visit"])
             dt.date.fromisoformat(store["visit"])

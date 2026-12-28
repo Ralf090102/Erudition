@@ -14,13 +14,12 @@ import hashlib
 import json
 import os
 import re
-import threading
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from erudition import logline
-from erudition.dailynote import WORKDIR, _retrying, ensure_workdir, read_json, write_bytes_atomic
+from erudition.dailynote import WORKDIR, Held, json_to_change, replace_while, write_bytes_atomic
 from erudition.git_utils import committed_lines, knows_content
 
 RECORD = ".erudition-mirror.json"
@@ -90,6 +89,9 @@ def mirror(memory_dir: Path, target: Path, memory_folder: str, vault: Path | Non
     except TimeoutError:
         busy = f"memory sync skipped: another session is syncing {target}"
         return MirrorReport(False, busy, notice=busy)
+    except Held:
+        in_use = f"memory sync skipped: {target / RECORD} can't be read; another program may be using it"
+        return MirrorReport(False, in_use, notice=in_use)
 
 
 class _Mirror:
@@ -97,7 +99,7 @@ class _Mirror:
 
     def __init__(self, vault: Path, source: Path, target: Path, memory_folder: str):
         self.vault, self.source, self.target, self.memory_folder = vault, source, target, memory_folder
-        record = read_json(target / RECORD)
+        record = json_to_change(target / RECORD)
         files = record.get("files")
         usable = record.get("schema") == 1 and isinstance(files, dict)
         self.recorded: dict[str, str] = {
@@ -276,29 +278,12 @@ class _Mirror:
 
 def _replace_if_it_holds(vault: Path, target: Path, data: bytes, expected: bytes | None) -> bool:
     """Replace `target` with `data` in one rename if it holds `expected`
-    (None: if nothing is there) at that moment. The check is part of what is
-    retried, so waiting for a file in use never overwrites what its writer
-    left there."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    workdir = ensure_workdir(vault / WORKDIR)
-    same_volume = os.stat(workdir).st_dev == os.stat(target.parent).st_dev
-    temp = (workdir if same_volume else target.parent) / f".mirror-{os.getpid()}-{threading.get_ident()}.erudition.tmp"
-
-    def replace() -> bool:
+    (None: if nothing is there) at that moment. A link never does."""
+    def holds() -> bool:
         there = os.path.lexists(target)
-        if there != (expected is not None) or there and (target.is_symlink() or target.read_bytes() != expected):
-            return False
-        os.replace(temp, target)
-        return True
+        return there == (expected is not None) and (not there or not target.is_symlink() and target.read_bytes() == expected)
 
-    try:
-        with temp.open("wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        return _retrying(replace, temp)
-    finally:
-        temp.unlink(missing_ok=True)
+    return replace_while(vault, target, data, holds)
 
 
 @dataclass

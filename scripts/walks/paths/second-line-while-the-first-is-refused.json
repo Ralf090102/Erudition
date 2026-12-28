@@ -1,0 +1,11 @@
+{
+  "name": "Two lines go to the inbox one after the other, and the server refuses the first: the second is there, and the first in its field",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "net", "tab": 0, "on": "write", "how": "refused", "status": 503, "then": 0},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "Buy typedx1qx eggs", "then": 0, "send": true},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "Buy typedx2qqx eggs", "then": 4.0, "send": true},
+    {"do": "wait", "then": 9.0}
+  ]
+}

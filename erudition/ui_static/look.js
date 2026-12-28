@@ -3,7 +3,7 @@
    puts them on the page, as `light-dark()` pairs the browser picks between. */
 
 import {S} from "./state.js";
-import {call} from "./server.js";
+import {call, read, seenFrom} from "./server.js";
 
 const ROLE_VARS = {
   canvas: "canvas", surface: "surface", text: "text", textMuted: "text-muted", border: "border", input: "input",
@@ -19,10 +19,11 @@ const ROLE_VARS = {
 const SAVE_WAIT_MS = 150;
 /* Only colours are kept, and only for this tab's login: server.js drops them
    with its key, so another account logging in here gets none of them. */
-let waiting = null, queued = {}, sending = Promise.resolve();
+let waiting = null, queued = {}, askers = [], sending = Promise.resolve();
 
 export function apply(answer) {
   if (!answer?.look) return;
+  if (answer.elsewhere !== undefined) seenFrom(answer.elsewhere);
   S.look = answer.look;
   S.settings = {...S.settings, ...answer.settings};
   paint(answer.look.palettes, S.settings.appearance, S.settings.motion);
@@ -45,23 +46,27 @@ export async function load() {
     S.settings = {...S.settings, motion};
   } catch { /* None kept, or blocked. */ }
   try {
-    apply(await call("/api/look", {}));
+    apply(await read("/api/look", {}));
   } finally {
     shown();
   }
 }
 /* Many changes in a row (dragging the colour picker) are sent as one, and
-   one save at a time, so the last answer to arrive is the newest. */
+   one save at a time, so the last answer to arrive is the newest. Everyone
+   who asked is `told` what came of it. A day or night that is saved ends what
+   the rail says of one that wasn't (`S.unkept`), wherever it was chosen. */
 export function change(changes, told) {
   queued = {...queued, ...changes};
+  askers.push(told);
   clearTimeout(waiting);
   waiting = setTimeout(() => {
-    const sent = queued;
-    queued = {};
+    const sent = queued, asked = askers;
+    [queued, askers] = [{}, []];
     sending = sending.then(async () => {
       const answer = await call("/api/settings", sent);
       if (!answer.error) apply(answer);
-      told(answer.error ?? null);
+      if (!answer.error && "appearance" in sent) S.unkept = null;
+      asked.forEach(tell => tell(answer));
     });
   }, SAVE_WAIT_MS);
 }

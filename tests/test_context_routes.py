@@ -184,6 +184,9 @@ if sys.argv[1:3] == ["thread", "show"]:
     shown = os.environ.get("FAKE_T3_SHOW")
     print(shown if shown is not None else json.dumps({"thread": {"threadId": sys.argv[3], "pendingRequestCount": int(os.environ.get("FAKE_T3_PENDING", "0"))}}))
     sys.exit(0)
+if sys.argv[1:3] == ["thread", "list"]:
+    print("[]")
+    sys.exit(0)
 with open(os.environ["FAKE_T3_LOG"], "a", encoding="utf-8") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read()}) + "\\n")
 time.sleep(float(os.environ.get("FAKE_T3_SLOW", "0")))
@@ -200,7 +203,8 @@ def t3(tmp_path, monkeypatch):
     queues the message and says how it went in `delivery`
     (`FAKE_T3_DELIVERY`, `queued` by default; `FAKE_T3_SENT` replaces the
     whole answer). Its `thread show` says `FAKE_T3_PENDING` requests wait
-    (none by default), or prints `FAKE_T3_SHOW`."""
+    (none by default), or prints `FAKE_T3_SHOW`; its `thread list` holds no
+    thread."""
     script, log = tmp_path / "t3.py", tmp_path / "t3-calls.jsonl"
     script.write_text(FAKE_T3, encoding="utf-8")
     if sys.platform == "win32":
@@ -308,11 +312,17 @@ def test_compact_now_is_refused_when_t3_code_doesnt_say_whether_the_thread_waits
 
 @pytest.mark.parametrize("account, mine, theirs", [("", "thread-garden", "thread-bakery"), ("acme", "thread-bakery", "thread-garden")])
 def test_the_page_is_told_where_it_may_compact(visit, t3, account, mine, theirs):
+    """The thread's page and Home's list alike, and the server refuses the rest."""
     server = visit(account)
+    listed = {row["thread"]: row["compact"] for row in post(server, "/api/active", {})[1]["threads"]}
+    assert listed == ({mine: True, theirs: False} if theirs in listed else {mine: True}) and (account == "acme" or theirs in listed)
+    assert compact(server, theirs, "x") == {"refused": "This thread isn't this page's account's."} and t3() == []
     assert post(server, "/api/thread", {"thread": mine})[1]["context"]["compact"] is True
     assert (post(server, "/api/thread", {"thread": theirs})[1]["context"] or {}).get("compact", False) is False
 
 
 def test_without_t3_code_the_page_is_told_it_may_not_compact(visit, tmp_path, monkeypatch):
     monkeypatch.setenv("T3CODE_CLI_PATH", str(tmp_path / "no-t3"))
-    assert post(visit("acme"), "/api/thread", {"thread": "thread-bakery"})[1]["context"]["compact"] is False
+    server = visit("acme")
+    assert post(server, "/api/thread", {"thread": "thread-bakery"})[1]["context"]["compact"] is False
+    assert [row["compact"] for row in post(server, "/api/active", {})[1]["threads"]] == [False]

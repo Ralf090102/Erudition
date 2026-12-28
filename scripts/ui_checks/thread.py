@@ -292,8 +292,8 @@ def check_a_name_turns_nothing_around_it(site: Callable[..., Site], shots: Path)
 def check_the_routine_commands(site: Callable[..., Site], shots: Path) -> None:
     """A button at the end of the open list says how many there are and
     brings them, muted, to their places by time. It says so while it asks and
-    when it can't. A closed list never asks; both choices outlive a reload
-    (v21/04)."""
+    when it can't, and then asks again by itself too. A closed list never
+    asks; both choices outlive a reload (v21/04)."""
     s = site(shop, page_world)
     page = s.beside(SHOP)
     page.locator(".change").wait_for()
@@ -326,13 +326,20 @@ def check_the_routine_commands(site: Callable[..., Site], shots: Path) -> None:
     assert routine.get_attribute("aria-expanded") == "true"
     assert told() == ["./open.sh failed", "make build", *closed] and inner_texts(routine) == ["Hide routine commands"]
     page.locator("#story").screenshot(path=shots / "routine-loading.png")
-    held.pop().fulfill(status=500, json={"error": "Something went wrong"})
+    failure = {"status": 500, "json": {"error": "Something went wrong"}}
+    held.pop().fulfill(**failure)
+    page.unroute("**/api/routine")
+    page.route("**/api/routine", lambda route: route.fulfill(**failure))
     page.get_by_text("The routine commands couldn't be loaded.").wait_for()
-    s.trouble[:] = [text for text in s.trouble if "500" not in text]
     assert "Something went wrong" in aloud.inner_text() and inner_texts(routine) == ["Hide routine commands"] and "Loading" not in last.inner_text()
     every_look(page, "routine-failed", shots)
     page.unroute("**/api/routine")
+    page.route("**/api/routine", held.append)
     page.locator("#story").get_by_role("button", name="Try again").click()
+    soon(page, lambda: len(held) == 1 and inner_texts(aloud) == ["Loading"])
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
+    held.pop().continue_()
+    page.unroute("**/api/routine")
     whole = ["./open.sh failed", "cat menu.py | head", "grep x menu.py", "make build", "ls -la", *closed]
     soon(page, lambda: told() == whole)
     times = inner_texts(rows.locator("> .at"))
@@ -423,7 +430,7 @@ def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -
     the largest first, each as the Story names it with its tokens at the right
     edge, whose unit a screen reader hears at each and a line below says.
     They are asked for when it is opened, and again while it stands open
-    and the thread goes on (v21/13)."""
+    and the thread goes on (v21/13), or by itself after the server failed."""
     s = site(shop, page_world)
     page = s.beside(SHOP)
     page.locator(".change").wait_for()
@@ -452,18 +459,25 @@ def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -
     page.keyboard.press("Enter")
     soon(page, lambda: len(held) == 1 and inner_texts(aloud) == ["Loading"])
     page.locator("#story").screenshot(path=shots / "unnamed-loading.png")
-    held.pop().fulfill(status=500, json={"error": "Something went wrong"})
+    failure = {"status": 500, "json": {"error": "Something went wrong"}}
+    held.pop().fulfill(**failure)
+    page.unroute("**/api/unnamed")
+    page.route("**/api/unnamed", lambda route: route.fulfill(**failure))
     page.get_by_text("The list couldn't be loaded.").wait_for()
-    s.trouble[:] = [text for text in s.trouble if "500" not in text]
     assert "Something went wrong" in aloud.inner_text() and rows.count() == 0 and focused(page) == line.get_attribute("data-k")
     every_look(page, "unnamed-failed", shots)
     page.unroute("**/api/unnamed")
-    asked.clear()
+    page.route("**/api/unnamed", held.append)
     page.locator("#story .unnamed").get_by_role("button", name="Try again").click()
+    soon(page, lambda: len(held) == 1 and inner_texts(aloud) == ["Loading"])
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
+    asked.clear()
+    held.pop().continue_()
+    page.unroute("**/api/unnamed")
     whole = ["Oven 12k tokens \u2248", "Bakery 6k tokens \u2248", "menu.py \u00b7 Shop-Site 2k tokens \u2248",
              long.rpartition("/")[2] + " \u00b7 \u2026/tickets/a-ticket-with-a-rather-long-name 500 tokens \u2248", "plan.md \u00b7 specs/v2 100 tokens \u2248"]
     soon(page, lambda: [squeeze(text) for text in inner_texts(rows)] == whole)
-    assert inner_texts(aloud) == [""] and len(asked) == 1
+    assert inner_texts(aloud) == [""]
     key = page.locator("#story .unnamed p", has_text="In tokens. \u2248: Erudition's estimate.")
     assert key.is_visible() and rows.locator(".mark").first.get_attribute("title") == "Erudition's estimate"
     assert inner_texts(rows.get_by_role("link")) == ["Oven", "Bakery"]
@@ -476,19 +490,19 @@ def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -
     every_look(page, "unnamed", shots)
     peeks(page, rows.get_by_role("link", name="Oven"), "Oven", "It stays hot for an hour.")
     page.wait_for_timeout(6_000)
-    assert len(asked) == 1, "asked again for a thread that stands still"
+    assert not asked, "asked again for a thread that stands still"
 
     log.tool("Read", {"file_path": str(repo / "menu.py")}, "x", 90_000)
     save(s.vault, log)
     page.get_by_text("read again since").wait_for(timeout=8_000)
     assert squeeze(rows.nth(2).inner_text()) == "menu.py \u00b7 Shop-Site \u00b7 read again since 2k tokens \u2248" and page.get_by_text("read again since").count() == 1
-    assert style(page.get_by_text("read again since"), "color") == muted and len(asked) == 2
+    assert style(page.get_by_text("read again since"), "color") == muted and len(asked) == 1
     every_look(page, "unnamed-again", shots)
     line.click()
     log.tool("Read", {"file_path": str(repo / "README.md")}, "x", 90_100)
     save(s.vault, log)
     page.locator("#story li", has_text="Read README.md").wait_for(timeout=8_000)
-    assert len(asked) == 2 and page.locator("#story details[open]").count() == 0, "a closed list was asked for"
+    assert len(asked) == 1 and page.locator("#story details[open]").count() == 0, "a closed list was asked for"
 
     said = {"unnamed": 1}
     answers(page, "/api/thread", lambda document: [event.update(said) for event in document["story"]["events"] if "unnamed" in event])
@@ -505,20 +519,57 @@ def check_what_a_summary_does_not_name(site: Callable[..., Site], shots: Path) -
     assert compactions.count() == 2
 
 
+def check_a_daily_that_cant_be_read_is_told_beside_a_thread(site: Callable[..., Site], shots: Path) -> None:
+    """Its item is no draft: the page drew it as one and broke. What was
+    typed for a draft isn't called gone while nobody can say so."""
+    s = site(shop, page_world)
+    for at in ("", "#/", "#/waiting", "#/project/01-Projects/Bakery/Bakery.md"):
+        page = s.beside("thread-shop")
+        answers(page, "/api/project", lambda answer: answer["waiting"].update(items=[item for item in answer["waiting"]["items"] if item["kind"] == "draft"]))
+        go(page, at) if at else None
+        page.locator("[data-k^='edit d']").first.click()
+        page.get_by_label("What happened").fill("Typed for it")
+        page.get_by_label("What happened").blur()
+        errors: list[str] = []
+        page.on("pageerror", lambda error, errors=errors: errors.append(str(error)))
+        unread = {"kind": "error", "title": "Couldn't read a Daily note that may hold drafts", "detail": "Another program holds it.", "account": "", "note": None}
+        answers(page, "/api/thread", lambda answer, unread=unread: answer.update(drafts=[unread]))
+        answers(page, "/api/home", lambda answer, unread=unread: [
+            answer[part].update(items=[item for item in answer[part]["items"] if item["kind"] != "draft"] + [unread]) for part in ("needs_you", "waiting")])
+        answers(page, "/api/project", lambda answer, unread=unread: answer["waiting"].update(items=[unread]))
+        poll(page)
+        page.get_by_text("Couldn't read a Daily note that may hold drafts").first.wait_for(timeout=8_000)
+        assert page.get_by_label("What happened").input_value() == "Typed for it"
+        assert not page.get_by_text("This is gone").count() and not errors, errors
+        page.screenshot(path=shots / f"unread-daily-{len(at)}.png")
+        close_tab(page)
+
+
+def stays_unknown(page: Page) -> None:
+    """No server tells of such a thread, and that isn't the news that it is gone."""
+    for _ in range(3):
+        with page.expect_response("**/api/changes"):
+            page.clock.fast_forward(1_000)
+        settled(page)
+    assert page.get_by_text("Erudition doesn't know what runs in this thread.").count() == 1
+    assert page.get_by_text("couldn't be loaded").count() == 0
+
+
 def check_a_thread_without_a_story_says_why(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     page = s.beside("thread-nobody")
     page.get_by_text("Erudition doesn't know what runs in this thread.").wait_for()
     assert page.locator("#needs").count() == 1, "the drafts are known all the same"
+    stays_unknown(page)
+    assert page.locator("#needs").count() == 1
     threadpage.bind(s.vault, "thread-new", str(s.vault.parent / "home/.claude/projects/-code/44444444-2222-4333-8444-555555555555.jsonl"))
     new = s.beside("thread-new")
     new.get_by_text("This thread has just started.").wait_for()
     go(s.page, "#/thread")
     s.page.get_by_text("This tab was opened without a thread.").wait_for()
     answers(page, "/api/thread", lambda said: said.update(problems=[{"part": "story", "message": "disk full"}]))
-    go(page, "#/log")
-    go(page, "#/thread")
-    page.get_by_text("The story couldn't be read. disk full").wait_for()
+    page.clock.fast_forward(10_000)
+    page.get_by_text("The story couldn't be read. disk full").wait_for(timeout=4_000)
 
 
 def check_objectives_tick_and_undo(site: Callable[..., Site]) -> None:
@@ -640,7 +691,7 @@ def check_a_reword_that_was_only_opened_leaves_nothing_of_a_note_that_is_gone(si
     page.get_by_role("button", name="Reword").click()
     page.get_by_role("button", name="Cancel").focus()
     drawn_after(page, (s.vault / BAKERY).unlink)
-    objective(page, "Second").wait_for(state="hidden")
+    objective(page, "Third").wait_for(state="hidden")
     assert page.get_by_text("This is gone.").count() == 0 and page.locator(".edit").count() == 0
 
 
@@ -1121,6 +1172,7 @@ def check_a_thread_the_account_may_not_see_shows_nothing_of_it(site: Callable[..
     page.get_by_text("Erudition doesn't know what runs in this thread.").wait_for()
     assert page.locator(".thread-panel, #fills, #story").count() == 0
     assert "Plan the beds" not in (page.locator("#app").text_content() or "")
+    stays_unknown(page)
 
 
 def check_the_breakdown_opens_as_the_setting_says(site: Callable[..., Site]) -> None:
@@ -1789,7 +1841,7 @@ def opened(page: Page, name: str) -> None:
     page.locator(".how .turn").filter(has=page.locator(".group .name", has_text=name)).locator(":scope > .line .twisty").click()
 
 
-NEWEST = [("Read \u00b7 {code}/Shop-Site/specs/v2/plan.md \u00d72", "the model \u00b7 declared: when planning, version"),
+NEWEST = [("Read \u00b7 ./specs/v2/plan.md \u00d72", "the model \u00b7 declared: when planning, version"),
           ("Edit \u00b7 01-Projects/Bakery/Bakery.md", "the model"), ("The rest (6)", "")]
 FIRST = [("Your prompt \u00b7 Plan the holiday menu and its prices", "you"), ("UserPromptSubmit \u00d72", "hook: UserPromptSubmit"),
          ("cat \u00b7 board.md", "the model \u00b7 hinted by Erudition \u00b7 declared: when planning, version"),
@@ -1810,21 +1862,18 @@ def check_how_it_got_here(site: Callable[..., Site]) -> None:
     toggles = page.locator(".how .turn > .line .twisty")
     assert [toggle.get_attribute("aria-expanded") for toggle in toggles.all()] == ["true", "false", "false"]
 
-    def told(turn: int) -> list[tuple[str, str]]:
-        code = str(s.vault.parent / "code").replace("\\", "/")
-        return [(line.replace(code, "{code}"), under) for line, under in told_rows(page, turn)]
-
-    assert told(0) == NEWEST, told(0)
+    assert told_rows(page, 0) == NEWEST, told_rows(page, 0)
+    assert page.locator(".how a", has_text="plan.md").count() == 0, "a file of the repo is no note"
     opened(page, "Plan the holiday")
-    assert told(1) == FIRST, told(1)
+    assert told_rows(page, 1) == FIRST, told_rows(page, 1)
     for turn in page.locator(".how .turn").all()[:2]:
         parts = turn.locator(":scope > .tree > li > .line").evaluate_all("lines => lines.map(line => Number(line.dataset.tokens))")
         assert sum(parts) == int(turn.locator(":scope > .line").get_attribute("data-tokens") or 0) > 0, parts
     page.locator(".how .twisty", has_text="grep").click()
     files = page.locator(".how li", has=page.locator(".twisty", has_text="grep")).last.locator(":scope > .tree .name")
-    assert [Path(name).name for name in inner_texts(files)] == ["menu.py", "form.py", "cakes.py"], inner_texts(files)
+    assert inner_texts(files) == ["./menu.py", "./form.py", "./cakes.py"] and files.first.locator(".head").count() == 0, inner_texts(files)
     opened(page, "And the photos")
-    assert told(0) == [] and told(1) == FIRST, "a turn a person folded stays folded"
+    assert told_rows(page, 0) == [] and told_rows(page, 1) == FIRST, "a turn a person folded stays folded"
     said = squeeze(page.locator(".how .key").inner_text())
     assert said == ("\u2248 is Erudition's guess: a file named earlier is likely what led there. What a subagent read stays in its own window."), said
 
@@ -1949,10 +1998,14 @@ def check_the_states_of_how_it_got_here(site: Callable[..., Site]) -> None:
     held.pop().fulfill(status=500, json={"error": "The transcript can't be read"})
     page.get_by_text("How it got here couldn't be read.").wait_for()
     assert page.get_by_text("The transcript can't be read.").count() == 1
+    page.get_by_role("button", name="Try again").click()
+    page.get_by_text("Reading how it got here\u2026").wait_for(timeout=1_000)
+    soon(page, lambda: len(held) == 1)
+    held.pop().fulfill(status=500, json={"error": "The transcript can't be read"})
+    page.get_by_text("How it got here couldn't be read.").wait_for()
     page.get_by_role("button", name=WHAT).click()
     page.locator("#fills .free").wait_for()
     page.get_by_role("button", name=HOW).click()
-    page.get_by_role("button", name="Try again").click()
     page.get_by_text("Reading how it got here\u2026").wait_for(timeout=1_000)
     soon(page, lambda: len(held) == 1)
     held.pop().continue_()
@@ -1965,12 +2018,14 @@ def check_the_states_of_how_it_got_here(site: Callable[..., Site]) -> None:
 
 
 def check_how_it_got_here_says_what_started_a_turn_and_what_it_leaves_out(site: Callable[..., Site]) -> None:
-    """42 turns, the newest three a relayed message with 70 files read, a
-    background task's report and one with no words of its own."""
+    """43 turns, the newest four a relayed message with 70 files read, a
+    background task's report, one with no words of its own and a notice that
+    T3 Code wrote."""
     def long(vault: Path) -> page_world.Transcript:
         log = led(vault)
         for n in range(37):
             log.prompt(f"Step {n}")
+        log.prompt("Pull request #4 (https://example.com/pull/4) was closed without merging, so T3 Code stopped watching it.")
         attach(log, type="queued_command", prompt="<task-notification>\n<task-id>a1</task-id>\n</task-notification>",
                commandMode="task-notification", origin={"kind": "task-notification"})
         attach(log, type="queued_command", prompt="<task-notification>\n<summary>The oven is hot</summary>\n</task-notification>",
@@ -1982,10 +2037,11 @@ def check_how_it_got_here_says_what_started_a_turn_and_what_it_leaves_out(site: 
 
     s, page = how_open(site, world=lambda vault: (led_world(vault), save(vault, long(vault)))[0])
     heads = [head.split(" ", 1)[1].split(" item")[0].rsplit(" ", 1)[0] for head in turn_heads(page)]
-    assert heads[:4] == ["Another thread: Photos", "Background task: The oven is hot", "Background task", "You: Step 36"], heads[:4]
+    assert heads[:5] == ["Another thread: Photos", "Background task: The oven is hot", "Background task",
+                         "T3 Code: Pull request #4 (https://example.com/pull/4) was closed wit\u2026", "You: Step 36"], heads[:5]
     assert len(heads) == 40, len(heads)
     assert page.locator(".how .turn").first.get_by_text("12 more not listed", exact=True).count() == 1, page.locator(".how .turn").first.inner_text()[-200:]
-    assert page.locator(".how").get_by_text("3 earlier turns not listed", exact=True).count() == 1
+    assert page.locator(".how").get_by_text("4 earlier turns not listed", exact=True).count() == 1
 
 
 def check_how_it_got_here_is_of_the_thread_that_shows(site: Callable[..., Site]) -> None:
@@ -2092,12 +2148,13 @@ LONG_CALL = "Read every order of the last nine years and say which cakes were as
 def delegating(vault: Path) -> page_world.Transcript:
     """A session with a subagent of each kind in its last two turns, their
     results far smaller than the file it read beside them. One is in the
-    background, and one stands still since long."""
+    background, one stands still since long, and one is a skill's."""
     log = led(vault)
     log.prompt("Look into the rest")
     log.tool("Read", {"file_path": "every-order.txt"}, "x" * 40_000, 53_900)
     for says in ("Survey the forms", LONG_CALL, "Read every photo"):
         log.tool("Agent", {"description": says, "prompt": "p"}, "x" * 100, 64_000)
+    page_world.called(log, "toolu_skill", "Skill", {"skill": "tidy"}, "x" * 100, 64_050, {"status": "forked", "agentId": "j", "commandName": "tidy"})
     page_world.launched(log, "toolu_oven", "h", "Look at the oven", tokens=64_100)
     log.add("assistant", timestamp="2026-03-10T07:05:00.000Z", message={"model": page_world.MODEL, "usage": {"input_tokens": 64_200}, "content": [
         {"type": "tool_use", "id": "toolu_gone", "name": "Agent", "input": {"description": "Count the trays", "prompt": "p"}}]})
@@ -2128,6 +2185,14 @@ def subagents_world(vault: Path) -> None:
     page_world.subagent(transcript, "h", code, [code / "oven.py"], "toolu_oven", 31_000)
     stands = page_world.subagent(transcript, "i", code, [code / "trays.py"], "toolu_gone", 11_000)
     os.utime(stands, (ui_world.NOW.timestamp() - 40 * 60,) * 2)
+    called_at = next(json.loads(line)["timestamp"] for line in log.lines if "toolu_skill" in line)
+    began_at(page_world.subagent(transcript, "j", code, [code / "shelf.py"], "", 12_000), called_at)
+
+
+def began_at(transcript: Path, when: str) -> None:
+    """Has a made-up transcript begin at this time in place of 07:00."""
+    text = transcript.read_text(encoding="utf-8")
+    transcript.write_text(text.replace("2026-03-10T07:00:00.000Z", when), encoding="utf-8", newline="\n")
 
 
 def windows_of(page: Page, name: str) -> list[str]:
@@ -2166,6 +2231,7 @@ def check_a_subagents_row_has_its_own_window(site: Callable[..., Site]) -> None:
     assert many.locator("li").count() == 60 and many.get_by_text("3 more not listed", exact=True).count() == 1
     assert under(page, "Taste them all") == "still running" and under(page, "Look at the oven") == "the model \u00b7 still running"
     assert under(page, "Count the trays") == "no end known" and under(page, "Survey the forms") == "the model"
+    assert windows_of(page, "Skill \u00b7 tidy") == ["its own window: 12k tokens at most, read 1 file"]
     assert windows_of(page, "Taste them all") == ["its own window: 9k tokens at most, read 1 file"]
     assert page.locator(".how .turn").first.locator(":scope > .tree > li").last.locator(".name").first.inner_text() == "Agent \u00b7 Taste them all"
     assert page.locator(".how > *").last.get_attribute("class") == "small muted key"
@@ -2289,7 +2355,8 @@ def check_subagents_from_before_the_last_compaction_are_one_line(site: Callable[
         log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 4_000, 20_000)
         save(vault, log)
         for n, call in enumerate([*calls, ""]):
-            page_world.subagent(vault.parent / f"home/.claude/projects/-code/{TALK}.jsonl", str(n), vault.parent / "code/Shop-Site", [], call)
+            alone = page_world.subagent(vault.parent / f"home/.claude/projects/-code/{TALK}.jsonl", str(n), vault.parent / "code/Shop-Site", [], call)
+        alone.write_text(alone.read_text(encoding="utf-8").replace("T07:", "T08:"), encoding="utf-8", newline="\n")
 
     for count, says in ((1, "1 subagent from before the last compaction isn't listed"), (3, "3 subagents from before the last compaction aren't listed")):
         s, page = how_open(site, world=lambda vault, count=count: world(vault, count))
@@ -2381,7 +2448,7 @@ def check_the_subagents_rows_at_every_width(site: Callable[..., Site], shots: Pa
             cut = page.evaluate("""() => { const right = document.querySelector('.how').getBoundingClientRect().right + 1;
                 return [...document.querySelectorAll('.how .own span:not(.chevron, .leaf, .name)')]
                     .filter(el => el.getBoundingClientRect().right > right || el.scrollWidth > el.clientWidth + 1).map(el => el.textContent); }""")
-            assert cut == [] and page.locator(".how .own").count() == 9, (width, cut)
+            assert cut == [] and page.locator(".how .own").count() == 10, (width, cut)
             if width >= 760:
                 panel, story, side = (page.locator(f".sheet > {at}").bounding_box() for at in (".thread-panel", "#story", ".thread-side"))
                 gaps = [below["y"] - above["y"] - above["height"] for above, below in ((panel, story), (story, side))]
@@ -2450,6 +2517,29 @@ def check_the_split_and_how_it_got_here_follow_the_thread(site: Callable[..., Si
     page.locator(".how .turn", has_text="You: Now the invoices").wait_for(timeout=WITHIN)
     page.wait_for_timeout(3_000)
     assert count("/api/split") == count("/api/load-tree") == 1, asked
+
+
+def check_how_it_got_here_is_asked_again_once_it_is_known_what_fills_the_thread(site: Callable[..., Site]) -> None:
+    """How large the summary of a compaction is comes from that answer, which
+    can take as long as the agent's program: here longer than the page waits
+    from one look at how it got here to the next."""
+    s = site(led_world, page_world, split_after=3600)
+    page = s.beside(SHOP)
+    page.locator(KNOWN).wait_for(timeout=12_000)
+    page.get_by_role("button", name=HOW).click()
+    page.locator(".how .turn").first.wait_for()
+    page.wait_for_timeout(5_000)
+    asked, held = requests_of(page), list[Route]()
+    looks = lambda: [path for _, path in asked].count("/api/load-tree")  # noqa: E731
+    page.route("**/api/split", held.append)
+    log = led(s.vault)
+    log.compaction(167_000, 12_000)
+    save(s.vault, log)
+    soon(page, lambda: looks() == 1 and len(held) == 1)
+    page.wait_for_timeout(6_000)
+    assert looks() == 1, "nothing is new meanwhile"
+    held[0].continue_()
+    soon(page, lambda: looks() == 2)
 
 
 

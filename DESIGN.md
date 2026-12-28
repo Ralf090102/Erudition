@@ -515,8 +515,10 @@ What changes by itself never moves under a person: while one types, selects, hol
 - **Buttons:** plain is outlined in the text colour, 4 px corners, 8 by 12 px, Montserrat 12/600. One filled accent button a view at most, for the view's one action. Compact is always plain.
 - **A question before an action** stands in place, on its own line above two plain buttons; Escape and Not now lead back to the button.
 - **A button that loads what it opens** reads "Loading" until it is there. A failure is said under the list, which stays.
-- **Bar over the page:** `error` when Erudition has stopped or another program has its address, `panel` with `panel-text` when it was updated and waits for the person's text.
+- **Bar over the page:** `error` when Erudition has stopped or another program has its address, `panel` with `panel-text` when it was updated, an update that this tab saw begin installs, or the account's access may have changed, and it waits for the person's text.
+- **Page seen from another machine:** a strip on top with the host's name and the link back.
 - **Card:** surface, a 1 px border, 8 px corners, 16 px padding.
+- **Group card:** a thread card with a twisty before its name. Open, it spans the row and holds its threads' cards on the canvas colour. No divider of its own.
 - **Panel:** the contrasting region, 18 px padding, one a view.
 - **Context bar:** 10 px high, 2 px gaps between five parts, then the hatched reserve; a legend under it.
 - **Timeline:** a 1 px line with 9 px dots, the time in a 50 px mono column; the newest dot is filled with the accent, the rest are rings.

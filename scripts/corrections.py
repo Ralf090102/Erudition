@@ -50,11 +50,6 @@ WORDS = (
     "never ?mind", "mistake", "incorrect", "keep", "just",
 )
 _WORDS = re.compile(r"\b(?:" + "|".join(WORDS).replace("'", "['’]?") + r")\b", re.IGNORECASE)
-# platform: T3 Code writes these into a thread as user turns, without the line that marks a relayed one (2026-12-23).
-_T3_WROTE = re.compile(
-    r"Delegated task |The thread you launched, \[|(?:Update on pull|Pull) request #\d+ \(https?://|"
-    r"Note: the T3 server restarted|Continue where you left off\. Your last turn|The user linked |Context handoff \("
-)
 _SLASH_COMMAND = re.compile(r"/[a-z][\w:.-]*(?=\s|\Z)")
 # platform: what T3 Code puts beside a mention or a quote; in a quote only `comment` is the user's.
 _MENTION = re.compile(r"<t3_context\b[\s\S]*?</t3_context>")
@@ -132,12 +127,11 @@ def _user_text(record: dict) -> tuple[str, list[str]]:
                    for b in content]
     elif isinstance(content, str):
         content = own_words(content)
-    return transcript._prompt_text(content), quoted
+    return transcript.message_of(transcript._prompt_text(content)), quoted
 
 
 def _typed(text: str, cwd: str) -> bool:
-    return not (transcript.is_relayed(text) or transcript.is_no_request(text) or _T3_WROTE.match(text)
-                or _SLASH_COMMAND.match(text) or _TEMP.match(f"{cwd}/"))
+    return transcript._asked_by_the_user(text) and not (_SLASH_COMMAND.match(text) or _TEMP.match(f"{cwd}/"))
 
 
 def prompts_in(path: Path) -> Iterator[Prompt]:

@@ -1,0 +1,11 @@
+{
+  "name": "an Undo that is refused after the person went to another view says so there",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "press", "tab": 0, "k": "objective 01-Projects/Bakery/Bakery.md - [ ] Clean the oven", "then": 0.5},
+    {"do": "go", "tab": 0, "at": "#/waiting"},
+    {"do": "net", "tab": 0, "on": "write", "how": "refused", "status": 500, "then": 0},
+    {"do": "press", "tab": 0, "k": "toast 1"}
+  ]
+}

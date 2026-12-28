@@ -1,0 +1,9 @@
+{
+  "name": "a session of the work account starts in the owner's open thread",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "bind", "thread": "thread-garden", "account": "acme"},
+    {"do": "wait", "then": 4}
+  ]
+}

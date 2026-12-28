@@ -5,19 +5,28 @@ does with its login, reloads and closed tabs is checked in scripts/ui_check.py."
 
 from __future__ import annotations
 
+import ast
+import contextlib
+import dataclasses
 import datetime as dt
 import functools
+import gc
 import http.client
 import itertools
 import json
 import os
 import re
+import secrets
 import signal
 import socket
+import ssl
+import struct
 import subprocess
 import sys
 import threading
 import time
+import uuid
+import weakref
 from pathlib import Path
 
 import pytest
@@ -26,16 +35,20 @@ import erudition
 import pace
 import page_world
 import ui_world
-from erudition import doctor, home, ui
+from erudition import accesspage, doctor, door, home, logline, tailscale, ui, updates
 from erudition.access import write_lock
 from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
 
 CHILD = """\
-import json, os, sys
+import json, os, signal, sys
+if "UI_PID" in os.environ:
+    with open(os.environ["UI_PID"], "w", encoding="utf-8") as told:
+        told.write(str(os.getpid()))
 if "UI_WORLD_CLOCK" in os.environ:
     import ui_world
     ui_world.shift_clock()
-from erudition import ui
+from erudition import tailscale, ui
+tailscale.installed = lambda: None
 ui.PORTS = range(*json.loads(os.environ["UI_PORTS"]))
 if "UI_WATCHED" in os.environ:
     def note(event, args):
@@ -45,7 +58,11 @@ if "UI_WATCHED" in os.environ:
     watched = os.open(os.environ["UI_WATCHED"], os.O_CREAT | os.O_APPEND | os.O_WRONLY)
     sys.addaudithook(note)
 limits, doctor, argv = (json.loads(arg) for arg in sys.argv[1:])
-sys.exit(ui.run(argv, ui.Limits(**limits), tuple(doctor) or ui.DOCTOR))
+way = None
+if "UI_TAILNET" in os.environ:
+    import ui_world
+    way = ui_world.its_way()
+sys.exit(ui.run(argv, ui.Limits(**limits), tuple(doctor) or ui.DOCTOR, way))
 """
 STUB = """\
 import os, sys
@@ -56,6 +73,14 @@ with open(os.environ["STUB_LOG"] + ".env", "a", encoding="utf-8") as f:
 print(os.environ.get("STUB_PRINTS", "{}"))
 sys.exit(1)
 """
+
+
+STARTER = """\
+import subprocess, sys
+sys.exit(subprocess.call([sys.executable, *sys.argv[1:]]))
+"""
+"""Python as Windows has it in a virtual environment: the program that is
+started starts the real one and ends when that has ended."""
 
 
 class Taken:
@@ -83,6 +108,18 @@ class Taken:
     def __exit__(self, *_: object) -> None:
         for listener in self.sockets:
             listener.close()
+
+
+def taken_from_the_dead(port: int) -> contextlib.AbstractContextManager:
+    """Another program listens on the port of a server that was killed, as
+    soon as there is a way to."""
+    until = time.monotonic() + 5
+    while time.monotonic() < until:
+        with contextlib.suppress(OSError):
+            return Taken(port)
+        time.sleep(0.05)
+    # platform: Windows gives a port that a server had for itself to nobody while an end of a connection to it is left, which can be minutes.
+    return contextlib.nullcontext()
 
 
 def claimed(blocks: list[range], locks: range) -> tuple[socket.socket, range]:
@@ -123,20 +160,34 @@ def keeps_a_port_of_its_own(vault: Path) -> None:
 class Ui:
     """One `erudition ui` process and a client that knows its link."""
 
-    def __init__(self, tmp: Path, *argv: str, cwd: Path | None = None, real_doctor: bool = False, **limits: float):
+    def __init__(self, tmp: Path, *argv: str, cwd: Path | None = None, real_doctor: bool = False,
+                 env: dict[str, str] | None = None, starter: bool = False, **limits: float):
         stub = tmp / "stub.py"
         stub.write_text(STUB, encoding="utf-8")
-        self.log = tmp / "doctor-runs.txt"
+        self.log, self.told = tmp / "doctor-runs.txt", tmp / f"server-{secrets.token_hex(4)}.pid"
         command = [] if real_doctor else [sys.executable, str(stub)]
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
         self.process = subprocess.Popen(
-            [sys.executable, "-c", CHILD, json.dumps({"tick": 0.05, **limits}), json.dumps(command),
+            [sys.executable, *(["-c", STARTER] if starter else []), "-c", CHILD, json.dumps({"tick": 0.05, **limits}), json.dumps(command),
              json.dumps(argv or ["--no-open"])],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", cwd=cwd or tmp,
-            env={"UI_PORTS": json.dumps(OWN_PORTS), **os.environ, "STUB_LOG": str(self.log), "PYTHONIOENCODING": "utf-8"},
+            env={"UI_PORTS": json.dumps(OWN_PORTS), **(env or os.environ), "STUB_LOG": str(self.log), "UI_PID": str(self.told), "PYTHONIOENCODING": "utf-8"},
             creationflags=flags)
         self.link, self.key, self.port = "", "", 0
         self.said: list[str] = []
+
+    @property
+    def pid(self) -> int:
+        """The server's own number, as it says it. `process` can be a starter."""
+        return int(self.told.read_text(encoding="utf-8"))
+
+    def kill(self) -> None:
+        """Ends the server as a crash does, and with it what started it."""
+        if self.process.poll() is None:
+            with contextlib.suppress(OSError, ValueError):
+                os.kill(self.pid, signal.SIGTERM if sys.platform == "win32" else signal.SIGKILL)
+        self.process.kill()
+        self.process.wait(10)
 
     def ready(self) -> Ui:
         seen = self.said
@@ -207,13 +258,13 @@ class Ui:
         return self.process.wait(within)
 
 
-def result_from(vault: Path, hours_ago: float, failed: bool = True) -> None:
+def result_from(vault: Path, hours_ago: float, failed: bool = True, account: str = "personal", host: str = ui_world.HOST) -> None:
     """This machine's doctor result, dated from the real clock the server uses."""
     stamp = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=hours_ago)).strftime(doctor.CACHE_TIME)
     checks = [ui_world.check("skills", "fail" if failed else "ok", "not linked: recipes", "erudition bootstrap")]
-    doctor.write_cache(vault, "personal", {
-        "schema": 1, "erudition": "0.13.0", "generated_at": stamp, "checks": checks, "host": ui_world.HOST,
-        "scope": None, "vault": str(vault), "failed": failed})
+    doctor.write_cache(vault, account, {
+        "schema": 1, "erudition": "0.13.0", "generated_at": stamp, "checks": checks, "host": host,
+        "scope": None if account == "personal" else account, "vault": str(vault), "failed": failed})
 
 
 @pytest.fixture
@@ -224,19 +275,23 @@ def vault(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def start(tmp_path, vault):
+def start(request, tmp_path, vault):
     started: list[Ui] = []
 
     def _start(*argv: str, **options) -> Ui:
-        started.append(Ui(tmp_path, *argv, **options))
+        started.append(Ui(tmp_path, *argv, starter=getattr(request, "param", False), **options))
         return started[-1]
 
     yield _start
     for running in started:
-        running.process.kill()
-        running.process.wait(10)
+        running.kill()
         if running.process.stdout:
             running.process.stdout.close()
+
+
+EITHER_WAY = pytest.mark.parametrize("start", [False, True], indirect=True, ids=["started itself", "by a starter"])
+"""For a test that asks which process the server is, or whether that ended:
+on Windows, inside a virtual environment, it isn't the one that was started."""
 
 
 def state(vault: Path) -> dict:
@@ -373,12 +428,13 @@ def test_a_burst_of_connections_waits_for_its_turn(vault):
 # --- one server per vault -----------------------------------------------------------
 
 
+@EITHER_WAY
 def test_a_second_start_gives_a_new_link_to_the_running_server(start, vault):
     first = start().login()
     second = start().ready()
     assert second.ends() == 0 and second.port == first.port and second.link != first.link
     assert second.use_link()[0] == 200
-    assert state(vault)["pid"] == first.process.pid
+    assert state(vault)["pid"] == first.pid
     first.home()
 
 
@@ -427,15 +483,42 @@ def test_the_second_of_two_starts_waits_for_the_first_to_be_findable(vault, monk
     assert len(made) == 1
 
 
+@EITHER_WAY
 def test_a_killed_server_is_replaced(start, vault):
     dead = start().ready()
-    dead.process.kill()
-    dead.process.wait(10)
-    assert state(vault)["pid"] == dead.process.pid
+    dead.kill()
+    assert state(vault)["pid"] == dead.pid
     start().login().home()
-    assert state(vault)["pid"] != dead.process.pid
+    assert state(vault)["pid"] != dead.pid
 
 
+@pytest.mark.parametrize("by_link", [False, True], ids=["in a terminal", "by a link that is asked for"])
+def test_a_start_after_a_kill_takes_as_long_as_one_where_no_server_was(start, vault, monkeypatch, by_link):
+    """The best of three each, by turns, so both have the machine as it is.
+    Asking the dead server cost 2.5 s and 5 s on Windows, whatever the machine.
+    `launch_server` starts the real server here, but in this test's ports."""
+    servers: list[Ui] = []
+    monkeypatch.setattr(ui.launch, "launch_server", lambda _: servers.append(start("--background")))
+
+    def seconds() -> float:
+        begun = time.monotonic()
+        if by_link:
+            ui.link_for(vault, "personal", None, begun + 60)
+        else:
+            servers.append(start().ready())
+        return time.monotonic() - begun
+
+    anew, after_a_kill = [], []
+    for _ in range(3):
+        anew.append(seconds())
+        servers[-1].kill()
+        after_a_kill.append(seconds())
+        servers[-1].kill()
+        (vault / ".erudition/ui.json").unlink()
+    assert min(after_a_kill) < 1.5 * min(anew) + 1, (anew, after_a_kill)
+
+
+@EITHER_WAY
 @pytest.mark.parametrize("theirs", [{"version": "0.1.0"}, {"protocol": None}, {"protocol": 3}])
 def test_a_server_of_another_version_is_replaced(start, vault, theirs):
     """0.13.0 wrote no protocol and 0.20.0, the last release, wrote 3, and
@@ -447,7 +530,7 @@ def test_a_server_of_another_version_is_replaced(start, vault, theirs):
     new = start().login()
     assert old.ends() == 0
     new.home()
-    assert state(vault)["pid"] == new.process.pid and state(vault)["version"] == erudition.__version__
+    assert state(vault)["pid"] == new.pid and state(vault)["version"] == erudition.__version__
 
 
 # --- one address --------------------------------------------------------------------------
@@ -483,8 +566,7 @@ def test_a_server_that_starts_again_has_the_same_address(start, vault):
     second = start().login()
     assert second.port == first.port
     second.home()
-    second.process.kill()
-    second.process.wait(10)
+    second.kill()
     third = start().login()
     third.home()
     assert third.port == first.port and kept_port(vault) == {"port": first.port}
@@ -596,23 +678,231 @@ def test_a_program_that_answers_nobody_holds_the_port_too(start, vault):
             connection.close()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="no SIGSTOP")
+def paused(pid: int, is_so: bool) -> None:
+    """Stops the process `pid` where it is, or lets it go on."""
+    if sys.platform != "win32":
+        os.kill(pid, signal.SIGSTOP if is_so else signal.SIGCONT)
+        return
+    import ctypes
+
+    # platform: Windows has no signal for it; what its Task Manager's "suspend" calls takes a handle with PROCESS_SUSPEND_RESUME.
+    kernel32, ntdll = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("ntdll")
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    handle = ctypes.c_void_p(kernel32.OpenProcess(0x0800, False, pid))
+    assert handle.value, ctypes.get_last_error()
+    assert (ntdll.NtSuspendProcess if is_so else ntdll.NtResumeProcess)(handle) == 0
+    kernel32.CloseHandle(handle)
+
+
+@EITHER_WAY
 def test_a_start_beside_a_server_that_is_slow_for_a_moment_gets_its_link(start, vault):
     """The machine is busy, or the process was paused: it is still this
     vault's server, and its address and logins stay."""
     old = in_background(start, vault)
     logins = used_logins(vault)
-    os.kill(old.process.pid, signal.SIGSTOP)
-    waking = threading.Timer(1.5, os.kill, (old.process.pid, signal.SIGCONT))
+    paused(old.pid, True)
+    waking = threading.Timer(1.5, paused, (old.pid, False))
     waking.start()
     try:
         beside = start(probe=0.5, port_wait=15).ready()
     finally:
         waking.join()
     assert beside.port == old.port and beside.ends() == 0
-    assert kept_port(vault) == {"port": old.port} and state(vault)["pid"] == old.process.pid
+    assert kept_port(vault) == {"port": old.port} and state(vault)["pid"] == old.pid
     assert logins and used_logins(vault) == logins
     assert old.home() and not any("taken" in line for line in beside.said)
+
+
+def test_that_nobody_listens_on_a_port_is_known_at_once():
+    """The best of five. A start knocks at its port several times, and each
+    knock took a quarter of a second on Windows, whatever the machine."""
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    took = []
+    for _ in range(5):
+        begun = time.monotonic()
+        assert not ui._is_held(port)
+        took.append(time.monotonic() - begun)
+    assert min(took) < ui._KNOCK_SECONDS / 2, took
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only there a full queue refuses, as a port nobody listens on does")
+def test_a_server_that_is_too_busy_to_take_a_connection_is_asked_again(vault):
+    """Its queue is full for a second. Taken for dead, it would be joined by another."""
+    server = ui.Server(ui_world.config(), ui.Limits(), ("true",))
+    path = vault / ".erudition/ui.json"
+    ui._write_state(path, server, "personal")
+    waiting: list[socket.socket] = []
+    try:
+        with contextlib.suppress(OSError):
+            while len(waiting) < 1000:
+                waiting.append(socket.create_connection(server.server_address[:2], timeout=0.3))
+        assert 0 < len(waiting) < 1000 and not ui._is_held(server.server_port)
+        serving = threading.Timer(1, server.serve_forever, (0.05,))
+        serving.start()
+        link = ui._running_link(path, ui.Limits(probe=15), "personal")
+        assert link is not None and link.startswith(f"http://127.0.0.1:{server.server_port}/")
+        server.shutdown()
+        serving.join()
+    finally:
+        for connection in waiting:
+            connection.close()
+        server.server_close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only there a full queue refuses, as a port nobody listens on does")
+def test_a_start_beside_a_paused_server_with_a_full_queue_gets_its_link(start, vault):
+    """It goes on after five seconds, longer than one question waits: the
+    start has the `probe` and the `port_wait` of a user's."""
+    old = in_background(start, vault)
+    paused(old.pid, True)
+    waiting: list[socket.socket] = []
+    waking = threading.Timer(5, paused, (old.pid, False))
+    try:
+        with contextlib.suppress(OSError):
+            while len(waiting) < 1000:
+                waiting.append(socket.create_connection(("127.0.0.1", old.port), timeout=0.3))
+        waking.start()
+        assert 0 < len(waiting) < 1000 and not ui._is_held(old.port)
+        beside = start().ready()
+    finally:
+        waking.join()
+        for connection in waiting:
+            connection.close()
+    assert beside.port == old.port and beside.ends() == 0
+    assert state(vault)["pid"] == old.pid and kept_port(vault) == {"port": old.port}
+    old.home()
+
+
+def test_a_start_does_not_wait_for_a_program_that_only_has_the_dead_servers_number(start, vault):
+    """Here this test's process has it, and nobody the port."""
+    says = {"pid": os.getpid(), "port": OWN_PORTS[0] + 7, "control": "x", "version": erudition.__version__, "protocol": ui.PROTOCOL, "account": "personal"}
+    ui_world.write(vault, ".erudition/ui.json", json.dumps(says))
+    begun = time.monotonic()
+    server = start().login()
+    assert time.monotonic() - begun < ui.Limits().port_wait / 2
+    assert state(vault)["pid"] == server.pid
+
+
+@pytest.mark.parametrize("began, may_be_asked, runs", [("another time", True, False), ("its own time", True, True), (None, True, True), ("another time", False, True)])
+def test_a_process_that_got_the_dead_servers_number_is_not_the_server(vault, monkeypatch, began, may_be_asked, runs):
+    """Windows gives a number away again at once: a new server had the dead
+    one's and waited two seconds for itself. A release before 0.25.0 wrote no
+    time, and a server that was started with more rights tells this one none:
+    there the number is all there is."""
+    if not may_be_asked:
+        monkeypatch.setattr(updates, "process_began", lambda _: updates.NOT_OURS)
+    says = {"pid": os.getpid(), "port": OWN_PORTS[0] + 7, "began": updates.process_began(os.getpid()) if began == "its own time" else began}
+    begun = time.monotonic()
+    assert ui._reach(says, 1) is None
+    assert (time.monotonic() - begun > 1) is (runs and sys.platform == "win32")
+    assert ui._leaving(says, ui.Limits())() is runs
+
+
+def test_a_server_is_asked_over_the_connection_it_took():
+    """One that was just killed takes a knock and refuses what comes a moment
+    later, which on Windows is tried again for two seconds. Here nobody
+    listens any more once a connection is taken."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    port, asked = listener.getsockname()[1], []
+
+    def answers_once() -> None:
+        taken, _ = listener.accept()
+        listener.close()
+        with taken, taken.makefile("rb") as lines:
+            asked.append(lines.readline())
+            taken.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 12\r\n\r\n{"ok": true}')
+            lines.read()
+
+    threading.Thread(target=answers_once, daemon=True).start()
+    begun = time.monotonic()
+    assert ui._ask({"pid": None, "port": port, "control": "x"}, "bind", 2, {}) == {"ok": True}
+    assert asked == [b"POST /control/bind HTTP/1.1\r\n"] and time.monotonic() - begun < 1
+
+
+@pytest.mark.parametrize("said", [b"", b"garbage\r\n\r\n", b"HTTP/1.1 200 OK\r\nContent-Length: 90\r\n\r\n{}", b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]",
+                                  b"HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\n\r\n{}"])
+def test_another_program_at_the_port_is_no_answer(said):
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        def answers() -> None:
+            taken, _ = listener.accept()
+            with taken:
+                taken.recv(65536)
+                taken.sendall(said)
+
+        threading.Thread(target=answers, daemon=True).start()
+        assert ui._ask({"pid": None, "port": listener.getsockname()[1], "control": "x"}, "bind", 2, {}) is None
+
+
+def _stops_nobody(start, vault: Path) -> None:
+    assert ui.stop_running(vault, 0.1) is None
+
+
+def _ends_the_others_logins(start, vault: Path) -> None:
+    file = ui.LoginFile(vault / ".erudition/ui-logins.json")
+    file.write({name * 64: ui.KeptLogin(ui.Login(account, "t-1"), time.time() + 60, 21650) for name, account in (("a", "acme"), ("b", "personal"))})
+    ui.tell_bound(vault, "personal", "t-1")
+    assert [kept.login.account for kept in file.read().values()] == ["personal"]
+
+
+def _knows_no_open_thread(start, vault: Path) -> None:
+    assert ui.thread_is_open(vault, "acme", "t-1") is False
+
+
+def _begins_a_server(start, vault: Path) -> None:
+    server = start().login()
+    server.home()
+    assert state(vault)["port"] == server.port
+
+
+@pytest.mark.parametrize("does", [_begins_a_server, _stops_nobody, _ends_the_others_logins, _knows_no_open_thread])
+@pytest.mark.parametrize("port", [65536, 70000, -1, 0, True, 10**30])
+def test_a_state_file_without_a_port_names_no_server(start, vault, port, does):
+    """Written by hand or by another program, for a process that runs."""
+    says = {"pid": os.getpid(), "port": port, "control": "x", "version": erudition.__version__, "protocol": ui.PROTOCOL, "account": "personal"}
+    path = ui_world.write(vault, ".erudition/ui.json", json.dumps(says))
+    assert ui._written_state(path) is None
+    does(start, vault)
+
+
+def test_a_server_that_answers_is_the_vaults_whatever_its_number(start, vault):
+    """One that runs in WSL has its number there, and is reached from Windows."""
+    running = start().login()
+    ended = subprocess.Popen([sys.executable, "-c", ""], stdin=subprocess.DEVNULL)
+    ended.wait(20)
+    (vault / ".erudition/ui.json").write_text(json.dumps({**state(vault), "pid": ended.pid}), encoding="utf-8")
+    beside = start().ready()
+    assert beside.port == running.port and beside.ends() == 0
+    running.home()
+
+
+def test_starts_at_the_same_moment_after_a_kill_leave_one_server(start, vault):
+    start().login().kill()
+    together = [start() for _ in range(5)]
+    for one in together:
+        one.ready()
+    assert len({one.port for one in together}) == 1
+    until = time.monotonic() + 20
+    while sum(one.process.poll() is None for one in together) > 1 and time.monotonic() < until:
+        time.sleep(0.05)
+    left = [one for one in together if one.process.poll() is None]
+    assert [one.pid for one in left] == [state(vault)["pid"]]
+
+
+def test_another_vaults_server_at_the_dead_ones_port_is_not_taken_for_its_own(start, tmp_path, vault, monkeypatch):
+    dead = start().login()
+    dead.kill()
+    mine = dict(os.environ)
+    (tmp_path / "other").mkdir()
+    other = ui_world.build(tmp_path / "other", monkeypatch)
+    ui_world.write(other, ".erudition/ui-address.json", json.dumps({"port": dead.port}))
+    neighbour = start().login()
+    own = start(env=mine).login()
+    assert own.port != neighbour.port
+    assert (state(vault)["pid"], state(other)["pid"]) == (own.pid, neighbour.pid)
+    own.home()
+    neighbour.home()
 
 
 def test_a_start_that_ends_another_version_waits_for_its_port(start, vault):
@@ -630,9 +920,8 @@ def test_a_start_that_ends_another_version_waits_for_its_port(start, vault):
 def test_a_port_taken_after_a_crash_is_not_waited_for(start, vault):
     """Nobody is about to give it back: the server that had it is dead."""
     dead = start().login()
-    dead.process.kill()
-    dead.process.wait(10)
-    with Taken(dead.port):
+    dead.kill()
+    with taken_from_the_dead(dead.port):
         begun = time.monotonic()
         server = start().login()
         assert server.port != dead.port and time.monotonic() - begun < ui.Limits().port_wait / 2
@@ -775,21 +1064,25 @@ def test_what_counts_as_a_use_of_a_server_in_the_background(start, vault, use, k
     assert is_up(server, 0 if keeps else 1) is keeps
 
 
+@EITHER_WAY
 @pytest.mark.parametrize("version", [None, "0.1.0"])
 def test_a_running_server_of_any_version_is_stopped_and_waited_for(start, vault, version):
     server = in_background(start, vault)
     path = vault / ".erudition/ui.json"
     if version:
         path.write_text(json.dumps(state(vault) | {"version": version, "protocol": 1}), encoding="utf-8")
+    # platform: a process that ended counts as running until the one that started it, here this one, has asked for its end.
+    threading.Thread(target=server.process.wait).start()
     stopped = ui.stop_running(vault, 10)
-    assert server.process.poll() == 0 and stopped is not None and stopped["account"] == "personal"
+    assert not logline._pid_alive(server.pid) and stopped is not None and stopped["account"] == "personal"
+    assert server.ends() == 0
     assert ui.stop_running(vault, 10) is None
 
 
+@EITHER_WAY
 def test_a_server_that_crashed_was_not_running(start, vault):
     server = in_background(start, vault)
-    server.process.kill()
-    server.process.wait(10)
+    server.kill()
     assert state(vault) and ui.stop_running(vault, 10) is None
 
 
@@ -797,7 +1090,7 @@ def test_a_server_that_does_not_end_is_waited_for_only_so_long(start, vault):
     """Its file names this process, which goes on."""
     in_background(start, vault)
     path = vault / ".erudition/ui.json"
-    path.write_text(json.dumps(state(vault) | {"pid": os.getpid()}), encoding="utf-8")
+    path.write_text(json.dumps(state(vault) | {"pid": os.getpid(), "began": None}), encoding="utf-8")
     begun = time.monotonic()
     assert ui.stop_running(vault, 0.5) is not None
     assert 0.5 <= time.monotonic() - begun < 5
@@ -1153,3 +1446,446 @@ def test_stats_prints_what_the_running_server_did_in_numbers_only(start, vault, 
     assert told["documents built"] <= 1, "one, where the machine is so slow that a moment Home counts to has come"
     assert told["bytes sent"] >= len(text.encode()) and told["vault files read"] == 0 and told["vault walks"] <= 3
     assert page.process.poll() is None
+
+
+# --- the door (v22/01) -----------------------------------------------------------------------
+#
+# `open_door` is the server of my-laptop in this process, with its switch on, and desk-pc paired
+# with it. Tailscale is `ui_world`'s stand-in, and `ways_in` writes the headers that the real one
+# was seen to write; that it still does is the ticket's check 14.
+
+
+@functools.cache
+def _own_doors() -> tuple[socket.socket, range]:
+    return claimed([range(first, first + 25) for first in range(29_000, 30_400, 25)], range(30_400, 30_500))
+
+
+class Client:
+    """Whoever sends requests to one port of this machine, with `headers` as
+    they stand, each as often as it is there."""
+
+    def __init__(self, port: int, headers: list[tuple[str, str]], key: str | None = None):
+        self.port, self.headers, self.key = port, headers, key
+
+    def connect(self) -> http.client.HTTPConnection:
+        return http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+
+    def ask(self, method: str, path: str, body: object = None, *more: tuple[str, str], key: str | None = None) -> tuple[int, str]:
+        connection = self.connect()
+        data = json.dumps({} if body is None else body).encode() if method == "POST" else b""
+        try:
+            connection.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+            sent = [*self.headers, *more, *([("X-Erudition-Key", key or self.key or "")] if key or self.key else [])]
+            for name, value in sent:
+                if name != "Origin" or method == "POST":
+                    connection.putheader(name, value)
+            if method == "POST":
+                connection.putheader("Content-Type", "application/json")
+                connection.putheader("Content-Length", str(len(data)))
+            connection.endheaders(data)
+            answer = connection.getresponse()
+            return answer.status, answer.read().decode(errors="replace")
+        finally:
+            connection.close()
+
+    def told(self, path: str, body: object = None, *more: tuple[str, str], key: str | None = None) -> dict:
+        status, text = self.ask("POST", path, body, *more, key=key)
+        assert status == 200, text
+        return json.loads(text)
+
+
+class OpenDoor:
+    def __init__(self, tmp: Path, account: str = "personal", **limits: float):
+        self.tailnet, self.tmp = ui_world.Tailnet(tmp), tmp
+        self.laptop, self.desk = self.tailnet.machine("my-laptop"), self.tailnet.machine("desk-pc")
+        self.server = self.starts(account, **limits)
+        self.visitor = self.visits("desk-pc")
+
+    def way(self, machine: ui_world.Tailscale) -> door.Way:
+        return door.Way(tailscale.Tailscale(machine.command, answers_in=ui_world.PATIENT), ui_world.dialer(self.tailnet.folder, self.tailnet.port),
+                        lambda: ssl.create_default_context(cafile=self.tailnet.trusted), within=ui_world.PATIENT)
+
+    def starts(self, account: str = "personal", **limits: float) -> ui.Server:
+        server = ui.Server(ui_world.config(), ui.Limits(**limits), ("true",), range(*OWN_PORTS), started_as=account, way=self.way(self.laptop))
+        threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+        return server
+
+    def restarts(self, account: str = "personal", **limits: float) -> None:
+        self.server.finish()
+        self.server = self.starts(account, **limits)
+
+    def visits(self, name: str) -> door.Visitor:
+        return door.Visitor(self.tmp / name, self.way(self.tailnet.machine(name)), name)
+
+    @property
+    def door(self) -> int:
+        return self.server.entrance.port or self.server.host.book.now().port or 0
+
+    @property
+    def address(self) -> str:
+        return f"https://my-laptop.{ui_world.TAILNET}:{self.door}"
+
+    def pairs(self, visitor: door.Visitor) -> None:
+        assert visitor.pair("my-laptop", self.address, self.server.host.new_code()) == door.Answer()
+
+    def link(self, account: str = "personal", visitor: door.Visitor | None = None, page: str = "", vault: str = "my-notes") -> str:
+        answer = (visitor or self.visitor).open("my-laptop", self.address, account, page or f"http://127.0.0.1:{OWN_PORTS[0]}/", vault)
+        assert answer.link, answer
+        return answer.link.partition("#login=")[2]
+
+    @property
+    def ways_in(self) -> dict[str, list[tuple[str, str]]]:
+        """The headers of a request of the page itself, and of one that came
+        by way of Tailscale."""
+        here, there = f"127.0.0.1:{self.server.server_port}", self.address.removeprefix("https://")
+        return {"page": [("Host", here), ("Origin", f"http://{here}")],
+                "door": [("Host", there), ("Origin", f"https://{there}"), ("Tailscale-User-Login", ui_world.OWNER), ("Tailscale-User-Name", "Someone")]}
+
+    def tab(self, account: str = "personal", **asked) -> Client:
+        """A tab of another machine, logged in at the door."""
+        tab = Client(self.door, self.ways_in["door"])
+        tab.key = tab.told("/api/login", {"token": self.link(account, **asked)})["key"]
+        return tab
+
+    def tab_here(self, account: str = "personal", thread: str | None = None) -> Client:
+        tab = Client(self.server.server_port, self.ways_in["page"])
+        tab.key = tab.told("/api/login", {"token": self.server.session.new_token(account, thread)})["key"]
+        return tab
+
+    def closes(self) -> None:
+        self.server.finish()
+        self.tailnet.closes()
+
+
+@pytest.fixture
+def released(monkeypatch):
+    monkeypatch.setattr(door, "RELEASED", True)
+    monkeypatch.setattr(tailscale, "PORTS", _own_doors()[1])
+    monkeypatch.setattr(ui, "PORTS", range(*OWN_PORTS))
+
+
+@pytest.fixture
+def open_door(vault, tmp_path, released):
+    opened = OpenDoor(tmp_path)
+    opened.server.host.turn_on()
+    opened.pairs(opened.visitor)
+    yield opened
+    opened.closes()
+
+
+OUTSIDE = ('<!doctype html><html lang="en"><meta charset="utf-8"><title>Erudition</title><body><p>This page is open to its owner only, '
+           "from another machine of theirs that is paired with this one.</p></body></html>")
+
+
+def routes_in_the_code() -> set[str]:
+    """Every path that `ui.py` answers, by reading it: each text of the module
+    that is one, but for the three lists, and the table that it imports."""
+    tree = ast.parse(Path(ui.__file__).read_text(encoding="utf-8"))
+    lists = {"AT_BOTH", "ONLY_HERE", "ONLY_AT_THE_DOOR"}
+    tree.body = [node for node in tree.body
+                 if not (isinstance(node, ast.Assign) and any(isinstance(to, ast.Name) and to.id in lists for to in node.targets))]
+    texts = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+    return {text for text in texts if re.fullmatch(r"/(api|control|door)/[a-z/-]*[a-z]", text)} | set(accesspage.ROUTES)
+
+
+def listed(path: str) -> list[str]:
+    """In which of the three lists a path is."""
+    is_here = any(path == one or path.startswith(one.rstrip("/") + "/") for one in ui.ONLY_HERE)
+    return [name for name, is_in in (("both", path in ui.AT_BOTH), ("here", is_here), ("door", path in ui.ONLY_AT_THE_DOOR)) if is_in]
+
+
+def test_every_route_is_in_one_of_the_three_lists():
+    """A route that is added in none of them fails here, by its name."""
+    found = routes_in_the_code()
+    assert len(found) > 50 and {"/api/home", "/control/stop", "/door/open", "/api/machines/open", "/api/upgrade"} <= found
+    assert {path: listed(path) for path in found if len(listed(path)) != 1} == {}
+    assert ui.AT_BOTH | set(ui.ONLY_AT_THE_DOOR) <= found
+
+
+def test_a_route_in_none_of_the_lists_is_refused_at_the_door(open_door, monkeypatch):
+    monkeypatch.setitem(ui._ROUTES, "/api/added", lambda server, body, view: {"added": True})
+    assert open_door.tab_here().told("/api/added") == {"added": True}
+    status, text = open_door.tab().ask("POST", "/api/added")
+    assert (status, json.loads(text)) == (403, {"error": "Do this at my-laptop.", "reason": "elsewhere"})
+
+
+def test_what_is_done_at_the_machine_itself_is_refused_at_the_door(open_door):
+    """For the owner's own login, with everything else right."""
+    tab, asked = open_door.tab(), {path for path in routes_in_the_code() if listed(path) == ["here"]}
+    assert {"/api/machines/open", "/api/machines/switch", "/api/upgrade", "/api/access/apply", "/control/login-link"} <= asked
+    for path in [*asked, "/api/access", "/api/access/", "/api/machines/", "/api/machines/other", "/control/other", "/api/nothing", "/nothing", "/api/home/../access"]:
+        for more in ((), (("X-Erudition-Control", open_door.server.session.control),)):
+            status, text = tab.ask("POST", path, {}, *more)
+            assert status == 403 and "Do this at my-laptop." in text, path
+            assert not path.startswith("/api/") or json.loads(text)["reason"] == "elsewhere", path
+        assert tab.ask("GET", path)[0] == 403, path
+
+
+def test_a_sync_that_pushes_access_files_is_asked_at_the_machine_itself(open_door):
+    tab, asked = open_door.tab(), []
+    open_door.server.syncer.ask = lambda *args, **kwargs: asked.append(args)
+    status, text = tab.ask("POST", "/api/sync", {"push_access": "a" * 40})
+    assert (status, json.loads(text)["reason"]) == (403, "elsewhere") and asked == []
+    assert tab.ask("POST", "/api/sync", {})[0] == tab.ask("POST", "/api/sync", {"push_access": None})[0] == 200
+    assert asked == [(None,), (None,)]
+
+
+def test_another_machines_requests_are_answered_at_the_door_alone(open_door):
+    page = open_door.tab_here()
+    for path in ui.ONLY_AT_THE_DOOR:
+        assert page.ask("POST", path, {"nonce": "0" * 32})[0] == 404
+        assert page.ask("POST", path, {"nonce": "0" * 32}, key="none")[0] == 403
+
+
+def test_only_the_right_request_for_its_port_gets_past_the_front(open_door):
+    """Each set of headers at each port, at every kind of route: who is let
+    in is told by the port it came in at, and not by what it says."""
+    page, there = open_door.ways_in["page"], open_door.ways_in["door"]
+    keys = {"page": open_door.tab_here().key, "door": open_door.tab().key}
+    nobodys = [one for one in there if one[0] != "Tailscale-User-Login"]
+    login, another = ("Tailscale-User-Login", ui_world.OWNER), ("Tailscale-User-Login", "someone.else@example.com")
+    sets = {
+        "the page's": page, "the door's": there, "the page's Host, by way of Tailscale": [*page, login], "the door's Host, without Tailscale": there[:2],
+        "both Hosts": [there[0], *page], "both Hosts, by way of Tailscale": [page[0], *there], "nobody's": nobodys, "someone else's": [*nobodys, another],
+        "two of them": [*there, login], "two, one of someone else": [*there, another], "from the internet": [*there, ("Tailscale-Funnel-Request", "?1")],
+        "the page's Origin": [there[0], page[1], login]}
+    asked = [("GET", path) for path in ("/", "/app.js", "/api/home?poll=1", "/api/image", "/nothing")]
+    asked += [("POST", path) for path in ("/api/look", "/api/hello", "/api/access", "/api/machines/state", "/door/open", "/control/stats", "/nothing")]
+    got_in = set()
+    for at, port in (("page", open_door.server.server_port), ("door", open_door.door)):
+        for name, headers in sets.items():
+            for method, path in asked:
+                status, text = Client(port, headers, keys[at]).ask(method, path)
+                is_refused = text == OUTSIDE if at == "door" else status == 403 and ("Wrong host." in text or "Wrong origin." in text)
+                assert status == 403 or not is_refused
+                if not is_refused and not (method == "GET" and name == "the page's Origin"):
+                    got_in.add((at, name))
+    assert got_in == {("page", "the page's"), ("door", "the door's")}
+
+
+@pytest.mark.parametrize("request_line", [b"PUT / HTTP/1.1", b"OPTIONS /api/home HTTP/1.1", b"NONSENSE", b"GET / HTTP/9", b"POST /api/login HTTP/1.1",
+                                          b"GET //[ HTTP/1.1"])
+def test_an_odd_request_at_the_door_gets_the_same_answer(open_door, request_line):
+    with socket.create_connection(("127.0.0.1", open_door.door), timeout=10) as connection:
+        connection.sendall(request_line + b"\r\n\r\n")
+        said = b"".join(iter(lambda: connection.recv(4096), b"")).decode()
+    assert said.endswith(OUTSIDE) and "501" not in said and "Unsupported" not in said
+
+
+def test_the_page_opens_at_the_door_with_the_rights_of_the_account_there(open_door):
+    tab = open_door.tab()
+    assert "<title>Erudition</title>" in tab.ask("GET", "/")[1] and tab.ask("GET", "/app.js")[0] == 200
+    seen = {}
+    for account in ("personal", "acme"):
+        there, here = (json.loads(client.ask("GET", "/api/home?poll=1")[1]) for client in (open_door.tab(account), open_door.tab_here(account)))
+        assert there["rail"]["account"]["name"] == account and "tail0000" not in json.dumps(there)
+        seen[account] = [one["name"] for one in there["projects"]["projects"]]
+        assert seen[account] == [one["name"] for one in here["projects"]["projects"]]
+    assert seen["personal"] != seen["acme"]
+
+
+def test_a_page_is_told_it_is_elsewhere_by_the_login_and_the_look_alone(open_door):
+    """Two visitors and the machine's own page, for one account at once."""
+    second = open_door.visits("attic")
+    open_door.pairs(second)
+    page = f"http://127.0.0.1:{OWN_PORTS[1] - 1}/"
+    there = {name: Client(open_door.door, open_door.ways_in["door"]) for name in ("desk-pc", "attic")}
+    said = {"desk-pc": there["desk-pc"].told("/api/login", {"token": open_door.link()}),
+            "attic": there["attic"].told("/api/login", {"token": open_door.link(visitor=second, page=page, vault="attic-notes")})}
+    expected = {"desk-pc": {"host": "my-laptop", "visitor": "desk-pc", "page": f"http://127.0.0.1:{OWN_PORTS[0]}/", "vault": "my-notes"},
+                "attic": {"host": "my-laptop", "visitor": "attic", "page": page, "vault": "attic-notes"}}
+    here = open_door.tab_here()
+    for name, client in there.items():
+        client.key = said[name]["key"]
+    for _ in range(2):
+        for name, client in there.items():
+            assert said[name]["elsewhere"] == client.told("/api/look")["elsewhere"] == expected[name]
+        assert here.told("/api/look")["elsewhere"] is None
+    documents = [client.ask("GET", "/api/home?poll=1")[1] for client in (*there.values(), here)]
+    assert all("attic-notes" not in document and page not in document and "elsewhere" not in document for document in documents)
+
+
+# --- a change that is asked again ---------------------------------------------------
+
+
+ONE, TWO = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+
+
+def by_id(id: str) -> tuple[str, str]:
+    return "X-Erudition-Change", id
+
+
+class Counted:
+    """Stands in for the route `path`, which changes something: how often it
+    was done, and what it answers each time."""
+
+    def __init__(self, monkeypatch, answer=lambda times: {"done": times}, path="/api/capture"):
+        self.times, self.answer, self.path = 0, answer, path
+        self.at_work, self.goes_on = threading.Semaphore(0), threading.Event()
+        self.goes_on.set()
+        monkeypatch.setitem(ui._ROUTES, self.path, self)
+
+    def __call__(self, server: ui.Server, body: dict, view: object) -> dict:
+        self.times += 1
+        self.at_work.release()
+        assert self.goes_on.wait(20)
+        return self.answer(self.times)
+
+
+@pytest.fixture
+def inbox(open_door, monkeypatch):
+    return Counted(monkeypatch)
+
+
+def is_unanswered(said: tuple[int, str], reason: str = "unanswered") -> bool:
+    """What the page takes for no answer: nobody here knows what came of it,
+    or nobody knows yet (`working`), and then the page asks on."""
+    return said[0] == 503 and json.loads(said[1])["reason"] == reason
+
+
+@pytest.mark.parametrize("where", ["page", "door"])
+def test_a_change_asked_again_is_answered_again_and_done_once(open_door, inbox, where):
+    """By a tab of this machine and by one of another: with its key, and with
+    what it says as it closes."""
+    tab, way = open_door.tab_here() if where == "page" else open_door.tab(), open_door.ways_in[where]
+    hash = door.hash_of(tab.key)
+    farewell = ("X-Erudition-Leaving", f"{hash[:door.ID_DIGITS]} {door.proof(hash, 'leaving', dict(way)['Origin'])}")
+    said = [tab.ask("POST", inbox.path, {"text": "seeds"}, by_id(ONE)) for _ in range(2)]
+    said.append(Client(tab.port, way).ask("POST", inbox.path, {"text": "seeds"}, by_id(ONE), farewell))
+    assert said == [(200, '{"done": 1}')] * 3 and inbox.times == 1
+    assert tab.told(inbox.path, {"text": "seeds"}, by_id(TWO)) == {"done": 2}
+    assert tab.told(inbox.path, {"text": "seeds"}) == {"done": 3}
+
+
+def test_a_change_asked_again_while_it_is_at_work_waits_for_its_answer(open_door, inbox):
+    tab, said = open_door.tab_here(), []
+    inbox.goes_on.clear()
+    askers = [threading.Thread(target=lambda: said.append(tab.told(inbox.path, {}, by_id(ONE)))) for _ in range(3)]
+    for asker in askers:
+        asker.start()
+    assert inbox.at_work.acquire(timeout=20)
+    assert not inbox.at_work.acquire(timeout=0.5) and said == []
+    inbox.goes_on.set()
+    for asker in askers:
+        asker.join(20)
+    assert said == [{"done": 1}] * 3
+
+
+def test_a_change_that_stays_at_work_is_said_to_be_so(open_door, inbox):
+    open_door.server.limits = dataclasses.replace(open_door.server.limits, answer_wait=0.2)
+    tab = open_door.tab_here()
+    inbox.goes_on.clear()
+    first = threading.Thread(target=lambda: tab.told(inbox.path, {}, by_id(ONE)))
+    first.start()
+    assert inbox.at_work.acquire(timeout=20)
+    assert [is_unanswered(tab.ask("POST", inbox.path, {}, by_id(ONE)), "working") for _ in range(2)] == [True, True]
+    inbox.goes_on.set()
+    first.join(20)
+    assert tab.told(inbox.path, {}, by_id(ONE)) == {"done": 1}
+
+
+def test_a_change_at_work_is_known_however_many_are_asked_for_meanwhile(open_door, inbox, monkeypatch):
+    open_door.server.limits = dataclasses.replace(open_door.server.limits, answer_wait=0.2)
+    tab, others = open_door.tab_here(), Counted(monkeypatch, path="/api/seen")
+    inbox.goes_on.clear()
+    first = threading.Thread(target=lambda: tab.told(inbox.path, {}, by_id(ONE)))
+    first.start()
+    assert inbox.at_work.acquire(timeout=20)
+    for at in range(ui.ANSWERS_KEPT + 1):
+        tab.told(others.path, {}, by_id(str(uuid.UUID(int=at))))
+    assert is_unanswered(tab.ask("POST", inbox.path, {}, by_id(ONE)), "working")
+    inbox.goes_on.set()
+    first.join(20)
+    assert inbox.times == 1
+
+
+def test_an_answer_that_nobody_heard_is_given_when_it_is_asked_for_again(open_door, inbox):
+    """The tab hung up while the server was at it, as when its net went away."""
+    tab = open_door.tab_here()
+    inbox.goes_on.clear()
+    hung_up = tab.connect()
+    hung_up.request("POST", inbox.path, b"{}", {**dict(tab.headers), "X-Erudition-Key": tab.key, "Content-Type": "application/json", **dict([by_id(ONE)])})
+    assert inbox.at_work.acquire(timeout=20)
+    hung_up.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0))
+    hung_up.close()
+    inbox.goes_on.set()
+    assert tab.told(inbox.path, {}, by_id(ONE)) == {"done": 1} and inbox.times == 1
+
+
+def test_an_id_stands_for_one_change_only(open_door, inbox):
+    tab = open_door.tab_here()
+    tab.told(inbox.path, {"text": "seeds"}, by_id(ONE))
+    for path, body in ((inbox.path, {"text": "soil"}), ("/api/drafts", {"text": "seeds"})):
+        assert tab.ask("POST", path, body, by_id(ONE))[0] == 409
+    assert tab.ask("POST", inbox.path, {}, by_id("one"))[0] == 400
+    assert inbox.times == 1
+
+
+def test_an_answer_is_given_again_to_the_login_that_asked_alone(open_door, inbox):
+    own, other = open_door.tab_here(), open_door.tab_here()
+    assert own.told(inbox.path, {}, by_id(ONE)) == {"done": 1}
+    assert other.told(inbox.path, {}, by_id(ONE)) == {"done": 2}
+    assert own.told(inbox.path, {}, by_id(ONE)) == {"done": 1}
+    assert Client(own.port, own.headers).ask("POST", inbox.path, {}, by_id(ONE))[0] == 403
+
+
+def test_a_login_that_ended_takes_its_answers_along(open_door, inbox):
+    tab, session = open_door.tab_here(), open_door.server.session
+    hash = door.hash_of(tab.key)
+    assert tab.told(inbox.path, {}, by_id(ONE)) == {"done": 1}
+    kept = weakref.ref(session.change(hash, ONE, "", None)[0])
+    gc.collect()
+    assert kept() is not None
+    tab.told("/api/bye", {"page": "a", "sign_out": True})
+    gc.collect()
+    assert kept() is None
+    assert tab.ask("POST", inbox.path, {}, by_id(ONE))[0] == 403 and inbox.times == 1
+    with pytest.raises(ui.Refused):
+        session.change(hash, ONE, "", None)
+
+
+def test_the_last_fifty_changes_of_a_login_are_kept(open_door, inbox):
+    tab, ids = open_door.tab_here(), [str(uuid.UUID(int=at)) for at in range(51)]
+    for at, id in enumerate(ids[:50]):
+        assert tab.told(inbox.path, {}, by_id(id)) == {"done": at + 1}
+    assert tab.told(inbox.path, {}, by_id(ids[0])) == {"done": 1}
+    tab.told(inbox.path, {}, by_id(ids[50]))
+    assert tab.told(inbox.path, {}, by_id(ids[1])) == {"done": 2}
+    assert tab.told(inbox.path, {}, by_id(ids[0])) == {"done": 52}
+
+
+def test_a_change_whose_answer_was_too_large_to_keep_is_not_done_again(open_door, monkeypatch):
+    inbox, tab = Counted(monkeypatch, lambda times: {"done": times, "text": "x" * (ui.ANSWERS_BYTES // 3)}), open_door.tab_here()
+    ids = [str(uuid.UUID(int=at)) for at in range(4)]
+    for id in ids:
+        tab.told(inbox.path, {}, by_id(id))
+    assert is_unanswered(tab.ask("POST", inbox.path, {}, by_id(ids[0])))
+    assert tab.told(inbox.path, {}, by_id(ids[3]))["done"] == 4 and inbox.times == 4
+
+
+def test_a_change_that_raised_is_answered_the_same_again(open_door, monkeypatch):
+    def fails(times: int) -> dict:
+        raise RuntimeError(f"broke {times}")
+
+    inbox, tab = Counted(monkeypatch, fails), open_door.tab_here()
+    said = [tab.ask("POST", inbox.path, {}, by_id(ONE)) for _ in range(2)]
+    assert said == [(500, '{"error": "RuntimeError: broke 1"}')] * 2 and inbox.times == 1
+
+
+def test_a_change_that_ended_without_an_answer_is_not_done_again(open_door, monkeypatch):
+    """As one that asked another machine, which hung up."""
+    def hangs_up(times: int) -> dict:
+        raise ConnectionResetError
+
+    inbox, tab = Counted(monkeypatch, hangs_up), open_door.tab_here()
+    with pytest.raises((http.client.HTTPException, OSError)):
+        tab.ask("POST", inbox.path, {}, by_id(ONE))
+    assert is_unanswered(tab.ask("POST", inbox.path, {}, by_id(ONE))) and inbox.times == 1
+
+
+def test_an_answer_from_before_the_accounts_access_changed_is_not_given_again(open_door, inbox, vault):
+    """`ui_world` leaves a change of the manifest that nobody approved yet."""
+    tab = open_door.tab_here("acme")
+    assert tab.told(inbox.path, {}, by_id(ONE)) == {"done": 1}
+    write_lock(vault, load_manifest(vault).access)
+    assert is_unanswered(tab.ask("POST", inbox.path, {}, by_id(ONE))) and inbox.times == 1

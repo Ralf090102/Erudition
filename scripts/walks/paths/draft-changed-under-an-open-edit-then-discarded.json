@@ -1,0 +1,12 @@
+{
+  "name": "a program changes a draft whose edit is open, and the person discards it from the ticked ones: the words that were never shown stay",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": null},
+    {"do": "press", "tab": 0, "k": "edit d5"},
+    {"do": "outside", "what": "a draft changes", "n": 78820, "about": "d5"},
+    {"do": "press", "tab": 0, "k": "tick d5"},
+    {"do": "press", "tab": 0, "k": "bulk discard d5"},
+    {"do": "wait", "then": 7}
+  ]
+}

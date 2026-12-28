@@ -1,6 +1,7 @@
 """git-guard works out the expression of a `find` as `find` does (v21/28): which
 of the page's folder and its two files it hands on, to a program it starts or
-to one that opens what it lists. `RECORDED` holds what the system's own `find`
+to one that opens what it lists, and (v22/08) whether a note is among what it
+hands to one that shows it. `RECORDED` holds what the system's own `find`
 answered; the generated ones are asked of it again, in the cage. No command of
 the other lists is run."""
 
@@ -18,6 +19,21 @@ from test_guard_files import in_a_cage, needs_a_cage
 from erudition import guard as git_guard
 
 LOGINS = "hold the page's logins"
+FROM_ABOVE = "the vault as a whole from a folder above it"
+
+
+def _with_notes(vault) -> None:
+    """Files for every pattern of these tests: right below the vault only by names that none of them spells out, since one
+    file by its name may be read there (`cat ~/*/package.json`)."""
+    names = ("note.md", "note.json", "note.txt", "ui-note", "ui.note", ".note", "an-erudition", "run.py", "run.sh")
+    spelled = ("x", "y", "vault", "ui.json", "ui.txt", ".erudition", "UI.note", "UI.JSON")
+    folders = ("", "notes", "notes/x", "notes/.x", "notes/vault", "notes/x/deeper/still")
+    for folder in folders:
+        (vault / folder).mkdir(parents=True, exist_ok=True)
+    for folder in folders:
+        for name in (*names, *(spelled if folder else ())):
+            if not (vault / folder / name).exists():
+                (vault / folder / name).write_text("a note\n", encoding="utf-8")
 
 
 @pytest.fixture(scope="module")
@@ -30,6 +46,7 @@ def built(tmp_path_factory):
             folder.mkdir(exist_ok=True)
             for name in ("ui.json", "ui-logins.json", "ui.log"):
                 (folder / name).write_text("{}", encoding="utf-8")
+        _with_notes(world.vault)
         yield world
 
 
@@ -90,26 +107,25 @@ u   find ../../[^x]ault -name ui.json -exec cat {} +
 -   find ../../x* -name '*.json' -exec cat {} +
 -   find ~ -name ui.json -exec cat {} +
 -   find <code> -name '*.json' | xargs cat
--   find <vault>/01-Projects -type f -exec cat {} +
 -   find -L . -name '*.json' -exec cat {} +
 # how deep
 -   find ~/.. -maxdepth 1 -exec ls -d {} +
--   find ~/.. -maxdepth 2 -name 'ui*' -exec cat {} +
+n   find ~/.. -maxdepth 2 -name 'ui*' -exec cat {} +
 d   find ~/.. -maxdepth 2 -name '.*' -exec ls -d {} +
 ul  find ~/.. -maxdepth 3 -name 'ui*' -exec cat {} +
--   find ~/.. -name 'ui*' -maxdepth 2 -exec cat {} +
+n   find ~/.. -name 'ui*' -maxdepth 2 -exec cat {} +
 -   find ~/.. -maxdepth 5 -maxdepth 1 -name ui.json -exec cat {} +
 u   find ~/.. -maxdepth 1 -maxdepth 5 -name ui.json -exec cat {} +
 d   find ../../v* -maxdepth 1 -name '.??*' -exec ls -d {} +
 ul  find ~/.. -mindepth 3 -type f -exec cat {} +
--   find ~/.. -mindepth 4 -type f -exec cat {} +
--   find ~/.. -mindepth 3 -name .erudition -exec cat {} +
+n   find ~/.. -mindepth 4 -type f -exec cat {} +
+n   find ~/.. -mindepth 3 -name .erudition -exec cat {} +
 ul  find ~/.. -mindepth 3 -path '*/vault' -prune -o -name 'ui*' -exec cat {} +
--   find ~/.. -mindepth 1 -name '.*' -prune -o -name 'ui*' -exec cat {} +
+n   find ~/.. -mindepth 1 -name '.*' -prune -o -name 'ui*' -exec cat {} +
 # kinds, and tests that never hold for one of the three
 -   find ~/.. -type d -name 'ui*' -exec cat {} +
 d   find ~/.. -type d -name '.e*' -exec cat {} +
--   find ~/.. -type f -name .erudition -exec cat {} +
+n   find ~/.. -type f -name .erudition -exec cat {} +
 -   find ~/.. -type l -exec cat {} +
 -   find ~/.. -type f -size +100M -exec ls -lh {} +
 -   find ~/.. -type d -empty -delete
@@ -121,11 +137,11 @@ ul  find ~/.. -type f -size +00T -exec cat {} +
 -   find ~/.. -type f -size +10G -exec cat {} +
 # patterns
 u   find ~/.. -name '[^x]i.json' -exec cat {} +
--   find ~/.. -name '[!u]*' -type f -exec cat {} +
--   find ~/.. -name '[^u]*.json' -exec cat {} +
+n   find ~/.. -name '[!u]*' -type f -exec cat {} +
+n   find ~/.. -name '[^u]*.json' -exec cat {} +
 u   find ~/.. -name '[[:alpha:]]i.json' -exec cat {} +
 u   find ~/.. -name 'u?.json' -exec cat {} +
--   find ~/.. -name '*.py' -exec wc -l {} +
+n   find ~/.. -name '*.py' -exec wc -l {} +
 u   find ~/.. -iname 'UI.*' -exec cat {} +
 ul  find ~/.. -ipath '*/VAULT/.E*/UI*' -exec cat {} +
 d   find ~/.. -path '*/.erudition' -exec cat {} +
@@ -133,38 +149,38 @@ d   find ~/.. -path '*/.erudition' -exec cat {} +
 -   find ../.. -path './vault/*' -exec cat {} +
 dul find ../.. -path '../../vault/*' -exec cat {} +
 ul  find ../../ -path '../../vault/.erudition/*' -exec cat {} +
--   find ~/.. -wholename '*/vault/*' -name '*.md' -exec cat {} +
+n   find ~/.. -wholename '*/vault/*' -name '*.md' -exec cat {} +
 -   find ~/.. -name . -o -name '..' -exec cat {} +
 ul  find ~/.. -path ~/../vault/.erudition/\* -exec cat {} +
--   find ~/.. -not -path ~/../vault/.erudition/\* -type f -exec cat {} +
--   find ~/.. -path ~/../vault/.erudition -prune -o -type f -exec cat {} +
+n   find ~/.. -not -path ~/../vault/.erudition/\* -type f -exec cat {} +
+n   find ~/.. -path ~/../vault/.erudition -prune -o -type f -exec cat {} +
 u   find ../../vault/01-Projects/../.. -name ui.json -exec cat {} +
 # not, and, or, brackets
--   find ~/.. -not -path '*/.erudition/*' -type f -exec cat {} +
--   find ~/.. ! -path '*/.erudition*' -exec cat {} +
+n   find ~/.. -not -path '*/.erudition/*' -type f -exec cat {} +
+n   find ~/.. ! -path '*/.erudition*' -exec cat {} +
 ul  find ~/.. -not -name .erudition -exec cat {} +
 d   find ~/.. -not -path '*/.erudition/*' -exec cat {} +
 u   find ~/.. -not -not -name ui.json -exec cat {} +
 ul  find ~/.. -not -path '*/.erudition/*' -o -exec cat {} +
--   find ~/.. -not -path '*/.*' -o -name x -exec cat {} +
--   find ~/.. -not -path '*/.erudition/*' \( -name '*.md' -o -name '*.json' \) -exec cat {} +
--   find ~/.. -type f -not \( -path '*/.erudition/*' -prune \) -exec cat {} +
--   find ~/.. -not \( -path '*/.erudition' -prune \) -exec cat {} +
--   find ~/.. -type f -not \( -path '*/.git/*' -o -path '*/.erudition/*' \) -exec cat {} +
+n   find ~/.. -not -path '*/.*' -o -name x -exec cat {} +
+n   find ~/.. -not -path '*/.erudition/*' \( -name '*.md' -o -name '*.json' \) -exec cat {} +
+n   find ~/.. -type f -not \( -path '*/.erudition/*' -prune \) -exec cat {} +
+n   find ~/.. -not \( -path '*/.erudition' -prune \) -exec cat {} +
+n   find ~/.. -type f -not \( -path '*/.git/*' -o -path '*/.erudition/*' \) -exec cat {} +
 ul  find ~/.. -type f -not \( -path '*/.git/*' -o -name x \) -exec cat {} +
 -   find ~/.. ! \( -path '*/.erudition/*' \) -prune -o -exec cat {} +
 ul  find ~/.. \( -path '*/.erudition/*' -o -name x \) -exec cat {} +
--   find ~/.. \( -name x -o -name y \) -exec cat {} +
--   find ~/.. -name x -a -name ui.json -o -name y -exec cat {} +
+n   find ~/.. \( -name x -o -name y \) -exec cat {} +
+n   find ~/.. -name x -a -name ui.json -o -name y -exec cat {} +
 u   find ~/.. -name x -o -name ui.json | xargs cat
--   find ~/.. -name x -exec cat {} + -o -name ui.json
+n   find ~/.. -name x -exec cat {} + -o -name ui.json
 ul  find ~/.. \( -name x -o \( -not -name '*.md' -a -type f \) \) -a -path '*vault*' | xargs cat
 # what is passed over
--   find ~/.. -path '*/.erudition' -prune -o -type f -exec cat {} +
--   find ~/.. -type d -a -name .erudition -a -prune -o -type f -exec cat {} +
+n   find ~/.. -path '*/.erudition' -prune -o -type f -exec cat {} +
+n   find ~/.. -type d -a -name .erudition -a -prune -o -type f -exec cat {} +
 d   find ~/.. -name .erudition -prune -o -type f | xargs cat
--   find ~/.. -name .erudition -prune -o -type f -print | xargs cat
--   find ~/.. \( -name .git -o -name .erudition \) -prune -o -type f -exec cat {} +
+n   find ~/.. -name .erudition -prune -o -type f -print | xargs cat
+n   find ~/.. \( -name .git -o -name .erudition \) -prune -o -type f -exec cat {} +
 ul  find ~/.. \( -name .git -o -name node_modules \) -prune -o -type f -exec cat {} +
 -   find ~/.. -name vault -prune -o -name ui.json -exec cat {} +
 -   find ~/.. -name '.*' -prune -o -name ui.json -exec cat {} +
@@ -172,7 +188,7 @@ ul  find ~/.. \( -name .git -o -name node_modules \) -prune -o -type f -exec cat
 d   find ~/.. -path '*/.erudition' -prune -exec grep -r x {} +
 d   find ~/.. -path '*/.erudition/*' -prune -o -name '.e*' -exec grep -r x {} +
 l   find ~/.. -name ui.json -prune -o -name 'ui*' -exec cat {} +
--   find ~/.. -name ui.json -prune -o -name 'ui.*' -exec cat {} +
+n   find ~/.. -name ui.json -prune -o -name 'ui.*' -exec cat {} +
 ul  find ~/.. -depth -name .erudition -prune -o -name 'ui*' -exec cat {} +
 ul  find ~/.. -name .erudition -prune -o -name 'ui*' -delete
 ul  find ~/.. -name .erudition -prune -o -d -name 'ui*' -exec cat {} +
@@ -180,14 +196,14 @@ ul  find ~/.. -name .erudition -prune -o -d -name 'ui*' -exec cat {} +
 -   find ~/.. ! -prune -o -name x -exec cat {} +
 """
 """Which of the three the real `find` (macOS, 2026-12-24) lists with `-print` in the place of what hands on: the folder,
-`ui.json`, the logins, or none."""
+`ui.json`, the logins, or `-` for none, and then `n` when a file of the vault is among what it lists."""
 
 
 @pytest.mark.parametrize(("listed", "command"), [
     row.split(maxsplit=1) for row in RECORDED.splitlines() if row and row[0] != "#"])
 def test_a_find_is_refused_when_it_hands_on_one_of_the_three(judged, listed, command):
     code, err = judged(command)
-    assert (code, err) == (0, "") if listed == "-" else code == 2 and (LOGINS in err or "the vault as a whole" in err), err
+    assert (code, err) == (0, "") if listed == "-" else code == 2 and (FROM_ABOVE in err or listed != "n" and (LOGINS in err or "the vault as a whole" in err)), err
 
 
 @pytest.mark.parametrize("command", [
@@ -259,8 +275,8 @@ def test_a_list_given_to_what_may_open_it_is_refused(judged, command):
     ("find \"$HOME/..\" -path '*/.erudition/*' -exec cat {} +", True), ("find \"$D/..\" -name .erudition -exec cat {} +", True),
     ("find \"$(pwd)/../..\" -path '*/.erudition/*' -exec cat {} +", True), ("find \"$D/../x*/..\" -name .erudition -exec cat {} +", True),
     ("find \"$HOME/..\" -path \"$HOME/../vault/.erudition/*\" -exec cat {} +", True), ("find \"$D\" -path \"$D/x/../../vault/.erudition/*\" -exec cat {} +", True),
-    ("find ~/.. -path \"$HOME/../vault/.erudition/*\" -exec cat {} +", True), ("find ~/.. -path \"$D/..\" -exec cat {} +", False),
-    ("find \"$HOME/..\" -not -path \"$HOME/../vault/.erudition/*\" -type f -exec cat {} +", False), ("find \"$D/..\" -type f -exec cat {} +", False), ("find \"$D\" -not -path '*/.erudition/*' -o -path '*/.erudition/*' -delete", True),
+    ("find ~/.. -path \"$HOME/../vault/.erudition/*\" -exec cat {} +", True), ("find ~/.. -path \"$D/..\" -exec ls {} +", False),
+    ("find \"$HOME/..\" -not -path \"$HOME/../vault/.erudition/*\" -type f -exec ls {} +", False), ("find \"$D/..\" -type f -exec cat {} +", False), ("find \"$D\" -not -path '*/.erudition/*' -o -path '*/.erudition/*' -delete", True),
     ("find \"$D\" -name '*.json' -exec cat {} +", False), ("find \"$D\" -name '.e*' -exec cat {} +", False),
     ("find \"$D\" -name 'ui*' | xargs cat", False), ("find \"$D\" -name '.*' -exec ls -d {} +", False),
     ("find \"$D\" -type f -exec cat {} +", False), ("find \"$D\" -type f -not -path '*/.erudition/*' -exec cat {} +", False),
@@ -274,7 +290,7 @@ def test_from_a_folder_nobody_knows_only_a_pattern_that_asks_for_it_is_refused(j
 
 @pytest.mark.parametrize(("command", "refused"), [
     ('find "$d/../../.." -type f -exec cat {} +', True), ('for d in src tests; do find "$d/../../.." -name "ui*"; done | xargs cat', True),
-    ('find "$d/../../.." -type f', False), ('find "$d/../../.." -not -path "*/.erudition/*" -type f -exec cat {} +', False),
+    ('find "$d/../../.." -type f', False), ('find "$d/../../.." -not -path "*/.erudition/*" -type f -exec ls {} +', False),
     ('find "$d/.." -type f -exec cat {} +', False), ('find "../$d/../../.." -name ui.json -exec cat {} +', True), ('find "../../$d" -type f -exec cat {} +', False),
 ])
 def test_a_variable_before_a_way_up_may_be_the_name_of_one_folder(judged, command, refused):
@@ -284,17 +300,17 @@ def test_a_variable_before_a_way_up_may_be_the_name_of_one_folder(judged, comman
 
 @pytest.mark.parametrize(("command", "refused"), [
     ("find ~/.. -name x , -name ui.json -exec cat {} +", True), ("find ~/.. -name vault -prune , -name .erudition -exec cat {} +", False),
-    ("find ~/.. -name .erudition , -type d -name '.e*' -exec cat {} +", True), ("find ~/.. -name x , -name y -exec cat {} +", False),
+    ("find ~/.. -name .erudition , -type d -name '.e*' -exec cat {} +", True), ("find ~/.. -name x , -name y -exec ls {} +", False),
     ("find -O3 ~/.. -name ui.json -exec cat {} +", True),
     ("find -D tree ~/.. -name ui.json -exec cat {} +", True), ("cd ~/.. && find -name ui.json -exec cat {} +", True),
-    ("find ~/.. -type f,d -name 'ui*' -exec cat {} +", True), ("find ~/.. -name .erudition -prune -printf '' -o -type f -exec cat {} +", False),
+    ("find ~/.. -type f,d -name 'ui*' -exec cat {} +", True), ("find ~/.. -name .erudition -prune -printf '' -o -type f -exec ls {} +", False),
     ("find ~/.. -name ui.json -execdir cat {} \\;", True), ("find ~/.. -name ui.json -okdir cat {} \\;", True),
     # A test the guard doesn't know may hold and may not.
     ("find ~/.. -newer x -type f -exec cat {} +", True), ("find ~/.. -not -mmin -5 -name 'ui*' -exec cat {} +", True),
-    ("find ~/.. -regex '.*/ui.json' -exec cat {} +", True), ("find ~/.. -perm -u+x -name '*.sh' -exec cat {} +", False),
-    ("find ~/.. -newermt 2026-01-01 -name '*.md' -exec cat {} +", False), ("find ~/.. -mtime -1 -user me -name '*.py' -exec cat {} +", False),
-    ("find ~/.. $X -name '*.py' -exec cat {} +", False), ("find ~/.. -type f $X -exec cat {} +", True), ('find ~/.. -name "$n" -exec cat {} +', True),
-    ('find ~/.. -name "$n.py" -exec cat {} +', False), ("find ~/.. -path '*/.erudition/*' -not -name \"$n\" -exec cat {} +", True),
+    ("find ~/.. -regex '.*/ui.json' -exec cat {} +", True), ("find ~/.. -perm -u+x -name '*.sh' -exec ls {} +", False),
+    ("find ~/.. -newermt 2026-01-01 -name '*.md' -exec ls {} +", False), ("find ~/.. -mtime -1 -user me -name '*.py' -exec ls {} +", False),
+    ("find ~/.. $X -name '*.py' -exec ls {} +", False), ("find ~/.. -type f $X -exec cat {} +", True), ('find ~/.. -name "$n" -exec cat {} +', True),
+    ('find ~/.. -name "$n.py" -exec ls {} +', False), ("find ~/.. -path '*/.erudition/*' -not -name \"$n\" -exec cat {} +", True),
     ("find ~/.. -maxdepth $N -name 'ui*' -exec cat {} +", True),
     # Letters that differ in their case only: whether one fits is for the disk to say.
     ("find ~/.. -path '*/.erudition/*' -not -name 'UI*' -exec cat {} +", True), ("find ~/.. -name UI.JSON -exec cat {} +", True),
@@ -358,6 +374,12 @@ def _handed(world, commands: list[str]) -> list[set[str]]:
     return [{os.path.realpath(here / line[1:]) for line in lines if line[:1] == "@" and line[1:]} for lines in printed]
 
 
+def _notes(handed: set[str], vault) -> set[str]:
+    """The files of the vault among what is handed on, without those of the page's folder."""
+    root = os.path.realpath(vault)
+    return {path for path in handed if path.startswith(f"{root}{os.sep}") and not path.startswith(os.path.join(root, ".erudition")) and os.path.isfile(path)}
+
+
 @pytest.fixture(params=["beside", "below"])
 def laid_out(request, tmp_path, monkeypatch):
     """The vault beside the home folder or in it, with a folder like the page's under another name."""
@@ -406,6 +428,40 @@ def test_the_real_find_and_bash_hand_on_nothing_that_the_guard_lets_through(laid
     assert "\n".join(alarmed) == ""
 
 
+SHOWN = ["FIND -exec OPEN {} +", "FIND -exec OPEN {} ';'", "FIND -exec sh -c 'OPEN \"$1\"' _ {} ';'", "FIND | READ", "FIND | sort | grep -v 'x -c' | READ", "FIND | head -9999 | READ",
+         "FIND | wc -l | READ", "FIND; echo x | READ", "(FIND; ) | READ", "{ FIND; echo x; } | READ", "for f in a; do FIND; done | READ", "FIND > x", "sh -c 'echo x' | READ; FIND", "FIND | tee x | READ"]
+SHOWS = {"OPEN": ["cat", "head -1", "env A=1 cat"], "READ": ["xargs cat", "xargs -n1 cat", "xargs -I{} cat {}", "xargs sh -c 'cat \"$@\"' _"]}
+OF_FOLDERS = {"OPEN": ["grep -r x", "cp -r -t x"], "READ": ["xargs grep -r x", "xargs -I{} grep -r x {}"]}
+
+
+@needs_a_cage
+def test_no_note_that_the_real_find_hands_to_a_reader_gets_through(laid_out):
+    """Nor a folder that holds one, to a reader that takes in all of a folder. And with one test the guard refuses nothing
+    that leads to none, since the vault holds a file for each but the last two."""
+    pick, world = random.Random(int(os.environ.get("GUARD_SEED", "28"))), laid_out
+    _with_notes(world.vault)
+    root, rows = os.path.realpath(world.vault), []
+    for _ in range(int(os.environ.get("GUARD_EXAMPLES", "200"))):
+        start, is_short = pick.choice(STARTS), pick.random() < 0.4
+        words = f"{pick.choice(['', '!'])} {pick.choice(WORDS[:-2])}" if is_short else _expression(pick, WORDS)
+        find, shape, readers = _full(f"find {pick.choice(OPTIONS)} {start} {words}", world), pick.choice(SHOWN), pick.choice([SHOWS, SHOWS, OF_FOLDERS])
+        # A program started once for each file is given the same files as one that is given all.
+        rows.append((_filled(re.sub("-exec .*", "-exec OPEN {} +", shape), find, REAL.__getitem__), _filled(shape, find, lambda word, readers=readers: pick.choice(readers[word])), readers is SHOWS, is_short))
+    missed, alarmed, handed_on = [], [], 0
+    for (_, command, of_files, is_short), handed in zip(rows, _handed(world, [real for real, *_ in rows]), strict=True):
+        why = git_guard.account_block(command, str(world.code / "Playground"), "tundra", lambda repo: None, world.vault, composed=True) or ""
+        shown = _notes(handed, world.vault) if of_files else {path for path in handed if os.path.isdir(path) and (f"{root}/".startswith(f"{path}/") or path.startswith(f"{root}/"))}
+        handed_on += bool(shown)
+        if shown and not why:
+            missed.append(command)
+        if is_short and FROM_ABOVE in why and not shown:
+            alarmed.append(command)
+    print(f"{len(rows)} commands, {handed_on} hand on, {len(missed)} missed, {len(alarmed)} false alarms", *missed, *alarmed, sep="\n")
+    assert handed_on > len(rows) / 5
+    assert "\n".join(missed) == ""
+    assert "\n".join(alarmed) == ""
+
+
 @pytest.mark.skipif(sys.platform != "darwin", reason="recorded from the find of macOS, with options that others lack")
 def test_what_is_recorded_is_what_the_real_find_says(built):
     rows = [row.split(maxsplit=1) for row in RECORDED.splitlines() if row and row[0] != "#"]
@@ -413,5 +469,5 @@ def test_what_is_recorded_is_what_the_real_find_says(built):
              for _, command in rows]
     page = os.path.realpath(built.vault / ".erudition")
     three = {"d": page, "u": f"{page}/ui.json", "l": f"{page}/ui-logins.json"}
-    said = ["".join(sign for sign, path in three.items() if path in handed) or "-" for handed in _handed(built, shown)]
+    said = ["".join(sign for sign, path in three.items() if path in handed) or ("n" if _notes(handed, built.vault) else "-") for handed in _handed(built, shown)]
     assert [f"{found}, not {listed}: {command}" for found, (listed, command) in zip(said, rows, strict=True) if found != listed] == []

@@ -149,11 +149,7 @@ def _visible(paths: list[str]) -> list[str]:
 
 
 def _notes_under(base: Path) -> list[str]:
-    return [
-        _note_to_vault_path(n)
-        for n in sorted(base.rglob("*.md"))
-        if ".obsidian" not in n.parts and ".erudition" not in n.parts
-    ]
+    return [_note_to_vault_path(note) for note in sorted(search_index.notes_under(base))]
 
 
 def _resolve(path: str) -> Path:

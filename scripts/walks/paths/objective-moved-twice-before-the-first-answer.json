@@ -1,0 +1,16 @@
+{
+  "name": "An objective is moved, the answer is slow, and it is moved there once more, which nobody answers: the page says that it moved, and it did by the first press",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md", "then": 1.0},
+    {"do": "net", "tab": 0, "on": "write", "how": "slow", "then": 0, "ms": 3000},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "do move 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "then": 0, "for": 9000},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0.4},
+    {"do": "press", "tab": 0, "k": "do move 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click", "then": 0.3},
+    {"do": "go", "tab": 0, "at": "#/memories", "then": 1.0},
+    {"do": "wait", "then": 9.0}
+  ]
+}

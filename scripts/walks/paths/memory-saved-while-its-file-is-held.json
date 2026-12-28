@@ -1,0 +1,13 @@
+{
+  "name": "a memory is saved while another program holds its file: it is saved or refused, and never called gone",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "tab": 0, "k": "fold memory 7557c8072128c68bee439a78d30780ae", "how": "click"},
+    {"do": "press", "tab": 0, "k": "edit 7557c8072128c68bee439a78d30780ae", "how": "click"},
+    {"do": "type", "tab": 0, "k": "text memory 7557c8072128c68bee439a78d30780ae", "text": "typedx1x"},
+    {"do": "outside", "what": "a file is held", "n": 9, "about": "home/.claude/projects/-code-garden/memory/hose.md", "then": 0},
+    {"do": "press", "tab": 0, "k": "save memory 7557c8072128c68bee439a78d30780ae", "how": "click"}
+  ]
+}

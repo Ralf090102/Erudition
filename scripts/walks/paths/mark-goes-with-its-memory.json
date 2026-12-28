@@ -1,0 +1,12 @@
+{
+  "name": "two memories are kept, and one of them changes: the server takes the mark out, as it was for the words they had",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "tab": 0, "k": "fold to tidy", "how": "click"},
+    {"do": "press", "tab": 0, "k": "same keep 129b0ae1e154cdab3435563d98c88d2f", "how": "click"},
+    {"do": "outside", "what": "a memory changes", "n": 62424},
+    {"do": "reload", "tab": 0}
+  ]
+}

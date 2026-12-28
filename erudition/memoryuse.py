@@ -17,8 +17,8 @@ import threading
 import time
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from stat import S_ISREG
@@ -31,8 +31,9 @@ from erudition.config import EruditionConfig
 from erudition.dailynote import WORKDIR, _retrying, read_text, write_atomic
 from erudition.interface import Interface
 from erudition.manifest import folded
+from erudition.memory_sync import claude_project_slug
 from erudition.shellread import LIVE, Command, Pipeline
-from erudition.vaultscan import Stamp
+from erudition.vaultscan import Disk, Stamp
 
 File = tuple[str, str]
 """A Markdown file a session opened: its name, folded, and its path as the
@@ -45,6 +46,8 @@ WAIT = 0.5
 ROUND = 60.0
 READ_ON = 8
 TRIES = 3
+A_SECOND = 200
+"""So many transcripts can be looked at again after a second."""
 KEPT = "memory-keep"
 KEEP = dt.timedelta(days=180)
 _IN_USE = "another program holds a file of what is kept"
@@ -732,12 +735,14 @@ class _Kept:
 class _Known:
     """What some transcripts say: the files and folders `opened` in them;
     those still to be read; those of which another state than the present one
-    is known; and those with a command that can have opened anything."""
+    is known; those `given_up`, which nobody can read; and those with a
+    command that can have opened anything."""
 
     opened: set[File]
     folders: set[Named]
     missing: list[_Transcript]
     passing: list[_Transcript]
+    given_up: list[_Transcript]
     untold: list[_Transcript]
 
 
@@ -791,13 +796,13 @@ class _Sessions:
             self.readers = {name: reader for name, reader in self.readers.items() if name[0] in held}
 
     def known(self, written: Iterable[_Transcript], since: int) -> _Known:
-        found = _Known(set(), set(), [], [], [])
+        found = _Known(set(), set(), [], [], [], [])
         for transcript in written:
             kept = self.kept.get(transcript.path)
             if kept is None or not (kept.stamp == transcript.stamp or kept.turn >= since and (kept.stamp or kept.failed >= TRIES)):
                 found.missing.append(transcript)
             elif kept.stamp != transcript.stamp:
-                found.passing.append(transcript)
+                (found.passing if kept.stamp else found.given_up).append(transcript)
             found.opened.update(kept.opened if kept else ())
             found.folders.update(kept.folders if kept else ())
             if kept and any(map(_is_untold, kept.folders)):
@@ -870,29 +875,57 @@ class _Sessions:
         return record
 
 
-def _transcripts(provider: sessions.Provider, folder: Path) -> tuple[Path, ...]:
-    return tuple(provider.transcripts(folder))
+Dated = tuple[tuple[Path, Stamp | None], ...]
+"""An account's transcripts, the newest first, each as it was found."""
 
 
-def _written(folders: Iterable[Path], sources: changes.Sources) -> tuple[list[_Transcript], int]:
+class _Shelves:
+    """The transcripts of each account's folder as they were looked at last.
+    A page asks every second and thousands take a while to look at, so
+    beyond `A_SECOND` of them a look serves the longer the more there are.
+    `asked` counts the looks that a person asked for."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self.clock = clock
+        self.kept: dict[tuple[str, Path], tuple[float, Dated | None]] = {}
+        self.asked = 0
+
+    def look(self, name: str, folder: Path) -> Dated:
+        """The same list again while nothing changed, so that it takes no time
+        to tell that it is the same."""
+        until, before = self.kept.get((name, folder), (-math.inf, None))
+        if before is not None and self.clock() < until:
+            return before
+        disk = Disk()
+        found = tuple((path, disk.at("file", str(path))) for path in sessions.PROVIDERS[name].transcripts(folder))
+        dated = before if found == before else found
+        self.kept[name, folder] = self.clock() + len(dated) // A_SECOND, dated
+        return dated
+
+    def look_again(self) -> None:
+        """For a person who loads what a page else only follows."""
+        self.asked += 1
+        self.kept = {name: (-math.inf, dated) for name, (_, dated) in list(self.kept.items())}
+
+
+def _written(folders: Iterable[Path], sources: changes.Sources, shelves: _Shelves) -> tuple[list[_Transcript], int]:
     """The transcripts of the last `DAYS` days in these accounts' folders,
     the newest first, and for how many days back, `DAYS` at most, each of
     the accounts has sessions: none is counted that a link leads out to."""
     found, now, begins = dict[Path, _Transcript](), sources.now.timestamp(), list[float]()
 
-    def transcript(provider: sessions.Provider, path: Path, folder: Path) -> _Transcript | None:
-        stamp = sources.stamp(path)
-        if stamp is None or not S_ISREG(stamp.kind) or not sources.parts.once(
-                ("inside", path, folder), (stamp.place, sources.place(folder)), partial(access.inside, path, folder)):
+    def transcript(provider: sessions.Provider, path: Path, found_as: Stamp | None, folder: Path) -> _Transcript | None:
+        if found_as is None or not S_ISREG(found_as.kind) or not sources.parts.once(
+                ("inside", path, folder), (found_as.place, sources.place(folder)), partial(access.inside, path, folder)):
             return None
-        return _Transcript(provider, path, Path(stamp.place), stamp)
+        return _Transcript(provider, path, Path(found_as.place), found_as)
 
     for name, provider in sessions.PROVIDERS.items():
         for folder in folders:
-            listed = sources.value(("transcripts", name, folder), partial(_transcripts, provider, folder))
-            if oldest := next(filter(None, (transcript(provider, path, folder) for path in reversed(listed))), None):
+            listed = sources.value(("transcripts as found", name, folder), partial(shelves.look, name, folder))
+            if oldest := next(filter(None, (transcript(provider, *dated, folder) for dated in reversed(listed))), None):
                 begins.append(oldest.stamp.mtime / 1e9)
-            for one in (transcript(provider, path, folder) for path in listed):
+            for one in (transcript(provider, *dated, folder) for dated in listed):
                 leaves = one.stamp.mtime / 1e9 + DAYS * _DAY if one else math.inf
                 if leaves <= now:
                     break
@@ -947,6 +980,35 @@ class _Keep:
         return cls("", dt.datetime.fromtimestamp(modified, dt.timezone.utc))
 
 
+@dataclass(frozen=True)
+class _Place(memories.Place):
+    """A memory folder that looks up where its project's sessions ran only
+    once it holds another transcript, or, while none tells it for sure, once
+    one of the newest changed."""
+
+    sources: changes.Sources = field(default_factory=changes.Sources, compare=False, repr=False)
+
+    @functools.cached_property
+    def cwd(self) -> str:
+        if self.rel is not None:
+            return ""
+        project = self.folder.parent
+        found = self.sources.parts.once(("ran in", project), self.sources.stamp(project), partial(memories._session_cwd, project))
+        if found and claude_project_slug(Path(found)) == project.name:
+            return found
+        written = {path: stamp for path, stamp in self.sources.stamps(project).items() if path.suffix == ".jsonl"}
+        newest = sorted(written.items(), key=lambda one: one[1].mtime if one[1] else 0, reverse=True)[:memories._TRANSCRIPTS_READ]
+        return self.sources.made(("ran in now", project), dict(newest), partial(memories._session_cwd, project))
+
+
+class Listed(memories.Memories):
+    """The memories as a document that is kept lists them: all that says
+    where one belongs is named on its `sources`."""
+
+    def _folders(self) -> Iterator[memories.Place]:
+        return (_Place(place.key, place.account, place.folder, place.rel, self.sources) for place in super()._folders())
+
+
 def _is_link(path: Path) -> bool:
     # platform: before Python 3.14 `Path.is_symlink` raises for a name that is too long and in a folder it may not enter.
     return os.path.islink(path) or lint.is_junction(str(path))
@@ -962,6 +1024,7 @@ class Tidying:
         self.config, self.vault = config, Path(config.vault_path)
         self.documents = documents or changes.Documents(config.vault_path, config.manifest_path)
         self.sessions = _Sessions({"memory", folded(Path(config.memory_folder).name)})
+        self.shelves = _Shelves()
 
     def document(self, view: AccountView | None) -> dict[str, Any]:
         """`same`: the ids of the memories that nearly repeat each other, in
@@ -971,7 +1034,12 @@ class Tidying:
         late its session goes; `days`: for how many, `DAYS` at
         most, there are sessions here; `kept`: how many memories and groups
         the viewer keeps out of the two."""
-        document = self._ask(view)
+        self.shelves.look_again()
+        return self.put_in_order(view, self._ask(view)).content
+
+    def put_in_order(self, view: AccountView | None, document: changes.Document) -> changes.Document:
+        """The viewer's `document`, after its kept files were seen to: those
+        that are over go, and those of a clock that was ahead count from now."""
         if document.beside["over"] or document.beside["ahead"]:
             with contextlib.suppress(OSError), self._alone(view, 0.5):
                 beside, mine = self._ask(view).beside, self._mine(view)
@@ -979,12 +1047,12 @@ class Tidying:
                     _remove(mine[id])
                 for id in beside["ahead"].keys() & mine.keys():
                     self._write(mine[id], beside["ahead"][id])
-        return document.content
+        return document
 
     def keep(self, view: AccountView | None, id: str, keep: bool) -> dict[str, Any]:
         """Keep the memory or group out of the viewer's list for `KEEP` or
-        until its text changes, or no longer. Raises `memories.NoMemory` for
-        one the viewer hasn't got."""
+        until its text changes, or no longer; the answer is `_done`'s. Raises
+        `memories.NoMemory` for one the viewer hasn't got."""
         with self._alone(view):
             text = self._ask(view).beside["texts"].get(id)
             if text is None:
@@ -996,14 +1064,22 @@ class Tidying:
                 self._write(path, text)
             elif mine := self._mine(view).get(id):
                 _remove(mine)
-        return self.document(view)
+        return self._done(view)
 
     def bring_back(self, view: AccountView | None) -> dict[str, Any]:
         """Keep nothing out of the viewer's list any longer."""
         with self._alone(view):
             for path in self._mine(view).values():
                 _remove(path)
-        return self.document(view)
+        return self._done(view)
+
+    def _done(self, view: AccountView | None) -> dict[str, Any]:
+        """The list after a change that was made; the `state` "done" alone when
+        the list can't be told now. A failure would deny the change."""
+        try:
+            return self.document(view)
+        except (OSError, changes.NotBuilt):
+            return {"state": "done"}
 
     def stop(self) -> None:
         """Read no further transcript: the server is ending."""
@@ -1036,9 +1112,10 @@ class Tidying:
             raise TimeoutError(_IN_USE) from None
 
     def _ask(self, view: AccountView | None) -> changes.Document:
-        return self.documents.ask(_viewer(view), "memory-tidy", view.table if view else None, partial(self._answer, view))
+        return self.documents.ask(_viewer(view), "memory-tidy", view.table if view else None, partial(self.answer, view))
 
-    def _answer(self, view: AccountView | None, sources: changes.Sources) -> dict[str, Any]:
+    def answer(self, view: AccountView | None, sources: changes.Sources) -> dict[str, Any]:
+        """What `document` says, for a document that is kept."""
         view, lock = view and replace(view, scan=sources.scan), sources.lock
         folders = sources.value("config folders", lambda: threadpage.config_dirs(self.vault, view, lock))
         found = memories.Memories(self.config, folders, view, sources=sources)
@@ -1046,7 +1123,7 @@ class Tidying:
         same = sources.parts.once("same", frozenset((one.id, one.version) for one in held), partial(repeating, held))
         texts = _texts(held, same)
         kept = self._keeps(view, texts, sources, is_whole=not found.left_out)
-        written, days = _written(folders.values(), sources)
+        written, days = _written(folders.values(), sources, self.shelves)
         given = self._given(sources)
         old = [one.id for one in held if self._is_old(one, sources) and _lies(one, sources) not in given] if days == DAYS else []
         lying = _Lying(self.vault, held, found.copies(), folders, sources)
@@ -1120,6 +1197,9 @@ class Tidying:
         if is_open and sources.asked is not None:
             for transcript in (*known.missing, *known.passing):
                 sources.asked.lost("file", str(transcript.listed_as))
+            if known.given_up:
+                sources.value("a person's loads", lambda: self.shelves.asked)
+                sources.changes_at(sources.now + dt.timedelta(seconds=ROUND))
         if is_open and known.missing:
             return None, None
         self.sessions.answered(viewer)

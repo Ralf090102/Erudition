@@ -1,0 +1,17 @@
+{
+  "name": ["R2", "discard, as the net was away when the tab went", ""],
+  "also": [
+    ["R2", "approve, as the net was away when the tab went", ""],
+    ["R2", "add, as the net was away when the tab went", ""],
+    ["R1", "any/#capture-text, as the net was away when the tab went", ""]
+  ],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "press", "tab": 0, "k": "discard d2", "then": 0},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "for": 5000, "then": 0},
+    {"do": "reload", "tab": 0}
+  ],
+  "expected": "it said so before the tab went, so it is so on the disk",
+  "seen": "the draft stands 0 times in the Log and 1 times among what waits"
+}

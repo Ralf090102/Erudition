@@ -1,0 +1,10 @@
+{
+  "name": "a thread goes to the other account and back, and is opened again",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "bind", "thread": "thread-bakery", "account": ""},
+    {"do": "bind", "thread": "thread-bakery", "account": "acme"},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"}
+  ]
+}

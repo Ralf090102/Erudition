@@ -1,0 +1,13 @@
+{
+  "name": "another program changes a memory, and it is deleted from its folded card under “To tidy”",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "outside", "what": "a memory changes", "n": 4, "about": "home/.claude/projects/-code-garden/memory/hose.md", "then": 5},
+    {"do": "press", "tab": 0, "k": "fold to tidy"},
+    {"do": "press", "tab": 0, "k": "same delete 7557c8072128c68bee439a78d30780ae"},
+    {"do": "press", "tab": 0, "k": "same sure 7557c8072128c68bee439a78d30780ae"},
+    {"do": "wait", "then": 9}
+  ]
+}

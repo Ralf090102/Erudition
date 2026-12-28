@@ -1,0 +1,15 @@
+{
+  "name": "Another machine's code is typed here, wrong and then right, and its page is asked for by its name. Then that machine removes this one, and the page says so and leads to where it is paired again.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "outside", "what": "another machine shows a code", "n": 0, "then": 0},
+    {"do": "type", "tab": 0, "k": "typed code old-pc", "text": "another code", "send": true, "then": 8},
+    {"do": "type", "tab": 0, "k": "typed code old-pc", "text": "the code", "send": true, "then": 8},
+    {"do": "press", "tab": 0, "k": "rail machine old-pc", "how": "click", "then": 8},
+    {"do": "outside", "what": "another machine removes the pairing", "n": 0, "then": 0},
+    {"do": "press", "tab": 0, "k": "rail machine old-pc", "how": "click", "then": 8},
+    {"do": "press", "tab": 0, "k": "rail pair again", "how": "click", "then": 8}
+  ]
+}

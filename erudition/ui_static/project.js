@@ -7,28 +7,32 @@
    of every other view. The note itself stays one click away, in the note
    reader. */
 
-import {S, $, address, draw, drawSoon, edits, passFocus} from "./state.js";
-import {h, btn, muted, bad, cut, fold, limited, failed} from "./dom.js";
-import {plain, plural, shortDay, stem, dayOf, tokens, unique} from "./format.js";
+import {S, $, address, draw, drawSoon, edits, here, passFocus} from "./state.js";
+import {h, btn, muted, bad, cut, fold, limited, failed, failure} from "./dom.js";
+import {plain, few, plural, shortDay, stem, dayOf, tokens, unique} from "./format.js";
 import {call, read} from "./server.js";
-import {loading} from "./live.js";
+import {beside, isLacking, loading} from "./live.js";
 import {notify} from "./toasts.js";
-import {threadCard} from "./ridge.js";
+import {asOf, foldOthers, threadCards} from "./groups.js";
 import {asked, openInT3} from "./waiting.js";
 import {needItem, draftItem, editsWithout, isEdited, isHandled, listing} from "./drafts.js";
 import {homeDoc} from "./rail.js";
-import {adder, feed, unsaved} from "./objectives.js";
+import {adder, lineOf, mayAdd, unsaved} from "./objectives.js";
 import {KINDS as LINK_KINDS, graph, legend, nameOf} from "./graph.js";
 
-const DONE_SHOWN = 3, DECISIONS_SHOWN = 3, PAGE = 20, TICKETS_SHOWN = 12, AMENDMENTS_SHOWN = 8, EVIDENCE_CHARS = 160, READING_MS = 2_000, FEW = 3;
-const CHANGED = "This changed meanwhile, so it wasn't saved. The list is read again.";
+const DONE_SHOWN = 3, DECISIONS_SHOWN = 3, PAGE = 20, TICKETS_SHOWN = 12, AMENDMENTS_SHOWN = 8, EVIDENCE_CHARS = 160, READING_MS = 2_000, OLD_MS = 60_000, FEW = 3;
+const CHANGED = "This changed meanwhile, so it wasn't saved.";
 const KINDS = {question: "A thread stopped to ask", error: "Couldn't read", check: "Check failed", access: "Access change",
   blocked: "Blocked", machine: "Machine quiet", draft: "Draft Log line"};
 const WEB = /^https?:\/\//i;
 
-/* `docs` and `failures`, by path; `host`, the machine the cards were drawn
+/* `docs` and `failures`, by path; `askedAt`, when each document was asked
+   for (groups.js); `host`, the machine the cards were drawn
    for; `earlier`, the Activity pages after the first that were opened;
-   `ticking`, the ticks sent and not yet read back; `roadmaps` and `inputs`,
+   `ticking`, the ticks sent and not yet read back, and `undrawn`, those read
+   back in a list that isn't drawn yet; `stood`, by the key of an objective
+   that was ticked here, its place then, `{at, isBelow}`, below being among
+   the done ones; `roadmaps` and `inputs`,
    each `{asked, given, error}`, `given` undefined until answered;
    `decisions`, every one of a project whose list was opened, `{items, error,
    isAsking}`, `items` null until answered; `linksAs`, "graph" or "list" once
@@ -37,8 +41,9 @@ const WEB = /^https?:\/\//i;
    `drafts`, by path, the ids of the drafts that waited on the project so far;
    `card`, what its card shows, and `isKept`, whether that is no longer the
    first thing. */
-const P = {docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), decisions: new Map(), told: null, linksAs: new Map(), host: null, goals: [], drafts: new Map(), card: null, isKept: false};
+const P = {docs: new Map(), askedAt: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), undrawn: new Map(), stood: new Map(), roadmaps: new Map(), inputs: new Map(), decisions: new Map(), told: null, linksAs: new Map(), host: null, goals: [], drafts: new Map(), card: null, isKept: false};
 const pathOf = route => route.arg;
+const isShown = path => !S.out && S.route.name === "project" && pathOf(S.route) === path;
 /* The server's error as the end of a sentence, with one full stop. */
 const sentence = error => `${String(error).replace(/\.$/, "")}.`;
 const shown = route => P.docs.get(pathOf(route));
@@ -50,8 +55,8 @@ const shown = route => P.docs.get(pathOf(route));
 export const load = (route = S.route) => bring(route);
 async function bring(route, limit = undefined) {
   if (route.name !== "project") return;
-  const path = pathOf(route), from = S.changes;
-  const [said, goals] = await both(path, limit);
+  const path = pathOf(route), from = S.changes, at = asOf();
+  const said = await loading(topicOf(path), read("/api/project", {path}, limit));
   if (from !== S.changes || !said) return;
   if (said.error) {
     P.failures.set(path, said);
@@ -59,18 +64,15 @@ async function bring(route, limit = undefined) {
   } else {
     const before = P.docs.get(path);
     P.docs.set(path, said);
-    if (goals && !goals.error) feed(path, goals, from);
+    P.askedAt.set(path, at);
+    if (said.objectives) mayAdd(path, said.objectives);
     P.failures.delete(path);
+    P.undrawn.set(path, new Map([...P.undrawn.get(path) ?? [], ...P.ticking.get(path) ?? []]));
     P.ticking.delete(path);
     if (before && !sameActivity(before.activity, said.activity)) reread(path, said);
     if (S.open.has(decisionsKey(path))) readDecisions(path);
   }
   drawSoon();
-}
-function both(path, limit) {
-  const project = read("/api/project", {path}, limit);
-  const goals = project.then(said => said.objectives ? read("/api/objectives", {path}, limit) : null);
-  return loading(topicOf(path), goals.then(() => project)).then(async said => [said, await goals]);
 }
 const topicOf = path => `project:${path}`;
 /* An address without a path names no project to ask about. */
@@ -79,7 +81,7 @@ export const follows = route => !pathOf(route) ? [] : [{name: topicOf(pathOf(rou
   P.docs.delete(pathOf(route));
   drawSoon();
 }}];
-const sameActivity = (one, other) => one.total === other.total && JSON.stringify(one.items) === JSON.stringify(other.items);
+const sameActivity = (one, other) => one.stamp === other.stamp;
 /* A new line on top moves every later line down a page: the earlier pages
    already open are read again, so none is lost or shown twice. */
 async function reread(path, doc) {
@@ -88,10 +90,11 @@ async function reread(path, doc) {
   const pages = kept.page, items = [];
   Object.assign(kept, {asking: true, error: null});
   for (let page = 1; page <= pages; page++) {
-    const said = await call("/api/project", {path, page});
+    const said = await read("/api/project", {path, page});
     if (P.earlier.get(path) !== kept || doc !== P.docs.get(path)) return;
     if (said.error) {
       Object.assign(kept, {items, page: page - 1, asking: false, error: said.error});
+      earlierAgain(path, kept, said);
       drawSoon();
       return;
     }
@@ -103,38 +106,40 @@ async function reread(path, doc) {
 export function enter(route) {
   P.earlier.delete(pathOf(route));
   P.told = null;
+  P.stood.clear();
+  foldOthers();
   if (!S.open.has(decisionsKey(pathOf(route)))) P.decisions.delete(pathOf(route));
   load(route);
   readRoadmap(pathOf(route));
   readInputs(pathOf(route));
 }
-/* Asked when the view is entered, not with the home poll: it is large, and
-   changes with a commit. A version being built starts open, once. */
-async function readRoadmap(path) {
-  const kept = P.roadmaps.get(path) ?? {asked: 0, given: undefined, error: null}, turn = ++kept.asked;
+/* Asked when the view is entered, and once a minute while it is open: it is
+   large, and changes with a commit. A version being built starts open, once. */
+async function readRoadmap(path, limit = undefined) {
+  const kept = P.roadmaps.get(path) ?? {asked: 0, given: undefined, error: null}, turn = ++kept.asked, before = JSON.stringify([kept.given, kept.error]);
   P.roadmaps.set(path, kept);
-  const said = await call("/api/roadmap", {path});
+  const said = await read("/api/roadmap", {path}, limit);
   if (turn !== kept.asked) return;
+  beside(`roadmap ${path}`, said, longer => readRoadmap(path, longer), () => isShown(path), OLD_MS);
   kept.error = said.error ?? null;
   if (!said.error) {
     const were = new Set((kept.given?.versions ?? []).filter(version => version.open).map(version => version.name));
     for (const {name, open} of said.roadmap?.versions ?? []) if (open && !were.has(name)) S.open.add(versionKey(path, name));
     kept.given = said.roadmap;
   }
-  drawSoon();
+  if (JSON.stringify([kept.given, kept.error]) !== before) drawSoon();
 }
-/* Asked when the view is entered too, and again while the server still reads
-   the project's sessions and the view is open. */
-async function readInputs(path) {
-  const kept = P.inputs.get(path) ?? {asked: 0, given: undefined, error: null}, turn = ++kept.asked;
+/* As the roadmap, and sooner while the server still reads the project's
+   sessions. What is listed stays until there is an answer, and a refusal is one. */
+async function readInputs(path, limit = undefined) {
+  const kept = P.inputs.get(path) ?? {asked: 0, given: undefined, error: null}, turn = ++kept.asked, before = JSON.stringify([kept.given, kept.error]);
   P.inputs.set(path, kept);
-  const said = await call("/api/inputs", {path});
+  const said = await read("/api/inputs", {path}, limit);
   if (turn !== kept.asked) return;
-  Object.assign(kept, {given: said.error ? null : said.inputs, error: said.error ?? null});
-  if (kept.given?.state === "reading") {
-    setTimeout(() => { if (turn === kept.asked && !S.out && S.route.name === "project" && pathOf(S.route) === path) readInputs(path); }, READING_MS);
-  }
-  drawSoon();
+  kept.error = said.error ?? null;
+  if (!isLacking(said)) kept.given = said.inputs;
+  beside(`inputs ${path}`, said, longer => readInputs(path, longer), () => isShown(path), kept.given?.state === "reading" ? READING_MS : OLD_MS);
+  if (JSON.stringify([kept.given, kept.error]) !== before) drawSoon();
 }
 /* The project brings its newest decisions; the others are asked for when a
    person opens the list, and again with each project that comes while it is
@@ -154,51 +159,70 @@ function toggleDecisions(path) {
     draw();
   }
 }
-async function readDecisions(path) {
-  const {items = null, error = null} = P.decisions.get(path) ?? {}, asked = {items, error: items ? error : null, isAsking: true};
+async function readDecisions(path, limit = undefined) {
+  const {items = null, error = null} = P.decisions.get(path) ?? {}, asked = {items, error: items || limit ? error : null, isAsking: !limit};
   P.decisions.set(path, asked);
-  const said = await call("/api/decisions", {path});
+  const said = await read("/api/decisions", {path}, limit);
   if (P.decisions.get(path) !== asked) return;
-  P.decisions.set(path, {items: said.error ? items : said.items, error: said.error ?? null, isAsking: false});
-  if (said.error && !items) S.open.delete(decisionsKey(path));
+  const now = {items: said.error ? items : said.items, error: said.error ?? null, isAsking: false};
+  P.decisions.set(path, now);
+  if (now.items) S.open.add(decisionsKey(path));
+  else S.open.delete(decisionsKey(path));
+  beside(`decisions ${path}`, said, longer => readDecisions(path, longer), () => isShown(path) && P.decisions.get(path) === now);
   drawSoon();
 }
 const versionKey = (path, name) => `roadmap ${path} ${name}`;
-async function earlier(path) {
+async function earlier(path, limit = undefined) {
   const doc = P.docs.get(path), kept = P.earlier.get(path) ?? {items: [], page: 0, asking: false, error: null};
   if (kept.asking) return;
   P.earlier.set(path, Object.assign(kept, {asking: true, error: null}));
-  draw();
-  const said = await call("/api/project", {path, page: kept.page + 1});
+  if (!limit) draw();
+  const said = await read("/api/project", {path, page: kept.page + 1}, limit);
   kept.asking = false;
   if (P.earlier.get(path) !== kept) return;
+  earlierAgain(path, kept, said);
   if (said.error) kept.error = said.error;
   else Object.assign(kept, {items: [...kept.items, ...said.activity.items], page: kept.page + 1});
   drawSoon();
   const now = P.docs.get(path);
   if (now && !sameActivity(doc.activity, now.activity)) reread(path, now);
 }
+const earlierAgain = (path, kept, said) => beside(`earlier ${path}`, said, longer => earlier(path, longer), () => isShown(path) && P.earlier.get(path) === kept);
 addEventListener("home-changed", () => { if (S.route.name === "project" && P.host !== hostNow()) drawSoon(); });
 const hostNow = () => homeDoc()?.host ?? null;
 
 /* --- ticking --- */
 
+/* Until the list is read again and drawn, which waits for a button that is
+   down, a box shows its tick and takes no other: that one would name the line
+   as it was before. Until the view is left it stays where it was: the second
+   press of a double click would tick what came into its place. */
+const isBelow = item => P.stood.get(item.key)?.isBelow ?? item.done;
+/* The note's order, but for those that were ticked here. */
+function inPlace(items) {
+  const [kept, others] = [true, false].map(is => items.filter(item => P.stood.has(item.key) === is));
+  for (const item of kept.sort((one, other) => P.stood.get(one.key).at - P.stood.get(other.key).at)) others.splice(P.stood.get(item.key).at, 0, item);
+  return others;
+}
+
 async function tick(path, item, done) {
   const ticks = P.ticking.get(path) ?? new Map();
   P.ticking.set(path, ticks.set(item.line, done));
+  if (!P.stood.has(item.key)) P.stood.set(item.key, {at: P.goals.findIndex(one => one.key === item.key), isBelow: !done});
   P.told = null;
   S.changes++;
   draw();
   const said = await call("/api/objectives", {path, request: {do: done ? "tick" : "untick", line: item.line}});
   S.changes++;
-  ticks.delete(item.line);
   if (said.state === "done") {
     ticks.set(said.line, done);
     passFocus(`objective ${item.key}`, item.key);
     notify(done ? "Ticked." : "Unticked.", "Undo", () => tick(path, {...item, line: said.line}, !done));
   } else {
-    P.told = {path, text: said.state === "changed" ? CHANGED
-      : `Not saved: ${(said.error ?? said.warnings?.[0] ?? said.state ?? "no answer").replace(/\.$/, "")}.`};
+    ticks.delete(item.line);
+    const why = said.state === "changed" ? CHANGED : failure("Not saved", said, said.error ?? said.warnings?.[0] ?? said.state ?? "no answer");
+    P.told = {path, text: why === CHANGED ? `${why} The list is read again.` : why};
+    if (!isShown(path)) notify(`${few(item.text)}: ${why}`);
   }
   draw();
   await load();
@@ -268,7 +292,7 @@ function editsGone(path, items) {
   P.drafts.set(path, own);
   drafts.forEach(item => own.add(item.id));
   const others = [...edits.values()].filter(edit => edit.kind === "draft" && !own.has(edit.id));
-  return editsWithout([...drafts, ...others], true);
+  return editsWithout([...drafts, ...others], !items.some(item => item.kind === "error"));
 }
 function waitingCard(doc) {
   P.host = hostNow();
@@ -283,40 +307,46 @@ function waitingCard(doc) {
   return [gone, h("article", {class: "first-wait", "aria-label": "Waiting on you"}, body,
     more ? h("p", {class: "small"}, h("a", {href: address("waiting", "", {project: doc.name}), "data-k": `waiting ${doc.path}`}, `and ${more} more`)) : null)];
 }
+/* An objective comes with its text once and what its line holds around it. */
 function objectives(doc) {
   const list = doc.objectives, path = doc.path, control = list ? adder(path, load) : null, lost = list ? [] : unsaved(path);
+  const told = P.told?.path === path ? h("p", {class: "bad small", role: "status"}, P.told.text) : null;
   if (!list || !list.items.length) {
     return h("section", {class: "goals", "aria-label": "Objectives"}, head("Objectives"), h("p", {class: "muted"}, "No objectives yet."),
-      control ?? (lost.length ? lost : muted("Add one to the note as a line such as \u201c- [ ] Write the menu\u201d under ", h("code", {}, "## Objectives"), ". ", openNote(path))));
+      control ?? (lost.length ? lost : muted("Add one to the note as a line such as \u201c- [ ] Write the menu\u201d under ", h("code", {}, "## Objectives"), ". ", openNote(path))), told);
   }
   const ticks = P.ticking.get(path) ?? new Map(), keys = unique(list.items.map(item => item.text));
-  const items = list.items.map((item, at) => ({...item, key: `${path} ${keys[at]}`, done: ticks.get(item.line) ?? item.done}));
+  const items = inPlace(list.items.map((item, at) => {
+    const line = lineOf(item);
+    return {...item, line, key: `${path} ${keys[at]}`, done: ticks.get(line) ?? item.done};
+  }));
   P.goals = items;
+  P.undrawn.delete(path);
   const next = items.find(item => !item.done && !item.in_thread);
-  const open = items.filter(item => !item.done), done = items.filter(item => item.done);
-  const [doneShown, more] = limited(`done ${path}`, done, DONE_SHOWN);
+  const open = items.filter(item => !isBelow(item)), done = items.filter(isBelow);
+  const [doneShown, more] = limited(`done ${path}`, done, DONE_SHOWN, item => !item.done);
   const share = list.total ? Math.round(list.done / list.total * 100) : 0;
   const bar = h("div", {class: "progress", "aria-hidden": "true"}, h("b", {}));
   bar.firstChild.style.width = `${share}%`;
   return h("section", {class: "goals", "aria-label": "Objectives"}, head("Objectives", h("span", {class: "mono muted"}, `${list.done} of ${list.total}`)), bar,
     list.writable ? null : muted("This account may read this note but not change it, so its objectives can't be ticked here."),
-    h("ul", {class: "goal-list"}, [...open, ...doneShown].map(item => goal(path, item, list.writable, item === next))), more, control && h("div", {class: "add"}, control),
-    P.told?.path === path ? h("p", {class: "bad small", role: "status"}, P.told.text) : null);
+    h("ul", {class: "goal-list"}, [...open, ...doneShown].map(item => goal(path, item, list.writable, item === next))), more, control && h("div", {class: "add"}, control), told);
 }
 function goal(path, item, writable, isNext) {
-  const box = h("input", {type: "checkbox", "data-k": `objective ${item.key}`, disabled: !writable,
-    onchange: event => tick(path, P.goals.find(one => one.key === item.key) ?? item, event.target.checked)});
+  const now = () => P.goals.find(one => one.key === item.key) ?? item, isTicking = () => [P.ticking, P.undrawn].some(ticks => ticks.get(path)?.has(now().line));
+  const box = h("input", {type: "checkbox", "data-k": `objective ${item.key}`, disabled: !writable, "aria-disabled": isTicking() ? "true" : null,
+    onclick: event => { if (isTicking()) event.preventDefault(); }, onchange: event => tick(path, now(), event.target.checked)});
   box.checked = item.done;
   const state = item.done ? (item.done_on ? when(item.done_on) : "Done") : item.in_thread ? "In a thread now" : isNext ? "Next" : null;
   return h("li", {class: `objective in${Math.min(item.depth, 3)}${item.done ? " done" : ""}`},
     h("label", {}, box, h("span", {}, plain(item.text))), state ? h("p", {class: "mono muted"}, state) : null);
 }
 const STATES = [["working", "working"], ["waiting", "waiting"], ["idle", "idle"]];
-function threads(doc) {
+function threads(doc, at) {
   const rows = doc.threads ?? [];
   const said = STATES.map(([state, word]) => [rows.filter(row => row.state === state).length, word]).filter(([n]) => n).map(([n, word]) => `${n} ${word}`);
   return h("section", {class: "threads", "aria-label": "Threads"}, head("Threads", said.length ? h("span", {class: "mono muted"}, said.join(" \u00b7 ")) : null),
-    rows.length ? h("div", {class: "cards"}, rows.map(row => threadCard(row))) : h("p", {class: "muted"}, "No thread is working on this."));
+    rows.length ? h("div", {class: "cards"}, threadCards(rows, doc.grouped ?? [], at)) : h("p", {class: "muted"}, "No thread is working on this."));
 }
 
 /* --- the roadmap --- */
@@ -334,7 +364,7 @@ function roadmap(path) {
     error ? unread("roadmap", error, () => readRoadmap(path), `roadmap again ${path}`) : null,
     given?.board_unread ? h("p", {class: "muted"}, "The board couldn't be read.") : null,
     versions.length ? h("ol", {class: "timeline untimed"}, versions.map(version => h("li", {class: /^building$/i.test(version.status) ? "now" : null}, aVersion(path, version))))
-      : given && !given.board_unread ? h("p", {class: "muted"}, given.state === "missing" ? "The repo isn't on this machine." : "No roadmap yet.") : null);
+      : given && !given.board_unread ? h("p", {class: "muted"}, given.state === "missing" ? here("The repo isn't on this machine.") : "No roadmap yet.") : null);
 }
 function aVersion(path, version) {
   const key = versionKey(path, version.name), line = h("span", {class: "version"}, h("b", {}, version.name), " ", h("span", {class: "name"}, plain(version.title ?? "")), " ",
@@ -367,7 +397,7 @@ function inputs(path) {
   const aside = given && (isReady ? `Last ${given.days} days, ${plural(given.sessions, "session")}` : `Reading sessions: ${given.done} of ${given.of}`);
   return h("section", {class: "inputs", "aria-label": "Inputs"}, head("Inputs", aside ? h("span", {class: "mono muted"}, aside) : null),
     error ? unread("inputs", error, () => readInputs(path), `inputs again ${path}`) : null,
-    given ? [given.repo === "away" ? h("p", {class: "muted"}, "The repo isn't on this machine.") : null,
+    given ? [given.repo === "away" ? h("p", {class: "muted"}, here("The repo isn't on this machine.")) : null,
       given.inputs.length ? h("ul", {class: "bare declared"}, given.inputs.map((one, at) => anInput(one, given, `${path} ${at}`))) : h("p", {class: "muted"}, "This note declares no inputs."),
       isReady && given.undeclared.length ? h("div", {}, h("h3", {class: "mono muted"}, "Read often, not declared"),
         h("ul", {class: "bare undeclared"}, given.undeclared.map(one => h("li", {class: "file"}, named(one.path, one.name, `undeclared ${path}`), figure(`in ${plural(one.sessions, "session")}`), size(one)))),
@@ -446,7 +476,7 @@ export function view(el, route) {
   }
   el.append(h("div", {class: "project"}, failure ? bad(`Not up to date: ${sentence(failure.error)}`) : null,
     h("div", {class: "project-grid"}, facts(doc),
-      h("div", {class: "work"}, waitingCard(doc), objectives(doc), threads(doc), roadmap(path), inputs(path)),
+      h("div", {class: "work"}, waitingCard(doc), objectives(doc), threads(doc, P.askedAt.get(path)), roadmap(path), inputs(path)),
       activity(doc), links(doc))));
 }
 export const ready = route => P.docs.has(pathOf(route)) || P.failures.has(pathOf(route));

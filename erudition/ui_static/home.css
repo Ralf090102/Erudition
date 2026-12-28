@@ -34,6 +34,7 @@
 .feature .numeral.big { font-size: var(--typography-numeral-panel-font-size); line-height: var(--typography-numeral-panel-line-height); }
 .feature .numeral.accent, .feature .accent { color: var(--panel-accent); }
 .feature .where { display: flex; align-items: center; }
+.feature .lead .where { flex-wrap: wrap; }
 .feature .tile { background: var(--panel-text); color: var(--panel); margin-right: 8px; }
 .feature .ridge { min-width: 0; }
 .feature .filled-by { display: grid; gap: 10px; }
@@ -42,10 +43,11 @@
 .feature .foot { display: grid; gap: 10px; padding-top: var(--spacing-md); border-top: 1px solid color-mix(in oklab, var(--panel-text) 18%, transparent); }
 .feature .compacts { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; }
 .feature .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-sm); }
-.feature .acts .compact { flex: 1 1 18em; }
-.feature .compact input[type="text"] { background: none; color: var(--panel-text); border-color: color-mix(in oklab, var(--panel-text) 35%, transparent); }
+.feature .acts :is(.compact, .card) { flex: 1 1 18em; }
+.feature .acts .card { background: none; border: 0; padding: 0; }
+.feature :is(.compact, .card) input[type="text"] { background: none; color: var(--panel-text); border-color: color-mix(in oklab, var(--panel-text) 35%, transparent); }
 .feature .compact input::placeholder { color: var(--panel-muted); }
-.feature .compact input:focus { border-color: var(--panel-accent); }
+.feature :is(.compact, .card) input:focus { border-color: var(--panel-accent); }
 .feature button, .feature .button { color: var(--panel-text); }
 .feature a:hover { color: var(--panel-accent); }
 .feature .bad { color: var(--panel-accent); }
@@ -62,6 +64,7 @@
 .cards .thread-card { position: relative; }
 .cards .thread-card .card-title a::after { content: ""; position: absolute; inset: 0; border-radius: var(--rounded-card); }
 .cards .thread-card:hover { border-color: var(--text-muted); }
+.cards .group.open:hover { border-color: var(--border); }
 
 /* The one filled button of a view. */
 .button.filled { background: var(--accent-fill); color: var(--accent-fill-fg); border-color: var(--accent-fill); }
@@ -72,6 +75,7 @@
 .waiting .items, .waiting-all .items { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   column-gap: var(--spacing-gutter); align-items: start; }
 .waiting .items > li, .waiting-all .items > li { min-width: 0; }
+.installing { margin-bottom: var(--spacing-md); }
 .items > li > .item { padding-bottom: var(--spacing-md); }
 .item .kind { display: flex; gap: 10px; }
 .item .kind .n { min-width: 18px; }

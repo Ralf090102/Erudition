@@ -7,7 +7,7 @@ from __future__ import annotations
 import datetime as dt
 import ntpath
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from erudition import filesight, inputs, reader, sessionrepo, sessions, shellfiles, subagents, threadpage
@@ -30,7 +30,7 @@ def document(config: EruditionConfig, session: KeptSession, view: AccountView | 
     if turns is None:
         return None
     place, project = sessions._Vault(config.vault_path), _project(config, session.record, view)
-    shown = _Shown(config, session, view, project.roots)
+    shown = _Shown(config, session, view, project)
     theirs = _Subagents(session, place, shown)
     return {"turns": [{**_turn(turn, place, project, shown, theirs), **theirs.running_in(at)}
                       for at, turn in list(enumerate(turns))[: -TURNS_KEPT - 1 : -1]],
@@ -38,13 +38,13 @@ def document(config: EruditionConfig, session: KeptSession, view: AccountView | 
 
 
 class _Shown(threadpage.Shown):
-    """Items with what brought them in, as one viewer may see them, with
-    `roots` where the session's repo is. A skill is named where its call's
-    text is, and what named a file is left out when it is a file or note the
-    viewer may not know of."""
+    """Items with what brought them in, as one viewer may see them. A file
+    in the session's own checkout has its path there, after `./`. A skill is
+    named where its call's text is, and what named a file is left out when it
+    is a file or note the viewer may not know of."""
 
-    def __init__(self, config: EruditionConfig, session: KeptSession, view: AccountView | None, roots: tuple[str, ...]) -> None:
-        self.files = filesight.FileSight(Vault.of(config), view, str(session.bound.config_dir), roots)
+    def __init__(self, config: EruditionConfig, session: KeptSession, view: AccountView | None, project: _Project) -> None:
+        self.files, self.checkout = filesight.FileSight(Vault.of(config), view, str(session.bound.config_dir), project.roots), project.checkout
         super().__init__(config.vault_path, view, self.files)
 
     def item(self, item: dict[str, Any]) -> dict[str, Any]:
@@ -61,7 +61,9 @@ class _Shown(threadpage.Shown):
         return shown
 
     def path(self, path: str) -> str:
-        return path if path == HIDDEN_FILE else super().path(path)
+        told = path if path == HIDDEN_FILE else super().path(path)
+        within = sessionrepo.repo_path(told, self.checkout)
+        return f"./{within}" if within else told
 
     def is_right(self, read: shellfiles.Read) -> bool:
         """Whether the disk says that the file lies where its path does."""
@@ -74,11 +76,13 @@ class _Shown(threadpage.Shown):
 
 @dataclass(frozen=True)
 class _Project:
-    """What is known of the project a thread is on: `roots`, where its repo's
-    files lie (`sessionrepo.roots`), and what its inputs name, each with its
-    label: `notes` by vault path, `files` by a pattern for a repo path. Both
-    are in the form paths are compared in."""
+    """What is known of the project a thread is on: the top of the `checkout`
+    its session started in, if it was in one; `roots`, where its repo's files
+    lie (`sessionrepo.roots`); and what its inputs name, each with its label:
+    `notes` by vault path, `files` by a pattern for a repo path. Both are in
+    the form paths are compared in."""
 
+    checkout: tuple[str, ...] = ()
     roots: tuple[str, ...] = ()
     named: tuple[tuple[str, frozenset[str], tuple[re.Pattern[str], ...]], ...] = ()
 
@@ -92,15 +96,19 @@ class _Project:
 
 
 def _project(config: EruditionConfig, record: sessions.Record, view: AccountView | None) -> _Project:
-    """The project of a session as `view` may read it; nothing is known of
-    one that can't be read."""
+    """The project of a session as `view` may read it; of one that can't be
+    read only the checkout is known, as long as that is there."""
+    checkout: tuple[str, ...] = ()
     try:
+        there = sessionrepo.lies(Vault.of(config).manifest, record.cwd).checkout
+        checkout = (there,) if there else ()
         found = sessionrepo.of(config, record.cwd, view)
         roots = sessionrepo.roots(config, found.repo, record.cwds) if found else ()
     except filesight.UNREADABLE:
-        return _Project()
+        return _Project(checkout)
     if found is None:
-        return _Project()
+        return _Project(checkout)
+    checkout = checkout or tuple(root for root in roots if sessionrepo.repo_path(f"{record.cwd}/x", [root]))[:1]
     declared = inputs.declared(found.note)
     names_a_note = any(target.kind == "note" for one in declared for target in one.targets)
     vault = reader._Files(config.vault_path, view) if names_a_note else None
@@ -109,7 +117,7 @@ def _project(config: EruditionConfig, record: sessions.Record, view: AccountView
         notes = [vault.find(target.path, found.note.rel, (".md",)) for target in one.targets if target.kind == "note"] if vault else []
         named.append((one.label, frozenset(same_path_key(rel) for rel in notes if rel),
                       tuple(_pattern(target.path) for target in one.targets if target.kind == "repo")))
-    return _Project(roots, tuple(named))
+    return _Project(checkout, roots, tuple(named))
 
 
 def _pattern(path: str) -> re.Pattern[str]:
@@ -120,14 +128,22 @@ def _pattern(path: str) -> re.Pattern[str]:
 class _Subagents:
     """The session's subagents, by the call each belongs to, as one viewer
     may see them. A result of before the latest compaction isn't in the
-    context any more: its subagent is only counted."""
+    context any more: its subagent is only counted, as is one whose call
+    nobody knows when it wrote nothing since."""
 
     def __init__(self, session: KeptSession, place: sessions._Vault, shown: _Shown) -> None:
         self._calls, self._place, self._shown, self._now = session.record.subagents, place, shown, dt.datetime.now(dt.timezone.utc)
-        self._found = subagents.of(session.bound.transcript, session.bound.config_dir)
+        turns = session.record.turns
+        self._compacted_at = turns[0]["at"] if turns and turns[0]["kind"] == "compacted" else ""
+        self._found = [self._at_its_skill(one) for one in subagents.of(session.bound.transcript, session.bound.config_dir)]
         self._by_call: dict[str, list[Subagent]] = {}
         for one in sorted(self._found, key=lambda one: (one.is_nested, one.began)):
             self._by_call.setdefault(one.call, []).append(one)
+
+    def _at_its_skill(self, one: Subagent) -> Subagent:
+        """With the call of the skill it began under, when that was only one."""
+        calls = [] if one.call else [call for call, its in self._calls.items() if its.ran and its.ran[0] <= one.began <= its.ran[1]]
+        return replace(one, call=calls[0]) if len(calls) == 1 else one
 
     def has(self, call: str | None) -> bool:
         """Also one that has no file yet and no end."""
@@ -155,14 +171,18 @@ class _Subagents:
 
     def others(self) -> dict[str, Any]:
         """Those whose call nobody knows, the newest first."""
-        lost = [one for one in self._found if one.call not in self._calls]
+        lost = [one for one in self._found if one.call not in self._calls and not self._is_compacted(one)]
         return {"others": {"items": [{**self._text(one.description or one.type), "own": [self._window(one)]} for one in lost[:ROWS_KEPT]],
                            "more": max(len(lost) - ROWS_KEPT, 0)}} if lost else {}
 
     def compacted(self) -> dict[str, Any]:
         """How many went with a compaction, those that they started too."""
-        count = sum(self._calls[one.call].is_compacted for one in self._found if one.call in self._calls)
+        count = sum(map(self._is_compacted, self._found))
         return {"compacted_subagents": count} if count else {}
+
+    def _is_compacted(self, one: Subagent) -> bool:
+        call = self._calls.get(one.call)
+        return call.is_compacted if call else one.wrote < self._compacted_at
 
     def _text(self, said: str) -> dict[str, Any]:
         return self._shown.item({"target": said, "target_kind": "text"}) if said else {}
@@ -201,7 +221,7 @@ def _turn(turn: sessions.Turn, place: sessions._Vault, project: _Project, shown:
     of all of them."""
     rows = _merged([shown.item(_row(_placed(item, place, shown), project, shown, theirs)) for item in turn["items"]])
     largest = set(sorted(range(len(rows)), key=lambda n: ("call" not in rows[n], -rows[n]["tokens"]))[:ROWS_KEPT])
-    says = shown.view is None and turn["kind"] in ("prompt", "relay", "task")
+    says = shown.view is None and turn["kind"] in ("prompt", "relay", "notice", "task")
     return {"at": turn["at"], "kind": turn["kind"], **({"text": turn["text"]} if says else {}),
             "tokens": sum(row["tokens"] for row in rows), "source": "estimate", "count": len(rows),
             "more": max(len(rows) - ROWS_KEPT, 0), "items": [_with_its_window(row, theirs) for n, row in enumerate(rows) if n in largest]}

@@ -1,0 +1,11 @@
+{
+  "name": "The chosen theme's file goes, so that the list has one theme left: an arrow chooses nothing then, and nothing is asked.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "go", "tab": 0, "at": "#/settings"},
+    {"do": "press", "tab": 0, "k": "theme", "how": "ArrowDown"},
+    {"do": "outside", "what": "a theme's file comes or goes", "n": 19589},
+    {"do": "press", "tab": 0, "k": "theme", "how": "ArrowDown"}
+  ]
+}

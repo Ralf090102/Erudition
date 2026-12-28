@@ -1,0 +1,9 @@
+{
+  "name": "sessions read a note at the moment that a project's inputs were asked for",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null, "then": 0},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md", "then": 0},
+    {"do": "outside", "what": "sessions read a note that nobody named", "n": 9882}
+  ]
+}

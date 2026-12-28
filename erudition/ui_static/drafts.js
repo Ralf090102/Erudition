@@ -4,15 +4,16 @@
    its undo time is over, or when the page is left. The server moves only a
    draft whose line is still the one shown here. */
 
-import {S, UNDO_MS, draw, drawSoon, reload, edits, open, isChanged} from "./state.js";
-import {h, btn, muted, tag, cut, limited, noteLink, copyButton, card, field, editForm, GONE} from "./dom.js";
-import {plain, unlinked, shortDay, moment} from "./format.js";
+import {S, $, UNDO_MS, draw, drawSoon, reload, edits, here, holds, open, isChanged, say} from "./state.js";
+import {h, btn, muted, tag, cut, limited, noteLink, copyButton, card, field, editForm, failure, GONE} from "./dom.js";
+import {plain, few, unlinked, shortDay, moment} from "./format.js";
 import {call} from "./server.js";
 import {notify, toasts, alsoShow} from "./toasts.js";
 
 const MAX_BESIDE = 3, ANSWER_MS = 5_000;
 const D = {waiting: [], done: new Set(), ticked: new Set(), told: new Map(), listed: [], closed: false, parting: false};
 
+holds({typed: () => D.waiting.some(action => Object.keys(action.edits).length), waits: () => D.waiting.length > 0});
 const hidden = id => D.done.has(id) || D.waiting.some(action => action.items.some(item => item.id === id));
 const editOf = id => edits.get(`draft ${id}`);
 export const isEdited = id => !!editOf(id);
@@ -27,32 +28,35 @@ export const listing = drafts => { D.listed = drafts; };
 /* Beside a thread its project's drafts come first. */
 export function draftsCard(found, project, known) {
   const own = item => item.project === project ? 0 : 1;
-  const drafts = found.filter(item => !hidden(item.id)).sort((a, b) => own(a) - own(b));
-  const [shown, more] = limited("drafts", drafts, MAX_BESIDE, item => !!editOf(item.id)), gone = editsWithout(drafts, known);
+  const drafts = found.filter(item => item.kind === "draft" && !hidden(item.id)).sort((a, b) => own(a) - own(b));
+  const unread = found.filter(item => item.kind !== "draft");
+  const [shown, more] = limited("drafts", drafts, MAX_BESIDE, item => !!editOf(item.id)), gone = editsWithout(drafts, known && !unread.length);
   D.listed = shown;
-  return drafts.length || gone.length ? card("needs", h("h2", {}, drafts.length > 1 ? `Waiting for you, ${drafts.length}` : "Waiting for you"),
-    gone, bulkBar(shown), shown.map(item => draftItem(item, shown.length > 1)), more) : null;
+  return drafts.length || gone.length || unread.length ? card("needs", h("h2", {}, drafts.length > 1 ? `Waiting for you, ${drafts.length}` : "Waiting for you"),
+    gone, bulkBar(shown), shown.map(item => draftItem(item, shown.length > 1)), more, unread.map(item => needItem(item, {}))) : null;
 }
 
 /* The open edits whose draft isn't in the list; `known` says the list could be read. */
 export const editsWithout = (drafts, known) => [...edits.values()].filter(edit => edit.kind === "draft" && !drafts.some(item => item.id === edit.id))
   .map(edit => h("div", {class: "item"}, editForm(edit, {back: "title", told: known ? GONE : null}, fields(edit))));
 
-/* `label` is the item's kind as waiting.js names it. */
-export function needItem(item, home, label = null) {
+/* `label` is the item's kind as waiting.js names it, `last` what stands under
+   the rest. What a check or a
+   source says is Erudition's own text, which may speak of "this machine". */
+export function needItem(item, home, label = null, last = null) {
   const key = [item.kind, item.title, item.account].join(" ");
-  const bad = item.kind === "check" || item.kind === "error", blocked = item.kind === "blocked";
+  const bad = item.kind === "check" || item.kind === "error", blocked = item.kind === "blocked", says = bad ? here : text => text;
   const more = [
     item.kind === "check" ? `Checked ${moment(item.checked_at)}.` : null,
     item.kind === "machine" && item.checked_at ? `Last report ${moment(item.checked_at)}.` : null,
-    item.fix && !item.command ? `Fix: ${item.fix}` : null,
+    item.fix && !item.command ? `Fix: ${says(item.fix)}` : null,
   ].filter(Boolean).join(" ");
   return h("div", {class: bad ? "item failed" : "item"}, label,
-    h("p", {class: "title"}, item.note ? noteLink(item.note, item.title) : item.title, tag(item.account)),
-    item.detail ? cut(key, "small muted lines", blocked ? plain(item.detail) : item.detail) : null,
+    h("p", {class: "title"}, item.note ? noteLink(item.note, item.title) : says(item.title), tag(item.account)),
+    item.detail ? cut(key, "small muted lines", blocked ? plain(item.detail) : says(item.detail)) : null,
     more ? muted(more) : null,
     item.command ? h("p", {class: "command"}, h("code", {}, item.command), " ",
-      !item.host || item.host === home.host ? copyButton(item.command, `copy ${key}`) : null) : null);
+      S.elsewhere || !item.host || item.host === home.host ? copyButton(item.command, `copy ${key}`, item.host) : null) : null, last);
 }
 export function draftItem(item, several, label = null) {
   const box = several && h("input", {type: "checkbox", "data-k": `tick ${item.id}`, "aria-label": `Select the draft: ${plain(item.what).slice(0, 60)}`,
@@ -83,8 +87,13 @@ export function bulkBar(drafts) {
 
 /* --- acting --- */
 
-/* What is typed goes out with an approval, for the draft as it was when the
-   typing began or as it was shown since. The edit comes back with the draft. */
+/* An open edit shows the words that it was opened with, until it says how the
+   draft reads now. */
+function lineShown(item) {
+  const edit = editOf(item.id);
+  return edit && !edit.changed ? edit.line : item.line;
+}
+/* What is typed goes out with an approval. The edit comes back with the draft. */
 function act(verb, items) {
   if (D.closed) return notify("Signing out: this draft waits here.");
   const ids = items.map(item => item.id), next = D.listed[D.listed.findIndex(item => item.id === ids.at(-1)) + 1];
@@ -97,7 +106,7 @@ function act(verb, items) {
   const typed = texts.filter(edit => { const own = textOf(items.find(item => item.id === edit.id)); return edit.now.what !== own.what || edit.now.outcome !== own.outcome; });
   const action = {verb, items, sent: false, edited: ids.map(editOf).filter(Boolean),
     edits: Object.fromEntries(typed.map(edit => [edit.id, [edit.now.what, edit.now.outcome].map(part => part.replaceAll("→", "->").trim()).filter(Boolean).join(" → ")])),
-    expected: Object.fromEntries(items.map(item => [item.id, texts.find(edit => edit.id === item.id && !edit.changed)?.line ?? item.line]))};
+    expected: Object.fromEntries(items.map(item => [item.id, lineShown(item)]))};
   action.timer = setTimeout(() => send(action), UNDO_MS);
   D.waiting.push(action);
   ids.forEach(id => { D.ticked.delete(id); D.told.delete(id); edits.delete(`draft ${id}`); });
@@ -124,6 +133,32 @@ function asked({verb, items, edits, expected}, leaving) {
   const ids = items.map(item => item.id);
   return call("/api/drafts", {approve: verb === "approve" ? ids : [], discard: verb === "discard" ? ids : [], edits, expected}, leaving);
 }
+/* What became of a draft stands beside it. In a view that doesn't show it, it
+   is said at the foot, by some of its words. */
+const isDrawn = id => [`approve ${id}`, `what draft ${id}`].some(key => $("app").querySelector(`[data-k="${CSS.escape(key)}"]`));
+const named = items => items.length > 2 ? `${few(items[0].what)} and ${items.length - 1} more` : items.map(item => few(item.what)).join(" and ");
+function tellElsewhere(action) {
+  const away = action.items.filter(({id}) => D.told.has(id) && !isDrawn(id));
+  for (const why of new Set(away.map(({id}) => D.told.get(id)))) {
+    const items = away.filter(({id}) => D.told.get(id) === why);
+    notify(why === MAYBE ? `${named(items)}: ${why}` : `${named(items)} still ${items.length > 1 ? "wait" : "waits"}. ${why}`);
+  }
+}
+const MAYBE = failure("Not saved", {isLost: true});
+/* The words typed for one that is gone stand in the views that show drafts. */
+function tellGone(action, ids) {
+  const items = action.items.filter(({id}) => ids.includes(id)), typed = ids.filter(id => action.edits[id] && !isDrawn(id)).map(id => action.edits[id]);
+  const text = `${items.length > 1 ? `${items.length} already` : "Already"} handled elsewhere: ${named(items)}.`;
+  typed.length ? notify(text, "Copy your text", () => copy(typed.join("\n"))) : notify(text);
+}
+async function copy(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    say("Copied.");
+  } catch {
+    notify("Couldn't copy. Your text is on Home.");
+  }
+}
 /* Whether every draft of the action is handled now, here or elsewhere. */
 async function deliver(action, leaving) {
   toasts();
@@ -132,7 +167,7 @@ async function deliver(action, leaving) {
   D.waiting = D.waiting.filter(other => other !== action);
   if (said.error) {
     putBack(action, ids);
-    ids.forEach(id => D.told.set(id, `Not saved: ${said.error}.`));
+    ids.forEach(id => D.told.set(id, failure("Not saved", said)));
   } else {
     [...said.approved, ...said.discarded, ...said.gone].forEach(id => D.done.add(id));
     putBack(action, [...said.changed, ...said.failed.map(({id}) => id), ...said.gone]);
@@ -141,10 +176,11 @@ async function deliver(action, leaving) {
       if (editOf(id)) editOf(id).changed = true;
     });
     said.failed.forEach(({id, reason}) => D.told.set(id, `Not saved: ${reason}.`));
-    if (said.gone.length) notify(said.gone.length === 1 ? "Already handled elsewhere." : `${said.gone.length} already handled elsewhere.`);
     said.warnings.forEach(text => notify(text));
   }
   drawSoon();
+  if (said.gone?.length) tellGone(action, said.gone);
+  tellElsewhere(action);
   if (!S.gone && !D.parting) reload();
   return !said.error && !said.changed.length && !said.failed.length;
 }
