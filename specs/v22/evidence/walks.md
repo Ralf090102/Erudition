@@ -92,6 +92,8 @@ Such a note is named only to an account that may read it; one that may only log 
 
 Five cures had each added to what an answer has to put right. None of it is needed: a form goes by one list and then by the next (`follow` in `objectives.js`). Its item is the one with its line; if there is none, the only one that came since and says the same. Every other line of that list stood beside it. An answer only renames the line that the form had, as in 0.24.1. A form that is opened from an old menu goes by the list that was drawn and then at once by the newer one, and when its objective is there no more, "Reword" says that it changed. One rare case is as in 0.24.1 again: a form whose line is gone takes the objective that this page gives the same line.
 
+**What the sixth reader of it found (critic 21, on Windows, with the same model put right, 2026-12-28).** Passed: 36 seeds, 2,542 steps and 1,089 changes without a fault, where three of the seeds fail on the state before. Two orders of events are left, both in the backlog; in one 0.24.1 does the same, in the other it does worse.
+
 **What the person still isn't told.** `R2-6`: a draft that was approved as it stands goes out as the tab closes; when the server refuses it then, no page is left to say so, and the draft waits on Home as before. With words of the person's in it the browser asks first. `R2-8`: a net that went away in the last second, which neither the browser nor the page knows of.
 
 **What the walker missed here** (a message that comes and goes within one long step, a refusal taken for another objective's, a tab that goes although the browser had asked, and what a tab says that was shut out) it has learned since, in 03's third round ([walker.md](walker.md)).
