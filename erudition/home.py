@@ -88,6 +88,10 @@ def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore, view: acce
     time, with its timezone. `live` may be how to get it: it is then got
     inside the panels that read it, so its failure is theirs. What it is
     made of, whoever gives it names on `sources`."""
+    import time
+    until = time.process_time() + 1  # slower on purpose (v23/05)
+    while time.process_time() < until:
+        pass
     home = _page_of(config, now, seen, view, sources)
     kept: list[Live] = []
 
