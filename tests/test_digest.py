@@ -506,6 +506,22 @@ def test_resumed_session_keeps_its_first_day(tmp_path, vault, interface):
     assert not (vault / f"Daily/{next_day:%Y-%m}/{next_day:%Y-%m-%d}.md").exists()
 
 
+def test_work_done_half_past_midnight_goes_to_the_day_that_began(world, in_zone):
+    """In UTC it is still the day before, which is how a transcript and git name the time."""
+    in_zone("EST-08")
+    when = "2026-12-05T16:30:00+00:00"
+    (world.repo / "late.txt").write_text("late")
+    git(world.repo, "add", "-A")
+    git(world.repo, "commit", "-q", "-m", "Late", env={"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when})
+    transcript(world.tdir, WIDGET_SID, str(world.repo), "2026-12-05T16:30:00Z")
+
+    run_digest(world.ctx(now=dt.datetime(2026, 12, 5, 17, 0, tzinfo=dt.timezone.utc)), backfill=True)
+
+    began = daily_text(world, "2026-12-06")
+    assert "Fixed the widget" in began and "1 commit → latest: Late" in began
+    assert "Fixed the widget" not in daily_text(world, "2026-12-05")
+
+
 def test_run_lock_never_removes_another_runs_lock(tmp_path):
     lock = tmp_path / ".erudition" / digest.LOCK_NAME
     with digest._run_lock(tmp_path) as held:

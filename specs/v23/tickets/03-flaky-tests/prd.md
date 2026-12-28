@@ -9,6 +9,13 @@ The two tests that still turn a run red now and then are cured at the cause.
 
 Leads, not findings: the cause is what check 1 shows.
 
+**What it showed (2026-12-29): both were cured on 2026-12-24, after their red runs, and nobody had noted it.** Neither was Erudition's fault.
+
+1. The test's made-up file system dates a file at a whole second once in 5,000 ticks (15.6 ms each), and a time without a fraction is how `vaultscan` knows a coarse clock, so it rightly looked once more. `1b05e07f` keeps the played time off whole seconds. At such a moment the old form fails 20 of 20 times with CI's message, today's passes 20 of 20.
+2. The stand-in for doctor wrote its result only after the page took doctor for ended. `94c77a69` puts it in place before. With the result half a second late, the old form fails with `1 == 2` as on CI, today's passes.
+
+The second lead was right about a weakness that hasn't failed yet: `ran()` gave up after 10 s and rounded a half-counted run down. It waits for doctor's end now, and a count that doesn't come out even is an error.
+
 ## Behaviour
 
 1. Each is first made to fail on purpose, by load or by playing the order of events that the lead names. The cause is written into the pull request in a sentence.

@@ -202,7 +202,6 @@ def test_a_run_begins_four_hours_before_midnight_or_more(at, zone, hour):
     assert (now + dt.timedelta(hours=8 if zone != "UTC0" else 0)).hour == hour
 
 
-@pytest.mark.skipif(not hasattr(time, "tzset") and "PYTEST_XDIST_WORKER" not in os.environ, reason="a zone can't be set in a running Python on Windows")
 def test_the_run_and_what_it_starts_are_in_one_zone(tmp_path):
     repo = _repo(tmp_path)
     _git(repo, "-c", "user.name=A", "-c", "user.email=a@example.com", "commit", "-q", "--allow-empty", "-m", "x")

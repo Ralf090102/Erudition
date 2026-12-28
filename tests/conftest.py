@@ -10,14 +10,16 @@ throwaway vault instead of whatever's on the real machine.
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import importlib
 import math
 import os
 import shutil
 import signal
+import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -43,19 +45,28 @@ def far_from_midnight(now: float) -> str:
     return "UTC0" if now % 86400 < 20 * 3600 else "EST-08"
 
 
+def take_zone(zone: str) -> None:
+    """The zone of this process from now on, and of what it starts. Python has no `tzset` on Windows, but the library there
+    that tells it the time has one."""
+    os.environ["TZ"] = zone
+    if sys.platform == "win32":
+        ctypes.CDLL("ucrtbase")._tzset()
+    else:
+        time.tzset()
+
+
 # Tests read the day when they are loaded, and what Erudition writes later has the day of then: a run that crossed midnight
-# failed (CI, 2026-12-26). The workers take over the zone that the first process chose.
-if hasattr(time, "tzset") and "PYTEST_XDIST_WORKER" not in os.environ:
-    os.environ["TZ"] = far_from_midnight(time.time())
-    time.tzset()
+# failed (CI, 2026-12-26 and 28). The workers take over the zone that the first process chose.
+if "PYTEST_XDIST_WORKER" not in os.environ:
+    take_zone(far_from_midnight(time.time()))
 
 
-@pytest.hookimpl(optionalhook=True)
-def pytest_xdist_setupnodes(config, specs):
-    """Windows has no `tzset`: a process there has the zone that `TZ` named as it started. So the first one, which runs no
-    test, names it for its workers just before it starts them (CI, 2026-12-28). A run without workers keeps the machine's."""
-    if not hasattr(time, "tzset"):
-        os.environ["TZ"] = far_from_midnight(time.time())
+@pytest.fixture
+def in_zone() -> Iterator[Callable[[str], None]]:
+    """Sets a zone for one test, which plays a day that isn't UTC's: most runs are in UTC, where the two are the same."""
+    of_the_run = os.environ["TZ"]
+    yield take_zone
+    take_zone(of_the_run)
 
 
 @pytest.hookimpl(hookwrapper=True)
