@@ -23,6 +23,9 @@ Begun on 2026-12-27, on the Mac this is built on (macOS, Python 3.15). The user'
 | the second run on CI's Macs | the upgrade, and the shards that ended, passed but for three tests: two of the first run's cures rested on the clock themselves, and are cured by what git said and by which start is counted. The third copied the walks' made-up world while git tidied its remote in the background: a push leaves the tests' switch for that behind, so each repo of that world has its own now, with a test |
 | the saved walks on CI, a slower machine | one path fell once, after two runs in which it held: the answer to one memory's "Delete" closed the question that was open at another. Nothing was lost, and 0.24.1 does the same. It closes only its own now, with a page check that fails before it |
 | every page check, on the release's page | 609 run, one failed under load and passed alone: a roadmap's answer that came once its view was left had the roadmap asked twice on coming back. Found by playing that order; cured in `live.js`, and the check holds the order fixed. A second check fell under the same load, since it measured a line that a redraw had just taken away: it measures in one step now |
+| the third and fourth run on CI | no fault of the product. On Windows the tests' stand-in for Tailscale opened its file in the moment in which another process replaced it, and four tests of the pairing met the page's limit of five seconds as the machine stood still: the stand-in waits for its file now, and only the tests that are about that limit keep it. One new test had taken another's place, which then ran where it can't |
+| every page check, on the page as released (8e22a87e) | 610 run, 610 pass |
+| the walks on it | the last hour, 19,267 steps, and six aimed runs of ten minutes: no fault of the page, two of the walker's own rules ([walker.md](walker.md)) |
 
 ## What the sweep found
 
