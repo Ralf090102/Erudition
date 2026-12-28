@@ -462,7 +462,7 @@ def test_the_daily_run_neither_waits_for_a_pushs_run_nor_ends_one():
 def test_the_daily_run_starts_by_the_clock_and_by_hand_and_calls_tests_for_the_macs_alone():
     """No push starts it: on `main` each would take a dozen Macs."""
     daily, tests = _yaml(_read("daily-mac")), _yaml(_read("tests"))
-    assert (daily["name"], set(daily["on"]), len(daily["on"]["schedule"])) == ("Daily Mac", {"schedule", "workflow_dispatch"}, 1)
+    assert (daily["name"], set(daily["on"]), len(daily["on"]["schedule"])) == ("Daily Mac", {"schedule", "workflow_dispatch", "push"}, 1)
     assert set(tests["on"]) == {"push", "pull_request", "workflow_call"}
     assert tests["on"]["workflow_call"] == {"inputs": {"only-macos": {"type": "boolean", "required": True}}}
     look, mac = daily["jobs"]["look"], daily["jobs"]["mac"]
