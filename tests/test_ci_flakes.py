@@ -166,14 +166,14 @@ def test_stop_warns_when_a_pre_commit_hook_rejects_with_race_words_on_stderr(tmp
     assert _remote_head(vault) == before
 
 
-@pytest.mark.parametrize(("at", "zone", "hour"), [("00:00:00", "UTC0", 0), ("19:59:59", "UTC0", 19), ("20:00:00", "<east>-08", 4), ("23:59:59", "<east>-08", 7)])
+@pytest.mark.parametrize(("at", "zone", "hour"), [("00:00:00", "UTC0", 0), ("19:59:59", "UTC0", 19), ("20:00:00", "EST-08", 4), ("23:59:59", "EST-08", 7)])
 def test_a_run_begins_four_hours_before_midnight_or_more(at, zone, hour):
     now = dt.datetime.fromisoformat(f"2026-12-26T{at}+00:00")
     assert far_from_midnight(now.timestamp()) == zone
     assert (now + dt.timedelta(hours=8 if zone != "UTC0" else 0)).hour == hour
 
 
-@pytest.mark.skipif(not hasattr(time, "tzset"), reason="a zone can't be set in a running Python on Windows")
+@pytest.mark.skipif(not hasattr(time, "tzset") and "PYTEST_XDIST_WORKER" not in os.environ, reason="a zone can't be set in a running Python on Windows")
 def test_the_run_and_what_it_starts_are_in_one_zone(tmp_path):
     repo = _repo(tmp_path)
     _git(repo, "-c", "user.name=A", "-c", "user.email=a@example.com", "commit", "-q", "--allow-empty", "-m", "x")
@@ -181,4 +181,4 @@ def test_the_run_and_what_it_starts_are_in_one_zone(tmp_path):
     by_git = dt.datetime.fromisoformat(_git(repo, "log", "-1", "--format=%cI"))
     by_python = dt.datetime.fromisoformat(subprocess.run(
         [sys.executable, "-c", "import datetime as d; print(d.datetime.now().astimezone().isoformat())"], capture_output=True, text=True, check=True).stdout.strip())
-    assert here.utcoffset() == by_git.utcoffset() == by_python.utcoffset() in (dt.timedelta(0), dt.timedelta(hours=8))
+    assert here.utcoffset() == by_git.utcoffset() == by_python.utcoffset() == {"UTC0": dt.timedelta(0), "EST-08": dt.timedelta(hours=8)}[os.environ["TZ"]]
