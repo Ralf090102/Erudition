@@ -72,7 +72,7 @@
 
   /* --- the net --- */
   /* `told`: the server answered since what this tab may not show changed. */
-  let open = 0, faults = [], told = true, secrets = hides ? new RegExp(hides, "g") : null;
+  let open = 0, met = 0, faults = [], told = true, secrets = hides ? new RegExp(hides, "g") : null;
   const answers = [], trouble = [], leaks = [];
   /* Each change that the page asked for since it was loaded, and what became of it: "" while it waits,
      then "done", "refused", "failed" (it never left) or "lost" (nobody heard of its end). */
@@ -96,7 +96,7 @@
     const is = one => one.on === "all" || one.on === kindOf(path, body) || one.on.startsWith("/") && path.startsWith(one.on);
     faults = faults.filter(one => one.until === undefined || one.until > now);
     const found = faults.find(is);
-    if (found && found.until === undefined) faults.splice(faults.indexOf(found), 1);
+    if (found && found.until === undefined) met += faults.splice(faults.indexOf(found), 1).length;
     return found;
   }
   /* What the next change would meet on its way. */
@@ -584,6 +584,8 @@
       return [answer.status, text];
     },
     isWell: () => !faults.some(one => one.until > now),
+    /* How many of the failures that were laid out for so many questions have come true. */
+    met: () => met,
     seen() { see(document.body?.innerText ?? ""); return [...seen]; },
     given: () => [...given],
     /* The server is gone, and with it what it hadn't answered. */

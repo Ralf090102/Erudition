@@ -442,14 +442,23 @@ HOSTILE = [
     ("sed -n '", "/x/", "'"), ("sed '", "s/a/b/;", "w"), ("", "env ", "ls"), ("", "A=1 ", "ls"), ("ls ", "1 >a ", ""), ("ls ", "`", "")]
 
 
+def judged_anew(command: str) -> tuple[bool, str]:
+    commands.pipelines.cache_clear()
+    commands._judged.cache_clear()
+    return commands.is_routine(command), commands.named(command)
+
+
+def as_one_of_its_kind(before: str, piece: str) -> tuple[bool, str]:
+    git = before.startswith("git")
+    return git or piece in ("print ( ", "env ", "`"), "git checkout" if git else before.partition(" ")[0] or "ls"
+
+
 @pytest.mark.parametrize("before, piece, after", HOSTILE)
 def test_a_command_is_judged_in_time_whatever_it_says(before, piece, after):
     """As a short one of its kind is: a branch is switched to, awk prints, and `ls` runs with nothing round it that
     writes. An open string, a script of sed that isn't known, a variable and a redirect aren't routine. The time is the
     next test's."""
-    command = before + piece * 20 + after
-    assert commands.is_routine(command) is (before.startswith("git") or piece in ("print ( ", "env ", "`"))
-    assert commands.named(command) == ("git checkout" if before.startswith("git") else before.partition(" ")[0] or "ls")
+    assert judged_anew(before + piece * 20 + after) == as_one_of_its_kind(before, piece)
 
 
 @pytest.mark.speed
@@ -459,14 +468,7 @@ def test_the_longest_command_of_any_kind_is_judged_in_no_time(within, before, pi
     while it tried each letter as the extension's. The most that one takes now
     is 3 (2026-12-24)."""
     command = before + piece * ((commands.LONGEST_COMMAND - 40) // len(piece)) + after
-
-    def judged() -> None:
-        commands.pipelines.cache_clear()
-        commands._judged.cache_clear()
-        commands.is_routine(command)
-        commands.named(command)
-
-    within.passes(judged, 20)
+    assert within.passes(lambda: judged_anew(command), 20) == as_one_of_its_kind(before, piece)
 
 
 def test_a_command_too_long_to_read_is_named_by_its_start():
@@ -475,7 +477,7 @@ def test_a_command_too_long_to_read_is_named_by_its_start():
 
 @pytest.mark.speed
 def test_a_command_too_long_to_read_is_named_in_no_time(within):
-    within.passes(lambda: commands.named("echo " + "a" * 200_000), 3)
+    assert within.passes(lambda: commands.named("echo " + "a" * 200_000), 3) == "echo"
 
 
 def test_a_powershell_command_that_reads_is_not_routine():

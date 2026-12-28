@@ -1311,20 +1311,24 @@ def test_headings_are_read_as_before():
 HOSTILE = ["![", "![](", "![](<", "![]( ", '![](a "', '![](a "b"', "![](a>", '![](a> "', "![a]", "](", "![]()", "[[", "`", "#", "# ", " "]
 
 
+def _after(piece: str, times: int) -> lint.Note:
+    text = "# a" + piece * times + "x\n" + piece * times + "\n\n[[Plan]]\n"
+    return lint.parse_note("a.md", text, len(text))
+
+
 @pytest.mark.parametrize("piece", HOSTILE)
 def test_a_hostile_line_takes_no_time(piece):
     """And what stands after it is read, but for what an open fence takes in. The time is the next test's."""
-    text = "# a" + piece * 200 + "x\n" + piece * 200 + "\n\n[[Plan]]\n"
-    assert lint.parse_note("a.md", text, len(text)).links == ([] if piece == "`" else [(False, "Plan")])
+    assert _after(piece, 200).links == ([] if piece == "`" else [(False, "Plan")])
 
 
 @pytest.mark.speed
 @pytest.mark.parametrize("piece", HOSTILE)
 def test_a_long_hostile_line_takes_no_time(within, piece):
-    text = "# a" + piece * (200_000 // len(piece)) + "x\n" + piece * (200_000 // len(piece))
     begun = time.process_time()
-    lint.parse_note("a.md", text, len(text))
+    note = _after(piece, 200_000 // len(piece))
     within(time.process_time() - begun, 5)
+    assert note.links == ([] if piece == "`" else [(False, "Plan")])
 
 
 # --- L17: client terms -----------------------------------------------------------------------
@@ -1430,9 +1434,9 @@ def test_a_longer_row_of_dashes_takes_no_time(within, term, piece):
     terms = lint.ClientTerms([term.format(a=FIRST, b=SECOND)])
     text = f"{SECOND}\n{FIRST} " + piece.format(a=FIRST) * (100_000 // len(piece))
     begun = time.process_time()
-    terms.lines(text)
-    terms.masked(text)
+    found, masked = terms.lines(text), terms.masked(text)
     within(time.process_time() - begun, 5)
+    assert found == ({}, False) and masked == text
 
 
 def test_l17_is_an_error_of_the_note_that_names_its_lines(vault, capsys):

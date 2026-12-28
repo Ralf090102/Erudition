@@ -478,8 +478,9 @@ def test_a_hostile_index_line_does_not_hold_the_lock(world, line):
 def test_a_long_hostile_index_line_does_not_hold_the_lock(world, within, line):
     put(world.memory / "MEMORY.md", f"{line}\n- [s](<feedback_style.md>)\n")
     start = time.perf_counter()
-    world.delete("short-commits")
+    said = world.delete("short-commits")
     within(time.perf_counter() - start, 5)
+    assert said["state"] == "done" and (world.memory / "MEMORY.md").read_text(encoding="utf-8") == f"{line}\n"
 
 
 def put_a_hostile_memory(world, blanks: int) -> None:
@@ -496,8 +497,9 @@ def test_a_hostile_memory_does_not_hold_up_the_list(world):
 def test_a_long_hostile_memory_does_not_hold_up_the_list(world, within):
     put_a_hostile_memory(world, 100_000)
     start = time.perf_counter()
-    world.open().listing()
+    listed = world.open().listing()
     within(time.perf_counter() - start, 5)
+    assert len(listed) == 7
 
 
 def test_a_forged_mirror_record_costs_no_one_the_list(world):

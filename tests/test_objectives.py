@@ -282,8 +282,9 @@ def test_a_long_hostile_line_is_read_in_no_time(tmp_path, within, line):
     """The note is read under the vault's lock: every other writer waits."""
     put(tmp_path, f"## Objectives\n{line}\n- [ ] last\n")
     started = time.monotonic()
-    objectives.read(tmp_path, NOTE)
+    said = objectives.read(tmp_path, NOTE)
     within(time.monotonic() - started, 5)
+    assert items(said)[-1]["text"] == "last"
 
 
 def test_a_line_that_is_there_twice_is_changed(tmp_path):

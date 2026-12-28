@@ -28,7 +28,7 @@ import ast
 import io
 import re
 import tokenize
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
 from pathlib import Path
 
 import pytest
@@ -410,6 +410,10 @@ class _Times:
             for node in ast.walk(function):
                 if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
                     self._assigned(node.targets if isinstance(node, ast.Assign) else [node.target], node.value)
+                elif isinstance(node, (ast.For, ast.comprehension)) and self.is_taken(node.iter):
+                    self.taken |= _stored(node.target)
+                elif isinstance(node, ast.AugAssign) and self.is_taken(node.value):
+                    self.taken |= _stored(node.target)
                 elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in {"append", "extend"}:
                     if any(self.is_taken(value) for value in node.args):
                         self.taken |= _stored(node.func.value)
@@ -438,18 +442,27 @@ class _Times:
                    for part in ast.walk(node))
 
 
+def _compared(node: ast.AST, is_so: bool = True) -> Iterator[tuple[ast.Compare, bool]]:
+    """The comparisons in it, each with whether it is meant as it stands or, under a `not`, the other way round."""
+    if isinstance(node, ast.Compare):
+        yield node, is_so
+    turns = isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not)
+    for part in ast.iter_child_nodes(node):
+        yield from _compared(part, is_so is not turns)
+
+
 def _has_a_limit(function: ast.AST, times: _Times) -> bool:
     """In an `assert` the time is on the small side. In a condition it is on the large one: `{… if took > limit} == {}`."""
-    claims = [test for node in ast.walk(function) if isinstance(node, ast.Assert) for test in ast.walk(node.test)]
-    conditions = [test for node in ast.walk(function) if isinstance(node, (ast.If, ast.comprehension))
-                  for one in ([node.test] if isinstance(node, ast.If) else node.ifs) for test in ast.walk(one)]
-    for tests, small, large in ((claims, (ast.Lt, ast.LtE), (ast.Gt, ast.GtE)), (conditions, (ast.Gt, ast.GtE), (ast.Lt, ast.LtE))):
-        for test in tests:
-            if isinstance(test, ast.Compare):
-                sides = [test.left, *test.comparators]
-                for op, left, right in zip(test.ops, sides, sides[1:]):  # noqa: B905
-                    if isinstance(op, small) and times.is_taken(left) or isinstance(op, large) and times.is_taken(right):
-                        return True
+    claims = [one for node in ast.walk(function) if isinstance(node, ast.Assert) for one in _compared(node.test)]
+    conditions = [(test, not is_so) for node in ast.walk(function) if isinstance(node, (ast.If, ast.comprehension))
+                  for one in ([node.test] if isinstance(node, ast.If) else node.ifs) for test, is_so in _compared(one)]
+    less, more = (ast.Lt, ast.LtE), (ast.Gt, ast.GtE)
+    for test, is_so in claims + conditions:
+        small, large = (less, more) if is_so else (more, less)
+        sides = [test.left, *test.comparators]
+        for op, left, right in zip(test.ops, sides, sides[1:]):  # noqa: B905
+            if isinstance(op, small) and times.is_taken(left) or isinstance(op, large) and times.is_taken(right):
+                return True
     return False
 
 
@@ -587,6 +600,11 @@ SPEED_RULE = {
     "the worst of some": ("import time\ndef test_x():\n    took = {}\n    for n in 'ab':\n        begun = time.time()\n        took[n] = time.time() - begun\n"
                           "    assert max(took.values()) <= 10\n", True),
     "all that are slow": ("import pace\ndef test_x():\n    assert [n for n in 'ab' if pace.seconds(n) > 1] == []\n", True),
+    "one after the other": ("import pace\ndef test_x():\n    took = [pace.seconds(n) for n in 'ab']\n    for n, one in enumerate(took):\n        assert one < 1\n", True),
+    "each of them": ("import pace\ndef test_x():\n    took = [pace.seconds(n) for n in 'ab']\n    assert all(one < 1 for one in took)\n", True),
+    "in sum": ("import pace\ndef test_x():\n    total = 0\n    for n in 'ab':\n        total += pace.seconds(n)\n    assert total < 1\n", True),
+    "not more": ("import pace\ndef test_x():\n    took = pace.seconds(work)\n    assert not took > 1\n", True),
+    "not less": ("import pace\ndef test_x():\n    took = pace.seconds(work)\n    assert not took < 1\n", False),
     "a helper measures": ("import time\ndef takes(work):\n    begun = time.process_time()\n    return time.process_time() - begun\n"
                           "def test_x():\n    assert takes(work) < 1\n", True),
     "a helper holds it": ("import time\ndef quick():\n    begun = time.process_time()\n    assert time.process_time() - begun < 1\ndef test_x():\n    quick()\n", True),

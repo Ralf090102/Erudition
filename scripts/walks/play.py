@@ -300,7 +300,7 @@ class Try:
         last, was = self.steps[-1], self.at[-1].get(number, "")
         if last.get("tab") == number and last["do"] in ("press", "key") and self._names_nothing(self.looks[number].at) and not self._names_nothing(was):
             return Finding("R4", "an address that names nothing", "a control leads to a view that is there", self.looks[number].at)
-        waited, restless, patient, had_to_wait, judge = 0, 0, 0, False, self.judge_of(number)
+        waited, restless, patient, met, had_to_wait, judge = 0, 0, 0, 0, False, self.judge_of(number)
         while restless < MOST_WAIT and waited < ASKS_SELDOM:
             look = self.looks[number]
             if self.map.place_of(look.at) is None:
@@ -313,7 +313,9 @@ class Try:
                     return Finding("R4", "any, shut out with a login that stands", "a page shows its views as long as its login and its access stand", self.looks[number].text[:160])
                 return None
             had_to_wait = True
-            is_well = tab.run("() => __walk.isWell()")
+            is_well, failed = tab.run("() => [__walk.isWell(), __walk.met()]")
+            if failed != met:  # The page asks ever more seldom: its longest wait begins with the last failure.
+                waited, met = 0, failed
             if patient < GIVES_UP and self._gives_up(look):
                 patient += is_well
             else:
