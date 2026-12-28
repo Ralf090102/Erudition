@@ -407,21 +407,25 @@ LONG = pytest.mark.parametrize("text", ["a/" * 200_000, "a.b " * 100_000, "x" * 
                                         "../" * 700_000, "~/" * 700_000])
 
 
+def naming_a_file_after(text: str) -> bytes:
+    log = Log()
+    listing(log, text + "\nplan.md")
+    log.tool("Read", {"file_path": "/code/widget/plan.md"}, "x")
+    return log.data()
+
+
 @LONG
 def test_a_long_text_is_searched_for_names_in_time_that_grows_with_it(tmp_path, text):
     """And a name that stands after it is found. The time is the next test's."""
-    log = Log()
-    listing(log, in_short(text) + "\nplan.md")
-    log.tool("Read", {"file_path": "/code/widget/plan.md"}, "x")
-    assert [found and found["kind"] for found in named(read(log.data(), tmp_path))] == ["tool"]
+    assert [found and found["kind"] for found in named(read(naming_a_file_after(in_short(text)), tmp_path))] == ["tool"]
 
 
 @pytest.mark.speed
 @LONG
 def test_a_long_text_is_searched_for_names_in_no_time(tmp_path, within, text):
-    log = Log()
-    listing(log, text)
-    within.passes(lambda: read(log.data(), tmp_path), pace.SLOW)
+    data = naming_a_file_after(text)
+    record = within.passes(lambda: read(data, tmp_path), pace.SLOW)
+    assert [found and found["kind"] for found in named(record)] == ["tool"]
 
 
 def test_a_result_is_in_the_turn_that_called_for_it(tmp_path):

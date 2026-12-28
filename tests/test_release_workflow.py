@@ -558,7 +558,7 @@ def test_the_report_on_new_tests_is_green_whatever_happens_and_says_when_it_coul
     assert all(step["continue-on-error"] is True and step["id"] for step in tries)
     assert last["if"] == "${{ !cancelled() && steps.report.outcome != 'success' }}" and "continue-on-error" not in last
     assert {f"${{{{ steps.{step['id']}.outcome }}}}" for step in tries} == set(last["env"].values())
-    assert sum(step.get("timeout-minutes", 0) for step in tries) < report["timeout-minutes"]
+    assert sum(step["timeout-minutes"] for step in tries) < report["timeout-minutes"], "a job that is ended is red, and its last step never runs"
     assert tries[0]["with"] == {"ref": "${{ github.event.pull_request.head.sha }}", "fetch-depth": 0}
 
 

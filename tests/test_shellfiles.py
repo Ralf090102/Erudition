@@ -606,11 +606,12 @@ def test_a_command_past_the_limit_is_not_read(piece, powershell):
 @pytest.mark.speed
 @LONG
 def test_a_command_at_the_limit_takes_no_time(within, piece, powershell):
-    def both() -> None:
-        read_by("cat a.md; " + piece * (LONGEST_COMMAND // len(piece)), HERE, powershell)
-        read_by("cat a.md; " + piece * ((LONGEST_COMMAND - 10) // len(piece)), HERE, powershell)
+    def both() -> tuple[list[str], list[str]]:
+        return (read_by("cat a.md; " + piece * (LONGEST_COMMAND // len(piece)), HERE, powershell),
+                read_by("cat a.md; " + piece * ((LONGEST_COMMAND - 10) // len(piece)), HERE, powershell))
 
-    within.passes(both, pace.SLOW)
+    past, at_it = within.passes(both, pace.SLOW)
+    assert (past, at_it) == ([], [] if piece in ("@'\n", "$(") else at("a.md")), "what never ends takes in the file before it"
 
 
 def a_heredoc_and_a_path(size: int) -> str:
@@ -625,14 +626,17 @@ def test_a_long_command_is_read_in_time_that_grows_with_it():
 @pytest.mark.speed
 def test_ten_times_the_command_takes_forty_times_as_long_at_most(within):
     """A quadratic reading would take a hundred times."""
+    found: dict[int, int] = {}
+
     def seconds(size: int) -> float:
         command = a_heredoc_and_a_path(size)
         begun = time.process_time()
-        read_by(command, HERE)
+        found[size] = len(read_by(command, HERE))
         return time.process_time() - begun
 
     seconds(10)
     within(seconds(1_000), 40 * max(seconds(100), 0.005))
+    assert found == {10: 1, 100: 1, 1_000: 1}
 
 
 PRINTED = "".join(f"    x{n} = 'cat a{n}.md' if y[{n}] else None  # it's one of [{n} files]\n" for n in range(16_000))
@@ -658,9 +662,11 @@ def test_a_long_chain_is_followed_in_time(piece, powershell):
 @CHAIN
 def test_a_long_chain_takes_no_time(within, piece, powershell):
     """What a file was read after is part of whether it was: each command of
-    a chain asks after all before it."""
+    a chain asks after all before it. Of one with as many parts as this nothing
+    is told, but where they are no more than a listing."""
     command = piece * ((LONGEST_COMMAND - 10) // len(piece)) + "cat a.md"
-    within.passes(lambda: reading(command, HERE, powershell).told(ALL_GONE), 8)
+    said = within.passes(lambda: reading(command, HERE, powershell).told(ALL_GONE), 8)
+    assert [one.path for one in said] == (at("a.md") if piece == "ls && " else [])
 
 
 @pytest.mark.parametrize("powershell", [False, True])

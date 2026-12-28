@@ -699,8 +699,8 @@ REPEATED = [
 def test_a_long_run_of_anything_is_judged_within_a_second(world, capsys, monkeypatch, a_second, within, around):
     """Nothing can end a regular expression at work, so each has to be linear. Half the limit leaves room to see one."""
     monkeypatch.setattr(hook_guard, "SECONDS", hook_guard.SECONDS / 2)
-    within.each({piece: _takes(lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece)))))
-                 for piece in REPEATED}, a_second)
+    within.each([(piece, _takes(lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece))))))
+                 for piece in REPEATED], a_second)
 
 
 IN_EARNEST = ("one word", "commits", "one here-string", "here-strings", "arguments", "blocks side by side", "a table")
@@ -718,4 +718,4 @@ def test_the_reading_of_a_long_command_grows_with_its_length():
 def test_the_reading_of_a_long_command_takes_no_time(a_second, within):
     from erudition import psread
 
-    within.each({name: _takes(lambda name=name: psread.read(LONG[name])) for name in IN_EARNEST}, a_second)
+    within.each([(name, _takes(lambda name=name: psread.read(LONG[name]))) for name in IN_EARNEST], a_second)
