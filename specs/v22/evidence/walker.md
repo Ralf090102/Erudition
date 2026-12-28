@@ -162,6 +162,7 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 | `R1-2` | 7 | An objective is being reworded, or text is being added to a note, while another program renames or deletes the note: the text stands in no view any more. | no |
 | `R1-3` | 4 | "Compact" was pressed and its answer takes a few seconds. What is typed for the compaction meanwhile is cleared by the answer. | no |
 | `R1-4` | 4 | The memories are narrowed by a word, and the server of a work account begins anew: the page loads itself anew, and the word is gone from its field and the list is whole again (`renew` in `server.js` waits for what is typed elsewhere, and not for this). | no |
+| `R1-5` | 9 | Nobody heard that a reworded objective was saved, so its form stays open. The page then saw the new words in the note and took them for what the form began with. Another program took the line out again, and the text stood in its form only, still offered as a new objective; but for the page nothing was typed there, and it loaded itself anew over it when the server of a work account began anew. | no |
 
 ### "Done" that is false (R2)
 
@@ -244,6 +245,7 @@ Steps are the path's own, with the one that opens the tab. "Bombadil" says wheth
 
 | `R4-37` | 5 | Settings, "Every machine", stays open in a tab of a work account, and the owner turns the switch: that tab goes on saying "Off." until it is shown again. The owner's own tabs follow it (`machines_mark` stands in their document of Home alone). | – |
 | `R4-38` | 6 | A thread's page lists what a summary leaves out. The list fails to load, and the person goes to another view before the page asks again: from then on nobody asks (`askOthers` in `live.js` forgets what no open view wants, and `askUnnamed` in `story.js` takes the list for asked). Back at the thread it offers "Try again" for good. | – |
+| `R4-39` | 4 | Another machine's page is asked for while this machine's own server is gone: "Erudition has stopped." stands under the other machine's name, and stays there once the server is back, as if it were said of that machine. | – |
 
 ### Errors
 
@@ -262,6 +264,7 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 | `R1-1` | `line-in-its-field-as-the-page-reloads` |
 | `R1-2` | `objective-typed-as-its-note-is-renamed` |
 | `R1-3` | `compaction-text-typed-while-it-is-asked-for` |
+| `R1-5` | `reword-unheard-and-taken-out-again-as-the-server-begins-anew` |
 | `R2-1` | `approved-as-the-access-goes` |
 | `R2-2` | `reword-whose-answer-is-lost`, `reword-whose-answers-are-both-lost` |
 | `R2-3` | `discard-refused-in-another-view` |
@@ -306,6 +309,7 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 | `R4-24` | `project-opened-while-the-server-is-gone` |
 | `R4-26` | `objectives-while-the-projects-note-is-held` |
 | `R4-27` | `health-over-a-quiet-night` |
+| `R4-39` | `machine-pressed-while-the-server-is-gone` |
 | `errors-1` | `daily-held-beside-a-thread` |
 | `errors-3` | `note-opened-while-it-is-held` |
 

@@ -58,6 +58,9 @@ function itemOf(edit, all) {
   const own = [all.filter(item => item.line === edit.line), saying(edit.from.text), edit.isOpen ? saying(edit.sent.text.trim()) : []].find(some => some.length);
   return own?.length === 1 ? own[0] : null;
 }
+/* What an edit that was sent goes by while its note has no such line: its
+   words may have been there, unheard, and were taken out again. */
+const NOWHERE = {text: null};
 export const lineOf = ({line, before, text, after}) => line ?? `${before}${text}${after}`;
 /* `sections` are the names of the note's headings. */
 export const mayAdd = (path, {writable, sections}) => { O.adds.set(path, {writable, sections}); };
@@ -68,6 +71,7 @@ function take(path, {sections, writable}) {
   for (const edit of rewords(path)) {
     const item = itemOf(edit, all);
     if (item) Object.assign(edit, {line: item.line, from: {text: item.text}});
+    else if (edit.sent) edit.from = NOWHERE;
   }
 }
 

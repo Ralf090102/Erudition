@@ -175,7 +175,7 @@ async function openMachine(name) {
   const said = await call("/api/machines/open", {machine: name});
   if (turn !== O.turn || S.out) return;
   if (said.link && new URL(said.link).protocol === "https:") return goThere(said.link);
-  Object.assign(O, {to: null, told: {machine: name, reason: said.reason, detail: said.detail, error: said.error}});
+  Object.assign(O, {to: null, told: {machine: name, reason: said.reason, detail: said.detail, error: said.error, isGone: S.gone}});
   say([whyNot(O.told)].flat().map(part => part.textContent ?? part).join(""));
   if (said.reason === "unpaired") refresh();
   drawRail();
@@ -192,6 +192,13 @@ function isPairedByNow() {
   if (!machine) return;
   if (!machine.paired) O.told.wasUnpaired = true;
   else if (O.told.wasUnpaired) pairedAgain(machine.name);
+}
+/* This machine's own server is there again: that it was gone said nothing of
+   the other machine. */
+export function isBack() {
+  if (!O.told?.isGone) return;
+  O.told = null;
+  drawRail();
 }
 /* The link opens the page once, so it is followed and kept nowhere. */
 function goThere(link) {

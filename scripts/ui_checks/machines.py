@@ -404,6 +404,23 @@ def check_why_another_machines_page_didnt_open(site: Callable[..., Site]) -> Non
     page.wait_for_function("name => ![...document.querySelectorAll('#rail .machines [role=link]')].some(el => el.textContent.includes(name))", arg=LAPTOP)
 
 
+def check_that_this_machines_server_was_gone_isnt_said_of_another_one(site: Callable[..., Site]) -> None:
+    """Pressed while it was gone. It stands there until the server is back."""
+    s = two(site)
+    s.pair()
+    page = s.open(DESK, at="#/log")
+    s.kill(DESK)
+    page.locator("#gone").wait_for()
+    machine_link(page, LAPTOP).click()
+    said = of_row(page, LAPTOP).locator(".bad")
+    said.wait_for()
+    assert squeeze(said.inner_text()) == "Erudition has stopped."
+    s.start(DESK)
+    page.locator("#gone").wait_for(state="hidden")
+    said.wait_for(state="detached")
+    s.expects_no_answers()
+
+
 def home_comes_again(page: Page) -> None:
     with page.expect_response(re.compile("/api/home")):
         poll(page)

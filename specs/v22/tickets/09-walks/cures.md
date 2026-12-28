@@ -15,6 +15,7 @@ The faults are those of [walker.md](../../evidence/walker.md). They are put side
 | **G, a text whose note goes** | The edit belongs to a place in a document, and when the place is gone no view shows it | `R1-2` | As drafts do it (`editsWithout`): the view that would have held it shows the text with "This is gone. Your text is still here to copy." | `objectives.js`, `project.js`, `note.js` |
 | **H, what the third round found** | Seven causes, each small and by itself | `R2-15`, `R2-17`, `R2-18`, `R2-19`, `R2-20`, `R3-6`, `R3-7`, `errors-3`, and "Compact" on another account's thread | See "Set H" | `pending.py`, `ui.py`, `threadpage.py`, `objectives.js`, `project.js`, `drafts.js`, `format.js`, `settings.js`, `note.js`, `home.js`, `live.js` |
 | **I, the switch between machines** | Three causes in what 06 built, and one in how the page asks for news | `R2-23`, `R2-24`, `R2-25`, `R3-8` | See "Set I" | `machines.js`, `live.js`, `door.py` |
+| **J, the first hour of the fourth round** | Two causes, each by itself | `R1-5`, `R4-39` | See "Set J" | `objectives.js`, `rail.js`, `app.js` |
 
 `R4-1` to `R4-3`, `R4-8` and `R3-2` were D1's; those, `R2-11`, `errors-2`, `R1-2` and the sets C, D, E and F are cured (`walks.md`). `R4-4` still fails.
 
@@ -60,6 +61,13 @@ What it costs: the way back to a note always says its file's name, where it had 
 2. **"Pair" reads the text at the press** (`R2-24`), as every control does that keeps the focus over a drawing.
 3. **The other machines hear of it** (`R2-25`) as soon as a switch that couldn't be saved as off is saved.
 4. **A question for news that is refused for another reason than the last one loads each document once more** (`R3-8`), so an account's view says that it isn't up to date. For the same reason it is loaded once, as before. It only takes away sooner what the server already refuses. The user hears of it with the release.
+
+### Set J
+
+What the first whole hour of the fourth round found on the page that ships.
+
+1. **A text that its note had for a while and has no more** (`R1-5`) counts as typed.
+2. **That this machine's server was gone** (`R4-39`) is no longer said beside another machine's name once it is back.
 
 ## What goes to the backlog
 

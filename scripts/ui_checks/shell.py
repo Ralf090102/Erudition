@@ -3229,6 +3229,33 @@ def check_a_change_whose_answer_is_lost_is_asked_again_by_itself(site: Callable[
     expected_trouble(s, "ERR_FAILED")
 
 
+def check_a_text_that_another_program_took_out_again_is_only_in_its_field(site: Callable[..., Site]) -> None:
+    """Nobody heard that the reworded line was saved. The page saw it in the
+    note, and then it went: from there on the text counts as typed, so the
+    page doesn't load another version over it."""
+    s, page = working(site)
+    asked_changes(page, "/api/objectives", "lost", "failed")
+    objective(page, "Second").get_by_role("button", name="Change").click()
+    page.get_by_role("button", name="Reword").click()
+    page.keyboard.press("ControlOrMeta+a")
+    page.keyboard.type("In my words")
+    page.get_by_role("button", name="Save").click()
+    page.locator("form.edit").get_by_text(UNKNOWN).wait_for()
+    objective(page, "In my words").wait_for()
+    write_objectives(s.vault, "- [ ] In my words\n", "")
+    page.get_by_role("button", name="Add as a new objective").wait_for()
+    reloads = loads(page)
+    with another_version(s, page):
+        pass
+    bar(page, UPDATED).wait_for()
+    page.wait_for_timeout(1_500)
+    assert not reloads and page.get_by_label("Objective", exact=True).input_value() == "In my words", reloads
+    page.get_by_role("button", name="Close").click()
+    reloads_once(page, reloads)
+    expected_trouble(s, "ERR_FAILED")
+    without_a_server(s)
+
+
 def check_a_change_that_stays_without_an_answer_may_be_saved(site: Callable[..., Site]) -> None:
     """The page says what it knows. Asked for again it is the same change; once
     something else was asked for, the same words are a new wish."""

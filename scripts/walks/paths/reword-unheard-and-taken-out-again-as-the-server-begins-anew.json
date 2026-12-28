@@ -1,0 +1,15 @@
+{
+  "name": "nobody heard that a reworded objective was saved, another program takes it out again, and the server begins anew",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md"},
+    {"do": "press", "k": "menu 01-Projects/Bakery/Bakery.md - [ ] A bigger sign", "tab": 0, "how": "click"},
+    {"do": "press", "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] A bigger sign", "tab": 0, "how": "click"},
+    {"do": "type", "k": "text reword 1", "tab": 0, "text": "Buy typedx58n4x flour"},
+    {"do": "net", "tab": 0, "on": "write", "how": "lost", "times": 2},
+    {"do": "press", "tab": 0, "k": "save reword 1", "how": "click"},
+    {"do": "outside", "what": "a note's objectives are all removed", "n": 6792, "about": "01-Projects/Bakery/Bakery.md - [ ] A bigger sign"},
+    {"do": "server", "what": "starts again"}
+  ]
+}

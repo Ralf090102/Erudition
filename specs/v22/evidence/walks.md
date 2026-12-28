@@ -37,6 +37,8 @@ The faults that the walker found on 0.24.1 stand in [walker.md](walker.md). Here
 | `R2-24` | A pressed button keeps its form over a drawing, and the form gets a new field. "Pair" went on reading the old one, which was empty | It looks the text up when it is pressed (`pair` in `machines.js`) |
 | `R2-25` | The other machines were told of the switch while its file still said "on", since another program held it. The server saved the switch later and told nobody | It tells them then (`settle` in `door.py`) |
 | `R3-8` | A refused question loads each document once, and then not again until one is answered. When the reason was another one by then, nobody looked | Another reason loads each once more (`refused` in `live.js`) |
+| `R1-5` | A form goes by the words that the note has of it, which is right while they are there. When the line went, it went on by them, though nobody but the form had them any more | Once the note has no such line, whatever was sent from the form counts as typed (`take` in `objectives.js`): nothing loads over it, and the browser asks before it goes |
+| `R4-39` | Why another machine's page didn't open stood until that machine was pressed again, also when the reason was this machine's own | It goes as soon as this machine's server is back (`isBack` in `rail.js`) |
 
 **What its reader found (critic 1, 2026-12-27), of the same cause, all of it older than v22.** A file that is only read can cost as much, where something else is written by what it said:
 
