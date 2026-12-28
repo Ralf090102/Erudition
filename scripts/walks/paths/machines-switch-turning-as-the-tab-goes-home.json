@@ -1,0 +1,13 @@
+{
+  "name": "The switch is pressed, and the tab goes Home and is reloaded there before the server heard of it: back in Settings the page says that it wasn't turned.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines"},
+    {"do": "net", "tab": 0, "on": "write", "how": "held", "ms": 4000, "then": 0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click", "then": 0},
+    {"do": "go", "tab": 0, "at": "#/", "then": 0},
+    {"do": "reload", "tab": 0, "then": 0.6},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 3.0}
+  ]
+}

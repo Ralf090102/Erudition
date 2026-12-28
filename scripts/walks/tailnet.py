@@ -9,6 +9,7 @@ gives the person no page. `attic` says nothing of a page."""
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import re
@@ -65,6 +66,10 @@ class Tried:
     """Whether a proof was asked for before the code was sent, as Erudition does."""
     said: str
     """Why it didn't pair them, "" when it did."""
+    hash: str
+    """Of the secret that the machine made up, by which this one knows it from then on."""
+    at: float
+    """The walk's date in seconds as it was typed."""
 
 
 class Net:
@@ -149,23 +154,24 @@ class Net:
         """A person types `code` at `machine`, to pair it with the one whose
         door is at `address`, or a program tries it there, which asks for no
         proof first."""
-        self.tried.append(Tried(code, machine, asks_first, self._sends_the_code(machine, address, code, asks_first)))
+        self.told[secret := secrets.token_urlsafe(32)] = "a secret"
+        at, said = self.now(), self._sends_the_code(machine, address, code, secret, asks_first)
+        self.tried.append(Tried(code, machine, asks_first, said, hashlib.sha256(secret.encode()).hexdigest(), at))
 
-    def _sends_the_code(self, machine: str, address: str, code: str, asks_first: bool) -> str:
+    def _sends_the_code(self, machine: str, address: str, code: str, secret: str, asks_first: bool) -> str:
         """The reason why it pairs nobody, "" when it does. The code is sent
         also where the door's proof says that it is another one."""
         if not asks_first:
-            return self._pairs(machine, address, code)
+            return self._pairs(machine, address, code, secret)
         origin, nonce = _origin(address), secrets.token_hex(16)
         status, said = self.ask(address, "/door/pair", {"nonce": nonce})
         if status != 200 or "reason" in said:
             return str(said["reason"]) if status == 200 else "closed"
         is_its = secrets.compare_digest(said["proof"], door.code_proof(code, nonce, origin))
-        why = self._pairs(machine, address, code)
+        why = self._pairs(machine, address, code, secret)
         return why if is_its or not why else "wrong"
 
-    def _pairs(self, machine: str, address: str, code: str) -> str:
-        self.told[secret := secrets.token_urlsafe(32)] = "a secret"
+    def _pairs(self, machine: str, address: str, code: str, secret: str) -> str:
         status, said = self.ask(address, "/door/pair", {"code": code, "name": machine, "secret": secret})
         return "" if said == {"paired": True} else "closed" if not said else str(said.get("reason", status))
 

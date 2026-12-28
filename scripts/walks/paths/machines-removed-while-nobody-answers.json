@@ -1,0 +1,11 @@
+{
+  "name": "A machine is to be removed while the page's server doesn't answer: the page says that it isn't known whether it was, in that tab alone.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines"},
+    {"do": "press", "tab": 0, "k": "remove desk-pc", "how": "click"},
+    {"do": "net", "tab": 0, "on": "all", "how": "failed", "for": 5000, "then": 0},
+    {"do": "press", "tab": 0, "k": "remove yes desk-pc", "how": "click", "then": 3.0}
+  ]
+}

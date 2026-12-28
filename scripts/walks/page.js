@@ -520,6 +520,7 @@
     return {may_change: !!box, on: box ? box.checked : about.startsWith("On."), turning: !!row.querySelector("[role=status]"), address: box ? squeeze(row.querySelector("code")?.textContent) : "",
       bad: [...row.querySelectorAll(".bad")].map(el => squeeze(el.textContent)), code: squeeze(document.querySelector("p.code .unseen")?.textContent).replaceAll(" ", ""),
       code_says: [...document.querySelector("[data-k='code']")?.closest("section").querySelectorAll("p") ?? []].map(el => squeeze(el.textContent)),
+      removed: squeeze(document.querySelector("[data-k='paired']")?.closest("section").querySelector("p:not(.question p)")?.textContent),
       rows: [...document.querySelectorAll("ul.paired > li")].map(el => ({name: squeeze(el.querySelector("b")?.textContent), says: squeeze(el.querySelector("small")?.textContent), asks: squeeze(el.querySelector(".question p")?.textContent)})),
       paired: box ? [...document.querySelectorAll("ul.paired > li b")].map(el => squeeze(el.textContent)) : (about.match(/Paired with (.*)\.$/)?.[1] ?? "").split(", ").filter(Boolean)};
   }

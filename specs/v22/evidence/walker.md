@@ -170,6 +170,12 @@ A fourth came from CI, once in some thousand played paths: an answer 500, as a f
 | `codes-a`, `--at machines` | 10, 2 | 633 (29) | – | 6 | 1 | 1: `R4-39`, which that hour had found too |
 | `round-4-hour-a`, the state of PR #213 | 60, 4 | 13,445 (59) | 872 | 177 | 5 | 2: `R1-5`, `R4-39` |
 | `round-5-a`, with the cures of what that hour had found | 15, 4 | 3,674 (70) | 407 (54) | 41 | 0 | – |
+| `codes-b`, `--at machines`, once the seventh reader's faults were told | 5, 2 | 584 (58) | – | 9 | 0 | – |
+
+Two more came from the reader of that round, both at the machines:
+
+- A removal whose server the page takes for gone is never sent, and the page says that it isn't known how it ended. That sentence was the tab's own only once the question had been sent. It is so from the press on "Remove" now, and in a tab without that press it is a finding still (`machines-removed-while-nobody-answers`).
+- "The page wasn't turned on. Try again." after a reload was taken for something that no other tab says. The walker looked whether the switch was turning only after the reload, when it had come to rest, or when the tab showed another view. It keeps in mind now that a tab turned the switch until that tab shows an end, also over a reload and on the way to another machine's page and back (`machines-switch-reloaded-as-the-server-gives-up`, `machines-switch-turning-as-the-tab-goes-home`, `machines-switch-turning-on-the-way-there-and-back`). A refusal that is told again after a reload is found (`teeth.py`).
 
 The Mac had other work beside these, so that a minute holds a fifth to a half of the steps that it held before. In its 3,674 steps the hunt over the whole map showed a code of this machine twice, the 633 aimed at the machines six times: codes and pairings need `--at machines`.
 
@@ -342,8 +348,8 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 
 ## How the walker is held to its rules
 
-- `run.py --teeth` plays 186 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
-- CI plays both of these in two halves (`--part`), each on a machine of its own: with 164 broken pages and 280 paths (186 and 285 by now) one machine came near the job's ten minutes, and passed them on a day when the browser took three minutes to install.
+- `run.py --teeth` plays 199 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
+- CI plays both of these in two halves (`--part`), each on a machine of its own: with 164 broken pages and 280 paths (199 and 293 by now) one machine came near the job's ten minutes, and passed them on a day when the browser took three minutes to install.
 - `run.py --saved` plays every path of the page, and `run.py --server --saved` and `tests/test_walks.py` those of the server alone. An open one that holds is a failure ("it holds now, so it can move up"), and so are an empty folder, a path that `known.json` doesn't list, a step that can't be taken any more, and a held path that passes over something else than the list says.
 - `tests/test_walks.py` holds the names over `paths/open/`: no `*` for a view, none at all for R3, and a cause only from a list of causes that `oracle.py` checks.
 
@@ -416,6 +422,18 @@ A sixth reader put 15 faults into the product on 2026-12-28, one at a time, once
 | A code stays open after it was used | It was noticed only by the button that was missing | R2 code, shown though it was used already | `machines-code-typed-at-another-one` | 11 |
 
 Each number is one walk of one seed: the walker gets there by itself, and how soon is luck. Before codes were typed mostly at the machine that isn't paired yet, the first three of them weren't found in 266 to 445 steps.
+
+A seventh reader looked at that round and put more faults in. These were walked past, and are told now. Each has a server or a page in `teeth.py` that is broken so, which the judge of before passed over, but for the last one: there no such code was ever typed.
+
+| Fault | Why it was walked past | Told as |
+|---|---|---|
+| A new pairing has the hash of the machine's name in place of its secret's, so that whoever knows the name gets in; the secret from before stays good beside the new one; the pairing is dated three days back | Only that the machine is in the file was looked up | R2 code, taken and its pairing is written wrong |
+| A code is good for five minutes only, or until the first wrong try | Nothing was asked of the page as long as the code was good by the walk's own account, and no walk waited for less than its whole time | R2 code, said to be over though it is good |
+| The door answers "between", or an error, to each right code | Such an answer was never judged, as there can be a reason for it. It is excused now only where there is one: the server is gone, Tailscale answers nothing or doesn't run, or its entry leads elsewhere | R2 code, refused at another machine |
+| "desk-pc is removed." once `old-pc` was | The sentence was looked for, and another one in its place wasn't read | R2 remove, told of another machine |
+| A code pairs by its first half, or whatever its last sign is | Each wrong code was the right one with its first sign at the end | R2 code, any other one is taken |
+
+The ways that lead there hold by `machines-code-nearly-right`, `machines-code-pairs-a-machine-again`, `machines-code-typed-while-tailscale-is-silent` and `machines-removed-while-its-file-is-held`.
 
 One stays unfound after 30 minutes: an older answer to a view that is drawn over a newer one. It also couldn't be brought about by hand. Seen only when the walker was led there by hand: a deleted memory takes the next line of the list with it (one walk of 9 minutes deleted a single memory), and "Signed out" is said when no server heard it (two of 17 times that it was pressed no server was there, and each time something else came first).
 
@@ -512,6 +530,9 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 
 - What becomes of a code once the switch was pressed, the server began anew, or the answer to "Show a code" was lost: the walk can't tell which code is good then, and judges none until a tab shows the next. So a code from before that still pairs isn't found.
 - The last five seconds of a code's ten minutes: either answer is right.
+- How long a code is said to be good still, in the line below it. That it is over too early is found once it is.
+- Why a code pairs nobody while the server is gone, or while Tailscale answers nothing or doesn't run: any answer of a door that can't be reached is taken. While another program holds the switch's file, no code is typed at all.
+- A code that is nearly right, typed at this machine: here a wrong one is the right one in another order, or a word.
 - Why `desk-pc` takes no code, when one is typed for it here. Only what the played door of `old-pc` said is known.
 - Which of several codes a tab speaks of that didn't show the last one itself: what it says has to be true of one of them.
 - That "last used" moves on when a machine opens this page: no machine of the walk opens it. The day that stands in the file is compared, and that a pairing ends after 30 days without use.

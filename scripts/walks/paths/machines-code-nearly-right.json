@@ -1,0 +1,14 @@
+{
+  "name": "A code is typed at another machine by its first half, then with another last sign, and pairs neither time; nearly seven minutes after it was shown it still stands there, and pairs once it is typed right.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines"},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click"},
+    {"do": "press", "tab": 0, "k": "code show", "how": "click"},
+    {"do": "outside", "what": "this machine's code is typed at another one", "n": 8},
+    {"do": "outside", "what": "this machine's code is typed at another one", "n": 14},
+    {"do": "wait", "then": 400},
+    {"do": "outside", "what": "this machine's code is typed at another one", "n": 0, "then": 8}
+  ]
+}

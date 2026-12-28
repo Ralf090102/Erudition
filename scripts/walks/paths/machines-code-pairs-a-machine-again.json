@@ -1,0 +1,13 @@
+{
+  "name": "A machine that is paired types a new code: it is there once, by its new secret and since today, and can be removed.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines"},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click"},
+    {"do": "press", "tab": 0, "k": "code show", "how": "click"},
+    {"do": "outside", "what": "this machine's code is typed at another one", "n": 3, "then": 8},
+    {"do": "press", "tab": 0, "k": "remove desk-pc", "how": "click"},
+    {"do": "press", "tab": 0, "k": "remove yes desk-pc", "how": "click", "then": 8}
+  ]
+}

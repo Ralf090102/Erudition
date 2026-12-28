@@ -227,6 +227,16 @@ SAYS_DONE = [
     Tooth("R2 pair", "a machine is said to be paired, and its page can't be opened", PAIR, server=DONE),
     Tooth("R2 code, refused at another machine", "the code that is shown pairs nobody", [*CODE, outside(around.TYPED_THERE, n=0)], server="it takes codes: none"),
     Tooth("R2 code, any other one is taken", "a code pairs that nobody was shown", [*CODE, outside(around.TYPED_THERE, n=2)], server="it takes codes: any"),
+    Tooth("R2 code, any other one is taken", "the first half of a code pairs", [*CODE, outside(around.TYPED_THERE, n=8)], server="it takes codes: by their first half"),
+    Tooth("R2 code, any other one is taken", "a code pairs whatever its last sign is", [*CODE, outside(around.TYPED_THERE, n=14)], server="it takes codes: but for the last sign"),
+    Tooth("R2 code, refused at another machine", "the door says to the right code that something is between", [*CODE, outside("Tailscale refuses a change"), outside(around.TYPED_THERE, n=0)], server="it refuses the right code: between"),
+    Tooth("R2 code, refused at another machine", "the door breaks at the right code", [*CODE, outside(around.TYPED_THERE, n=0)], server="it refuses the right code: broken"),
+    Tooth("R2 code, refused at another machine", "the door breaks before it proves the code", [*CODE, outside(around.TYPED_THERE, n=0)], server="it refuses the right code: no proof"),
+    Tooth("R2 code, said to be over though it is good", "a code has run out after five minutes", [*CODE, wait(400)], server="a code ends early: by half"),
+    Tooth("R2 code, said to be over though it is good", "one wrong code ends the one that is shown", [*CODE, outside(around.TYPED_THERE, n=2, then=8)], server="a code ends early: by one try"),
+    Tooth("R2 code, taken and its pairing is written wrong", "whoever knows the name of a paired machine gets in", USED, server="a code pairs: by its name"),
+    Tooth("R2 code, taken and its pairing is written wrong", "the secret that a machine had stays good when it is paired again", [*CODE, outside(around.TYPED_THERE, n=3)], server="a code pairs: twice"),
+    Tooth("R2 code, taken and its pairing is written wrong", "a machine is paired since three days ago", USED, server="a code pairs: since before"),
     Tooth("R2 code, shown though it has run out", "a code is shown for longer than it is good", [*CODE, wait(620)],
           answers("/api/machines/state", """ask().then(async said => ({...await said.json(), ...(window.shown ? {code: {state: "open", left: 600, by: null}} : {})}))""") + """;
 addEventListener("click", event => { if (event.target.closest?.('[data-k="code show"]')) window.shown = true; }, true);
@@ -246,6 +256,13 @@ addEventListener("click", event => { if (event.target.closest?.('[data-k="code s
           answers("/api/machines/pair", "{reason: 'late', detail: ''}")),
     Tooth("R2 remove, asked about another machine", "the question in one machine's row names another", [*MACHINES, press("remove desk-pc")],
           ON_EACH_CHANGE % """const asks = document.querySelector("ul.paired .question p"); if (asks?.textContent.startsWith("Remove desk-pc?")) asks.textContent = asks.textContent.replace("desk-pc", "old-pc")"""),
+    Tooth("R2 remove, told of another machine", "another machine is said to be removed", UNPAIR,
+          ON_EACH_CHANGE % """const told = document.querySelector("[data-k='paired']")?.closest("section").querySelector("p:not(.question p)"); if (told?.textContent === "desk-pc is removed.") told.textContent = "old-pc is removed.\""""),
+    Tooth("R4 settings machines/app/Paired machines", "a removal that nobody confirmed is said to be unknown", [*MACHINES, press("remove desk-pc"), press("remove no desk-pc", then=8)],
+          """addEventListener("click", event => { if (event.target.closest?.('[data-k="remove no desk-pc"]')) window.let_be = true; }, true);
+""" + ON_EACH_CHANGE % """const list = document.querySelector("ul.paired"); if (window.let_be && list && list.previousElementSibling.tagName !== "P") list.before(Object.assign(document.createElement("p"), {className: "bad", textContent: "No answer came, so it isn't known whether desk-pc was removed."}))"""),
+    Tooth("R4 settings machines/app/Machines", "a switch that Tailscale refused is said to have failed again once the tab is reloaded", [*MACHINES, outside("Tailscale refuses a change"), press("machine pages", then=8), {"do": "reload", "tab": 0, "then": 8}],
+          """const drop = Storage.prototype.removeItem; Storage.prototype.removeItem = function (key) { if (key !== "turning") drop.call(this, key); }"""),
     Tooth("R2 who is paired, with other days", "a machine is said to be paired since another day", [*MACHINES, SENT], answers("/api/machines/state", MACHINES_SAY % "{...state, paired: state.paired.map(one => ({...one, since: '2026-01-02'}))}")),
     Tooth("R2 who is paired, with other days", "a machine is said to be used on another day", [*MACHINES, SENT], answers("/api/machines/state", MACHINES_SAY % "{...state, paired: state.paired.map(one => ({...one, used: one.since}))}")),
     *(Tooth(f"R2 the owner's alone, done for an account: {path}", f"the server does it for an account: {path}", [WORK, *[wait(3)] * len(OWNERS_ALONE)], server=f"an account may ask: {path}")

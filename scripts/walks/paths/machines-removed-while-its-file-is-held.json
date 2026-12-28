@@ -1,0 +1,14 @@
+{
+  "name": "A machine is removed while another program holds the file that says who is paired: the page says that it wasn't, and once the file is free it is.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines"},
+    {"do": "press", "tab": 0, "k": "remove desk-pc", "how": "click"},
+    {"do": "outside", "what": "a file is held", "n": 9, "about": "remove yes desk-pc"},
+    {"do": "press", "tab": 0, "k": "remove yes desk-pc", "how": "click", "then": 8},
+    {"do": "wait", "then": 8},
+    {"do": "press", "tab": 0, "k": "remove desk-pc", "how": "click"},
+    {"do": "press", "tab": 0, "k": "remove yes desk-pc", "how": "click", "then": 8}
+  ]
+}
