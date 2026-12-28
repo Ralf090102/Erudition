@@ -1,0 +1,11 @@
+{
+  "name": "Home keeps the thread that a person wrote something for, also once T3 Code is gone and its transcript is deleted",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "type", "tab": 0, "k": "compact text thread-bakery", "text": "- [ ] typedx1n6x #tag"},
+    {"do": "press", "tab": 0, "k": "band Home", "how": "click"},
+    {"do": "outside", "what": "T3 Code is gone", "n": 33614},
+    {"do": "outside", "what": "a transcript is deleted", "n": 3462, "about": "thread-bakery"}
+  ]
+}
