@@ -82,8 +82,8 @@ def test_the_real_times_are_counted_once_in_the_days_that_were_asked_for(account
 
 
 def test_days_without_a_transcript_or_without_a_hook_give_no_number(account, capsys):
-    assert said(capsys, "--real") == (2, said(capsys, "--real")[1])
-    assert "no transcript" in said(capsys, "--real")[1]
+    code, told = said(capsys, "--real")
+    assert code == 2 and "no transcript" in told
     transcript(account, "one", {"type": "user", "timestamp": "2026-03-05T12:00:00.000Z"})
     code, told = said(capsys, "--real", "--until", "2026-03-06")
     assert code == 2 and "none of Erudition's hooks" in told and " 0 " not in told
@@ -230,7 +230,7 @@ def test_the_real_hooks_leave_the_vault_as_it_was(tmp_path, monkeypatch, capsys,
     vault = page_world.build(tmp_path, monkeypatch)
     page_world.declare_inputs(vault)
     monkeypatch.setattr(hook_speed, "PROMPT", said_by_the_prompt)
-    monkeypatch.chdir(tmp_path / "code" / "garden")
+    monkeypatch.chdir(tmp_path / "code" / "Garden")
     monkeypatch.setattr(hook_speed, "TIMES", 1)
     monkeypatch.setattr(hook_speed, "python_of", lambda program: sys.executable)
     ours = program(tmp_path / "bin", f"sys.path.insert(0, {str(SCRIPT.parents[1])!r})\nfrom erudition.cli import main\nsys.exit(main())")
@@ -276,11 +276,11 @@ def test_a_server_that_ended_in_between_or_never_was_gives_no_number(world, caps
     for first, last in (((600.0, 3000.0, (7,)), (1.0, 2.0, (7,))), ((0.4, 5.0, (7,)), (1.0, 28.0, (8,)))):
         world.looks[:], world.stats[:] = [hook_speed.Look(*first), hook_speed.Look(*last)], [STATS, STATS]
         code, told = said(capsys, "--server")
-        assert code == 2 and "another server" in told and "%" not in told
+        assert code == 2 and "another server" in told and "of a core" not in told
 
     world.looks[:], world.stats[:] = [None], [STATS]
     code, told = said(capsys, "--server")
-    assert code == 2 and "no page server" in told and "%" not in told
+    assert code == 2 and "no page server" in told and "of a core" not in told
 
 
 PROCESSES = {
