@@ -201,8 +201,9 @@ def runs(vault, tmp_path) -> Callable[[Tab, bool], Callable[[], int]]:  # noqa: 
             while page.server.doctor.running:
                 time.sleep(0.02)
             programs = noted.read_text(encoding="utf-8").count("x") if noted.exists() else 0
-            runs, left_over = divmod(programs, len([None, *page.server.doctor._accounts_here()]))
-            assert not left_over, f"{programs} programs"
+            for_each = len([None, *page.server.doctor._accounts_here()])
+            runs, left_over = divmod(programs, for_each)
+            assert not left_over, f"{programs} programs, and a run is {for_each}"
             return runs
 
         return ran

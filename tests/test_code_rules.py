@@ -379,13 +379,13 @@ def named_after_work(names: list[str]) -> list[str]:
     """The files in `tests/` that are called after a version, a sweep or a round of fixes: where a test came from, which
     leads nobody who changes what it tests to it. `test_canary_v6.py` is named in the docs and in many old specs."""
     return [f"tests/{name}: put its tests into the file of what they test (tests/test_<module>*.py)"
-            for name in names if re.search(r"_v\d|sweep|_(bug)?fix(es)?[_.]", name) and name != "test_canary_v6.py"]
+            for name in names if re.search(r"_v\d|sweep|(?<!pre)(?<!suf)(?<!af)fixes|_(bug|hot)?fix\d*[_.]", name) and name != "test_canary_v6.py"]
 
 
 def test_no_file_of_tests_is_named_after_a_version_or_a_sweep():
     problems = named_after_work(sorted(p.name for p in Path(__file__).parent.glob("*.py")))
     assert problems == [], _report(problems)
-    for name in ("test_bug_sweep_v8.py", "test_smoke_fixes.py", "test_review_fixes_two.py", "test_bugfix.py", "test_home_v2.py"):
+    for name in ("test_bug_sweep_v8.py", "test_smoke_fixes.py", "test_review_fixes_two.py", "test_fixes2.py", "test_hotfixes.py", "test_bugfix.py", "test_home_v2.py"):
         assert len(named_after_work([name])) == 1, name
     assert named_after_work(["test_canary_v6.py", "test_versions.py", "test_prefixes.py"]) == []
 

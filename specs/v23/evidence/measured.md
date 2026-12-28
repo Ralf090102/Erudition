@@ -36,7 +36,7 @@ An ordinary pull request's run took 13.6 minutes from start to end (median of th
 | 51596370327 | `test_page_speed`: a target wasn't missed when it should be | speed |
 | 51541188701 | `test_ui_live`: asked again after 0.297 s, not 0.3; loosened since | speed |
 | 51540929978 | `test_ui_live::test_an_old_doctor_result_is_asked_for_once_by_a_page_that_only_asks` | a clock; cured the same day in `94c77a69`: the test's stand-in wrote doctor's result only after the page took doctor for ended (found by 03) |
-| 51578729279 | `test_vaultscan::test_a_second_write_of_the_same_size_in_the_same_tick_is_seen` | a clock; cured the same day in `1b05e07f`: the test's made-up file system dates a file at a whole second once in 5,000 ticks, which Erudition rightly takes for a coarse clock (found by 03) |
+| 51578729279 | `test_vaultscan::test_a_second_write_of_the_same_size_in_the_same_tick_is_seen` | a clock; cured the same day in `1b05e07f`: the test's made-up file system dates a file at a whole second once in 2,500 ticks, which Erudition rightly takes for a coarse clock (found by 03) |
 | 51603615674 | `test_canary_v6`: a port in use on Windows; cured in `4c7ad0b6` | a port |
 | 51604654777 | `test_guard_lines`: git took too long to start; cured in `79cf75be` | a slow machine |
 | 51688510049 | `test_guard_reader`: the same in the search for tokens; cured in `89664de7` | a slow machine |

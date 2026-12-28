@@ -63,7 +63,8 @@ if "PYTEST_XDIST_WORKER" not in os.environ:
 
 @pytest.fixture
 def in_zone() -> Iterator[Callable[[str], None]]:
-    """Sets a zone for one test, which plays a day that isn't UTC's: most runs are in UTC, where the two are the same."""
+    """Sets a zone for one test, which plays a day that isn't UTC's: most runs are in UTC, where the two are the same.
+    Such a test leaves `TZ` alone: `monkeypatch` is undone after this and would put the test's zone back."""
     of_the_run = os.environ["TZ"]
     yield take_zone
     take_zone(of_the_run)
