@@ -45,7 +45,7 @@ The user, 2026-12-26: a friend who read Erudition's code saw room for ten times 
 | 01 fold-files | The tests of five files named after sweeps and fixes move to the files of their area, and such names are refused |
 | 02 canary-first-leak | A canary test that wants to see a leak stops at the first one |
 | 03 flaky-tests | The two tests that still fail now and then, cured at the cause |
-| 04 midnight | A test run always starts at noon, so none crosses midnight |
+| 04 midnight | A test run always starts at least four hours before midnight, so none crosses it |
 | 05 speed-run | Speed limits leave the pull request's check for a run of their own |
 | 06 new-tests-report | A pull request says what its new tests cost, and which of them fail when the machine is busy |
 | 07 real-run | Real pull requests through the new checks, then the count of 40 |
