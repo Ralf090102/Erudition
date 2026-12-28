@@ -175,6 +175,7 @@ RIGHTS = {
     "dependencies": {"judge": {"contents": "read", "pull-requests": "read", "checks": "read"},
                      "act": {"contents": "write", "pull-requests": "write"}},
     "mutation": {"mutmut": READ},
+    "new-tests": {"report": READ},
     "release": {"decide": {"contents": "read", "pull-requests": "read", "actions": "read"}, "build": READ,
                 "publish": {"id-token": "write"}, "tag": {"contents": "write"}},
     "speed": dict.fromkeys(["measure", "speed"], READ),
@@ -396,6 +397,17 @@ def test_speed_is_measured_on_main_and_for_a_release_one_test_at_a_time():
     assert says_so["if"] == "env.IS_MEASURED != 'true'"
     assert all(step["if"].startswith("env.IS_MEASURED == 'true'") for step in measures)
     assert measures[-1]["run"].startswith("python scripts/speed_run.py -q --numprocesses=0 ")
+
+
+def test_the_report_on_new_tests_is_green_whatever_happens_and_says_when_it_could_not_be_made():
+    workflow = _yaml(_read("new-tests"))
+    [report] = workflow["jobs"].values()
+    *tries, last = _steps(report)
+    assert all(step["continue-on-error"] is True and step["id"] for step in tries)
+    assert last["if"] == "${{ !cancelled() && steps.report.outcome != 'success' }}" and "continue-on-error" not in last
+    assert {f"${{{{ steps.{step['id']}.outcome }}}}" for step in tries} == set(last["env"].values())
+    assert sum(step.get("timeout-minutes", 0) for step in tries) < report["timeout-minutes"]
+    assert tries[0]["with"] == {"ref": "${{ github.event.pull_request.head.sha }}", "fetch-depth": 0}
 
 
 def test_the_walks_job_plays_the_saved_paths_with_the_playwright_that_the_walker_names():

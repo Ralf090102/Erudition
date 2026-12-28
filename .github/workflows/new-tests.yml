@@ -1,0 +1,67 @@
+name: New tests
+
+# What a pull request's new and changed tests cost, and which of them fail when the machine is busy: they run once, then in
+# five copies at once (scripts/new_tests.py). A report and no judgement: it is green whatever it finds, also when it couldn't
+# be made, so its first line says how many cases ran and how often.
+on:
+  pull_request:
+    branches: [main]
+
+# The job runs the PR's code, so it gets no token that can write; the report is the run's summary and not a comment.
+permissions:
+  contents: read
+
+concurrency:
+  group: new-tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    name: New tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      # The branch as it is, not GitHub's merge with today's main, whose new tests aren't this pull request's.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: code
+        continue-on-error: true
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python
+        continue-on-error: true
+        with:
+          python-version: "3.15"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        id: uv
+        continue-on-error: true
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - run: uv pip install --system -e . --group dev
+        id: install
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          UV_HTTP_RETRIES: "7"
+      - name: New and changed tests, once and then five copies at once
+        id: report
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 14
+        run: python scripts/new_tests.py --base "origin/$BASE" --copies 5 --minutes 10
+        env:
+          BASE: ${{ github.base_ref }}
+      - name: Say so when there is no report
+        if: ${{ !cancelled() && steps.report.outcome != 'success' }}
+        run: |
+          why="the code: $CODE, Python: $PYTHON, uv: $UV, the install: $INSTALL, the script: $REPORT"
+          echo "**The report couldn't be made** ($why)" >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=New tests::The report couldn't be made ($why)"
+        env:
+          CODE: ${{ steps.code.outcome }}
+          PYTHON: ${{ steps.python.outcome }}
+          UV: ${{ steps.uv.outcome }}
+          INSTALL: ${{ steps.install.outcome }}
+          REPORT: ${{ steps.report.outcome }}
