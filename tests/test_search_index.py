@@ -2,6 +2,7 @@
 server/config involved.
 """
 
+import contextlib
 import sqlite3
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from pathlib import Path
 import pytest
 
 import pace
-from erudition import search_index
+from erudition import logline, search_index
 
 
 def test_open_index_creates_the_db_file(tmp_path):
@@ -362,3 +363,29 @@ def test_a_megabyte_of_unclosed_links_costs_little(tmp_path, piece):
         search_index.search(vault, "widgets")
 
     assert pace.passes(index) < pace.SLOW
+
+
+def _write(vault: Path, rel: str, text: str) -> Path:
+    path = vault / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_index_holds_the_newest_text_when_another_write_lands_after_the_lock(server, vault_path, monkeypatch):
+    """Writer A releases the lock, writer B rewrites the note, then A updates
+    the search index: the index must not pair A's text with B's mtime."""
+    _write(vault_path, "03-Resources/X.md", "# X\n\nfirst version\n")
+    real_lock = logline.vault_lock
+
+    @contextlib.contextmanager
+    def lock_then_other_writer(vault):
+        with real_lock(vault):
+            yield
+        (vault_path / "03-Resources/X.md").write_text("# X\n\nwombat from writer B\n", encoding="utf-8")
+
+    monkeypatch.setattr(logline, "vault_lock", lock_then_other_writer)
+    server.write_note("03-Resources/X.md", "# X\n\nquokka from writer A\n", overwrite=True)
+    monkeypatch.setattr(logline, "vault_lock", real_lock)
+
+    assert "03-Resources/X.md" in server.search_notes("wombat")

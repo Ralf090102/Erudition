@@ -5,10 +5,10 @@ from datetime import date
 
 import pytest
 
-from erudition import logline
+from erudition import dailynote, logline
 from erudition.interface import load_interface
 from erudition.dailynote import insert_log_line
-from erudition.logline import append_log_line, format_line
+from erudition.logline import Draft, append_log_line, format_line
 from erudition.manifest import Manifest
 
 INTERFACE = """\
@@ -379,3 +379,31 @@ def test_a_project_note_only_under_obsidian_or_erudition_does_not_resolve(vault,
     _write(vault, ".erudition/Cache.md", "x")
     assert "⚠️ [[Hidden]] links to no note" in _log(vault, interface, project="Hidden").message
     assert "⚠️ [[Cache]] links to no note" in _log(vault, interface, project="Cache").message
+
+
+def test_a_permission_error_is_not_reported_as_the_writer_lock(server, vault_path, monkeypatch):
+    _write(vault_path, "03-Resources/X.md", "# X\n")
+
+    def denied(*args, **kwargs):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(dailynote, "write_atomic", denied)
+    result = server.write_note("03-Resources/X.md", "# X\n\nnew\n", overwrite=True)
+    assert "locked by another Erudition writer" not in result, result
+    assert result.startswith("Nothing written: 03-Resources/X.md") and "Access is denied" in result, result
+
+
+def test_log_lock_is_reentrant(tmp_path):
+    path = tmp_path / "x.lock"
+    with logline.file_lock(path):
+        with logline.file_lock(path):
+            assert path.exists()
+        assert path.exists()
+    assert not path.exists()
+
+
+def test_upsert_validates(vault, interface):
+    bad = logline.upsert_log_line(vault, interface, Draft("A", "x", "", "nope", "git-1", "2026-12-05"))
+    assert bad.status == "refused"
+    no_id = logline.upsert_log_line(vault, interface, Draft("A", "x", "", "manual", "", "2026-12-05"))
+    assert no_id.message == "Refused: upsert needs an id. Nothing written."

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -434,3 +435,18 @@ def test_windows_refusals_are_retried_then_surface(tmp_path, monkeypatch):
     monkeypatch.setattr(type(lock), "open", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("renaming")))
     with pytest.raises(PermissionError, match="renaming"):
         dailynote.read(lock)
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_stale_lock_is_taken_over(tmp_path):
+    path = write(tmp_path / "x.lock", "999999")
+    old = time.time() - 3600
+    os.utime(path, (old, old))
+    with logline.file_lock(path):
+        assert path.read_text() != "999999"
+    assert not path.exists() and list(tmp_path.iterdir()) == []

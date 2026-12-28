@@ -14,6 +14,7 @@ import pytest
 from access_world import HOST, OLD, ROOT_FIXTURES, TAGGED, TODAY, build, cli, env, git, make_repo, tree
 
 from erudition import access, access_cli, denyrules, refusals
+from erudition.access import write_lock
 from erudition.manifest import load_manifest
 
 MIGRATED_FIXTURE = ROOT_FIXTURES / "v6_manifest" / "machines.toml"
@@ -602,3 +603,23 @@ def test_approve_prints_removed_zones_grants_and_accounts_in_order(approved):
         "- grant tundra shared/reference read",
         "- config_dir tundra ~/.claude-work/.claude",
     ]
+
+
+def test_purge_removes_the_tagged_lines_after_a_line_lands_above_them(tmp_path, monkeypatch):
+    world = build(tmp_path)
+    for name in ("CLAUDE_CONFIG_DIR", "ERUDITION_SCOPE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(world.home))
+    write_lock(world.vault, load_manifest(world.vault).access)
+    daily = world.vault / f"Daily/{TODAY.isoformat()}.md"
+
+    def a_line_lands_while_the_user_reads(question: str, yes: bool, ask) -> bool:
+        text = daily.read_text(encoding="utf-8")
+        daily.write_text(text.replace("## Log\n", "## Log\n- [[Fitness]] stretched (manual)\n", 1), encoding="utf-8")
+        return True
+
+    monkeypatch.setattr(access_cli, "_confirm", a_line_lands_while_the_user_reads)
+    access_cli.purge(world.vault, "tundra", apply=True)
+    text = daily.read_text(encoding="utf-8")
+    assert not any(line in text for line in TAGGED)
+    assert "- [[Fitness]] stretched (manual)" in text and "- [[Fitness]] swam (manual)" in text

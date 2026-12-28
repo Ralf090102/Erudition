@@ -6,10 +6,12 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import textwrap
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -1324,3 +1326,59 @@ def test_doctor_says_what_is_wrong_with_the_user_config(setup, capsys, data, sai
     path.write_bytes(data)
     assert doctor.run(["--vault", str(setup["vault"]), "--home", str(setup["home"])]) == 1
     assert f"❌ user config: {path} {said}" in capsys.readouterr().out
+
+
+def test_a_stalled_mklink_is_an_oserror(tmp_path, monkeypatch):
+    def stalled(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], 30)
+
+    monkeypatch.setattr(bootstrap, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(bootstrap.programs, "require", lambda name, path=None: name)
+    monkeypatch.setattr(subprocess, "run", stalled)
+    with pytest.raises(OSError, match="mklink /J timed out"):
+        bootstrap._make_link(tmp_path / "link", tmp_path)
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_not_a_vault(tmp_path):
+    from erudition.bootstrap import not_a_vault
+
+    assert "not a vault" in not_a_vault(tmp_path)
+    assert not_a_vault(tmp_path / "missing") == f"{tmp_path / 'missing'} is not a folder"
+    (tmp_path / ".obsidian").mkdir()
+    assert not_a_vault(tmp_path) is None
+    other = tmp_path / "m"
+    write(other / "System/machines.toml", "")
+    assert not_a_vault(other) is None
+    custom = tmp_path / "c"
+    write(custom / "vault.toml", "")
+    assert "not a vault" in not_a_vault(custom)
+    assert not_a_vault(custom, "vault.toml") is None
+
+
+def test_bootstrap_refuses_parent_folder(tmp_path, capsys):
+    from erudition import bootstrap
+
+    home = tmp_path / "home"
+    home.mkdir()
+    code = bootstrap.run(["--vault", str(tmp_path), "--home", str(home), "--yes"])
+    assert code == 1 and "not a vault" in capsys.readouterr().out
+    assert not (home / ".config").exists()
+
+
+def test_bootstrap_finds_obsidian_vault_in_current_folder(tmp_path, monkeypatch, capsys):
+    from erudition import bootstrap
+
+    vault = tmp_path / "vault"
+    (vault / ".obsidian").mkdir(parents=True)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.chdir(vault)
+    bootstrap.run(["--home", str(home), "--yes", "--dry-run"])
+    out = capsys.readouterr().out
+    assert "no vault found" not in out and str(vault) in out

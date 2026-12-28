@@ -232,3 +232,14 @@ def test_an_interface_in_another_encoding_is_said_with_its_line(tmp_path, encodi
     path.write_text("[folders]\n# für\n", encoding=encoding)
     with pytest.raises(InterfaceError, match=rf"^System/other\.toml isn't UTF-8 text \(line {line}\)\. Save it as UTF-8\.$"):
         load_interface(tmp_path, Manifest(notes_interface="System/other.toml"))
+
+
+@pytest.mark.parametrize("tag, allowed", [
+    ("manual, tundra", True),
+    ("auto:session@win, acme-2", True),
+    ("manual, Tundra", False),
+    ("manual, see PR 12", False),
+    ("manual,", False),
+])
+def test_a_comma_suffix_must_be_shaped_like_an_account(tag, allowed):
+    assert LogSpec(("manual", "auto:*")).allows(tag) is allowed

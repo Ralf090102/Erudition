@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -553,3 +554,30 @@ def test_the_erudition_command_runs_doctor(healthy):
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "✅ settings:" in result.stdout
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_doctor_flags_config_pointing_at_non_vault(tmp_path, monkeypatch, capsys):
+    from erudition import doctor
+
+    home = tmp_path / "home"
+    write(home / ".config/erudition/erudition.toml", f"vault_path = '{tmp_path.as_posix()}'\n")
+    monkeypatch.chdir(home)
+    assert doctor.run(["--home", str(home)]) == 1
+    assert "not a vault" in capsys.readouterr().out
+
+
+def test_doctor_prefers_obsidian_vault_in_current_folder(tmp_path, monkeypatch):
+    from erudition import doctor
+
+    vault = tmp_path / "vault"
+    (vault / ".obsidian").mkdir(parents=True)
+    home = tmp_path / "home"
+    write(home / ".config/erudition/erudition.toml", f"vault_path = '{(tmp_path / 'other').as_posix()}'\n")
+    monkeypatch.chdir(vault)
+    assert doctor._find_vault(None, home) == vault.resolve()

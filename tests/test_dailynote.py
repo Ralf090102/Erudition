@@ -6,11 +6,12 @@ import contextlib
 import os
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
 import access_world
-from erudition import dailynote
+from erudition import dailynote, state
 
 
 def test_the_note_holds_old_or_new_text_at_every_moment(tmp_path, monkeypatch):
@@ -191,3 +192,53 @@ def test_a_daily_whose_pending_lines_were_all_purged_still_ends_in_a_line_break(
         assert done.returncode == 0, done.stdout + done.stderr
     assert ends.read_text(encoding="utf-8") == "## Log\n- [[Fitness]] swam (manual)\n"
     assert plain.read_text(encoding="utf-8") == "## Log\n- [[Fitness]] swam (manual)"
+
+
+def test_dailynote_read_retries_while_a_rename_is_in_flight(tmp_path, monkeypatch):
+    note = tmp_path / "a.md"
+    note.write_bytes(b"one\r\ntwo\r\n")
+    real_open = Path.open
+    calls = {"n": 0}
+
+    def flaky_open(self, *args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise PermissionError(13, "in use")
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", flaky_open)
+    assert dailynote.read(note) == ("one\ntwo\n", "\r\n")
+
+
+def _write(vault: Path, rel: str, text: str) -> Path:
+    path = vault / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_write_atomic_keeps_a_symlinked_note_a_symlink(tmp_path):
+    real = _write(tmp_path, "elsewhere/real.md", "old\n")
+    link = tmp_path / "vault" / "note.md"
+    link.parent.mkdir()
+    try:
+        os.symlink(real, link)
+    except OSError:
+        pytest.skip("this OS user can't create symlinks")
+    dailynote.write_atomic(tmp_path / "vault", link, "new\n", newline="")
+    assert link.is_symlink()
+    assert real.read_text(encoding="utf-8") == "new\n"
+
+
+def test_workdir_ignores_itself(tmp_path):
+    from erudition.dailynote import ensure_workdir as ensure
+
+    ensure(tmp_path / ".erudition")
+    assert (tmp_path / ".erudition" / ".gitignore").read_text(encoding="utf-8").splitlines()[-1] == "*"
+    ensure(tmp_path / "other")
+    assert not (tmp_path / "other" / ".gitignore").exists()
+
+
+def test_state_save_creates_ignored_workdir(tmp_path):
+    state.save(tmp_path, {"last_run": None, "sessions": {}})
+    assert (tmp_path / ".erudition" / ".gitignore").exists()

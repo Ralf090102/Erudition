@@ -11,9 +11,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from access_world import build as build_access
 from conftest import approve
 
-from erudition import refusals
+from erudition import logline, refusals
+from erudition.interface import load_interface
+from erudition.manifest import load_manifest
 
 TODAY = dt.date.today()
 D0 = TODAY.isoformat()
@@ -703,3 +706,15 @@ def test_the_personal_accounts_server_still_takes_the_folders_file(machine, monk
     approve(machine / "planted")
     _as(monkeypatch, folder, scope)
     assert "Planted." in _ask(machine, "read_note", path=NOTE)
+
+
+def test_recent_log_matches_a_project_spelled_in_another_case(tmp_path):
+    world = build_access(tmp_path)
+    daily = world.vault / f"Daily/{TODAY.isoformat()}.md"
+    daily.write_text(daily.read_text(encoding="utf-8").replace("## Log\n", "## Log\n- [[tundra]] lower (manual)\n", 1),
+                     encoding="utf-8")
+    interface = load_interface(world.vault, load_manifest(world.vault))
+    found = logline.read_log_lines(world.vault, interface, {"Tundra"}, 1, today=TODAY)
+    assert [entry.line for entry in found] == ["- [[tundra]] lower (manual)"]
+    (world.vault / f"Daily/{TODAY.fromordinal(TODAY.toordinal() - 1)}.md").write_bytes(b"## Log\n- [[Tundra]] caf\xe9\n")
+    assert logline.read_log_lines(world.vault, interface, {"Tundra"}, 2, today=TODAY) == found

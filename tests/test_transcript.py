@@ -294,3 +294,20 @@ def test_what_stands_under_a_notice_is_the_prompt(tmp_path, above):
     session = parse(write_jsonl(tmp_path / "p" / "both.jsonl", [
         user(notice + "Paint the fence\n\nand the gate"), user(notice + AGENT_SENT), user(notice + T3_NOTICES["a restart"])]))
     assert session.prompts == ["Paint the fence\n\nand the gate"]
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("git commit -m @'\nAdd thing\n\nBody\n'@", ["Add thing"]),
+        ('git commit -m @"\nPS double\n"@ ; git push', ["PS double"]),
+        ('git commit -m "fix; tidy"', ["fix; tidy"]),
+        ('git commit -m "a && b" && git push', ["a && b"]),
+        ('git add -A; git commit -m "one"; git commit -m "two"', ["one", "two"]),
+        ('git commit -qam "clustered"', ["clustered"]),
+        ("git commit --amend --no-edit", []),
+        ('git commit -m "unbalanced', []),  # never ran: the shell rejects it
+    ],
+)
+def test_commit_messages_shells(command, expected):
+    assert commit_messages(command) == expected
