@@ -574,6 +574,15 @@ def unpaired(tab: int, name: str) -> list[Right]:
     return [Right(tab, "unpair", _files(re.escape(SWITCH)), lambda line, after: line.startswith(f"/paired/{name}: "))]
 
 
+def comes_in(machines: Container[str]) -> Right:
+    """What this machine's own door may write as codes are typed at others:
+    the pairing of each that it lets in, in place of the one that it had."""
+    def is_its(line: str, beside: Lines) -> bool:
+        return line.startswith("/paired/") and line.removeprefix("/paired/").partition(": ")[0] in machines
+
+    return Right(-1, "a code typed there", _files(re.escape(SWITCH)), is_its, is_its)
+
+
 def paired(tab: int, machine: str, verb: str = "pair") -> list[Right]:
     """The secret by which this machine opens that one's page: another one, or
     none any more once that machine says that it isn't paired."""

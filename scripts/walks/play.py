@@ -25,7 +25,7 @@ from walks import around, world
 from walks.finding import Finding, Name, Step, is_it
 from walks.ground import BROWSERS_OWN
 from walks.mapping import Map, title
-from walks.oracle import LOOKED_ONCE, ONLY_HERE, QUIET, UNAPPLIED, UNDONE, WAITS_FOR_TEXT, Judge, differs, read_access
+from walks.oracle import LOOKED_ONCE, ONLY_HERE, OWNERS_ALONE, QUIET, UNAPPLIED, UNDONE, WAITS_FOR_TEXT, Judge, differs, read_access
 from walks.stage import Look, Stage, Tab
 
 THEN = 3.0
@@ -192,6 +192,9 @@ class Try:
             if tab.machine != world.HERE and not judge.is_over(number) and self.looks[number].at != BROWSERS_OWN:
                 path = list(ONLY_HERE)[len(self.steps) % len(ONLY_HERE)]
                 judge.refuses(path, tab.run("one => __walk.asks(...one)", [path, ONLY_HERE[path]]))
+            if tab.machine == world.HERE and tab.account and not self._is_over(tab, number) and not judge.taken:
+                path = list(OWNERS_ALONE)[len(self.steps) % len(OWNERS_ALONE)]
+                judge.refuses_an_account(path, tab.run("one => __walk.asks(...one)", [path, OWNERS_ALONE[path]]))
             if found := self._never_rests(tab, number):
                 self.told[number] = self.looks[number].at
                 self.judge.found.append(found)
@@ -580,8 +583,8 @@ class Try:
         if self.other and step["what"] in around.THERE:
             self.other.ended |= {number for number, tab in enumerate(self.other.tabs) if tab is not None}
         self._guard()
-        if step["what"] == around.TYPED_THERE:
-            judge.typed_there(self.looks)
+        if step["what"] in around.AT_THE_DOOR:
+            judge.typed_there()
         judge.others_wrote(step["what"], wrote)
         return True
 

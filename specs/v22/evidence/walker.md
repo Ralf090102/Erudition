@@ -116,6 +116,15 @@ The map had 262 ways then (158 controls, 14 moves, 90 things around the page).
 
 **The switch between machines** (2026-12-28, ticket 09). The walked world has other machines since: a played Tailscale and a played tailnet, a vault that syncs, a machine that is paired already, one whose page a code opens, and one that never opened its page. The owner's walks turn the switch, show a code, type one, remove a pairing, look for pages again and press a machine's name.
 
+The walker keeps its own account of each code that a tab showed: when it was shown, how often it or another one was typed since, and what has to have ended it. By that account it judges (each line has a broken page or server in `teeth.py`):
+
+- What a code does when it is typed: it pairs one machine, within ten minutes, until it was typed wrong five times or a newer one was shown. A person types it at another machine, right or wrong; later they type one that was used, ran out, was typed wrong too often or was replaced; and a program sends five wrong ones, without asking for a proof first, and then the right one.
+- What is written then: the pairing of the machine that was let in, and nothing else in the switch's file or in the vault.
+- The reason that the other machine is told, and the one that this page tells when a code of `old-pc` is typed here: it is what that one's played door answered.
+- What the page says of the last code: it isn't shown or called good once it is over, and what ended it is so.
+- The question in a machine's row names that machine, and the days in it are those in the switch's file.
+- The server refuses an account the four questions about the machines that are the owner's (the switch, a code, a removal, a pairing). The walker asks one of them itself whenever it compares an account's tab with a new one.
+
 **The other machine's page** (2026-12-28, ticket 09). In every second walk Erudition runs on the paired machine as well: a second server with a vault, a home and a git remote of its own, which the first one's page leads to through the played tailnet. A tab goes there by the machine's name in the sidebar and comes back by the link above that page, or by the browser's own Back and Forward; an account's tab does so too. There a person does what they do at home, and things happen beside that vault as well: its notes change, a thread goes on, its server ends, starts and comes in a new version, it sleeps, its switch is turned and it removes this machine. The rules hold at both machines, each with its own disk. Beside them these claims are for the way there and back:
 
 | Claim | Broken page or server that it finds |
@@ -129,7 +138,7 @@ The map had 262 ways then (158 controls, 14 moves, 90 things around the page).
 | Once its switch is off, or this machine is removed there, the visit is over: the page says so, says where to open it again and shows nothing more, also after the switch is on again | a visit never ends (twice); the way back isn't named |
 | Once no server answers there, the page says that it doesn't | it says nothing |
 
-**The hunts of this round** (`--walkers 2`), each with a new seed and with every flaw of the one before cured. "Machines" stands for hunts that draw from the machines' controls alone.
+**The hunts of this round** (`--walkers 2`), each with a new seed and with every flaw of the one before cured. "Machines" stands for hunts that draw from the machines' controls alone. They were made with a line of `walker.py` changed by hand in a copy, so their seeds take these steps only with that change; `run.py --at machines` does the same since, and `--at` takes the name of any file in `maps/`.
 
 | Seed | Minutes | Steps on the page (a minute for each walker) | Steps of the server alone | Known faults met | New | Of these true |
 |---|---|---|---|---|---|---|
@@ -148,7 +157,20 @@ The map had 262 ways then (158 controls, 14 moves, 90 things around the page).
 
 The eight hunts of fifteen minutes took 28,592 steps on the page and 6,799 of the server alone. All twelve brought 14 new finds: four true ones, three open faults under a second name, and seven flaws of the walker, all cured, each held by a path that failed before. Five of the seven had to do with what is new in this round. A first hunt, `wave-5-a`, was broken off, since a walk of the server alone drew things that need the other machine. `R2-23` and `R4-37` were found while the claims were built.
 
-A second server takes a sixth of a walk's speed (156 steps a minute beside 188, two walkers side by side for two minutes) and 180 MB for each walker. The map has 289 ways now (171 controls, 14 moves, 104 things around the page).
+**After the machines were merged** (2026-12-28). A whole hour of another run (`round-4-hour-a`) told of three things that weren't so. Each has its cure and a path that failed before:
+
+- Enter in the form of an objective that asks "Drop what you typed?" sends it, as a browser sends a form that has one line and no button for it. The walker took what was saved for harm. A draft's form has two lines, so there Enter does nothing, and a memory's text takes it as a new line; both were right before (`objective-sent-by-enter-while-its-form-asks`, `reword-sent-by-enter-while-its-form-asks`, `reword-without-a-place-that-asks-and-isnt-sent`).
+- "Not saved" of a setting ended the claim of a person who signed out right after, so that the page's own word that they had signed out counted as a tab shut out for no reason (`signed-out-beside-a-setting-that-was-refused`).
+- A draft's words that are refused once their project's page is gone are owed on Home, which shows them, and not at the address without a view (`draft-refused-once-its-project-page-is-gone`). A page that loses them on the way is still found (`teeth.py`).
+
+| Seed | Minutes, walkers | Steps on the page (a minute for each walker) | Steps of the server alone | Known faults met | New | Of these true |
+|---|---|---|---|---|---|---|
+| `codes-a`, `--at machines` | 10, 2 | 633 (29) | – | 6 | 1 | 1: `R4-39`, which that hour had found too |
+| `round-5-a`, with the cures of what that hour had found | 15, 4 | 3,674 (70) | 407 (54) | 41 | 0 | – |
+
+The Mac had other work beside these, so that a minute holds a fifth to a half of the steps that it held before. In its 3,674 steps the hunt over the whole map showed a code of this machine twice, the 633 aimed at the machines six times: codes and pairings need `--at machines`.
+
+A second server takes a sixth of a walk's speed (156 steps a minute beside 188, two walkers side by side for two minutes) and 180 MB for each walker. The map has 291 ways now (171 controls, 14 moves, 106 things around the page).
 
 ## The faults
 
@@ -317,8 +339,8 @@ By 08 and 09, on the page that ships. Each path moved up, some with other steps,
 
 ## How the walker is held to its rules
 
-- `run.py --teeth` plays 164 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
-- CI plays both of these in two halves (`--part`), each on a machine of its own: with 164 broken pages and 280 paths one machine came near the job's ten minutes, and passed them on a day when the browser took three minutes to install.
+- `run.py --teeth` plays 186 small walks against a page or a server that is broken on purpose, one for each kind of claim, for each rule, and one with nothing broken. Each has to be found by the name that stands beside it. A claim that goes blind to its broken page turns the job red; one without a broken page can go blind unseen.
+- CI plays both of these in two halves (`--part`), each on a machine of its own: with 164 broken pages and 280 paths (186 and 283 by now) one machine came near the job's ten minutes, and passed them on a day when the browser took three minutes to install.
 - `run.py --saved` plays every path of the page, and `run.py --server --saved` and `tests/test_walks.py` those of the server alone. An open one that holds is a failure ("it holds now, so it can move up"), and so are an empty folder, a path that `known.json` doesn't list, a step that can't be taken any more, and a held path that passes over something else than the list says.
 - `tests/test_walks.py` holds the names over `paths/open/`: no `*` for a view, none at all for R3, and a cause only from a list of causes that `oracle.py` checks.
 
@@ -376,6 +398,22 @@ Another fresh reader planted ten faults on 2026-12-28 and led the walker to each
 
 A fourth reader read only what was done about these, the same day. It led the walker to nine more faults by hand; two were walked past, an answer that names the archive's notes or the owner's memory files to an account, and it is told of such names since. It also found one false alarm, a memory that is deleted from its folded card, which is gone. The next reader found that its cure had opened a gap: a deleted memory of which the trash has an empty copy or none was passed over. The claim of a delete asks for the copy now.
 
+A sixth reader put 15 faults into the product on 2026-12-28, one at a time, once the machines were walked. The walker was blind to nine, all about codes and pairings, and nothing here said so. It is told of each now:
+
+| Fault | Why it was walked past | Told as | By the saved path | Steps that one walker took to it, `--at machines` |
+|---|---|---|---|---|
+| Who is paired by a code puts all others out | What was written while a code was typed counted as another program's work | R2 a code typed there, with harm to the switch and who is paired | `machines-code-typed-at-another-one` | 7 |
+| A used code pairs a second machine | A code was held against the page only if no tab had ever shown it | R2 code, taken though it was used already | `machines-code-typed-again` | 29 |
+| Five wrong tries don't end a code | The path said so in its name, and no claim looked | R2 code, refused for another reason; R2 code, taken though it was typed wrong too often | `machines-code-runs-out`, `machines-code-tried-by-a-program` | 89 |
+| A wrong code is said to have run out | Any words of a refusal were taken for the reason | R2 pair, refused for another reason | `machines-code-of-another-one-typed-here` | 165 |
+| After a pairing the page says "The code has run out." | Nobody read that sentence | R2 code, said to have ended another way | `machines-code-typed-at-another-one` | 253 |
+| The question in one machine's row names another | Nobody read the question | R2 remove, asked about another machine | `machines-code-typed-at-another-one` | 11 |
+| The server lets an account turn the switch, show a code and remove a machine | Only a page that came from elsewhere asked in vain | R2 the owner's alone, done for an account | `machines-work-account-hears-of-the-switch` | 2 |
+| "Paired" and "last used" have each other's day | Only the names were compared | R2 who is paired, with other days | `machines-code-typed-at-another-one` | 24 |
+| A code stays open after it was used | It was noticed only by the button that was missing | R2 code, shown though it was used already | `machines-code-typed-at-another-one` | 11 |
+
+Each number is one walk of one seed: the walker gets there by itself, and how soon is luck. Before codes were typed mostly at the machine that isn't paired yet, the first three of them weren't found in 266 to 445 steps.
+
 One stays unfound after 30 minutes: an older answer to a view that is drawn over a newer one. It also couldn't be brought about by hand. Seen only when the walker was led there by hand: a deleted memory takes the next line of the list with it (one walk of 9 minutes deleted a single memory), and "Signed out" is said when no server heard it (two of 17 times that it was pressed no server was there, and each time something else came first).
 
 ## What it can't see
@@ -391,7 +429,7 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 - What the page said that it did, once another program changed the same thing: from then on the disk says nothing about the page.
 - A button that does nothing and says nothing, when what it does is so already or its view went meanwhile. Else that is a finding.
 - A button that does nothing and says nothing while the page says at its top that Erudition has stopped, or as long as another question of its tab has no answer.
-- Enter in a form that shows no Save, or in a text for a compaction where the view offers none, and Save again in a form whose first save has no answer yet: nothing is expected of either, and the text has to stay.
+- Enter in a form that shows no Save (one of a draft that asks whether to drop what was typed, or of a thing that is gone), or in a text for a compaction where the view offers none, and Save again in a form whose first save has no answer yet: nothing is expected of either, and the text has to stay.
 - A control that says it can't be pressed (`aria-disabled`): nothing is expected of a press. That it says so for good is found only where a new tab shows it otherwise.
 - "Mark seen" and "Apply" pressed again before the first press has an answer, and a setting or a skill that the page shows as chosen already: the page asks for nothing then, and nothing is expected of it.
 - A refusal that comes while the person writes something else in the same view: the page shows it once they stop, and the walker looks for it then. That nothing says so before is no finding.
@@ -467,6 +505,14 @@ The walker finds what breaks one of its claims, on a way that it takes: a word o
 - What a status line tells a screen reader about the view before this one.
 - Files of a real size: the built vault has 4 projects and 3 threads.
 
+**About codes and pairings**
+
+- What becomes of a code once the switch was pressed, the server began anew, or the answer to "Show a code" was lost: the walk can't tell which code is good then, and judges none until a tab shows the next. So a code from before that still pairs isn't found.
+- The last five seconds of a code's ten minutes: either answer is right.
+- Why `desk-pc` takes no code, when one is typed for it here. Only what the played door of `old-pc` said is known.
+- Which of several codes a tab speaks of that didn't show the last one itself: what it says has to be true of one of them.
+- That "last used" moves on when a machine opens this page: no machine of the walk opens it. The day that stands in the file is compared, and that a pairing ends after 30 days without use.
+
 **At the other machine**
 
 - A find has the same name there as at home. So a fault that is there alone, and looks like an open one, counts as that one.
@@ -500,7 +546,7 @@ Bombadil 0.9.0, tried once on the same built vault, in a sandbox without a netwo
 | Can tell R2 | no: it sees the page and not the disk | yes |
 | Can tell R3 | only by words that are given to it | yes, also in storage, history and answers |
 | Can tell R4 | no: it has one tab and no new server to compare with | yes |
-| Things beside the page (another program, a second account, the clock, the net) | no | 104 kinds (76 when it was compared) |
+| Things beside the page (another program, a second account, the clock, the net) | no | 106 kinds (76 when it was compared) |
 | The way to a fault | the whole run | cut to its shortest, played again from a new world |
 
 It is five to ten times as fast because it waits for nothing and compares nothing. It can't put the vault back between two tries, and the page's login is good once, so a run can't be repeated or shortened. It joins nothing of ours.

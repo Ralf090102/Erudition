@@ -209,6 +209,12 @@
   /* What the server says it can't tell the page the changes of. */
   let untold = [];
   const forms = () => document.querySelectorAll("form.edit").length;
+  /* The forms that Enter sends though they show no Save, as they ask whether to drop what was typed: a browser sends a form
+     that has no button for it when there is one line in it to type in. An objective's words that have no place any more aren't
+     sent: they stand outside of any objective, or in a card that says so. */
+  const entered = () => [...document.querySelectorAll("form.edit")].filter(form => !form.querySelector("button:not([type=button])") && form.querySelectorAll("input").length === 1
+    && (form.closest(".objective") || form.querySelector("[data-k^='keep add ']") && !form.textContent.startsWith("This is gone.")))
+    .map(form => form.querySelector("[data-k^='keep ']")?.dataset.k.slice(5)).filter(Boolean);
   /* The walk's own words: `seen` are those that stood on this page, or in a field of it, when it was looked at or something
      was pressed, `given` those that any answer brought. */
   const seen = new Set(), given = new Set(), WORDS = /[a-z]+x\d+(n\d+)?x/g;
@@ -513,13 +519,15 @@
     const about = squeeze(row.querySelector("#pages-about")?.textContent);
     return {may_change: !!box, on: box ? box.checked : about.startsWith("On."), turning: !!row.querySelector("[role=status]"), address: box ? squeeze(row.querySelector("code")?.textContent) : "",
       bad: [...row.querySelectorAll(".bad")].map(el => squeeze(el.textContent)), code: squeeze(document.querySelector("p.code .unseen")?.textContent).replaceAll(" ", ""),
+      code_says: [...document.querySelector("[data-k='code']")?.closest("section").querySelectorAll("p") ?? []].map(el => squeeze(el.textContent)),
+      rows: [...document.querySelectorAll("ul.paired > li")].map(el => ({name: squeeze(el.querySelector("b")?.textContent), says: squeeze(el.querySelector("small")?.textContent), asks: squeeze(el.querySelector(".question p")?.textContent)})),
       paired: box ? [...document.querySelectorAll("ul.paired > li b")].map(el => squeeze(el.textContent)) : (about.match(/Paired with (.*)\.$/)?.[1] ?? "").split(", ").filter(Boolean)};
   }
 
   function look() {
     const gone = document.getElementById("gone"), app = document.getElementById("app");
     const taken = {at: isNobodys() ? "the browser's own page" : location.hash, born: performance.timeOrigin, title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), stopped: stoppedAt, open, sent, known, missed, passed, waits: [...waits.values()], mute: [...mute], told, barrier: barrier(), rows: [...document.querySelectorAll(".set .said")].map(el => [el.closest(".set").id, squeeze(el.textContent)]), writes: isWriting(),
-      out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: forms(), door: door(), whose: whose(),
+      out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: forms(), entered: entered(), door: door(), whose: whose(),
       toasts: [...document.querySelectorAll("#toasts .toast")].map(el => squeeze(el.textContent)),
       said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0), flashed: flashed.splice(0),
       held: secrets ? holds(secrets) : [], text: squeeze(see(document.body?.innerText ?? ""))};
@@ -567,9 +575,10 @@
       if (elapsed > now) { wall = at; now = elapsed; keep(); }
       if (source !== null && elapsed > stoodAt) this.secrets(source);
     },
-    /* What the server says to a question that no control of the page asks: its status, and the reason for a no. */
+    /* What the server says to a question that no control of the page asks: its status, and the reason for a no; nothing once it is gone. */
     async asks(path, body) {
-      const answer = await real.fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Erudition-Key": sessionStorage.getItem("key") ?? ""}, body: JSON.stringify(body)}), text = await answer.text();
+      const answer = await real.fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Erudition-Key": sessionStorage.getItem("key") ?? ""}, body: JSON.stringify(body)}).catch(() => null), text = await answer?.text();
+      if (!answer) return [0, ""];
       note(path, answer.status, text, secrets);
       return [answer.status, text];
     },

@@ -1,0 +1,14 @@
+{
+  "name": "The objective that is being reworded is gone, its form asks whether to drop the words, and Enter sends nothing: they stay, and so does the note.",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/note/01-Projects/Bakery/Bakery.md"},
+    {"do": "press", "tab": 0, "k": "menu 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click"},
+    {"do": "press", "tab": 0, "k": "do reword 01-Projects/Bakery/Bakery.md - [ ] Holiday menu page", "how": "click"},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "typedx1x"},
+    {"do": "outside", "what": "a note's objectives are all removed", "about": "01-Projects/Bakery/Bakery.md", "n": 0},
+    {"do": "key", "key": "Escape", "tab": 0},
+    {"do": "type", "tab": 0, "k": "text reword 1", "text": "typedx2x flour", "send": true}
+  ]
+}

@@ -1159,6 +1159,11 @@ def test_what_is_only_here_is_all_that_the_pages_server_has_for_it() -> None:
     assert routes and routes | {"/api/sync"} == set(oracle.ONLY_HERE)
 
 
+def test_what_an_account_asks_in_vain_of_the_machines_is_all_that_the_server_keeps_for_the_owner() -> None:
+    kept = {path for path in ui._MACHINES if path not in ui._MACHINES_FOR_EACH}
+    assert kept and kept == set(oracle.OWNERS_ALONE)
+
+
 def test_a_walk_is_cut_to_its_end_with_the_tab_at_the_machine_where_it_was() -> None:
     begins, goes = step("outside", what=around.STARTS, n=0), step("press", tab=1, k=around.GOES_THERE)
     steps = [begins, step("open"), step("open"), step("go", tab=0, at="#/log"), goes, step("press", tab=0, k="rail log"), step("press", tab=1, k="rail health")]
