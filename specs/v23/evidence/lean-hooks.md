@@ -35,6 +35,10 @@ So nothing is slower on 3.11 (check 7).
 |---|---|---|
 | Linux, 3.15 | 5.23, 5.22, 5.23 on one machine; 4.67, 4.72, 4.72 on another | 6.5 |
 | Windows, 3.11 | 4.40, 4.33, 4.32; 4.30, 4.23, 4.41 | 5.5 |
+| Mac, 3.15 | 2.79 and 3.17 on a busy one, 3.0 on GitHub's | 4 |
+
+0.25.0's guard takes 11, 7 and 5 to 6 bare starts there, and this one with every late module imported at the top 6.14 on
+the Mac: each is over its limit.
 
 ## The same answers (check 8)
 
