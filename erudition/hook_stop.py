@@ -41,14 +41,18 @@ def _mirrored_vault(config, hook_input: dict) -> Path | None:
     none, unless `memory_mirror = "everywhere"` or a `local_memory_dir` asks
     for it. A hook's config takes the project folder for the vault when no
     env var names one, so the vault is worked out here."""
-    from erudition.bootstrap import not_a_vault
-
     configured = configured_vault_path()
     project = os.environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd")
-    own = Path(project).resolve() if project and not not_a_vault(Path(project), config.manifest_path) else None
     if configured is not None and (config.local_memory_dir or (project and hook_account.inside(project, configured))):
         return configured
+    own = Path(project).resolve() if project and _is_a_vault(Path(project), config.manifest_path) else None
     return own or (configured if config.memory_mirror == "everywhere" else None)
+
+
+def _is_a_vault(folder: Path, manifest_path: str) -> bool:
+    from erudition.bootstrap import not_a_vault
+
+    return not_a_vault(folder, manifest_path) is None
 
 
 def _mirror_refusal(config, target: Path) -> str | None:
