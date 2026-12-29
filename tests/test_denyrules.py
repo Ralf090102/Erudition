@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import ui_world
@@ -1002,20 +1003,21 @@ def test_a_repo_whose_git_never_answers_costs_its_own_time_and_no_other_answer(t
 
 @pytest.mark.parametrize("given", [0, 1, 2])
 def test_a_machine_that_gives_no_more_threads_is_asked_with_those_there_are(tmp_path, monkeypatch, given):
+    """The survey's own: on Windows Python reads what git says by threads as well, and needs them to ask one repo too."""
     code = _some_repos(tmp_path)
     one_by_one = [(folder, denyrules.origin_of(folder)) for folder in denyrules.repo_folders(code)]
-    start, started = threading.Thread.start, []
+    started: list[threading.Thread] = []
 
-    def starts(thread: threading.Thread) -> None:
-        if len(started) == given:
-            raise RuntimeError("can't start new thread")
-        started.append(thread)
-        start(thread)
+    class OneOfAFew(threading.Thread):
+        def start(self) -> None:
+            if len(started) == given:
+                raise RuntimeError("can't start new thread")
+            started.append(self)
+            super().start()
 
     monkeypatch.setattr(os, "cpu_count", lambda: 4)
-    with monkeypatch.context() as patch:
-        patch.setattr(threading.Thread, "start", starts)
-        assert denyrules.survey(code) == one_by_one
+    monkeypatch.setattr(denyrules, "threading", SimpleNamespace(**{**vars(threading), "Thread": OneOfAFew}))
+    assert denyrules.survey(code) == one_by_one
     assert len(started) == given and not any(thread.is_alive() for thread in started)
 
 
