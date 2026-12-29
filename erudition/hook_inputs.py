@@ -147,7 +147,7 @@ def _at_prompt(config: EruditionConfig, hook_input: dict, view: AccountView | No
     mark = arrivals.now(vault, view.account if view else None)
     kept, news = _told_all(before, mark if before.seen or mark != arrivals.NOTHING else None, view)
     lasting = arrivals.troubles(vault)
-    unknown = [one for one in lasting if one.id not in before.troubles]
+    unknown = [one for one in lasting if one.id not in before.troubles and not _is_over(vault, one)]
     words = inputs.prompt_words(said)
     here = _Declared(config, hook_input, view, lambda repo: _zone_kept(config, kept, repo))
     given = [*kept.given]
@@ -183,6 +183,16 @@ def _told_all(kept: _Kept, mark: arrivals.Mark | None, view: AccountView | None)
     return replace(kept, seen=mark, was_told=kept.was_told or count > 0), news
 
 
+def _is_over(vault: Path, trouble: arrivals.Trouble) -> bool:
+    """A merge that failed is over once the branch holds what was fetched:
+    whoever merged it by hand tells nobody."""
+    if trouble.step != "merge":
+        return False
+    from erudition import git_utils
+
+    return (git_utils.git_output(vault, "rev-list", "--count", "HEAD..@{u}") or "").strip() == "0"
+
+
 def said_of(troubles: list[str], view: AccountView | None, is_in_the_vault: bool) -> list[str]:
     """What kept notes out, in the words for this session: a work account's
     fixed ones, and in a repo that it was the vault."""
@@ -213,7 +223,7 @@ def at_arrival(vault: Path, hook_input: dict, view: AccountView | None, own: lis
     before = _kept(state) if state else _Kept()
     kept, news = _told_all(before, arrivals.now(vault, view.account if view else None), view)
     lasting = arrivals.troubles(vault)
-    said = [one for one in lasting if one.said in own or not (one.was_told or one.id in before.troubles)]
+    said = [one for one in lasting if one.said in own or not (one.was_told or one.id in before.troubles or _is_over(vault, one))]
     known = {*before.troubles, *(one.id for one in said)}
     kept = replace(kept, troubles=tuple(one.id for one in lasting if one.id in known))
     if state and kept != before:

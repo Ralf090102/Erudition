@@ -173,8 +173,7 @@ def two(tmp_path, monkeypatch, capsys, behind_the_start) -> Two:
     git(world.vault, "commit", "-q", "-m", "seed")
     git(world.vault, "push", "-q", "-u", "origin", "main")
     world.other.parent.mkdir()
-    git(tmp_path, "clone", "-q", str(world.remote), str(world.other))
-    git(world.other, "config", "core.autocrlf", "false")
+    git(tmp_path, "clone", "-q", "-c", "core.autocrlf=false", str(world.remote), str(world.other))
     hook_account.refresh_deny_rules(world.vault)
     capsys.readouterr()
     return world
@@ -387,6 +386,22 @@ def test_a_conflict_is_told_in_todays_words(two):
     assert said_by_git(two.vault, "status", "--porcelain") == ""
 
 
+@pytest.mark.parametrize("viewer", ["personal", "acme"])
+def test_a_conflict_that_somebody_resolved_is_told_to_nobody(two, viewer):
+    """By hand, or with another program: nothing of Erudition's ran since. While it is open, a session hears of it."""
+    two.viewer = viewer
+    two.start(session_id=ONE)
+    two.start(session_id=TWO)
+    _conflict(two)
+    two.behind.play()
+    assert two.tells(ONE) != ""
+    git(two.vault, "merge", "-q", "--no-edit", "-X", "ours", "origin/main")
+    assert two.tells(TWO) == ""
+    lock = syncing.lock(two.vault, 0)
+    with lock:
+        assert "conflict" not in two.start(session_id=THREE), "a start that can't merge, since another sync runs"
+
+
 @pytest.mark.parametrize("fails", ["a fetch", "a merge"])
 def test_an_account_is_told_a_failure_in_the_fixed_words(two, network, fails):
     two.viewer = "acme"
@@ -456,15 +471,16 @@ def test_a_zone_that_was_taken_is_closed_as_soon_as_the_lock_came_in(two, capsys
 
 
 def test_ten_starts_within_one_fetch_are_one_program_and_two_fetches(two, network):
-    """Processes, as sessions are; what was pushed after the first fetch began is there when the second is done."""
+    """The first one's program is a process, which each of the others finds at work; what was pushed after its first fetch
+    began is there when the second is done."""
     network.silent = True
     two.process("repo-start", session_id="first")
     until(lambda: network.asked)
     two.pushed(NOTE)
     for n in range(9):
-        two.process("repo-start", session_id=f"s{n}")
+        two.start(session_id=f"s{n}")
     last = time.time_ns()
-    assert len(network.asked) == 1
+    assert len(network.asked) == 1 and two.behind == []
     network.silent = False
     until(two.is_quiet)
     assert len(network.asked) == 2 and network.asked[1] > last
@@ -714,7 +730,8 @@ def _kill(running: subprocess.Popen, *, with_its_gits: bool) -> None:
     if with_its_gits and sys.platform == "win32":
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(running.pid)], capture_output=True)
     elif with_its_gits:
-        with contextlib.suppress(ProcessLookupError):
+        # platform: macOS refuses to signal a group of which only ended processes are left; Linux takes it.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(running.pid, signal.SIGKILL)
     running.kill()
     running.communicate(timeout=60)
