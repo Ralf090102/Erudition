@@ -168,13 +168,18 @@ def _run_session_hook(subcommand: str | None, account: str | None, hook_input: d
 def _run_pre_tool_use(subcommand: str, stdin_text: str, account: str | None = None) -> int:
     """PreToolUse hooks speak in exit codes: 0 allows the tool call, 2 blocks
     it and shows stderr to Claude. Their own failures allow: a broken
-    guard must never stop work. Only for a guard whose command names an
-    `account` that isn't the personal one do they block, since nothing else
-    keeps it to what it may do.
+    guard must never stop work. Only `git-guard` blocks when it fails for an
+    account that isn't the personal one, since nothing else keeps that one to
+    what it may do: the `account` that its command names, else the one whose
+    session it is.
     """
+    hook_input = _parse_hook_input(stdin_text)
     try:
-        exit_code, message = _PRE_TOOL_USE_HOOKS[subcommand](_parse_hook_input(stdin_text))
+        exit_code, message = _PRE_TOOL_USE_HOOKS[subcommand](hook_input)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
+        if subcommand == "git-guard" and account in (None, access.PERSONAL):
+            found = hook_account.account_after_a_failure(hook_input)
+            account = "this account" if found.kind == "foreign" else found.id
         if account not in (None, access.PERSONAL):
             err(f"BLOCKED: {subcommand} doesn't work ({type(exc).__name__}), so {account} can't run commands. The user has to close every "
                 "session and run uv tool install --force --no-cache erudition-mcp, then erudition upgrade.")
