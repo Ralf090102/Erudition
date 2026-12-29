@@ -25,12 +25,35 @@ def asked(page: Page, path: str = ASKS) -> list[int]:
     return [at for at, one in page.evaluate("window.asks") if one == path]
 
 
+def answered(page: Page) -> None:
+    """The page has read the answer to all that it asked; what a check holds back is waited for a second at most.
+
+    Before its clock goes on: the page gives up what takes ten seconds, and turned clocks pass those in no time."""
+    for _ in range(40):
+        if not page.evaluate("window.asking"):
+            return
+        page.wait_for_timeout(25)
+
+
+def goes_on(page: Page, until: int) -> None:
+    """The page's clock runs to that time, no faster than its questions are answered."""
+    while (left := until - page.evaluate("Date.now()")) > 0:
+        answered(page)
+        page.clock.run_for(min(left, 1_000))
+        page.wait_for_timeout(30)
+    answered(page)
+
+
+def forward(page: Page, ms: int) -> None:
+    """So much passes at once, as for a page whose timers slept."""
+    answered(page)
+    page.clock.fast_forward(ms)
+
+
 def passes(page: Page, seconds: int) -> dict[str, list[int]]:
     """What the page asks for in so many seconds of its clock."""
     page.evaluate("window.asks.length = 0")
-    for _ in range(seconds):
-        page.clock.run_for(1_000)
-        page.wait_for_timeout(30)
+    goes_on(page, page.evaluate("Date.now()") + seconds * 1_000)
     return {path: asked(page, path) for path in (ASKS, PINGS, PROOFS)}
 
 
@@ -40,10 +63,7 @@ def is_used(page: Page) -> bool:
 
 def between_two_questions(page: Page) -> None:
     """Three seconds after a quarter of the clock's minute, whose question is answered."""
-    page.clock.run_for(16_000 - page.evaluate("Date.now() % 15_000"))
-    page.wait_for_timeout(100)
-    passes(page, 2)
-    page.wait_for_timeout(100)
+    goes_on(page, page.evaluate("Date.now() - Date.now() % 15_000") + 18_000)
     page.evaluate("window.asks.length = 0")
 
 
@@ -51,7 +71,7 @@ def left_alone(page: Page, minutes: float = 5.5) -> Page:
     """Nobody has touched the page for so long, and it is quiet."""
     if not page.evaluate("!!window.asks"):
         page.evaluate(LISTENS)
-    page.clock.fast_forward(int(minutes * 60_000))
+    forward(page, int(minutes * 60_000))
     page.wait_for_timeout(300)
     between_two_questions(page)
     assert not passes(page, 5)[ASKS], "the page isn't quiet"
@@ -61,14 +81,14 @@ def left_alone(page: Page, minutes: float = 5.5) -> Page:
 
 def gets_quiet_after(page: Page, ends: Callable[[], object], what: str) -> None:
     """Six minutes on it still asks once a second. Five minutes after what was unfinished `ends` it no longer does."""
-    page.clock.fast_forward(6 * 60_000)
+    forward(page, 6 * 60_000)
     page.wait_for_timeout(300)
     assert is_used(page), what
     ends()
     passes(page, 8)
-    page.clock.fast_forward(4 * 60_000)
+    forward(page, 4 * 60_000)
     assert is_used(page), f"{what}: quiet before five minutes went by"
-    page.clock.fast_forward(60_000)
+    forward(page, 60_000)
     page.wait_for_timeout(300)
     between_two_questions(page)
     assert not passes(page, 5)[ASKS], f"{what}: it never gets quiet"
@@ -76,6 +96,8 @@ def gets_quiet_after(page: Page, ends: Callable[[], object], what: str) -> None:
 
 def asks_at_once(page: Page) -> None:
     page.wait_for_timeout(250)
+    answered(page)
+    page.wait_for_timeout(50)
     assert asked(page), "it waits for the next second"
     assert is_used(page), "it asked once and is quiet again"
 
@@ -91,11 +113,13 @@ def check_a_page_that_nobody_touches_asks_four_times_a_minute(site: Callable[...
     s.context.clock.fast_forward(4 * 60_000)
     for tab in tabs:
         assert is_used(tab)
+        answered(tab)
     s.context.clock.fast_forward(60_000)
     between_two_questions(tabs[0])
     tabs[1].evaluate("window.asks.length = 0")
     passes(tabs[0], 60)
     for tab in tabs:
+        answered(tab)
         begun = asked(tab, PROOFS)  # a question begins with it, and a ping brings its own
         assert len(asked(tab)) == len(begun) == 4 and all(at % 15_000 < 100 for at in begun), begun
         assert 50 <= len(asked(tab, PINGS)) <= 62, len(asked(tab, PINGS))
@@ -130,6 +154,7 @@ def check_a_window_that_comes_to_the_front_asks_at_once(site: Callable[..., Site
     try:
         context = browser.new_context()
         context.clock.install(time=ui_world.NOW)
+        context.add_init_script(f"({ANSWERS_HANDLED})()")
         page = context.new_page()
         page.goto(s.new_link())
         context.new_cdp_session(page).send("Emulation.setFocusEmulationEnabled", {"enabled": False})
@@ -167,7 +192,8 @@ def check_what_changes_is_on_a_quiet_page_within_16_s_and_at_once_after_a_touch(
     settled(page)
     left_alone(page)
     log_line(s, "Greased the tins")
-    passes(page, 14)
+    page.wait_for_timeout(1_000 * ui.Limits().look_every)  # the server may answer with what it saw so long ago
+    passes(page, 13)
     page.locator("#today li", has_text="Greased the tins").wait_for(timeout=WITHIN)
     assert not passes(page, 5)[ASKS], "it is as if somebody had touched the page"
     between_two_questions(page)
@@ -206,7 +232,7 @@ def check_a_page_with_something_unfinished_isnt_quiet(site: Callable[..., Site])
     page.get_by_role("button", name="Compact", exact=True).first.click()
     page.get_by_text("Compaction asked").first.wait_for()
     for minutes in (4, 2):  # it is waited for five minutes
-        page.clock.fast_forward(minutes * 60_000)
+        forward(page, minutes * 60_000)
         assert is_used(page), "a compaction"
 
     go(page, "#/thread")
