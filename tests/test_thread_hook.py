@@ -117,19 +117,23 @@ class Thread:
     def end(self) -> None:
         """Leaves no server behind. Of two that hooks launched at once, the
         second waits for the first, and would run on for hours after it: it
-        finds a file where the vault was, and gives up. Windows moves no folder
-        that a process is in, so there this goes on until the last one ended."""
-        until, was = time.monotonic() + 30, self.vault
+        finds a file where the vault was, and gives up. One that begins just
+        then makes the vault's folder again before the file is there, and that
+        folder goes the same way. Windows moves no folder that a process is
+        in, so there this goes on until the last one ended."""
+        until, was, moved = time.monotonic() + 30, self.vault, list[Path]()
         while True:
+            self.vault = was
             self.stop()
             try:
-                self.vault = was.rename(self.tmp / "vault-of-before")
-                was.touch()
+                moved.append(was.rename(self.tmp / f"vault-of-before-{len(moved)}"))
+                was.touch(exist_ok=False)
                 break
-            except PermissionError:
+            except (PermissionError, FileExistsError):
                 assert time.monotonic() < until, "a server never ended"
                 time.sleep(0.1)
-        self.stop()
+        for self.vault in moved:
+            self.stop()
 
 
 @pytest.fixture
