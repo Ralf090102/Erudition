@@ -19,9 +19,29 @@ from __future__ import annotations
 import re
 import shlex
 from collections.abc import Iterator
-from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import dropwhile, takewhile
+
+from erudition.records import field, record
+
+
+class _Later:
+    """A pattern that is compiled when it is first asked something."""
+
+    def __init__(self, pattern: str, flags: int) -> None:
+        self.pattern, self.flags = pattern, flags
+
+    def __getattr__(self, asked: str) -> object:
+        compiled = re.compile(self.pattern, self.flags)
+        self.__dict__.update({name: getattr(compiled, name) for name in ("findall", "finditer", "fullmatch", "match", "search", "split", "sub", "subn")})
+        return getattr(compiled, asked)
+
+
+def lazily(pattern: str, flags: int = 0) -> re.Pattern[str]:
+    """`re.compile` for a pattern that most commands don't need: each guarded command is a process of its own, and to
+    compile all of them takes longer than the judgement."""
+    return _Later(pattern, flags)  # type: ignore[return-value]
+
 
 LIVE = "\ue000"
 """Stands for a part of a word only the shell knows: a variable, a command's
@@ -49,7 +69,7 @@ _STARTERS = _KEYWORDS | frozenset(
 _BEFORE_A_PROGRAM = re.compile(r"-.*|\w+\+?=.*|[\d.]+[smhd]?", re.DOTALL)
 
 
-@dataclass
+@record
 class Command:
     """One simple command: its words (redirect targets too), which of them, by position, an output redirect writes to,
     the text fed to it by heredocs and here-strings, and the pipelines its words run. `scripts` adds the words redirects
@@ -86,7 +106,7 @@ class Command:
         return self.closed + sum(map(CLOSES_A_GROUP.__contains__, first)), self.opened + sum(map(_OPENS_A_GROUP.__contains__, first))
 
 
-@dataclass
+@record
 class Pipeline:
     commands: list[Command] = field(default_factory=lambda: [Command()])
     joiner: str = ""
@@ -102,7 +122,7 @@ class Pipeline:
         return " ".join(text for p in self.walk() for c in p.commands for text in (*c.words, *c.texts))
 
 
-@dataclass
+@record
 class Script:
     """What a shell runs when it is given `code`: its pipelines, and in
     `unread` where the code comes from when they may not be all it runs."""
@@ -263,7 +283,7 @@ def _is_a_loop(words: list[str]) -> bool:
     return led[:1] in (["for"], ["select"]) and "in" not in led[2:]
 
 
-@dataclass
+@record
 class _Heredoc:
     command: Command
     delimiter: str

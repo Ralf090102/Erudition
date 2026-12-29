@@ -5,20 +5,52 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from erudition import git_utils
+from erudition import access, gate, git_utils
+from erudition.hook_account import inside
+from erudition.vault import Vault
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from erudition import lint
+    from erudition.access import AccountView
+    from erudition.config import EruditionConfig
+    from erudition.vaultscan import Scan
+
+
+def project_of(config: EruditionConfig, cwd: str, view: AccountView | None, scan: Scan | None = None) -> lint.Note | None:
+    """The note of the project a session in `cwd` works on: the one the
+    repo's folder is mapped to, else the one whose `repo:` names it. None in
+    the vault, outside the projects folder, and for a repo without one.
+    `scan`: the vault's notes when the caller has them read."""
+    declared = scan.setup.declared if scan else Vault.of(config)
+    vault, manifest = config.vault_path, declared.manifest
+    repo, _ = repo_of(manifest, cwd)
+    code = Path((manifest.current_host()[1] or {}).get("projects_root") or "").expanduser()
+    if not repo or inside(cwd, vault) or inside(str(vault), code / repo):
+        return None
+    interface = declared.interface
+    root = interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES
+    names = view.projects(root) if view else [Path(rel).stem for rel in access._project_notes(vault, root, scan)]
+    mapped = manifest.automation.project_for(repo)
+    if scan is None:
+        name = mapped if mapped in names else project_by_repo(vault, view, root, names, repo)
+        return project_note(vault, view, root, name) if name else None
+    named = (scan.derived_for(view) if view else scan.derived).once(
+        ("named projects", root), None, lambda: {name: note_in(scan, view, root, name) for name in names})
+    if mapped in names:
+        return named[mapped]
+    return next((note for note in named.values() if note and names_repo(note.frontmatter.get("repo"), repo)), None)
 
 
 def repo_of(manifest, cwd: str) -> tuple[str | None, Path | None]:
     """(folder name, checkout) of the repo under this host's projects_root
     that holds `cwd`, or (None, None). In a linked worktree, the name is its
     main checkout's and the checkout is the worktree."""
-    from erudition.gate import project_of
-
     root = (manifest.current_host()[1] or {}).get("projects_root")
     if not root or not cwd:
         return None, None
     judged, worktree = git_utils.in_projects_root(os.path.join(cwd, "x"), Path(root).expanduser())
-    found = project_of(str(Path(root).expanduser()), str(judged))
+    found = gate.project_of(str(Path(root).expanduser()), str(judged))
     if found is None:
         return None, None
     return found[1], worktree or Path(found[0])
@@ -54,15 +86,33 @@ def project_note(vault: Path, view, root: str, name: str):
     return None
 
 
+def note_in(scan: Scan, view: AccountView | None, root: str, name: str) -> lint.Note | None:
+    """`project_note` in the notes the caller has read. Raises
+    OSError for one that is there and can't be read, as that does."""
+    base = root.strip("/")
+    try:
+        folders = access._folders_in(scan, Path(base))
+    except OSError:
+        folders = []
+    for folder in (base, *(path.as_posix() for path in folders)):
+        rel = f"{folder}/{name}/{name}.md"
+        if (view is None or view.may(rel, "read")) and scan.has(rel):
+            return scan.note(rel)
+    return None
+
+
+def names_repo(value: object, repo: str) -> bool:
+    """Whether a note's `repo:` names this repo folder (its last path part,
+    without `.git`, case-insensitive)."""
+    last = str(value).strip().replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].removesuffix(".git") if isinstance(value, str) else ""
+    return bool(last) and last.casefold() == repo.casefold()
+
+
 def project_by_repo(vault: Path, view, root: str, projects: list[str], repo: str) -> str | None:
     """The readable project whose note's `repo:` frontmatter names this repo
-    folder (its last path part, without `.git`, case-insensitive), or None."""
+    folder, or None."""
     for name in projects:
         note = project_note(vault, view, root, name)
-        value = note.frontmatter.get("repo") if note else None
-        if not isinstance(value, str):
-            continue
-        last = value.strip().replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
-        if last and last.casefold() == repo.casefold():
+        if note and names_repo(note.frontmatter.get("repo"), repo):
             return name
     return None

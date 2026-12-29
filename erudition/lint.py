@@ -66,7 +66,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
-from erudition import inputs, pending
+from erudition import inputs
 from erudition.dailynote import _retrying, read_json, read_text, write_atomic
 from erudition.logline import split_source
 from erudition.interface import Interface, InterfaceError, NoteType
@@ -1297,6 +1297,8 @@ def _log_lines(note: Note, seen: Seen) -> Found:
 
 
 def _pending_lines(note: Note, seen: Seen) -> Found:
+    from erudition import pending
+
     for index, _prose in note.section(pending.PENDING):
         raw = note.lines[index].strip()
         tag = _allowed_tag(raw, seen.interface)

@@ -61,7 +61,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import erudition
 from erudition import access, access_plan, accesspage, capture, changes, dailynote, doctor, door, health, home, inputsread, launch, lint, loadtree
-from erudition import logline, memories, memoryuse, objectives, pending, programs, project, reader, refusals, roadmap, sessions, shellfiles
+from erudition import logline, memories, memoryuse, objectives, pending, programs, project, projectnote, reader, refusals, roadmap, sessions, shellfiles
 from erudition import syncing, themes
 from erudition import threadgroups, threadpage, updates
 from erudition.access import AccountView
@@ -2108,7 +2108,7 @@ class Server(_Listener):
         """None also when the project can't be found, as a thread's row does:
         the memory is still listed, and the failure is said once."""
         try:
-            note = threadpage.project_of(self.config, cwd, view, scan)
+            note = projectnote.project_of(self.config, cwd, view, scan)
         except Exception as exc:  # noqa: BLE001
             if not problems:
                 problems.append({"part": "project", "message": self.threads._reason(exc, view)})

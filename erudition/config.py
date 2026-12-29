@@ -23,13 +23,13 @@ from __future__ import annotations
 
 import os
 import tomllib
-from dataclasses import dataclass
 from pathlib import Path
 
 from erudition.manifest import DEFAULT_MANIFEST_PATH, not_utf8, text_in
+from erudition.records import record
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class MemoryType:
     """One memory type. The default four-type taxonomy (`user` / `feedback` /
     `project` / `reference`), once CLAUDE.md prose, is a structured,
@@ -88,7 +88,7 @@ class EruditionConfigError(RuntimeError):
     """Raised when Erudition's configuration cannot be resolved."""
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class EruditionConfig:
     vault_path: Path
     auto_commit: bool

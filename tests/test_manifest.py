@@ -1,6 +1,7 @@
 """Unit tests for erudition/manifest.py: the per-vault machine manifest and host keys."""
 
 import re
+import socket
 import subprocess
 import sys
 
@@ -28,7 +29,7 @@ def _no_host_override(monkeypatch):
     ],
 )
 def test_host_key_is_short_lowercase_hostname(monkeypatch, hostname, expected):
-    monkeypatch.setattr(manifest_module.socket, "gethostname", lambda: hostname)
+    monkeypatch.setattr(socket, "gethostname", lambda: hostname)
     assert host_key() == expected
 
 
@@ -50,14 +51,14 @@ def _fake_scutil(monkeypatch, *, stdout="", returncode=0, raises=None):
             raise raises
         return subprocess.CompletedProcess(argv, returncode, stdout=stdout, stderr="")
 
-    monkeypatch.setattr(manifest_module.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.setattr(manifest_module.sys, "platform", "darwin")
     return calls
 
 
 def test_macos_key_stays_put_when_the_network_renames_the_host(monkeypatch):
     _fake_scutil(monkeypatch, stdout="Some-MacBook-Air\n")
-    monkeypatch.setattr(manifest_module.socket, "gethostname", lambda: "Mac.client20.example.com")
+    monkeypatch.setattr(socket, "gethostname", lambda: "Mac.client20.example.com")
     assert host_key() == "some-macbook-air"
 
 
@@ -73,14 +74,14 @@ def test_macos_key_stays_put_when_the_network_renames_the_host(monkeypatch):
 )
 def test_macos_falls_back_to_the_hostname_when_scutil_gives_nothing(monkeypatch, scutil):
     _fake_scutil(monkeypatch, **scutil)
-    monkeypatch.setattr(manifest_module.socket, "gethostname", lambda: "Some-MacBook-Air.local")
+    monkeypatch.setattr(socket, "gethostname", lambda: "Some-MacBook-Air.local")
     assert host_key() == "some-macbook-air"
 
 
 def test_other_platforms_use_the_hostname_and_never_run_scutil(monkeypatch):
     calls = _fake_scutil(monkeypatch, stdout="ignored\n")
     monkeypatch.setattr(manifest_module.sys, "platform", "win32")
-    monkeypatch.setattr(manifest_module.socket, "gethostname", lambda: "WinBox11")
+    monkeypatch.setattr(socket, "gethostname", lambda: "WinBox11")
     assert host_key() == "winbox11"
     assert calls == []
 
@@ -98,7 +99,7 @@ def test_real_scutil_gives_the_local_host_name_on_macos():
 
 
 def test_host_key_override_wins(monkeypatch):
-    monkeypatch.setattr(manifest_module.socket, "gethostname", lambda: "WinBox11")
+    monkeypatch.setattr(socket, "gethostname", lambda: "WinBox11")
     monkeypatch.setenv("ERUDITION_HOST", "Laptop")
     assert host_key() == "laptop"
 

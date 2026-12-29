@@ -16,7 +16,7 @@ import pytest
 
 import ui_world
 from conftest import approve
-from erudition import cli, contextsettings, denyrules, home, hooks, objectives, project, roadmap, syncing, threadpage, ui
+from erudition import cli, contextsettings, denyrules, home, hooks, objectives, project, projectnote, roadmap, syncing, threadpage, ui
 from erudition.access import AccessTable, AccountView, load_lock
 from erudition.config import load_config
 from erudition.manifest import DEFAULT_MANIFEST_PATH, host_key
@@ -356,7 +356,7 @@ def _page_parts(vault: Path) -> dict[str, object]:
     finally:
         server.server_close()
     objectives.change(config, "Work/Shed/Shed.md", {"do": "add", "text": "Sweep it", "section": None})
-    of_the_repo = threadpage.project_of(config, str(vault.parent / "code/Shop-Site"), None)
+    of_the_repo = projectnote.project_of(config, str(vault.parent / "code/Shop-Site"), None)
     return parts | {
         "home": home.build(config, ui_world.NOW, home.SeenStore(vault)),
         "project": project.document(config, BAKERY, None, ui_world.NOW, home.Live()),

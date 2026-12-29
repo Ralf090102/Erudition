@@ -18,6 +18,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TypeVar
 
 import pytest
@@ -25,7 +26,7 @@ import pytest
 import pace
 import page_world
 import ui_world
-from erudition import access, changes, home, sessions, threadpage, ui
+from erudition import access, changes, home, projectnote, sessions, threadpage, ui
 from erudition.access import personal_config_dir
 
 T = TypeVar("T")
@@ -1115,7 +1116,7 @@ def test_home_tells_a_threads_project_that_couldnt_be_found_as_active_does(vault
     def lost(*args, **kwargs):
         raise ValueError("PERSONAL-lost-7f3a")
 
-    monkeypatch.setattr(threadpage, "project_of", lost)
+    monkeypatch.setattr(threadpage, "projectnote", SimpleNamespace(**{**vars(projectnote), "project_of": lost}))
     server = page(account)
     rail, active = server.ask("/api/home")[1]["rail"], server.ask("/api/active", {})[1]
     assert rail["state"] == "ok" and rail["problems"] == active["problems"]
@@ -1130,7 +1131,7 @@ def test_memories_list_with_no_project_when_a_folders_project_cant_be_found(vaul
 
     for folder in (".claude/projects/-code-garden", ".claude-acme/projects/-code-shop"):
         ui_world.write(personal_config_dir().parent, f"{folder}/s.jsonl", json.dumps({"cwd": str(vault.parent / "code/Garden")}) + "\n")
-    monkeypatch.setattr(threadpage, "project_of", lost)
+    monkeypatch.setattr(projectnote, "project_of", lost)
     status, answer = page(account).ask("/api/memories", {})
     assert status == 200 and answer["memories"] and {memory["project"] for memory in answer["memories"]} == {None}
     said = "PERSONAL-lost-7f3a" if account == "personal" else home.where_the_error_is("acme")

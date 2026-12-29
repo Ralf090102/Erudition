@@ -13,7 +13,10 @@ from pathlib import Path
 from erudition.config import EruditionConfig
 from erudition.interface import Interface, load_interface
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, load_manifest
-from erudition.pins import Pin, pin_of
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from erudition.pins import Pin
 
 
 class Vault:
@@ -59,4 +62,6 @@ class Vault:
         """The Erudition version the vault wants. Read again at each use: a
         page's server keeps a `Vault` for as long as the manifest stays the
         same, and `System/pins.toml` changes without it."""
+        from erudition.pins import pin_of
+
         return pin_of(self.path, self.manifest.erudition_version)

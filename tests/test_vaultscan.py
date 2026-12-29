@@ -668,7 +668,7 @@ def notes_read(vault: Path, view: access.AccountView | None, scan: lint.VaultSca
         "objectives": [objectives.read(vault, rel, view, scan) for rel in files.known
                        if rel.endswith(".md") and files.readable(rel)],
         "memories": memories.Memories(config, dirs, view, scan=scan).listing(),
-        "a folder's project": [getattr(threadpage.project_of(config, str(vault.parent / "code" / name), view, scan), "rel", None)
+        "a folder's project": [getattr(projectnote.project_of(config, str(vault.parent / "code" / name), view, scan), "rel", None)
                                for name in folders],
     }
 
@@ -794,7 +794,7 @@ def test_access_decides_the_same_with_a_kept_scan_as_from_the_disk(tmp_path, mon
 
     def decided(scan: vaultscan.Scan | None) -> dict[str, object]:
         seeing = dataclasses.replace(view, scan=scan)
-        notes = {name: (threadpage._project_note(scan, viewer, "01-Projects", name) if scan
+        notes = {name: (projectnote.note_in(scan, viewer, "01-Projects", name) if scan
                         else projectnote.project_note(vault, viewer, "01-Projects", name)) for viewer in (view, None) for name in names}
         return {"project notes": [access._project_notes(vault, root, scan) for root in ("01-Projects", "/01-Projects/", "01-projects", "Nowhere")],
                 "projects": seeing.projects(), "named": [seeing.project_named(name) for name in names],
