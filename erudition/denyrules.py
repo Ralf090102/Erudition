@@ -52,13 +52,16 @@ import hashlib
 import json
 import math
 import os
+import queue
 import re
 import stat
+import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NamedTuple, TypeVar
@@ -174,10 +177,107 @@ a repo without the others still gets an answer."""
 
 _REPOS_OWN = ("local", "worktree")
 
+ASKED_AT_ONCE = 10
+SURVEY_SECONDS = 10.0
+"""What all the gits of a survey have together: what one alone has."""
+
+
+class _Survey:
+    """The gits that ask for the origins of many repos at once: they share
+    one time limit, and whoever waits for them can end them all."""
+
+    def __init__(self, seconds: float) -> None:
+        self._until = time.monotonic() + seconds
+        self._lock = threading.Lock()
+        self._running: set[subprocess.Popen] = set()
+        self._is_over = False
+
+    def git_output(self, folder: Path, *args: str) -> str | None:
+        """git's answer, None when it has none by the end of the time."""
+        left = self._until - time.monotonic()
+        return git_output(folder, *args, timeout=left, run=self._run) if left > 0 else None
+
+    def _run(self, argv: list[str], *, input: str, timeout: float, capture_output: bool, **options) -> subprocess.CompletedProcess:
+        """As `subprocess.run`, for a git that `end` reaches."""
+        with self._lock:
+            if self._is_over:
+                raise subprocess.TimeoutExpired(argv, 0)
+            git = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
+            self._running.add(git)
+        with git:
+            try:
+                out, err = git.communicate(input, timeout=timeout)
+            except BaseException:
+                git.kill()
+                raise
+            finally:
+                with self._lock:
+                    self._running.discard(git)
+        return subprocess.CompletedProcess(argv, git.returncode, out, err)
+
+    def end(self) -> None:
+        with self._lock:
+            self._is_over = True
+            for git in self._running:
+                git.kill()
+
+
+_SURVEY: ContextVar[_Survey | None] = ContextVar("survey", default=None)
+
+
+def _config(folder: Path, *args: str) -> str | None:
+    survey = _SURVEY.get()
+    return (survey.git_output if survey else git_output)(folder, "config", *args)
+
+
+def _origins_of(folders: list[Path]) -> list[str | None]:
+    """`origin_of` each, in their order. They are asked at once, by as many
+    threads as the machine has cores and `ASKED_AT_ONCE` at most, and have
+    `SURVEY_SECONDS` together: a repo that didn't answer by then has no
+    origin, as one that can't be asked. No git is left when this ends, also
+    by Ctrl-C. Raises what the first of them raised."""
+    origins: list[str | None] = [None] * len(folders)
+    failed: list[BaseException] = []
+    gits = _Survey(SURVEY_SECONDS)
+    waiting: queue.SimpleQueue[int] = queue.SimpleQueue()
+    for n in range(len(folders)):
+        waiting.put(n)
+
+    def ask() -> None:
+        while not failed:
+            try:
+                n = waiting.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                origins[n] = origin_of(folders[n])
+            except BaseException as exc:  # noqa: BLE001
+                failed.append(exc)
+                gits.end()
+
+    token = _SURVEY.set(gits)
+    others = [threading.Thread(target=copy_context().run, args=(ask,), daemon=True)
+              for _ in range(min(os.cpu_count() or 1, ASKED_AT_ONCE, len(folders)) - 1)]
+    try:
+        for other in others:
+            other.start()
+        ask()
+        for other in others:
+            other.join()
+    finally:
+        _SURVEY.reset(token)
+        gits.end()
+        for other in others:
+            if other.ident is not None:
+                other.join()
+    if failed:
+        raise failed[0]
+    return origins
+
 
 def _origin_settings(folder: Path, *options: str) -> list[_Setting] | None:
     """`folder`'s settings of that kind in git's order; None when git fails."""
-    said = git_output(folder, "config", *options, "--show-scope", "-z", "--get-regexp", _ORIGIN_SETTINGS)
+    said = _config(folder, *options, "--show-scope", "-z", "--get-regexp", _ORIGIN_SETTINGS)
     if said is None:
         return None
     fields = said.split("\0")
@@ -188,7 +288,7 @@ def _asked_apart(folder: Path) -> list[_Setting]:
     """The same with the person's includes followed and the repo's not, from
     a git that can't say where a setting stands."""
     # platform: git has no `--show-scope` before 2.26.
-    said = ((scope, git_output(folder, "config", f"--{scope}", f"--{includes}", "-z", "--get-regexp", _ORIGIN_SETTINGS) or "")
+    said = ((scope, _config(folder, f"--{scope}", f"--{includes}", "-z", "--get-regexp", _ORIGIN_SETTINGS) or "")
             for scope, includes in (("system", "includes"), ("global", "includes"), ("local", "no-includes")))
     return [_Setting(scope, *named.partition("\n")[::2]) for scope, settings in said for named in settings.split("\0")[:-1]]
 
@@ -333,7 +433,8 @@ class _Live:
 
 def survey(root: Path | None) -> Survey:
     """Every folder under `root` with its `origin` URL."""
-    return [(folder, origin_of(folder)) for folder in repo_folders(root)]
+    folders = repo_folders(root)
+    return list(zip(folders, _origins_of(folders), strict=True))
 
 
 def _asked_again(repos: Survey, root: Path | None, stale: set[str]) -> Survey:
@@ -341,7 +442,10 @@ def _asked_again(repos: Survey, root: Path | None, stale: set[str]) -> Survey:
     takes its time for each origin and the vault's lock is held meanwhile, so
     only a folder that is new or that one of those rules names is asked."""
     known = {folder: origin for folder, origin in repos if stale.isdisjoint(_repo_rules(folder))}
-    return [(folder, known[folder] if folder in known else origin_of(folder)) for folder in repo_folders(root)]
+    folders = repo_folders(root)
+    unknown = [folder for folder in folders if folder not in known]
+    known |= zip(unknown, _origins_of(unknown), strict=True)
+    return [(folder, known[folder]) for folder in folders]
 
 
 def live_manifest(vault: Path, approved: Collection[str] | None) -> Manifest:
@@ -488,10 +592,32 @@ def closed_by_map(table: AccessTable, vault: Path, host: str | None) -> dict[Pat
     return noteless(table, vault, [(folder, origin_of(folder)) for folder in folders], live)
 
 
+# platform: Claude Code (2.1.356) reads a rule's path as a gitignore pattern, but gitignore's backslash fails in it.
+_AS_ITSELF = {"[": "[[]", "?": "[>-@]", "*": "[)-+]", "\\": "[[-^]", " ": "[ ]"}
+
+
+def vault_rule(vault: Path | str, windows: bool | None = None) -> str:
+    """The vault in Claude Code's permission-rule form: an absolute path
+    written `//path`, with a Windows drive as a lowercase first segment
+    (`D:\\GitHub\\my-notes` → `//d/GitHub/my-notes`, `/Users/me/my-notes` → `//Users/me/my-notes`),
+    and a sign that means something in such a rule as a range around it, which
+    matches the sign and at most its neighbours. With a backslash before it
+    `?` would match nothing, a backslash itself would be gone, and a folder
+    named `*` would match every other one."""
+    return re.sub(r"[\\*?\[]|(?<=/) | (?=/|$)", lambda sign: _AS_ITSELF.get(sign[0], sign[0]), _rule_path(vault, windows))
+
+
+def _rule_path(vault: Path | str, windows: bool | None = None) -> str:
+    windows = os.name == "nt" if windows is None else windows
+    path = str(vault).replace("\\", "/") if windows else Path(vault).as_posix()
+    drive = re.match(r"^([A-Za-z]):(/|$)", path)
+    if windows and drive:
+        path = f"/{drive.group(1).lower()}/{path[3:]}".rstrip("/") or "/"
+    return "/" + path
+
+
 def path_rules(path: Path | str, inside: str = "**") -> list[str]:
     """`Read` and `Edit` denied on `path`, or on what `inside` names in it."""
-    from erudition.bootstrap import vault_rule
-
     rule = vault_rule(path)
     return [f"Read({rule}/{inside})", f"Edit({rule}/{inside})"]
 

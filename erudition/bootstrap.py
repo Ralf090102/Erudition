@@ -28,6 +28,7 @@ from typing import Any, Callable, Literal, Sequence, get_args
 
 from erudition import access, cli, launcher, programs, review, threads
 from erudition.dailynote import Overtaken, _retrying, bytes_in, read_json, write_atomic
+from erudition.denyrules import _rule_path, vault_rule
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, not_utf8, path_under, text_in
 from erudition.vault import Vault
 
@@ -804,30 +805,6 @@ def filled_fragment(home: Path, vault: Path, rel: str, host: dict[str, str]) -> 
 
 
 BUILTIN_PLACEHOLDERS = {"vault_path", "home", "vault_rule"}
-
-
-# platform: Claude Code (2.1.356) reads a rule's path as a gitignore pattern, but gitignore's backslash fails in it.
-_AS_ITSELF = {"[": "[[]", "?": "[>-@]", "*": "[)-+]", "\\": "[[-^]", " ": "[ ]"}
-
-
-def vault_rule(vault: Path | str, windows: bool | None = None) -> str:
-    """The vault in Claude Code's permission-rule form: an absolute path
-    written `//path`, with a Windows drive as a lowercase first segment
-    (`D:\\GitHub\\my-notes` → `//d/GitHub/my-notes`, `/Users/me/my-notes` → `//Users/me/my-notes`),
-    and a sign that means something in such a rule as a range around it, which
-    matches the sign and at most its neighbours. With a backslash before it
-    `?` would match nothing, a backslash itself would be gone, and a folder
-    named `*` would match every other one."""
-    return re.sub(r"[\\*?\[]|(?<=/) | (?=/|$)", lambda sign: _AS_ITSELF.get(sign[0], sign[0]), _rule_path(vault, windows))
-
-
-def _rule_path(vault: Path | str, windows: bool | None = None) -> str:
-    windows = os.name == "nt" if windows is None else windows
-    path = str(vault).replace("\\", "/") if windows else Path(vault).as_posix()
-    drive = re.match(r"^([A-Za-z]):(/|$)", path)
-    if windows and drive:
-        path = f"/{drive.group(1).lower()}/{path[3:]}".rstrip("/") or "/"
-    return "/" + path
 
 
 def fragment_keys(vault: Path, manifest: Manifest) -> set[str]:
