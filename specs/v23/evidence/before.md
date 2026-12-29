@@ -65,4 +65,21 @@ Each lies within a fifth of its middle one. In the plan's replay the two quiet c
 
 ## The PC
 
-Not measured yet: it wasn't reachable on 2026-12-29.
+Measured on 2026-12-29 by a session there: Windows 11, 12 cores, 2 to 9% busy.
+
+| 0.25.0 on a built vault, medians of 25, three rounds | ms | In bare starts of Python |
+|---|---|---|
+| a bare start | 42, 42, 42 | 1 |
+| `git-guard` before an ordinary command | 158, 157, 159 | 3.7 |
+| `prompt` | 339, 334, 339 | 8.0 |
+
+What Claude Code wrote down there from 2026-12-23 to 29 for the work account, with 0.24.1 installed:
+
+| Hook | Times | Middle one | 95 of 100 within |
+|---|---|---|---|
+| `session-start` | 155 | 6.1 s | 21.2 s |
+| `stop` | 175 | 2.1 s | 8.8 s |
+| `thread-filter` | 9 | 0.4 s | 1.9 s |
+
+A `git-guard` and a `prompt` that say nothing have no time there. No page server ran, so `--server` had nothing to read.
+The owner's own account wasn't measured there.
