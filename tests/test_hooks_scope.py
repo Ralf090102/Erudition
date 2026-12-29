@@ -1132,6 +1132,19 @@ def test_scoped_stop_holds_the_commit_when_the_branch_has_no_upstream(env, synce
     assert _local_head(vault) == before
 
 
+def test_scoped_stop_says_that_the_access_files_are_unsure_when_the_upstream_cannot_be_compared(env, synced, capsys):
+    """The branch has an upstream, but its commit isn't in the repo, as after
+    a crash: "no upstream" would send the person looking for the wrong thing."""
+    vault = env["vault"]
+    (vault / ".git" / _git(vault, "rev-parse", "--symbolic-full-name", "@{upstream}").stdout.strip()).write_text("1" * 40 + "\n", encoding="utf-8", newline="\n")
+    _write(vault / "01-Projects/Tundra/new.md", "x\n")
+    before = _local_head(vault)
+    _, out, err = _hook(capsys, "stop", "--scope", "tundra")
+    assert json.loads(out)["systemMessage"] == "stop: access files changed outside the personal account; not committed"
+    assert "access file check failed" in err
+    assert _local_head(vault) == before
+
+
 def test_scoped_stop_holds_the_commit_when_the_daily_scan_cannot_run(env, synced, capsys, monkeypatch):
     """Fix 1. The scan is faked; its error text must not reach the account."""
     from erudition import git_utils, refusals

@@ -52,6 +52,8 @@ A work account's Stop has no Dashboard and asks more:
 
 Gone: `git rev-parse --verify @{upstream}` before each of the two `git diff`. The diff gives the same answer, since it fails
 where there is no upstream; only then is that asked, to tell the one failure from another.
+`test_scoped_stop_says_that_the_access_files_are_unsure_when_the_upstream_cannot_be_compared` holds the other failure: an
+upstream whose commit isn't in the repo.
 
 ## A repo that never answers, and Ctrl-C (check 2), and as many at once as there are cores (check 7)
 

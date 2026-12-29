@@ -953,7 +953,7 @@ def a_silent_repo(tmp_path, monkeypatch) -> Lifelines:
     for name in ("App", "Other", "Silent", "Third", "Fourth", "Fifth"):
         _repo(tmp_path, name, _origin(APP_URL))
     line, real = Lifelines(), shutil.which("git")
-    asleep = shlex.join([sys.executable, "-c", f"{line.line}; import time; time.sleep(600)"])
+    asleep = shlex.join([sys.executable, "-c", f"{line.line}; import time; time.sleep(60)"])
     stand_in = tmp_path / "bin/git"
     stand_in.parent.mkdir()
     stand_in.write_text(f'#!/bin/sh\ncase "$*" in *Silent*) exec {asleep};; esac\nexec {shlex.quote(str(real))} "$@"\n', encoding="utf-8")
@@ -981,7 +981,7 @@ def test_a_repo_whose_git_never_answers_costs_the_survey_its_time_and_no_other_a
 @pytest.mark.parametrize("cores", [1, 4])
 def test_ctrl_c_ends_a_survey_and_the_gits_it_waits_for(tmp_path, a_silent_repo, cores):
     """The signal reaches the survey alone, as when a program sends it; a terminal gives it to its gits as well."""
-    says = f"import os, sys; from pathlib import Path; from erudition import denyrules; denyrules.SURVEY_SECONDS = 600; os.cpu_count = lambda: {cores}"
+    says = f"import os, sys; from pathlib import Path; from erudition import denyrules; denyrules.SURVEY_SECONDS = 60; os.cpu_count = lambda: {cores}"
     asked = subprocess.Popen([sys.executable, "-P", "-c", f"{says}; denyrules.survey(Path(sys.argv[1]))", str(tmp_path / "src")],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     held = a_silent_repo._listener.accept()[0]
