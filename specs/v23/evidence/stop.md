@@ -44,11 +44,12 @@ A work account's Stop has no Dashboard and asks more:
 | `git config` in one repo that the account may write to | whether lint may look at the project's repo: a step of its own, after the deny rules were written |
 | `git status --branch` of the manifest and the access lock, before the commit and again before the push | whether one of them was changed here, and whether the branch has an upstream; asked again on purpose, since another session can change both in between |
 | `git diff` of the two from the remote's commit to the one to push; before the commit only when `git status` said that a commit waits for its push | whether a commit that isn't sent yet changes one |
-| `git for-each-ref` | which commit is to be pushed, where to, and how many the remote lacks |
+| `git for-each-ref` | which commit is to be pushed, and where to |
 | `git push origin <commit>:refs/heads/…` | |
 
 Gone as programs of their own, with their answers told by another at the same step: `git rev-parse --absolute-git-dir`,
-`git rev-parse --verify @{upstream}` before each `git diff`, `git rev-list --count`, and since the PC's second numbers
+`git rev-parse --verify @{upstream}` before each `git diff`, `git rev-list --count` before the push (a Stop has just made the commit,
+or counted those that wait), and since the PC's second numbers
 `git diff --cached --quiet` after a `git add` that staged something and `git diff @{upstream}...HEAD` where no commit waits. One that was fetched once and is
 gone now fails the `git diff`; only then is git asked for the upstream, to tell the one failure from another.
 `test_scoped_stop_says_that_the_access_files_are_unsure_when_the_upstream_cannot_be_compared` holds the other failure: an

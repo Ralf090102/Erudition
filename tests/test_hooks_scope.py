@@ -972,6 +972,36 @@ def test_an_access_change_in_a_commit_that_waits_holds_the_next(env, synced, cap
     assert _git(vault, "rev-parse", "HEAD").stdout == before
 
 
+def test_another_branch_that_is_damaged_keeps_no_note_from_its_push(env, synced, capsys):
+    """git asked how far each branch is from its upstream fails at a commit that one of them lacks."""
+    vault, commit = env["vault"], ("commit", "-q", "--allow-empty", "-m")
+    _git(vault, *commit, "theirs")
+    _git(vault, "push", "-q")
+    _git(vault, "checkout", "-q", "-b", "side", "HEAD~1")
+    _git(vault, *commit, "ours")
+    _git(vault, *commit, "ours too")
+    _git(vault, "branch", "-q", "-u", "origin/main")
+    lost = _git(vault, "rev-parse", "HEAD~1").stdout.strip()
+    _git(vault, "checkout", "-q", "main")
+    (vault / ".git/objects" / lost[:2] / lost[2:]).unlink()
+    asked = ["git", "-C", str(vault), "for-each-ref", "--format=%(upstream:track)", "refs/heads"]
+    assert subprocess.run(asked, capture_output=True).returncode != 0
+    _write(vault / "01-Projects/Tundra/new.md", "x\n")
+    _, out, _ = _hook(capsys, "stop", "--scope", "tundra")
+    assert json.loads(out) == {} and "01-Projects/Tundra/new.md" in _head_files(synced)
+
+
+def test_a_branch_with_a_line_break_in_its_name_is_no_changed_access_file(env, synced, capsys):
+    vault, name = env["vault"], "a\u2028b"
+    _git(vault, "checkout", "-q", "-b", name)
+    _git(vault, "push", "-q", "-u", "origin", name)
+    _write(vault / "01-Projects/Tundra/new.md", "x\n")
+    _, out, _ = _hook(capsys, "stop", "--scope", "tundra")
+    assert json.loads(out) == {}
+    pushed = subprocess.run(["git", "--git-dir", str(synced), "log", "-1", "--name-only", "--format=", name], capture_output=True, text=True, check=True)
+    assert "01-Projects/Tundra/new.md" in pushed.stdout
+
+
 def test_a_manifest_outside_the_vault_never_holds_the_stop(env, synced, tmp_path, capsys):
     from types import SimpleNamespace
 

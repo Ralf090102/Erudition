@@ -281,18 +281,36 @@ def test_a_vault_is_in_a_repo_when_it_lies_in_its_work_tree(tmp_path):
         assert git_folder(outside) is None and not is_git_repo(outside), outside
 
 
+def _with_a_remote(tmp_path) -> Path:
+    """A seeded repo whose commit was pushed."""
+    repo, remote = tmp_path / "repo", tmp_path / "remote.git"
+    repo.mkdir()
+    _seeded(repo)
+    for args in (("init", "-q", "--bare", str(remote)), ("remote", "add", "origin", str(remote)), ("config", "push.default", "upstream"),
+                 ("push", "-q", "-u", "origin", "HEAD:main")):
+        subprocess.run(["git", *args], cwd=repo, check=True)
+    return repo
+
+
 def test_a_push_whose_upstream_is_gone_says_so(tmp_path):
     """Nothing tells how many commits it lacks: that is no "nothing to send"."""
     from erudition.git_utils import push_ahead, tip
 
-    repo, remote = tmp_path / "repo", tmp_path / "remote.git"
-    repo.mkdir()
-    _seeded(repo)
-    for args in (("init", "-q", "--bare", str(remote)), ("remote", "add", "origin", str(remote)), ("push", "-q", "-u", "origin", "HEAD:main"),
-                 ("config", "push.default", "upstream"), ("update-ref", "-d", "refs/remotes/origin/main")):
-        subprocess.run(["git", *args], cwd=repo, check=True)
-    with pytest.raises(OSError, match="git has no refs/remotes/origin/main"):
+    repo = _with_a_remote(tmp_path)
+    subprocess.run(["git", "update-ref", "-d", "refs/remotes/origin/main"], cwd=repo, check=True)
+    with pytest.raises(OSError, match="git rev-list failed"):
         push_ahead(repo, tip(repo))
+
+
+def test_what_the_remote_has_is_not_pushed_again(tmp_path, monkeypatch):
+    from erudition import git_utils
+
+    repo = _with_a_remote(tmp_path)
+    run_git, asked = git_utils.run_git, []
+    monkeypatch.setattr(git_utils, "run_git", lambda repo, *args, **how: asked.append(args[0]) or run_git(repo, *args, **how))
+    assert git_utils.push_ahead(repo, git_utils.tip(repo)) == (0, None) and asked == ["for-each-ref", "rev-list"]
+    subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "one more"], cwd=repo, check=True)
+    assert git_utils.push_ahead(repo, git_utils.tip(repo)) == (1, None) and asked[-1] == "push"
 
 
 def _last(repo) -> list[str]:

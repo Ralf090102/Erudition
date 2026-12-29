@@ -392,7 +392,7 @@ def _access_hold(config: EruditionConfig, tip: git_utils.Tip | None = None) -> s
 
 def _apart(status: str) -> tuple[list[str], list[str]]:
     """What `git status --porcelain=v2 --branch` says of the branch, and of files."""
-    lines = status.splitlines()
+    lines = status.removesuffix("\n").split("\n") if status else []
     return [line for line in lines if line.startswith("# ")], [line for line in lines if not line.startswith("# ")]
 
 
