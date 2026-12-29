@@ -13,7 +13,7 @@ The goal was at most one false alarm in 40, so it is missed. Both were cured at 
 | [52448857302](https://github.com/Ralf090102/Erudition/actions/runs/52448857302) (#227) | real | The walks (`saved`, 1 and 2): since 12 a start leaves the pull to a program, which may write the deny rules of the approved access; the walks' rule didn't know of it (89d46c49). |
 | [52460943983](https://github.com/Ralf090102/Erudition/actions/runs/52460943983) (#228) | real | Two of 13's own new tests were wrong on Windows and failed there each time: a stand-in refused the threads that Python's reader starts, and git's objects are read-only (271465e3). |
 
-`Speed` ran beside each of them and was never red.
+`Speed` measures on `main` and on a release pull request alone; on the others it ends green without measuring. It measured each of `main`'s runs in the list and was never red.
 
 | Started | Where | Run | Result |
 |---|---|---|---|
@@ -44,7 +44,7 @@ The goal was at most one false alarm in 40, so it is missed. Both were cured at 
 
 ## What the report on new tests named
 
-24 runs on eight pull requests. One named a test under "Failed under load": `test_catchup.py::test_a_program_killed_at_any_moment_leaves_a_whole_vault`, once in five copies, in the last run of #227 ([52458157697](https://github.com/Ralf090102/Erudition/actions/runs/52458157697)). The check is green whatever it finds, and #227 was merged without anybody having read it. The cause was in the program, not in the test: a start left its fetch to a program that had been killed before it wrote its name in its lock. Cured before 0.26.0 in the pull request that brings this page.
+24 runs on eight pull requests. One named a test under "Failed under load": `test_catchup.py::test_a_program_killed_at_any_moment_leaves_a_whole_vault`, once in five copies, in the last run of #227 ([52458157697](https://github.com/Ralf090102/Erudition/actions/runs/52458157697)). The check is green whatever it finds, and #227 was merged without anybody having read it. The log says only "it didn't happen". Repeated under load on GitHub with a look at what was left ([52470244644](https://github.com/Ralf090102/Erudition/actions/runs/52470244644)), it failed 15 times of 335, each time beside a lock without a name: the program had been killed before it wrote its name in it, and the next start left its fetch to that program. Cured in #230; with the cure, 345 repeats passed ([52471857760](https://github.com/Ralf090102/Erudition/actions/runs/52471857760)).
 
 ## Still to come
 

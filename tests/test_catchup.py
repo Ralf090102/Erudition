@@ -937,30 +937,54 @@ def test_a_zone_that_is_taken_while_an_accounts_start_runs_gives_no_hint(two, mo
 
 @pytest.mark.parametrize("killed", ["before it wrote its name", "while it took a dead one's lock"])
 def test_a_start_after_a_program_that_was_killed_has_a_fetch_of_its_own(two, killed):
-    """Whatever the killed one left of its lock. One without a name is known by its age alone, but on Windows, and is old
-    enough here in three seconds; a takeover that ended halfway in one."""
+    """Whatever the killed one left of its lock. One without a name is known by its age alone (Windows can tell at once
+    whether anybody has it open), and a takeover that ended halfway too: each is old enough three seconds from here."""
+    two.pushed(NOTE)
+    ended = subprocess.Popen([sys.executable, "-c", ""])
+    ended.wait(60)
     lock = two.vault / ".erudition" / catchup.LOCK
     lock.parent.mkdir(exist_ok=True)
     if killed.startswith("before"):
         lock.touch()
         os.utime(lock, (time.time() - 27,) * 2)
     else:
-        ended = subprocess.Popen([sys.executable, "-c", ""])
-        ended.wait(60)
         lock.write_text(f"{ended.pid} {logline.machine_name()}", encoding="utf-8")
         guard = lock.with_name(f"{lock.name}.takeover")
         guard.touch()
-        os.utime(guard, (time.time() - 4,) * 2)
-    two.pushed(NOTE)
+        os.utime(guard, (time.time() - 2,) * 2)
     two.process("repo-start", session_id=ONE)
-    until(two.is_quiet, 20)
+    until(two.is_quiet)
     assert two.is_level()
 
 
-def test_a_program_beside_one_at_work_leaves_its_wish_to_it(two):
-    with syncing.lock(two.vault, 0, catchup.LOCK):
-        assert program(two).wait(30) == 0
-        assert len(arrivals.wishes(two.vault)) == 1
+@pytest.mark.parametrize("named", ["already", "a moment later"])
+def test_a_program_beside_one_at_work_leaves_its_wish_to_it(two, monkeypatch, named):
+    """As soon as it can tell, and not after the time that it gives the lock of a killed one: an hour here. The lock is
+    from the future, so it doesn't get old meanwhile."""
+    lock = two.vault / ".erudition" / catchup.LOCK
+    catchup._wish(two.vault)
+
+    def writes(name: str) -> None:
+        lock.write_text(name, encoding="utf-8")
+        os.utime(lock, (time.time() + 3600,) * 2)
+
+    ours = f"{os.getpid()} {logline.machine_name()}"
+    looks, looked = syncing.holder, threading.Event()
+
+    def holder(vault: Path, name: str) -> str:
+        said = looks(vault, name)
+        looked.set()
+        return said
+
+    monkeypatch.setattr(syncing, "holder", holder)
+    monkeypatch.setattr(catchup, "LEFT_LOCK_SECONDS", 3600)
+    writes(ours if named == "already" else "")
+    program = threading.Thread(target=catchup.catch_up, args=({},), daemon=True)
+    program.start()
+    assert looked.wait(60)
+    writes(ours)
+    program.join(60)
+    assert not program.is_alive() and len(arrivals.wishes(two.vault)) == 1
 
 
 def test_ten_starts_within_one_fetch_are_one_program_and_two_fetches(two, network):

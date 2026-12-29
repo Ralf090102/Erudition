@@ -18,7 +18,8 @@ from __future__ import annotations
 import contextlib
 import secrets
 import subprocess
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from erudition import arrivals, dailynote, git_utils, hook_account, launch, syncing
@@ -29,7 +30,8 @@ LOCK = "catch-up.lock"
 START_WAIT_SECONDS = 1.0
 WAIT_SECONDS = 120.0
 LEFT_LOCK_SECONDS = 45.0
-"""Longer than any lock outlasts its holder: one without a name is taken over once it is 30 seconds old."""
+"""Longer than any lock outlasts its holder: it is taken over once nobody touched it for 30 seconds."""
+_LOOK_SECONDS = 0.05
 LEFT_UNDONE = "⚠️ git fetch failed: the program behind an earlier start ended before it was done"
 
 
@@ -91,13 +93,31 @@ def _serve(config: EruditionConfig, account: str | None) -> dict:
     served: set[Path] = set()
     with contextlib.suppress(syncing.SyncBusy):
         while arrivals.wishes(vault) - served:
-            with syncing.lock(vault, LEFT_LOCK_SECONDS if syncing.holder(vault, LOCK) == "in doubt" else 0, LOCK):
+            with _only_one(vault):
                 while wishes := arrivals.wishes(vault) - served:
                     _pull(config, account)
                     served |= wishes
                     for wish in wishes:
                         _served(wish)
     return {}
+
+
+@contextlib.contextmanager
+def _only_one(vault: Path) -> Iterator[None]:
+    """Hold the program's lock. Raises SyncBusy as soon as another program is
+    at work, since that one looks for wishes again. A lock that a killed one
+    left is waited for."""
+    until = time.monotonic() + LEFT_LOCK_SECONDS
+    with contextlib.ExitStack() as held:
+        while True:
+            try:
+                held.enter_context(syncing.lock(vault, 0, LOCK))
+                break
+            except syncing.SyncBusy:
+                if syncing.holder(vault, LOCK) == "at work" or time.monotonic() >= until:
+                    raise
+                time.sleep(_LOOK_SECONDS)
+        yield
 
 
 def _pull(config: EruditionConfig, account: str | None) -> None:
