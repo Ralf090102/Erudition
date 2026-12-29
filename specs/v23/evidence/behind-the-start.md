@@ -38,14 +38,16 @@ may wait a second for it.
 |---|---|---|---|---|---|---|---|
 | `session-start` | GitHub's Linux | 195 | 204 | 197 | 202 | 205 | 1198 |
 | | GitHub's Windows | 433 | 475 | 464 | 480 | 473 | 1412 |
+| | the PC, 6% busy (medians of 8) | 526 | 532 | 529 | 533 | 541 | 1487 |
 | | GitHub's Mac, first run | 1150 | 1154 | 1491 | 1214 | 1091 | 2193 |
 | | GitHub's Mac, second run | 922 | 998 | 996 | 1136 | 1124 | 1892 |
 | `repo-start` | GitHub's Linux | 187 | 198 | 193 | 191 | 194 | 1193 |
 | | GitHub's Windows | 364 | 403 | 396 | 415 | 416 | 1337 |
+| | the PC | 442 | 447 | 455 | 439 | 448 | 1395 |
 | | GitHub's Mac, first run | 853 | 910 | 873 | 905 | 1155 | 1897 |
 | | GitHub's Mac, second run | 860 | 919 | 862 | 894 | 874 | 1821 |
 
-On Linux and Windows every case is within 52 ms of a start that fetches nothing. GitHub's Macs scatter by more than the 100 ms
+On Linux and Windows every case is within 52 ms of a start that fetches nothing, on the PC within 15. GitHub's Macs scatter by more than the 100 ms
 that the check allows, and not by what the remote does: the slow remote was 341 ms above in the first run and 74 in the
 second.
 
@@ -55,7 +57,12 @@ Seen with git 2.56.1, two gits in one clone:
 
 - A push while another git holds `refs/remotes/origin/main` here succeeds: the remote has the commits and git ends with 0.
   Only the reference here stays old, with an error on stderr.
-- A fetch at that moment ends with 1, "cannot lock ref". The second try works, which is why the fetch is tried twice.
+- A fetch at that moment ends with 1, "cannot lock ref", and says which of two things it was. "is at … but expected …":
+  another one moved the reference between this fetch's look and its change of it. In 50 of 75 fetches that were made to
+  overlap it was that, and each time the reference had the newest commit. "Unable to create …main.lock: File exists": some
+  git holds the reference, or one that was killed left the file there.
+- So a fetch is tried again, up to four times. Overtaken a second time, it is no failure: whoever overtook it had asked
+  the remote after it began. A file that is still there after the fourth try is one, and is told by its name.
 - A push with the remote ahead is refused as `[rejected]`, `(fetch first)`, or `(non-fast-forward)` when the news was
   fetched before. That refusal is what makes a Stop fetch, merge and push once more.
 - A push while the remote's own reference is held is refused as `[remote rejected]`, "cannot lock ref".
@@ -66,3 +73,5 @@ Seen with git 2.56.1, two gits in one clone:
 that was seen red on it: a start that waits for the sync's lock as long as the program does; a failed merge that is still
 announced after somebody resolved it by hand; a merge that takes the commit the name shows by then and not the one that
 was counted. The second was a fault in the code too: a session that began before was told of a conflict that was gone.
+
+After the review 19 more, one or more for each finding ([the plan](../plan.md), "12, after its review"): all turned a test red.

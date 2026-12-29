@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from erudition import access, git_utils, hook_account
 from erudition.config import configured_vault_path, from_project_folder
@@ -15,6 +18,9 @@ from erudition.hook_account import (
 from erudition.manifest import ManifestError, host_key
 from erudition.syncing import _access_hold, _daily_problems
 from erudition.vault import Vault
+
+if TYPE_CHECKING:
+    from erudition.lint import VaultScan
 
 
 def _sync_vault_memory(config, hook_input: dict | None) -> tuple[bool, str]:
@@ -98,38 +104,48 @@ def _git_sync_at_stop(config, say) -> None:
     except ManifestError as exc:
         say(f"git sync skipped: {exc}")
         return
-    if not (manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path)):
+    folder = git_utils.git_folder(config.vault_path) if manifest.git_sync_enabled else None
+    if folder is None:
         return
-    for line in one_at_a_time(config.vault_path, _commit_and_push, config, manifest):
+    for line in one_at_a_time(config.vault_path, _commit_and_push, config, manifest, folder):
         say(line)
 
 
-def _commit_and_push(config, manifest) -> list[str]:
+def _commit_and_push(config, manifest, folder: Path) -> list[str]:
     try:
         problems = _daily_problems(config, manifest)
     except Exception as exc:  # noqa: BLE001
         return [f"⚠️ Daily scan could not run ({exc}); not committed. The next Stop retries."]
     held = [f"⚠️ {problem}; not committed. Fix the line, the next Stop commits it." for problem in problems]
-    return held or git_utils.sync_at_stop(config.vault_path)
+    return held or git_utils.sync_at_stop(config.vault_path, folder=folder)
 
 
-def _lint_at_stop(config) -> str | None:
+def _lint_at_stop(config, share: Callable[[VaultScan], object]) -> str | None:
     """Lint the vault when it changed; a message for new findings in changed
-    files, else None."""
+    files, else None. What it read goes to `share`."""
     from erudition import lint
 
     vault = Vault.of(config)
     interface = vault.interface
-    return lint.stop_check(config.vault_path, interface, reach=lint.Reach.of(vault)) if interface else None
+    return lint.stop_check(config.vault_path, interface, reach=lint.Reach.of(vault), share=share) if interface else None
 
 
-def _dashboard_at_stop(config) -> None:
-    """Re-render the Dashboard when a note changed since the last render."""
-    from erudition import render
+def _dashboard_at_stop(config, read: VaultScan | None, since: int) -> None:
+    """Re-render the Dashboard when a note changed since the last render, from
+    what lint `read` when no file changed since: when each has the time that
+    lint saw, and none a time so near to `since`, when lint began, that a
+    write after its look could have left the same."""
+    from erudition import lint, render, vaultscan
 
-    interface = Vault.of(config).interface
-    if interface is not None and render.dashboard_is_stale(config.vault_path, interface):
-        render.write_dashboard(config.vault_path, interface, Vault.of(config).manifest, host_key())
+    vault = Vault.of(config)
+    interface = vault.interface
+    if interface is None:
+        return
+    mtimes = lint.file_mtimes(config.vault_path)
+    if render.dashboard_is_stale(config.vault_path, interface, mtimes):
+        is_as_read = read is not None and read.files == mtimes and not any(vaultscan.may_hide_a_write(int(at * 1e9), since) for at in mtimes.values())
+        model = render.build_model(config.vault_path, interface, vault.manifest, read if is_as_read else None)
+        render.write_dashboard(config.vault_path, interface, vault.manifest, host_key(), model)
 
 
 def personal_stop(hook_input: dict) -> dict:
@@ -154,10 +170,12 @@ def personal_stop(hook_input: dict) -> dict:
         synced = attempt("memory sync failed", _sync_vault_memory, config, hook_input)
         if synced and not synced[0]:
             say(synced[1])
-        message = attempt("lint skipped", _lint_at_stop, config)
+        read: list[VaultScan] = []
+        since = time.time_ns()
+        message = attempt("lint skipped", _lint_at_stop, config, read.append)
         if message:
             lines.append(message)
-        attempt("dashboard render skipped", _dashboard_at_stop, config)
+        attempt("dashboard render skipped", _dashboard_at_stop, config, next(iter(read), None), since)
         refresh_deny_rules(config.vault_path, say=say)
         _git_sync_at_stop(config, say)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
@@ -196,14 +214,15 @@ def scope_stop(name: str, hook_input: dict) -> dict:
             messages.append(message)
     except Exception as exc:  # noqa: BLE001
         err(f"lint skipped: {scoped_error(exc, name, 'stop', config.vault_path)}")
-    if manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path):
+    folder = git_utils.git_folder(config.vault_path) if manifest.git_sync_enabled else None
+    if folder is not None:
         hold: list[str] = []
-        warnings = one_at_a_time(config.vault_path, _scope_commit_and_push, name, config, manifest, hold)
+        warnings = one_at_a_time(config.vault_path, _scope_commit_and_push, name, config, manifest, hold, folder)
         messages.extend(hold or scope_sync_status(warnings))
     return {"systemMessage": "\n".join(messages)} if messages else {}
 
 
-def _scope_commit_and_push(name: str, config, manifest, hold: list[str]) -> list[str]:
+def _scope_commit_and_push(name: str, config, manifest, hold: list[str], folder: Path | None = None) -> list[str]:
     """The account's git step: its raw warnings, or a status line in `hold`
     when nothing may be committed, or when the commit to push holds access
     files that changed after that was checked."""
@@ -221,6 +240,6 @@ def _scope_commit_and_push(name: str, config, manifest, hold: list[str]) -> list
     else:
         held = "held" if problems else _access_hold(config)
     if held is None:
-        return git_utils.sync_at_stop(config.vault_path, may_push, name)
+        return git_utils.sync_at_stop(config.vault_path, may_push, name, folder)
     hold.append(hook_account.scope_status(held))
     return []

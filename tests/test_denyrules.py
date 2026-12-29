@@ -882,10 +882,11 @@ def test_a_lying_repo_opens_nothing(world):
 
 @pytest.mark.parametrize(("cores", "together"), [(None, 1), (1, 1), (4, 4), (64, 10)])
 def test_as_many_repos_are_asked_at_once_as_the_machine_has_cores_and_never_more_than_ten(tmp_path, monkeypatch, cores, together):
-    """Counted: none is let go before so many are there, and none more may be."""
+    """Counted: none is let go before so many are there, and no more threads were made."""
     for n in range(20):
         (tmp_path / f"{n:02}/.git").mkdir(parents=True)
     all_there, lock, here, most = threading.Barrier(together, timeout=30), threading.Lock(), 0, 0
+    start, others = threading.Thread.start, []
 
     def asked(folder: Path) -> str:
         nonlocal here, most
@@ -899,8 +900,10 @@ def test_as_many_repos_are_asked_at_once_as_the_machine_has_cores_and_never_more
 
     monkeypatch.setattr(os, "cpu_count", lambda: cores)
     monkeypatch.setattr(denyrules, "origin_of", asked)
-    assert denyrules.survey(tmp_path) == [(tmp_path / f"{n:02}", f"{n:02}") for n in range(20)]
-    assert most <= together
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", lambda thread: (others.append(thread), start(thread)))
+        assert denyrules.survey(tmp_path) == [(tmp_path / f"{n:02}", f"{n:02}") for n in range(20)]
+    assert most <= together and len(others) == together - 1
 
 
 def _some_repos(tmp_path) -> Path:
@@ -939,6 +942,28 @@ def test_an_error_at_one_repo_is_the_surveys(tmp_path, monkeypatch):
         denyrules.survey(tmp_path / "src")
 
 
+def test_the_gits_of_a_survey_are_started_one_at_a_time(tmp_path, monkeypatch):
+    """Else one is given what another is being made with. Each start here lasts long enough for the next to run into it."""
+    code, real = _some_repos(tmp_path), subprocess.Popen
+    starting: list[int] = []
+    beside: list[int] = []
+
+    def starts(*args, **how) -> subprocess.Popen:
+        starting.append(1)
+        beside.append(len(starting))
+        time.sleep(0.05)
+        try:
+            return real(*args, **how)
+        finally:
+            starting.pop()
+
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "Popen", starts)
+        denyrules.survey(code)
+    assert len(beside) > 8 and {*beside} == {1}
+
+
 def test_what_a_caller_allows_for_a_held_file_holds_for_each_repo(tmp_path, monkeypatch):
     for name in ("App", "Other", "Third"):
         _repo(tmp_path, name, "")
@@ -966,29 +991,79 @@ ANSWERS = [("App", APP_URL), ("Fifth", APP_URL), ("Fourth", APP_URL), ("Other", 
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a stand-in for git is a script there, whose own program outlives it")
-def test_a_repo_whose_git_never_answers_costs_the_survey_its_time_and_no_other_answer(tmp_path, monkeypatch, a_silent_repo):
-    """The gits that wait are one: `Silent` is asked in three ways, and all of them share the time."""
-    monkeypatch.setattr(denyrules, "SURVEY_SECONDS", 3.0)
+@pytest.mark.parametrize("cores", [1, 4])
+def test_a_repo_whose_git_never_answers_costs_its_own_time_and_no_other_answer(tmp_path, monkeypatch, a_silent_repo, cores):
+    """The gits that wait are one: `Silent` is asked in five ways, and all of them share the time. On one core `Third` comes after it."""
+    monkeypatch.setattr(denyrules, "REPO_SECONDS", 5.0)
+    monkeypatch.setattr(os, "cpu_count", lambda: cores)
+    assert [(folder.name, origin) for folder, origin in denyrules.survey(tmp_path / "src")] == ANSWERS
+    assert a_silent_repo.told(3, seconds=1) == "1 began, 1 ended"
+
+
+@pytest.mark.parametrize("given", [0, 1, 2])
+def test_a_machine_that_gives_no_more_threads_is_asked_with_those_there_are(tmp_path, monkeypatch, given):
+    code = _some_repos(tmp_path)
+    one_by_one = [(folder, denyrules.origin_of(folder)) for folder in denyrules.repo_folders(code)]
+    start, started = threading.Thread.start, []
+
+    def starts(thread: threading.Thread) -> None:
+        if len(started) == given:
+            raise RuntimeError("can't start new thread")
+        started.append(thread)
+        start(thread)
+
     monkeypatch.setattr(os, "cpu_count", lambda: 4)
-    began = time.monotonic()
-    said = denyrules.survey(tmp_path / "src")
-    assert [(folder.name, origin) for folder, origin in said] == ANSWERS
-    assert time.monotonic() - began < 2 * denyrules.SURVEY_SECONDS
-    assert a_silent_repo.told(1) == "1 began, 1 ended"
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", starts)
+        assert denyrules.survey(code) == one_by_one
+    assert len(started) == given and not any(thread.is_alive() for thread in started)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a program is given its files by name there")
+@pytest.mark.parametrize("asks", ["one git", "a survey"])
+def test_git_is_given_no_pipe_that_another_thread_just_made(tmp_path, monkeypatch, asks):
+    """On macOS a new pipe is given to every program for a moment, since the system has no way to make one that isn't."""
+    import fcntl
+
+    _repo(tmp_path, "App", _origin(APP_URL))
+    real, saw = shutil.which("git"), tmp_path / "saw"
+    stand_in = tmp_path / "bin/git"
+    stand_in.parent.mkdir()
+    stand_in.write_text(f'#!/bin/sh\n{{ [ -e /dev/fd/200 ] && echo given || echo "not given"; }} >> {shlex.quote(str(saw))}\nexec {shlex.quote(str(real))} "$@"\n', encoding="utf-8")
+    stand_in.chmod(0o755)
+    monkeypatch.setenv("PATH", str(stand_in.parent) + os.pathsep + os.environ["PATH"])
+    ended, ends = threading.Event(), os.pipe()
+    other = threading.Thread(target=ended.wait)
+    other.start()
+    try:
+        assert fcntl.fcntl(ends[1], fcntl.F_DUPFD, 200) == 200 and os.get_inheritable(200)
+        try:
+            asked = denyrules.survey(tmp_path / "src") if asks == "a survey" else [(None, denyrules.origin_of(tmp_path / "src/App"))]
+        finally:
+            os.close(200)
+    finally:
+        ended.set()
+        other.join()
+        for end in ends:
+            os.close(end)
+    assert [origin for _, origin in asked] == [APP_URL] and {*saw.read_text(encoding="utf-8").splitlines()} == {"not given"}
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a stand-in for git is a script there, whose own program outlives it")
 @pytest.mark.parametrize("cores", [1, 4])
 def test_ctrl_c_ends_a_survey_and_the_gits_it_waits_for(tmp_path, a_silent_repo, cores):
-    """The signal reaches the survey alone, as when a program sends it; a terminal gives it to its gits as well."""
-    says = f"import os, sys; from pathlib import Path; from erudition import denyrules; denyrules.SURVEY_SECONDS = 600; os.cpu_count = lambda: {cores}"
+    """The signal reaches the survey alone, as when a program sends it; a terminal gives it to its gits as well. Every thread of it waits for a git then."""
+    for name in ("Silent2", "Silent3", "Silent4"):
+        shutil.copytree(tmp_path / "src/Silent", tmp_path / "src" / name)
+    says = f"import os, sys; from pathlib import Path; from erudition import denyrules; denyrules.REPO_SECONDS = 60; os.cpu_count = lambda: {cores}"
     asked = subprocess.Popen([sys.executable, "-P", "-c", f"{says}; denyrules.survey(Path(sys.argv[1]))", str(tmp_path / "src")],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    held = a_silent_repo._listener.accept()[0]
+    waited_for = [a_silent_repo._listener.accept()[0] for _ in range(cores)]
     asked.send_signal(signal.SIGINT)
     assert "KeyboardInterrupt" in asked.communicate(timeout=60)[1]
-    held.settimeout(10)
-    assert held.recv(1) == b"", "the git that never answers is gone"
+    for git_there in waited_for:
+        git_there.settimeout(10)
+        assert git_there.recv(1) == b"", "a git that never answers is gone"
 
 
 class _Cut(BaseException):

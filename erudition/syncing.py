@@ -193,12 +193,15 @@ def _tell_hung(vault: Path, step: str, warning: str | None) -> None:
 
 def fetch(vault: Path, back_off: Iterable[str] = ()) -> str | None:
     """Fetch, unless one of the steps in `back_off` hung lately: then its
-    warning again."""
+    warning again. Nothing is kept of it where the vault was, if somebody
+    moved it meanwhile."""
     lately = _hung(read_json(_hung_path(vault))) if back_off else {}
     for step in back_off:
         if step in lately:
             return _HUNG[step]
     warning = git_utils.fetch_upstream(vault)
+    if not vault.is_dir():
+        return warning
     _tell_hung(vault, "fetch", warning)
     if warning is None:
         arrivals.keep(vault, "fetch", None)
@@ -360,16 +363,23 @@ def _access_hold(config: EruditionConfig, tip: git_utils.Tip | None = None) -> s
     yet upstream) or git can't tell, "upstream" when the branch has none to
     compare with. The tree is then left for the personal account to review
     instead of pushing a forged access table. None when both files are the
-    pushed ones. With `tip`, what counts as committed is the commit about to
+    pushed ones: with no commit that waits for its push, the files in the tree
+    say it all. With `tip`, what counts as committed is the commit about to
     be pushed. A manifest outside the vault is not the vault's to push."""
     paths = [access.LOCK_PATH]
     manifest = Path(config.vault_path) / config.manifest_path
     if access.inside(manifest, Path(config.vault_path)):
         paths.insert(0, str(manifest))
     try:
-        result = git_utils.run_git(config.vault_path, "status", "--porcelain", "--", *paths)
-        if result.returncode == 0 and not result.stdout.strip():
+        result = git_utils.run_git(config.vault_path, "status", "--porcelain=v2", "--branch", "--", *paths)
+        about, changed = _apart(result.stdout)
+        if result.returncode == 0 and not changed:
+            if not any(line.startswith("# branch.upstream ") for line in about):
+                return "upstream"
+            if tip is None and any(line.startswith("# branch.ab +0 ") for line in about):
+                return None
             result = git_utils.run_git(config.vault_path, "diff", "--name-only", _unpushed(tip), "--", *paths)
+            changed = result.stdout.splitlines()
             if result.returncode != 0 and not git_utils.has_upstream(config.vault_path):
                 return "upstream"
         if result.returncode != 0:
@@ -377,7 +387,13 @@ def _access_hold(config: EruditionConfig, tip: git_utils.Tip | None = None) -> s
     except Exception as exc:  # noqa: BLE001
         print(f"access file check failed: {exc}", file=sys.stderr)
         return "access"
-    return "access" if result.stdout.strip() else None
+    return "access" if changed else None
+
+
+def _apart(status: str) -> tuple[list[str], list[str]]:
+    """What `git status --porcelain=v2 --branch` says of the branch, and of files."""
+    lines = status.removesuffix("\n").split("\n") if status else []
+    return [line for line in lines if line.startswith("# ")], [line for line in lines if not line.startswith("# ")]
 
 
 def _result(state: State, lines: list[str] | None = None, files: list[str] | None = None, version: str = "") -> SyncResult:

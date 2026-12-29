@@ -17,7 +17,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import time
 import unicodedata
 from collections import Counter
@@ -86,7 +85,7 @@ def run_git(repo: Path, *args: str, timeout: float = 10, env: Mapping[str, str] 
         timeout=timeout,
         env=clean,
         input=input or "",
-        close_fds=sys.platform != "darwin",  # platform: with it, Python on macOS copies its whole process to start one (3 to 5 ms, not 0.5)
+        close_fds=programs.closes_files(),
     )
 
 
@@ -132,13 +131,13 @@ _OPERATIONS = (
 )
 
 
-def operation_in_progress(vault_path: Path) -> str | None:
+def operation_in_progress(vault_path: Path, folder: Path | None = None) -> str | None:
     """The merge, rebase, cherry-pick or revert somebody has begun in the
-    vault and not finished. None also when it is no git repo."""
-    found = run_git(vault_path, "rev-parse", "--absolute-git-dir")
-    if found.returncode != 0:
+    vault and not finished. None also when it is no git repo. `folder`: the
+    vault's `git_folder`, for whoever has asked for it."""
+    folder = folder or _git_folder(vault_path)
+    if folder is None:
         return None
-    folder = Path(found.stdout.rstrip("\r\n"))
     return next((operation for name, operation in _OPERATIONS if (folder / name).exists()), None)
 
 
@@ -213,6 +212,7 @@ def _letters(name: str) -> str:
 
 
 _PUSH_TIMEOUT_SECONDS = 20
+_FETCH_TIMEOUT_SECONDS = 10
 MERGE_TIMEOUT_SECONDS = 60.0
 _GRACE_SECONDS = 5.0
 
@@ -265,8 +265,23 @@ def conflicted_files(vault_path: Path) -> list[str]:
     return result.stdout.splitlines()
 
 
+def git_folder(vault_path: Path) -> Path | None:
+    """The `.git` of the repo whose work tree the vault lies in; None when it
+    lies in none, and when git can't be asked."""
+    try:
+        return _git_folder(vault_path)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _git_folder(vault_path: Path) -> Path | None:
+    found = run_git(vault_path, "rev-parse", "--is-inside-work-tree", "--absolute-git-dir")
+    is_inside, _, folder = found.stdout.partition("\n")
+    return Path(folder.rstrip("\r\n")) if found.returncode == 0 and is_inside.strip() == "true" else None
+
+
 def is_git_repo(vault_path: Path) -> bool:
-    return (git_output(vault_path, "rev-parse", "--is-inside-work-tree") or "").strip() == "true"
+    return git_folder(vault_path) is not None
 
 
 def is_top_folder(vault_path: Path) -> bool:
@@ -305,11 +320,13 @@ def unsafe_daily_lines(vault_path: Path, interface, deny_terms=()) -> list[str]:
     problems = []
     try:
         entries = output_lines("status", "--porcelain", "-uall", "--no-renames")
-        has_commit = run_git(vault_path, "rev-parse", "-q", "--verify", "HEAD").returncode == 0
+        has_commit: bool | None = None
         for entry in entries:
             code, rel = entry[:2], entry[3:].strip().strip('"')
             if interface.daily_date(rel) is None or "D" in code:
                 continue
+            if has_commit is None and code != "??":
+                has_commit = run_git(vault_path, "rev-parse", "-q", "--verify", "HEAD").returncode == 0
             if has_commit and code != "??":
                 diff = output_lines("diff", "-U0", "HEAD", "--", rel)
                 added = [l[1:] for l in diff if l.startswith("+") and not l.startswith("+++")]
@@ -348,11 +365,14 @@ _RACED_COMMIT = (*_NOTHING_TO_COMMIT, *_LOCK_HELD, _MESSAGE_LOST)
 def commit_all(vault_path: Path) -> tuple[bool, str | None]:
     """Commit everything in the tree: (whether there was something to commit,
     a warning when that failed). Raises OSError or TimeoutExpired when git
-    can't run. `sync_at_stop` says which failures are retried."""
-    add = _git_retrying_lock(vault_path, "add", "-A")
+    can't run. `sync_at_stop` says which failures are retried. Whether
+    anything is staged is asked only when `git add` names no file: what it
+    names is something to commit, or was staged and taken back, which the
+    commit finds out."""
+    add = _git_retrying_lock(vault_path, "add", "-A", "--verbose")
     if add.returncode != 0:
         return False, f"⚠️ git add failed: {_reason(add)}"
-    if _nothing_staged(vault_path):
+    if not add.stdout.strip() and _nothing_staged(vault_path):
         return False, None
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     for _ in range(_COMMIT_ATTEMPTS):
@@ -366,7 +386,7 @@ def commit_all(vault_path: Path) -> tuple[bool, str | None]:
     return True, f"⚠️ git commit failed: {_reason(commit)}"
 
 
-def sync_at_stop(vault_path: Path, may_push: Callable[[Tip], bool] | None = None, account: str | None = None) -> list[str]:
+def sync_at_stop(vault_path: Path, may_push: Callable[[Tip], bool] | None = None, account: str | None = None, folder: Path | None = None) -> list[str]:
     """Commit everything the turn changed and push it. Returns warnings
     (for stderr); an empty list means done or nothing to do. Never raises.
     With `may_push`, only the commit it was asked about is pushed, and only
@@ -392,18 +412,19 @@ def sync_at_stop(vault_path: Path, may_push: Callable[[Tip], bool] | None = None
     while hooks, locks and other errors go to stderr.
 
     A merge that was cut off half-way is undone first; while it can't be,
-    nothing is committed.
+    nothing is committed. `folder`: the vault's `git_folder`, for whoever has
+    asked for it.
     """
     try:
-        return undo_cut_off_merge(vault_path) + _commit_and_push(vault_path, may_push, account)
+        return undo_cut_off_merge(vault_path) + _commit_and_push(vault_path, may_push, account, folder)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return [f"⚠️ git sync skipped: {_not_run(exc, 'a git command timed out')}"]
 
 
-def _commit_and_push(vault_path: Path, may_push: Callable[[Tip], bool] | None, account: str | None) -> list[str]:
+def _commit_and_push(vault_path: Path, may_push: Callable[[Tip], bool] | None, account: str | None, folder: Path | None) -> list[str]:
     if conflicted := conflicted_files(vault_path):
         return [_markers_warning(conflicted)]
-    operation = operation_in_progress(vault_path)
+    operation = operation_in_progress(vault_path, folder)
     if operation and (operation != "merge" or _unmerged(vault_path)):
         return [unfinished(operation)]
 
@@ -434,21 +455,20 @@ _REMOTE_AHEAD = ("(fetch first)", "(non-fast-forward)", "cannot lock ref")
 
 @dataclass(frozen=True)
 class _Pushed:
-    commits: int = 0
     warning: str | None = None
     is_behind: bool = False
 
 
-def _outcome(push: subprocess.CompletedProcess, commits: int = 0) -> _Pushed:
+def _outcome(push: subprocess.CompletedProcess) -> _Pushed:
     if push.returncode == 0:
-        return _Pushed(commits)
-    return _Pushed(0, f"⚠️ git push failed: {_reason(push)}", any(words in push.stderr for words in _REMOTE_AHEAD))
+        return _Pushed()
+    return _Pushed(f"⚠️ git push failed: {_reason(push)}", any(words in push.stderr for words in _REMOTE_AHEAD))
 
 
 def _push(vault_path: Path, may_push: Callable[[Tip], bool] | None) -> _Pushed:
     """A plain `git push`, or, with `may_push`, of the one commit it allows."""
     if may_push is None:
-        return _outcome(run_git(vault_path, "push", "--quiet", timeout=_PUSH_TIMEOUT_SECONDS))
+        return _outcome(_with_the_remote(vault_path, "push", "--quiet", timeout=_PUSH_TIMEOUT_SECONDS))
     checked = tip(vault_path)
     return _push_checked(vault_path, checked) if may_push(checked) else _Pushed()
 
@@ -474,9 +494,8 @@ def sync_at_session_start(vault_path: Path, account: str | None = None) -> list[
 def _fetch_and_merge(vault_path: Path, account: str | None) -> list[str]:
     if in_the_way := _open_conflict(vault_path):
         return [in_the_way]
-    fetch = run_git(vault_path, "fetch", "--quiet")
-    if fetch.returncode != 0:
-        return [f"⚠️ git fetch failed: {_reason(fetch)}"]
+    if warning := fetch_upstream(vault_path):
+        return [warning]
     return merge_unless_open(vault_path, account).lines
 
 
@@ -511,20 +530,39 @@ FETCH_HUNG = "⚠️ git fetch failed: it timed out"
 PUSH_HUNG = "⚠️ git push failed: it timed out"
 
 
+_FETCH_TRIES = 4
+# platform: git's words when a push or another fetch moved the reference between its own look at it and the change.
+_MOVED = ("but expected", "reference already exists")
+
+
+def _with_the_remote(vault_path: Path, *args: str, timeout: float) -> subprocess.CompletedProcess:
+    """`run_git` for a git that starts others to reach the remote. Past its
+    time all of them are ended: one that lives on holds the pipes, and
+    Windows waits for those as long as that one likes."""
+    return run_git(vault_path, *args, timeout=timeout, grace=_GRACE_SECONDS)
+
+
 def fetch_upstream(vault_path: Path) -> str | None:
     """Fetch the branch's remote; a warning when that fails, FETCH_HUNG when
-    it takes too long. A push or another fetch that moves the same reference
-    at this moment makes git give up, so it is asked once more."""
-    try:
-        fetch = run_git(vault_path, "fetch", "--quiet")
-        if fetch.returncode != 0 and "cannot lock ref" in fetch.stderr:
-            time.sleep(_LOCK_RETRY_DELAY_SECONDS)
-            fetch = run_git(vault_path, "fetch", "--quiet")
-    except subprocess.TimeoutExpired:
-        return FETCH_HUNG
-    except OSError as exc:
-        return f"⚠️ git fetch failed: {_not_run(exc, '')}"
-    return f"⚠️ git fetch failed: {_reason(fetch)}" if fetch.returncode != 0 else None
+    it takes too long. git gives up when another one moves the same reference
+    at this moment, so it is asked again. Who moved it had asked the remote
+    too: the second time what it left there is good enough. A lock that a
+    killed git left stays in the way, and is a failure."""
+    moved = 0
+    for tries_left in reversed(range(_FETCH_TRIES)):
+        try:
+            fetch = _with_the_remote(vault_path, "fetch", "--quiet", timeout=_FETCH_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            return FETCH_HUNG
+        except OSError as exc:
+            return f"⚠️ git fetch failed: {_not_run(exc, '')}"
+        moved += any(words in fetch.stderr for words in _MOVED)
+        if fetch.returncode == 0 or moved == 2:
+            return None
+        if "cannot lock ref" not in fetch.stderr or not tries_left:
+            break
+        time.sleep(_LOCK_RETRY_DELAY_SECONDS)
+    return f"⚠️ git fetch failed: {_reason(fetch)}"
 
 
 def _count(vault_path: Path, commits: str) -> int:
@@ -812,13 +850,14 @@ class Tip:
 def tip(vault_path: Path) -> Tip:
     """Read in one git call, so the parts belong together whatever another
     program commits or checks out meanwhile. Raises OSError without one."""
+    # platform: git looks at each branch for each field, and `upstream:track` walks the history of them all: one that is damaged fails the question.
     fields = ("HEAD", "refname:short", "objectname", "upstream", "upstream:remotename", "upstream:remoteref", "push")
     listed = run_git(vault_path, "for-each-ref", "--format=" + "%00".join(f"%({field})" for field in fields), "refs/heads")
     if listed.returncode != 0:
         raise OSError(f"git for-each-ref failed: {_reason(listed)}")
-    for line in listed.stdout.splitlines():
+    for line in listed.stdout.split("\n"):
         current, *parts = line.split("\0")
-        if current == "*" and len(parts) == 6 and all(parts[:-1]):
+        if current == "*" and len(parts) == 6 and all(parts[:5]):
             return Tip(*parts)
     raise OSError("git can't tell which commit to push, or where")
 
@@ -828,27 +867,26 @@ def push_ahead(vault_path: Path, checked: Tip) -> tuple[int, str | None]:
     of its upstream: (commits pushed, a warning when that failed, PUSH_HUNG
     when it took too long). Only where a plain `git push` would send the
     branch: a side branch that follows `main` isn't published as `main`."""
-    pushed = _push_checked(vault_path, checked)
-    return pushed.commits, pushed.warning
+    ahead = _count(vault_path, f"{checked.upstream}..{checked.commit}")
+    warning = _push_checked(vault_path, checked).warning if ahead else None
+    return (0, warning) if warning else (ahead, None)
 
 
 def _push_checked(vault_path: Path, checked: Tip) -> _Pushed:
-    ahead = _count(vault_path, f"{checked.upstream}..{checked.commit}")
-    if ahead == 0:
-        return _Pushed()
+    """The push itself, for whoever knows that the commit is ahead."""
     if checked.push != checked.upstream:
         follows, goes = (name.removeprefix("refs/remotes/") for name in (checked.upstream, checked.push))
         where = f"to {goes}" if goes else "nowhere"
-        return _Pushed(0, f"⚠️ Nothing was pushed: the vault's branch {checked.branch} follows {follows}, "
-                          f"but a plain git push would send it {where}")
+        return _Pushed(f"⚠️ Nothing was pushed: the vault's branch {checked.branch} follows {follows}, "
+                       f"but a plain git push would send it {where}")
     try:
-        push = run_git(vault_path, "push", "--quiet", checked.remote, f"{checked.commit}:{checked.ref}",
-                       timeout=_PUSH_TIMEOUT_SECONDS)
+        push = _with_the_remote(vault_path, "push", "--quiet", checked.remote, f"{checked.commit}:{checked.ref}",
+                                timeout=_PUSH_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
-        return _Pushed(0, PUSH_HUNG)
+        return _Pushed(PUSH_HUNG)
     except OSError as exc:
-        return _Pushed(0, f"⚠️ git push failed: {_not_run(exc, '')}")
-    return _outcome(push, ahead)
+        return _Pushed(f"⚠️ git push failed: {_not_run(exc, '')}")
+    return _outcome(push)
 
 
 def hot_spots(repo: Path) -> list[tuple[str, int]] | None:

@@ -237,10 +237,22 @@ def _open_again(file: Path) -> None:
         file.chmod(0o644)
 
 
+def _cut_in_half(file: Path) -> None:
+    """Near its middle, where what is left is no Python: a half that is some works for whoever needs nothing of the other one."""
+    whole = file.read_bytes()
+    for end in range(len(whole) // 2, 0, -1):
+        try:
+            compile(whole[:end], file.name, "exec")
+        except SyntaxError:
+            file.write_bytes(whole[:end])
+            return
+    raise AssertionError(f"no part of {file.name} is broken Python")
+
+
 HOW: dict[str, Callable[[Path], object]] = {
     "missing": Path.unlink,
     "empty": lambda file: file.write_bytes(b""),
-    "cut in half": lambda file: file.write_bytes(file.read_bytes()[:file.stat().st_size // 2]),
+    "cut in half": _cut_in_half,
     "a syntax error": lambda file: file.write_bytes(file.read_bytes() + b"\ndef broken(:\n"),
     "no right to read": _shut,
 }

@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -22,7 +23,7 @@ import pytest
 import access_world
 import erudition
 from conftest import approve
-from erudition import access, bootstrap, git_utils, installed, programs, sessions, summarise, threadpage, threads, ui
+from erudition import access, bootstrap, denyrules, git_utils, installed, programs, sessions, summarise, threadpage, threads, ui
 
 on_windows = pytest.mark.skipif(sys.platform != "win32", reason="only Windows looks in the current folder")
 
@@ -204,21 +205,36 @@ REAL_PATH = os.environ["PATH"]
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="elsewhere a program starts as quickly either way")
-def test_git_starts_without_a_copy_of_this_process(tmp_path, monkeypatch):
-    """Counted, not timed: a copy costs 3 to 5 ms for each of a Stop's twenty gits."""
+@pytest.mark.parametrize("asks", ["one git", "a survey"])
+def test_git_starts_without_a_copy_of_this_process(tmp_path, monkeypatch, asks):
+    """Counted, not timed: a copy costs 3 to 5 ms for each of a Stop's twenty gits. A hook has one thread, pytest's workers have more."""
 
     def copies(*_: object) -> int:
         raise OSError("this process was copied")
 
+    git_utils.run_git(tmp_path, "init", "-q", "repo")
+    git_utils.run_git(tmp_path / "repo", "remote", "add", "origin", "https://example.com/app.git")
+    monkeypatch.setattr(threading, "active_count", lambda: 1)
     monkeypatch.setattr(subprocess, "_fork_exec", copies)
-    assert git_utils.run_git(tmp_path, "--version").stdout.startswith("git version")
+    if asks == "a survey":
+        assert denyrules.survey(tmp_path) == [(tmp_path / "repo", "https://example.com/app.git")]
+    else:
+        assert git_utils.run_git(tmp_path, "--version").stdout.startswith("git version")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a program is given its files by name there")
-def test_git_is_given_no_file_that_is_open_here(tmp_path):
-    with open(tmp_path / "notes", "w") as notes, subprocess.Popen(["cat"], stdin=subprocess.PIPE) as running:
-        said = git_utils.run_git(tmp_path, "-c", "alias.has=!for n in $(seq 3 60); do [ -e /dev/fd/$n ] && echo $n; done; echo looked", "has").stdout.split()
-        assert said[-1] == "looked" and not {str(notes.fileno()), str(running.stdin.fileno())} & {*said}
+def test_git_is_given_no_file_that_this_process_was_started_with(tmp_path, monkeypatch):
+    """The guard's command opens one for it, and what a git leaves running would hold it open."""
+    monkeypatch.setattr(threading, "active_count", lambda: 1)
+    ours, given = (os.open(tmp_path / name, os.O_CREAT | os.O_WRONLY) for name in ("ours", "given"))
+    try:
+        os.set_inheritable(given, True)
+        asks = "alias.has=!for n in $(seq 3 60); do [ -e /dev/fd/$n ] && echo $n; done; echo looked"
+        said = git_utils.run_git(tmp_path, "-c", asks, "has").stdout.split()
+    finally:
+        os.close(ours)
+        os.close(given)
+    assert said[-1] == "looked" and not {str(ours), str(given)} & {*said}
 
 
 # --- every start ---------------------------------------------------------------

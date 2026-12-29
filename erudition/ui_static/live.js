@@ -119,7 +119,8 @@ async function ask() {
   asking = true;
   try {
     if (isUnfinished() || isOutdated()) touchedAt = performance.now();
-    if (seen()) wait = isQuiet() && askedIn === quarter() && await isAsBefore() ? EVERY_MS : await compare();
+    const isAsked = () => askedIn === quarter();
+    if (seen()) wait = isQuiet() && isAsked() && await isAsBefore() && isAsked() ? EVERY_MS : await compare();
   } finally {
     asking = false;
     next(atOnce ? 0 : isQuiet() ? Math.min(wait, QUIET_EVERY_MS - Date.now() % QUIET_EVERY_MS) : wait);

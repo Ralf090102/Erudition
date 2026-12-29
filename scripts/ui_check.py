@@ -166,6 +166,7 @@ class Site:
         self.context = browser.new_context(**{"viewport": {"width": 1280, "height": 900}, "timezone_id": "Europe/Paris",
                                               "reduced_motion": "reduce", **context})
         self.context.clock.install(time=ui_world.NOW)
+        self.context.add_init_script(f"({ANSWERS_HANDLED})()")
         self.page = self.open(self.link)
 
     def start(self, version: str = "") -> None:
@@ -190,9 +191,13 @@ class Site:
         assert self.ended(10)
 
     def kill(self) -> None:
+        """Ends the server at once. `start` brings one back at its address, so the port has to be free again."""
+        self.end()
+        freed(self.link)
+
+    def end(self) -> None:
         self.process.kill()
         self.process.wait(10)
-        freed(self.link)
 
     def open(self, url: str | None = None) -> Page:
         page = self.context.new_page()
@@ -232,8 +237,9 @@ class Site:
         return True
 
     def close(self) -> None:
+        """For good: the next site's server takes another port if a program that this one was just starting still holds its own."""
         self.context.close()
-        self.kill()
+        self.end()
 
 
 # --- vaults -------------------------------------------------------------------
@@ -633,16 +639,13 @@ def memory(page: Page, words: str) -> Locator:
 THREE = "- [ ] First\n- [ ] Second\n- [ ] Third\n"
 
 
-def working(site: Callable[..., Site], at: str = "", counted: bool = False) -> tuple[Site, Page]:
-    """The thread's tab, with First, Second and Third to do; `counted`, with
-    `ANSWERS_HANDLED` in place before the page's own scripts ask anything."""
+def working(site: Callable[..., Site], at: str = "") -> tuple[Site, Page]:
+    """The thread's tab, with First, Second and Third to do."""
     def change(vault: Path) -> None:
         shop(vault)
         write_objectives(vault, "- [ ] Holiday menu page\n", THREE)
 
     s = site(change, page_world)
-    if counted:
-        s.context.add_init_script(f"({ANSWERS_HANDLED})()")
     page = s.beside(SHOP, at=at)
     page.locator(".objective, .memory, .hit").first.wait_for()
     page.locator(KNOWN).wait_for() if not at else None
@@ -674,7 +677,9 @@ def drawn_after(page: Page, happens: Callable[[], object]) -> None:
 def up_to_date(page: Page) -> None:
     """The page has every document as it is now: a question sent from here
     on is answered with the tags it named. The first answer may be to one
-    that was on its way."""
+    that was on its way. The server may answer with what it saw a moment ago,
+    so it is asked once that is no longer from before the change."""
+    page.wait_for_timeout(1_000 * ui.Limits().look_every)
     for n in range(20):
         with page.expect_response("**/api/changes", timeout=12_000) as answered:
             page.clock.fast_forward(1_000)

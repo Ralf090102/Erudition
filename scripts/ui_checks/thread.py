@@ -676,7 +676,7 @@ def check_an_open_reword_follows_its_objective(site: Callable[..., Site]) -> Non
     reword(page, "First", "First, in my words")
     page.get_by_role("button", name="Cancel").focus()
     drawn_after(page, lambda: write_objectives(s.vault, "- [ ] First\n", "- [ ] Zero\n- [x] First ✅ 2026-03-10\n"))
-    assert objective(page, "Zero").locator("form").count() == 0
+    assert objective(page, "Zero").count() == 1 and objective(page, "Zero").locator("form").count() == 0
     assert page.locator(".objective", has=page.locator("form")).locator("label").inner_text() == "First"
     page.get_by_role("button", name="Save").click()
     page.get_by_text("Reworded.").wait_for()

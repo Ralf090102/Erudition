@@ -528,7 +528,6 @@ TIMEOUTS = {
     "test_access.py::test_an_unreadable_note_costs_no_wait_off_windows": "nothing is waited for",
     "test_access_at_once.py::test_a_lock_whose_writer_was_killed_before_it_wrote_its_name_is_free_after_two_seconds": "the wait for a lock without a name",
     "test_changes.py::unnamed": "the test itself, when documents never settle",
-    "test_denyrules.py::test_a_repo_whose_git_never_answers_costs_the_survey_its_time_and_no_other_answer": "the questions to many repos",
     "test_door.py::test_a_code_is_harder_to_guess_than_a_plain_hash": "nothing: a guess has to take so long at least",
     "test_door.py::test_who_or_what_stands_in_the_way_is_told_apart": "the visit to another machine",
     "test_guard_reader.py::test_the_limit_holds_whatever_a_rule_is_doing": "the judgement of a command",

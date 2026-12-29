@@ -24,6 +24,9 @@ FOLDER = "arrivals"
 KEPT_MERGES = 50
 READ_WAIT_SECONDS = 0.5
 STEPS = ("cut-off", "fetch", "merge")
+WISH = "wish-"
+SOON = 60.0
+"""Within so many seconds a wish for a fetch is served, or its program is gone."""
 Mark = tuple[str, int]
 """How far a session has been told: the book that counts, and its count then."""
 NOTHING: Mark = ("", 0)
@@ -32,6 +35,29 @@ NOTHING: Mark = ("", 0)
 
 def folder(vault: Path) -> Path:
     return Path(vault) / dailynote.WORKDIR / FOLDER
+
+
+def wishes(vault: Path) -> set[Path]:
+    """The fetches that starts wished for and that aren't done (`catchup`)."""
+    return set(folder(vault).glob(f"{WISH}*"))
+
+
+def _age(wish: Path) -> float | None:
+    """None once it is served."""
+    try:
+        return abs(time.time() - wish.stat().st_mtime)
+    except OSError:
+        return None
+
+
+def is_on_its_way(vault: Path) -> bool:
+    """Whether a fetch was wished for a moment ago and isn't done."""
+    return any(age < SOON for wish in wishes(vault) if (age := _age(wish)) is not None)
+
+
+def left_undone(vault: Path) -> bool:
+    """Whether a wish is so old that the program for it is gone, unless one runs."""
+    return any(age >= SOON for wish in wishes(vault) if (age := _age(wish)) is not None)
 
 
 def _book(vault: Path) -> Path:
@@ -100,7 +126,7 @@ def between(seen: Mark, mark: Mark) -> int:
 def news(count: int, account: str | None, is_first: bool) -> str:
     if account is not None:
         return "Newer notes arrived: read again what you rely on."
-    return f"Pulled {count} commit{'s' if count != 1 else ''} since {'this session began' if is_first else 'your last message'}."
+    return f"Pulled {count} commit{'s' if count != 1 else ''} into the vault since {'this session began' if is_first else 'your last message'}."
 
 
 _ABORTED = "and was aborted; resolve by hand"
@@ -116,12 +142,18 @@ def in_the_vaults_words(said: str) -> str:
 class Trouble:
     """What a step failed with, as `git_utils` words it; `id` is another once
     it failed for another reason, or again after it worked.
-    `was_told`: by the message of some session."""
+    `was_told`: by the message of some session. `is_tried_again`: at this
+    moment, so nobody knows whether it still fails."""
 
     step: str
     id: str
     said: str
     was_told: bool
+    is_tried_again: bool
+
+    @property
+    def in_the_past(self) -> str:
+        return f"⚠️ The vault's last fetch failed, and it is being tried again: {self.said.removeprefix('⚠️ git fetch failed: ')}"
 
 
 def keep(vault: Path, step: str, said: str | None) -> None:
@@ -141,7 +173,7 @@ def troubles(vault: Path) -> list[Trouble]:
         id, said = held.get("id"), held.get("said")
         if isinstance(id, str) and isinstance(said, str):
             told = dailynote.read_json(folder(vault) / f"{step}-told.json").get("id")
-            found.append(Trouble(step, id, said, told == id))
+            found.append(Trouble(step, id, said, told == id, step == "fetch" and is_on_its_way(vault)))
     return found
 
 
