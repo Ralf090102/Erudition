@@ -86,22 +86,28 @@ class Deadlines:
     a busy machine would decide how old a thing is. Then it counts, for a lock
     that is waited for until some time is over. Not while the walk holds
     something: it lets go by its own clock, and a busy machine would decide
-    whether the server had given up by then."""
+    whether the server had given up by then. But while a server starts, the
+    walk waits for it and its clock stands still, so that only the machine's
+    time ends what the server waits for."""
 
     FREE, TINY = 0.5, 1e-5
     """The time still goes on by `TINY` a second, so that what is later is later."""
 
     def __init__(self, clock: Clock):
-        self.clock, self.real, self.lock = clock, time.monotonic, threading.Lock()
-        self.before, self.moved_at, self.moved_to = self.real(), self.real(), clock.beside_what_is_held()
+        self.clock, self.real, self.lock, self.is_up = clock, time.monotonic, threading.Lock(), False
+        self.before, self.moved_at, self.moved_to = self.real(), self.real(), self._told()
 
     def __call__(self) -> float:
         with self.lock:
-            now, to = self.real(), self.clock.beside_what_is_held()
+            now, to = self.real(), self._told()
             if to != self.moved_to:
                 self.before += self._run(now)
                 self.moved_at, self.moved_to = now, to
             return self.before + to[0] + self._run(now)
+
+    def _told(self) -> tuple[float, bool]:
+        since, is_holding = self.clock.beside_what_is_held()
+        return since, is_holding and self.is_up
 
     def _run(self, now: float) -> float:
         ran = now - self.moved_at
@@ -995,6 +1001,7 @@ def serve(order: dict, pages: range, answers: int, way=None) -> None:
         threading.Thread(target=tell, args=(listener, self), daemon=True).start()
 
     def say(link: str, no_open: bool, opened: str) -> None:
+        time.monotonic.is_up = True  # type: ignore[attr-defined]
         said = {"link": link, "pid": os.getpid(), "control": listener.getsockname()[1]}
         os.write(answers, (json.dumps(said) + "\n").encode())
 

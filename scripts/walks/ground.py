@@ -204,7 +204,8 @@ class Machine:
         return self.texts[path][1]
 
     def hold(self, path: Path, is_held: bool) -> None:
-        """Another program takes this file for itself, or lets it go."""
+        """Another program takes this file for itself, or lets it go. That is
+        told with the time, once everything is let go that is due by then."""
         if is_held:
             self.text_of(str(path))  # as nobody can read it from here on
         (holds.OWN.add if is_held else holds.OWN.discard)(str(path))
@@ -213,7 +214,6 @@ class Machine:
         if is_held:
             self.held_from[rel] = self.elapsed
         (self.root / "held").write_text("\n".join(sorted(holds.OWN)), encoding="utf-8")
-        self._tell_time()
 
     def lets_go_after(self, seconds: float, act: Callable[[], None]) -> None:
         """`act` lets go of what the walk holds from now on. An answer that
@@ -316,10 +316,10 @@ class Ground(Machine):
             clock.write(CLOCK.pack(self.elapsed, self.elapsed + self.jumped, len(holds.OWN), len(self.later)))
 
     def settle(self, seconds: float = 0.0) -> None:
-        """Until nothing is on its way and the server has nothing to do."""
+        """Until nothing is on its way and the server has nothing to do, or
+        only what waits for something that the walk has yet to let go."""
         self.pass_time(seconds)
         for _ in range(4):
-            if not self.working():
+            if not self.working() or not self.rests() and self.later:
                 return
-            self.rests()
             self.pass_time(0)

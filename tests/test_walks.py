@@ -1270,9 +1270,10 @@ def test_what_the_walk_holds_is_let_go_by_its_clock_alone(tmp_path, monkeypatch)
     (CI, 2026-12-29). A lock that nobody lets go is still given up after a while."""
     place, real = tmp_path / "clock", [100.0]
 
-    def told(since: float, holds: int) -> None:
+    def told(since: float, yet_to_let_go: int) -> None:
+        """No file is held: it is the vault's lock, or both."""
         with place.open("r+b") as clock:
-            clock.write(child.CLOCK.pack(since, since, holds, holds))
+            clock.write(child.CLOCK.pack(since, since, 0, yet_to_let_go))
 
     place.write_bytes(bytes(child.CLOCK.size))
     monkeypatch.setattr(child.time, "monotonic", lambda: real[0])
@@ -1286,9 +1287,26 @@ def test_what_the_walk_holds_is_let_go_by_its_clock_alone(tmp_path, monkeypatch)
         return round(says() - before, 2)
 
     assert goes_on(0.4) == 0 and goes_on(3) == 2.9, "nothing is held: after half a second the machine's time counts"
+    told(0, 1)
+    assert goes_on(3) == 3, "something is held, but the server starts: the walk waits for it, and lets nothing go meanwhile"
+    says.is_up = True
     assert goes_on(0, 1, 1) == 1 and goes_on(60) == 0, "something is held"
     assert goes_on(60, 5, 1) == 4 and goes_on(60, 6, 0) == 1, "it is let go, and what the machine took until then is forgotten"
     assert goes_on(3) == 2.5
+
+
+@forks
+def test_all_that_is_due_is_let_go_before_the_server_hears_of_the_time(asks, monkeypatch) -> None:
+    asks.anew()
+    heard, tells = [], asks._tell_time
+    monkeypatch.setattr(asks, "_tell_time", lambda: [tells(), heard.append(child.CLOCK.unpack((asks.root / "clock").read_bytes()))])
+    for rel in (world.BAKERY, world.GARDEN):
+        around._hold(asks, asks.vault / rel, 1)
+    assert around.vault_locked(asks, 1) == ()
+    due = asks.elapsed + around.holds_for(1)
+    asks.pass_time(around.holds_for(1))
+    assert {(files, yet) for since, _, files, yet in heard if since < due} >= {(2, 3)}
+    assert {(files, yet) for since, _, files, yet in heard if since >= due} == {(0, 0)}
 
 
 @forks
