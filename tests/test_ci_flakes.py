@@ -98,6 +98,28 @@ def _remote_head(vault):
     return _git(vault, "ls-remote", "origin", "refs/heads/main").split()[0]
 
 
+def test_stop_commits_what_another_git_had_staged(tmp_path):
+    """The turn's own `git add` finds nothing left to add."""
+    from erudition import git_utils
+
+    vault = _vault_with_remote(tmp_path)
+    _git(vault, "add", "-A")
+    assert git_utils.sync_at_stop(vault) == []
+    assert _git(vault, "show", "HEAD:note.md") == "two" and _remote_head(vault) == _git(vault, "rev-parse", "HEAD")
+
+
+def test_stop_makes_no_commit_of_a_change_that_was_staged_and_taken_back(tmp_path):
+    """The turn's own `git add` changes the index, and it is as the last commit then: nobody is told of a commit that failed."""
+    from erudition import git_utils
+
+    vault = _vault_with_remote(tmp_path)
+    before = _git(vault, "rev-parse", "HEAD")
+    _git(vault, "add", "-A")
+    (vault / "note.md").write_text("one\n", encoding="utf-8")
+    assert git_utils.sync_at_stop(vault) == []
+    assert _git(vault, "rev-parse", "HEAD") == before == _remote_head(vault) and _git(vault, "status", "--porcelain") == ""
+
+
 def test_stop_pushes_what_another_real_git_committed_on_every_attempt(tmp_path, monkeypatch):
     """Real git on both sides: before each of Stop's commits, a second git
     process commits the index; after it, that process stages the next edit.

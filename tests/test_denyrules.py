@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -941,6 +942,28 @@ def test_an_error_at_one_repo_is_the_surveys(tmp_path, monkeypatch):
         denyrules.survey(tmp_path / "src")
 
 
+def test_the_gits_of_a_survey_are_started_one_at_a_time(tmp_path, monkeypatch):
+    """Else one is given what another is being made with. Each start here lasts long enough for the next to run into it."""
+    code, real = _some_repos(tmp_path), subprocess.Popen
+    starting: list[int] = []
+    beside: list[int] = []
+
+    def starts(*args, **how) -> subprocess.Popen:
+        starting.append(1)
+        beside.append(len(starting))
+        time.sleep(0.05)
+        try:
+            return real(*args, **how)
+        finally:
+            starting.pop()
+
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "Popen", starts)
+        denyrules.survey(code)
+    assert len(beside) > 8 and {*beside} == {1}
+
+
 def test_what_a_caller_allows_for_a_held_file_holds_for_each_repo(tmp_path, monkeypatch):
     for name in ("App", "Other", "Third"):
         _repo(tmp_path, name, "")
@@ -955,7 +978,7 @@ def a_silent_repo(tmp_path, monkeypatch) -> Lifelines:
     for name in ("App", "Other", "Silent", "Third", "Fourth", "Fifth"):
         _repo(tmp_path, name, _origin(APP_URL))
     line, real = Lifelines(), shutil.which("git")
-    asleep = shlex.join([sys.executable, "-c", f"{line.line}; import time; time.sleep(60)"])
+    asleep = shlex.join([sys.executable, "-c", f"{line.line}; import time; time.sleep(600)"])
     stand_in = tmp_path / "bin/git"
     stand_in.parent.mkdir()
     stand_in.write_text(f'#!/bin/sh\ncase "$*" in *Silent*) exec {asleep};; esac\nexec {shlex.quote(str(real))} "$@"\n', encoding="utf-8")
@@ -970,7 +993,7 @@ ANSWERS = [("App", APP_URL), ("Fifth", APP_URL), ("Fourth", APP_URL), ("Other", 
 @pytest.mark.skipif(sys.platform == "win32", reason="a stand-in for git is a script there, whose own program outlives it")
 @pytest.mark.parametrize("cores", [1, 4])
 def test_a_repo_whose_git_never_answers_costs_its_own_time_and_no_other_answer(tmp_path, monkeypatch, a_silent_repo, cores):
-    """The gits that wait are one: `Silent` is asked in three ways, and all of them share the time. On one core `Third` comes after it."""
+    """The gits that wait are one: `Silent` is asked in five ways, and all of them share the time. On one core `Third` comes after it."""
     monkeypatch.setattr(denyrules, "REPO_SECONDS", 5.0)
     monkeypatch.setattr(os, "cpu_count", lambda: cores)
     assert [(folder.name, origin) for folder, origin in denyrules.survey(tmp_path / "src")] == ANSWERS

@@ -365,11 +365,14 @@ _RACED_COMMIT = (*_NOTHING_TO_COMMIT, *_LOCK_HELD, _MESSAGE_LOST)
 def commit_all(vault_path: Path) -> tuple[bool, str | None]:
     """Commit everything in the tree: (whether there was something to commit,
     a warning when that failed). Raises OSError or TimeoutExpired when git
-    can't run. `sync_at_stop` says which failures are retried."""
-    add = _git_retrying_lock(vault_path, "add", "-A")
+    can't run. `sync_at_stop` says which failures are retried. Whether
+    anything is staged is asked only when `git add` names no file: what it
+    names is something to commit, or was staged and taken back, which the
+    commit finds out."""
+    add = _git_retrying_lock(vault_path, "add", "-A", "--verbose")
     if add.returncode != 0:
         return False, f"⚠️ git add failed: {_reason(add)}"
-    if _nothing_staged(vault_path):
+    if not add.stdout.strip() and _nothing_staged(vault_path):
         return False, None
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     for _ in range(_COMMIT_ATTEMPTS):
@@ -452,15 +455,14 @@ _REMOTE_AHEAD = ("(fetch first)", "(non-fast-forward)", "cannot lock ref")
 
 @dataclass(frozen=True)
 class _Pushed:
-    commits: int = 0
     warning: str | None = None
     is_behind: bool = False
 
 
-def _outcome(push: subprocess.CompletedProcess, commits: int = 0) -> _Pushed:
+def _outcome(push: subprocess.CompletedProcess) -> _Pushed:
     if push.returncode == 0:
-        return _Pushed(commits)
-    return _Pushed(0, f"⚠️ git push failed: {_reason(push)}", any(words in push.stderr for words in _REMOTE_AHEAD))
+        return _Pushed()
+    return _Pushed(f"⚠️ git push failed: {_reason(push)}", any(words in push.stderr for words in _REMOTE_AHEAD))
 
 
 def _push(vault_path: Path, may_push: Callable[[Tip], bool] | None) -> _Pushed:
@@ -835,9 +837,7 @@ def _left_lock(vault_path: Path) -> str:
 class Tip:
     """The checked-out `branch` at one moment: its `commit`, its `upstream` as
     last fetched, where that lives (`ref` on `remote`), and the one a plain
-    `git push` would send it to, as fetched too; empty when to none.
-    `track`: how far it is from the upstream, in git's words ("ahead 1,
-    behind 2"), "gone" when the upstream was never fetched or is deleted."""
+    `git push` would send it to, as fetched too; empty when to none."""
 
     branch: str
     commit: str
@@ -845,24 +845,19 @@ class Tip:
     remote: str
     ref: str
     push: str
-    track: str
-
-    @property
-    def ahead(self) -> int:
-        found = re.search(r"ahead (\d+)", self.track)
-        return int(found[1]) if found else 0
 
 
 def tip(vault_path: Path) -> Tip:
     """Read in one git call, so the parts belong together whatever another
     program commits or checks out meanwhile. Raises OSError without one."""
-    fields = ("HEAD", "refname:short", "objectname", "upstream", "upstream:remotename", "upstream:remoteref", "push", "upstream:track,nobracket")
+    # platform: git looks at each branch for each field, and `upstream:track` walks the history of them all: one that is damaged fails the question.
+    fields = ("HEAD", "refname:short", "objectname", "upstream", "upstream:remotename", "upstream:remoteref", "push")
     listed = run_git(vault_path, "for-each-ref", "--format=" + "%00".join(f"%({field})" for field in fields), "refs/heads")
     if listed.returncode != 0:
         raise OSError(f"git for-each-ref failed: {_reason(listed)}")
-    for line in listed.stdout.splitlines():
+    for line in listed.stdout.split("\n"):
         current, *parts = line.split("\0")
-        if current == "*" and len(parts) == 7 and all(parts[:5]):
+        if current == "*" and len(parts) == 6 and all(parts[:5]):
             return Tip(*parts)
     raise OSError("git can't tell which commit to push, or where")
 
@@ -872,28 +867,26 @@ def push_ahead(vault_path: Path, checked: Tip) -> tuple[int, str | None]:
     of its upstream: (commits pushed, a warning when that failed, PUSH_HUNG
     when it took too long). Only where a plain `git push` would send the
     branch: a side branch that follows `main` isn't published as `main`."""
-    pushed = _push_checked(vault_path, checked)
-    return pushed.commits, pushed.warning
+    ahead = _count(vault_path, f"{checked.upstream}..{checked.commit}")
+    warning = _push_checked(vault_path, checked).warning if ahead else None
+    return (0, warning) if warning else (ahead, None)
 
 
 def _push_checked(vault_path: Path, checked: Tip) -> _Pushed:
-    if checked.track == "gone":
-        raise OSError(f"git has no {checked.upstream}")
-    if checked.ahead == 0:
-        return _Pushed()
+    """The push itself, for whoever knows that the commit is ahead."""
     if checked.push != checked.upstream:
         follows, goes = (name.removeprefix("refs/remotes/") for name in (checked.upstream, checked.push))
         where = f"to {goes}" if goes else "nowhere"
-        return _Pushed(0, f"⚠️ Nothing was pushed: the vault's branch {checked.branch} follows {follows}, "
-                          f"but a plain git push would send it {where}")
+        return _Pushed(f"⚠️ Nothing was pushed: the vault's branch {checked.branch} follows {follows}, "
+                       f"but a plain git push would send it {where}")
     try:
         push = _with_the_remote(vault_path, "push", "--quiet", checked.remote, f"{checked.commit}:{checked.ref}",
                                 timeout=_PUSH_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
-        return _Pushed(0, PUSH_HUNG)
+        return _Pushed(PUSH_HUNG)
     except OSError as exc:
-        return _Pushed(0, f"⚠️ git push failed: {_not_run(exc, '')}")
-    return _outcome(push, checked.ahead)
+        return _Pushed(f"⚠️ git push failed: {_not_run(exc, '')}")
+    return _outcome(push)
 
 
 def hot_spots(repo: Path) -> list[tuple[str, int]] | None:

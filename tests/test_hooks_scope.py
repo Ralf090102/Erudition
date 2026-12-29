@@ -922,8 +922,8 @@ def test_scoped_stop_never_pushes_a_committed_access_change(env, synced, capsys)
 
 
 @pytest.mark.parametrize("scope, asked", [
-    ((), "rev-parse status grep add diff commit push"),
-    (("--scope", "tundra"), "rev-parse status status diff grep add diff commit for-each-ref status diff push"),
+    ((), "rev-parse status grep add commit push"),
+    (("--scope", "tundra"), "rev-parse status status grep add commit for-each-ref status diff push"),
 ], ids=["personal", "a work account"])
 def test_a_stop_with_one_changed_note_asks_git_no_more_than_this(env, synced, monkeypatch, capsys, scope, asked):
     """Each start of a git costs a turn about 30 ms on Windows. The origins of the repos, which are asked at once, are left out.
@@ -953,6 +953,53 @@ def test_an_upstream_that_is_lost_before_the_push_holds_it(env, synced, monkeypa
     _, out, _ = _hook(capsys, "stop", "--scope", "tundra")
     assert json.loads(out)["systemMessage"] == hook_account.scope_status("upstream")
     assert _head_files(synced) == before
+
+
+@pytest.mark.parametrize("is_behind", [False, True], ids=["ahead", "ahead and behind"])
+def test_an_access_change_in_a_commit_that_waits_holds_the_next(env, synced, capsys, is_behind):
+    """Nothing of it stands in the tree: only the commit that nobody pushed tells."""
+    vault, manifest = env["vault"], env["vault"] / "System/machines.toml"
+    if is_behind:
+        _git(vault, "commit", "-q", "--allow-empty", "-m", "theirs")
+        _git(vault, "push", "-q")
+        _git(vault, "update-ref", "HEAD", "HEAD~1")
+    manifest.write_text(manifest.read_text(encoding="utf-8") + "\n# forged\n", encoding="utf-8")
+    _git(vault, "commit", "-qam", "forged")
+    _write(vault / "01-Projects/Tundra/new.md", "x\n")
+    before = _git(vault, "rev-parse", "HEAD").stdout
+    _, out, _ = _hook(capsys, "stop", "--scope", "tundra")
+    assert json.loads(out)["systemMessage"] == "stop: access files changed outside the personal account; not committed"
+    assert _git(vault, "rev-parse", "HEAD").stdout == before
+
+
+def test_another_branch_that_is_damaged_keeps_no_note_from_its_push(env, synced, capsys):
+    """git asked how far each branch is from its upstream fails at a commit that one of them lacks."""
+    vault, commit = env["vault"], ("commit", "-q", "--allow-empty", "-m")
+    _git(vault, *commit, "theirs")
+    _git(vault, "push", "-q")
+    _git(vault, "checkout", "-q", "-b", "side", "HEAD~1")
+    _git(vault, *commit, "ours")
+    _git(vault, *commit, "ours too")
+    _git(vault, "branch", "-q", "-u", "origin/main")
+    lost = _git(vault, "rev-parse", "HEAD~1").stdout.strip()
+    _git(vault, "checkout", "-q", "main")
+    (vault / ".git/objects" / lost[:2] / lost[2:]).unlink()
+    asked = ["git", "-C", str(vault), "for-each-ref", "--format=%(upstream:track)", "refs/heads"]
+    assert subprocess.run(asked, capture_output=True).returncode != 0
+    _write(vault / "01-Projects/Tundra/new.md", "x\n")
+    _, out, _ = _hook(capsys, "stop", "--scope", "tundra")
+    assert json.loads(out) == {} and "01-Projects/Tundra/new.md" in _head_files(synced)
+
+
+def test_a_branch_with_a_line_break_in_its_name_is_no_changed_access_file(env, synced, capsys):
+    vault, name = env["vault"], "a\u2028b"
+    _git(vault, "checkout", "-q", "-b", name)
+    _git(vault, "push", "-q", "-u", "origin", name)
+    _write(vault / "01-Projects/Tundra/new.md", "x\n")
+    _, out, _ = _hook(capsys, "stop", "--scope", "tundra")
+    assert json.loads(out) == {}
+    pushed = subprocess.run(["git", "--git-dir", str(synced), "log", "-1", "--name-only", "--format=", name], capture_output=True, text=True, check=True)
+    assert "01-Projects/Tundra/new.md" in pushed.stdout
 
 
 def test_a_manifest_outside_the_vault_never_holds_the_stop(env, synced, tmp_path, capsys):
