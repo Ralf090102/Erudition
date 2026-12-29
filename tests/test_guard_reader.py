@@ -748,10 +748,31 @@ def test_many_slow_answers_lose_the_personal_account_no_refusal(world, capsys, m
     assert code == 2 and "needs a reviewer" in err, err
 
 
+IN_EARNEST = {
+    "a long message": "git commit -m \"" + "it's `x` $(y) and more. " * 250 + "\"",
+    "a long file": f"cat > notes.md <<'EOF'\n{'a line of text, no more. ' * 2_400}\nEOF",
+    "a JSON body": LONG["a JSON body"],
+}
+
+
 def test_a_long_message_and_a_long_file_still_run(world, capsys):
-    assert _judged(world, capsys, "git commit -m \"" + "it's `x` $(y) and more. " * 250 + "\"") == (0, "")
-    assert _judged(world, capsys, f"cat > notes.md <<'EOF'\n{'a line of text, no more. ' * 2_400}\nEOF") == (0, "")
-    assert _judged(world, capsys, LONG["a JSON body"]) == (0, "")
+    assert {name: _judged(world, capsys, command) for name, command in IN_EARNEST.items()} == dict.fromkeys(IN_EARNEST, (0, ""))
+
+
+@pytest.mark.speed
+def test_what_an_agent_runs_in_earnest_is_judged_in_the_time_there_is(world, capsys, a_second, within):
+    """The limit is lifted here, so a guard too slow for one of these is told by its time: at the limit as shipped it would
+    refuse the command, in every session. The time is the processor's; what the guard waits for git isn't in it."""
+    listing = ["find ~/.. -type f | wc -l; for f in a b; do echo $f; done | xargs echo", 'find ~/.. -type f | grep "$(date +%F)"',
+               "if find ~/.. -name ui.json; then echo; fi; while read -r f; do echo x; done < y | xargs echo"]
+    said: dict[str, tuple[int, str]] = {}
+    commands = IN_EARNEST | {command: command for command in (*ORDINARY, *listing)}
+
+    def judge(name: str) -> None:
+        said[name] = _judged(world, capsys, commands[name])
+
+    within.each([(name, _takes(lambda name=name: judge(name))) for name in commands], SECONDS * a_second)
+    assert said == dict.fromkeys(commands, (0, ""))
 
 
 # --- the review policy reads the same commands ------------------------------------------------

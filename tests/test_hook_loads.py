@@ -19,7 +19,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from repo_world import MANIFEST, World, build, git
+from repo_world import MANIFEST, SECONDS, World, build, git
+from test_guard_reader import a_second  # noqa: F401  (a fixture)
 
 import erudition
 from erudition import guard as guard_rules
@@ -46,10 +47,15 @@ class Said(NamedTuple):
 
 @pytest.fixture(scope="module")
 def package(tmp_path_factory) -> Path:
-    """A folder with a copy of the package, and beside it one for what stands in for a module of Python's library."""
+    """A folder with a copy of the package, and beside it one for what stands in for a module of Python's library. The
+    copy's guard has all the time it needs, on any machine: how long it takes is asked with the marker `speed`."""
     lies = tmp_path_factory.mktemp("package")
     shutil.copytree(Path(erudition.__file__).parent, lies / "own" / "erudition", ignore=shutil.ignore_patterns("ui_static"))
     (lies / "library").mkdir()
+    rules = lies / "own" / "erudition" / "hook_guard.py"
+    text, lifted = re.subn(r"(?m)^(SECONDS|LONGEST|WAITS|SEARCH) = .+$", r"\1 = 60.0", rules.read_text(encoding="utf-8"))
+    assert lifted == 4
+    rules.write_text(text, encoding="utf-8", newline="\n")
     return lies
 
 
@@ -90,12 +96,6 @@ def guard(package: Path, world: World, case: Case, account: str, names_it: bool 
     sent = {"command": case.sent} if isinstance(case.sent, str) else case.sent
     return hook(package, world, "git-guard", {"tool_name": case.tool, "tool_input": sent, "cwd": str(world.code / case.folder)},
                 account, names_it, case.has_a_key)
-
-
-def judged(said: Said) -> tuple[int, str, str]:
-    """What the guard says of a call. On a busy machine the search of a commit for tokens gives up after its time, which
-    lets the commit go with a line about that (held in `test_guard_tokens.py`): it judged the call the same."""
-    return (said.code, "", "") if "the commit isn't searched for tokens (it took too long)" in said.err else (said.code, said.out, said.err)
 
 
 def _cut(text: str) -> str:
@@ -194,7 +194,7 @@ def test_a_work_accounts_command_is_refused_when_a_module_it_needs_does_not_load
                     assert said.code == 0 and "the commit isn't searched for tokens (" in said.err, (name, damage, said[:3])
                 else:
                     assert said.code == 2 and "BLOCKED: git-guard doesn't work (" in said.err and REPAIR in said.err, (name, damage, said[:3])
-    assert judged(guard(package, world, case, "tundra")) == judged(whole), "the package is whole again"
+    assert guard(package, world, case, "tundra")[:3] == whole[:3], "the package is whole again"
 
 
 @pytest.mark.parametrize("what", JUDGED)
@@ -211,16 +211,36 @@ def test_the_personal_accounts_command_runs_with_one_line_when_a_module_does_not
             assert json.loads(said.out) == {"systemMessage": lines[0]}, (name, damage)
 
 
-@pytest.mark.parametrize("account", ["tundra", "personal"])
-def test_a_run_that_finds_no_compiled_files_and_may_write_none_judges_as_ever(package, world, tmp_path, monkeypatch, account):
-    """The first run after an install, and each one of a folder that can't be written to: all that a command needs is
-    compiled inside the time that its judgement has."""
+@pytest.fixture
+def fresh(package, tmp_path, monkeypatch) -> Iterator[Path]:
+    """The first run after an install, and each one of a folder that can't be written to: nothing is compiled, and nothing
+    that is compiled stays."""
     monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
-    fresh = tmp_path / "fresh"
-    shutil.copytree(package / "own", fresh / "own", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(package / "own", tmp_path / "fresh" / "own", ignore=shutil.ignore_patterns("__pycache__"))
+    yield tmp_path / "fresh"
+    assert not [*(tmp_path / "fresh").rglob("*.pyc")]
+
+
+@pytest.mark.parametrize("account", ["tundra", "personal"])
+def test_a_run_that_finds_no_compiled_files_and_may_write_none_judges_as_ever(package, fresh, world, account):
     for what, case in JUDGED.items():
-        assert judged(guard(fresh, world, case, account)) == judged(guard(package, world, case, account)), what
-    assert not [*fresh.rglob("*.pyc")]
+        assert guard(fresh, world, case, account)[:3] == guard(package, world, case, account)[:3], what
+
+
+@pytest.mark.speed
+def test_a_run_that_finds_no_compiled_files_is_over_in_the_time_a_judgement_has(fresh, world, a_second, within):
+    """All that a command needs is compiled inside the time that its judgement has. The whole run is held to it, with the
+    start of Python: the best of three."""
+    took, ended = [], {}
+    for what, case in JUDGED.items():
+        runs = []
+        for _ in range(3):
+            began = time.perf_counter()
+            ended[what] = guard(fresh, world, case, "tundra").code
+            runs.append(time.perf_counter() - began)
+        took.append((what, min(runs)))
+    within.each(took, SECONDS * a_second)
+    assert ended == {what: case.work for what, case in JUDGED.items()}
 
 
 @pytest.mark.parametrize("module", [guard_rules, hook_guard, review])
