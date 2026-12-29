@@ -262,6 +262,7 @@ class Ground(Machine):
         """Let time go on, and what was set to happen `later` happen on the way."""
         until = self.elapsed + seconds
         while True:
+            self._waits_for_what_was_held_up()
             step = min(LONG_SLICE if until - self.elapsed > 20 else SLICE, until - self.elapsed)
             self.elapsed += step
             for due, act in [one for one in self.later if one[0] <= self.elapsed]:
@@ -274,6 +275,14 @@ class Ground(Machine):
                 self._goes_on(0, is_last)
             if is_last:
                 return
+
+    def _waits_for_what_was_held_up(self) -> None:
+        """Once nothing is held any more, until the server did what had waited
+        for it: of two that did, one waits for the other's lock, by the walk's
+        clock. No tab waits for what a page sent as it went."""
+        until = time.monotonic() + 6
+        while not self.later and "what waits for a file" in self.working() and time.monotonic() < until:
+            time.sleep(0.003)
 
     def _waits_for_the_switch(self) -> bool:
         """Until the server did all that it can do for the switch by now.
