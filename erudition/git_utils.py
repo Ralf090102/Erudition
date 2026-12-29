@@ -483,7 +483,7 @@ def _open_conflict(vault_path: Path) -> str | None:
     return unfinished(operation) if operation else None
 
 
-def merge_unless_open(vault_path: Path, account: str | None = None) -> Merge:
+def merge_unless_open(vault_path: Path, account: str | None = None, follow_the_lock: Callable[[Path], None] | None = None) -> Merge:
     """Merge what was fetched, unless a conflict or an operation is open in
     the tree. The caller holds the sync lock and has called
     `undo_cut_off_merge`."""
@@ -493,7 +493,7 @@ def merge_unless_open(vault_path: Path, account: str | None = None) -> Merge:
         return Merge("unfinished", in_the_way)
     if not has_upstream(vault_path):
         return Merge("current")
-    return syncing.merge_fetched(vault_path, account)
+    return syncing.merge_fetched(vault_path, account, follow_the_lock)
 
 
 def has_upstream(vault_path: Path) -> bool:
