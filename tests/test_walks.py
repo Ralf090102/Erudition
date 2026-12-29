@@ -1245,6 +1245,7 @@ def test_what_a_server_wrote_down_in_one_try_isnt_read_in_the_next(asks) -> None
 @forks
 def test_no_find_tells_a_code_or_a_secret(asks) -> None:
     """A find is written into a path, and a path into the repo."""
+    asks.anew()
     code, secret = asks.net.codes.shows(), next(iter(asks.net.told))
     said = asks.net.named(f"{code}, {' '.join(code)}, {code[:4]}</span> <span>{code[4:]}, {secret}")
     assert said == ", ".join(["‹the code of another machine›"] * 3 + ["‹a secret›"])
