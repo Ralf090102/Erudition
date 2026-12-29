@@ -1003,7 +1003,7 @@ class Judge:
             self.visits[tab] = machine, self._clock_of(tab)
             self.ledger.rights += ledger.paired(tab, machine, "open")
         elif key == "look for pages":
-            self.syncs[tab] = False
+            self._syncs(tab)
         elif word == "approve":
             self._claim_drafts(tab, "approve", [rest], look)
         elif word == "discard":
@@ -1042,7 +1042,7 @@ class Judge:
         elif key == "access apply":
             self._claim_access(tab)
         elif key in ("sync", "access sync") or key.startswith("sync "):
-            self.syncs[tab] = False
+            self._syncs(tab)
         elif key == "access look":
             self.planned[tab] = [], tab not in self.ticks
         elif re.match(r"tick \S+ \S+ \S+$", key):
@@ -1799,6 +1799,10 @@ class Judge:
 
         self._claim(tab, "apply", "access", r"^Applied", holds, lambda: None if self._access(world.APPROVED) == was else "the approved access changed", rights=ledger.access(tab, here))
 
+    def _syncs(self, tab: int) -> None:
+        self.syncs[tab] = False
+        self.ledger.may(ledger.closes_what_is_approved(tab, "sync", str(self.stage.vault.parent.resolve())))
+
     def _unsynced(self) -> str:
         """What the remote doesn't have, as git tells it."""
         def git(*words: str) -> str:
@@ -1939,7 +1943,7 @@ class Judge:
         if is_quiet:
             self._harms(self.disk())  # a claim is judged by the disk as it is by then, and what it did is its right
             busy = {claim.tab for claim in self.claims} | {number for number, look in looks.items() if look.open or look.toasts}
-            self.ledger.end(lambda right: right.tab in busy or right in self.late)
+            self.ledger.end(lambda right: right.tab in busy or right in self.late or right.verb == "sync" and right.tab in self.syncs)
         for number, look in looks.items():
             self.refusals.setdefault(number, set()).update(text for _, _, text in look.said if text.startswith("Not "))
             (set.add if IS_GONE in look.text else set.discard)(self.no_more.setdefault(number, set()), look.at)

@@ -542,21 +542,27 @@ def is_in_force(held: str, now: Files) -> bool:
 
 def access(tab: int, here: str) -> list[Right]:
     """What the manifest grants the accounts and nothing else of it, the
-    approved access as the manifest has it then, and one rule more for each
-    place of the vault, of the owner's and of T3 Code's that Claude Code may
-    not open for an account. Whether it may open the account's own repo goes
-    with the access, and is the claim's to judge."""
-    closes = re.compile(rf'/permissions/deny/·: "(Read|Edit)\(/{re.escape(here)}/(my-vault|home/\.claude|home/\.t3|{OWN_REPO})/')
-    own = {f'/permissions/deny/·: "{rule}"' for rule in rules(here, OWN_REPO)}
-
+    approved access as the manifest has it then, and the rules that go with it."""
     def is_a_grant(line: str, beside: Lines) -> bool:
         return bool(re.match(r"/accounts/[^/]+/grants\b", line))
+
+    return [Right(tab, "apply", _files(re.escape(MANIFEST)), is_a_grant, is_a_grant), Right(tab, "apply", _files(re.escape(IN_FORCE)), whole=is_in_force),
+            closes_what_is_approved(tab, "apply", here)]
+
+
+def closes_what_is_approved(tab: int, verb: str, here: str) -> Right:
+    """One rule more for each place of the vault, of the owner's and of T3
+    Code's that Claude Code may not open for an account. A sync that brings
+    something writes them too, since a change of access may have come with it.
+    Whether Claude Code may open the account's own repo goes with the access,
+    and is the claim's to judge."""
+    closes = re.compile(rf'/permissions/deny/·: "(Read|Edit)\(/{re.escape(here)}/(my-vault|home/\.claude|home/\.t3|{OWN_REPO})/')
+    own = {f'/permissions/deny/·: "{rule}"' for rule in rules(here, OWN_REPO)}
 
     def is_a_rule(line: str, beside: Lines) -> bool:
         return bool(closes.match(line))
 
-    return [Right(tab, "apply", _files(re.escape(MANIFEST)), is_a_grant, is_a_grant), Right(tab, "apply", _files(re.escape(IN_FORCE)), whole=is_in_force),
-            Right(tab, "apply", _files(r"home/\.claude-[\w-]+/settings\.json"), lambda line, after: line == "/permissions/deny: []" or line in own, is_a_rule)]
+    return Right(tab, verb, _files(r"home/\.claude-[\w-]+/settings\.json"), lambda line, after: line == "/permissions/deny: []" or line in own, is_a_rule)
 
 
 def turned(tab: int, own_report: str = OWN_REPORT) -> list[Right]:

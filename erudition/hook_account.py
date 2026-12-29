@@ -252,8 +252,8 @@ def refresh_deny_rules(vault: Path, account: str | None = None, say=err) -> None
 
 
 def follow_the_lock_unseen(vault: Path) -> None:
-    """The same for a program whose output any account may read. An account
-    that is skipped is for `doctor` to tell."""
+    """The same for a program whose output goes into a file, which any account
+    may read. An account that is skipped is for `doctor` to tell."""
     from erudition import denyrules, manifest
 
     try:
