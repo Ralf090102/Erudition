@@ -1,0 +1,43 @@
+name: moved trial (never merged)
+on:
+  push:
+    branches: [try/v23-moved]
+permissions:
+  contents: read
+jobs:
+  moved:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, python: "3.11", shard: 1, of: 8}
+          - {os: windows-latest, python: "3.11", shard: 2, of: 8}
+          - {os: windows-latest, python: "3.11", shard: 3, of: 8}
+          - {os: windows-latest, python: "3.11", shard: 4, of: 8}
+          - {os: windows-latest, python: "3.11", shard: 5, of: 8}
+          - {os: windows-latest, python: "3.11", shard: 6, of: 8}
+          - {os: windows-latest, python: "3.11", shard: 7, of: 8}
+          - {os: windows-latest, python: "3.11", shard: 8, of: 8}
+          - {os: ubuntu-latest, python: "3.15", shard: 1, of: 3}
+          - {os: ubuntu-latest, python: "3.15", shard: 2, of: 3}
+          - {os: ubuntu-latest, python: "3.15", shard: 3, of: 3}
+    env:
+      SHARD: ${{ matrix.shard }}
+      SHARDS: ${{ matrix.of }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv pip install --system -e . --group dev
+      - name: Temp files on D
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p /d/t
+          printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
+      - shell: bash
+        run: pytest --numprocesses=auto --dist=loadgroup --max-worker-restart=0 --timeout=300 --splits=$SHARDS --group=$SHARD --splitting-algorithm=least_duration
