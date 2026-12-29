@@ -540,15 +540,16 @@ def test_a_note_that_is_just_being_replaced_is_waited_for(vault, monkeypatch, re
     assert vaultscan.Kept(vault).scan().text(rel) == "# a\n"
 
 
-@pytest.mark.own_clock("notes that another program holds cost a look 0.3 s together, and once")
 def test_notes_that_stay_in_use_are_waited_for_together_and_once(vault, monkeypatch):
+    """The first of them takes the whole wait: each later one is tried once."""
     names = ("a.md", "b.md", "c.md")
     for name in names:
         write(vault, name, "# One\n")
     kept, in_use = vaultscan.Kept(vault), InUse(monkeypatch)
     in_use.left = dict.fromkeys(names, float("inf"))
     began = time.perf_counter()
-    assert kept.scan().notes == {} and 0.25 < time.perf_counter() - began < 0.8
+    assert kept.scan().notes == {} and time.perf_counter() - began > 0.25
+    assert sorted(in_use.tried.values())[:2] == [1, 1], in_use.tried
     for in_use.left["b.md"], found in ((float("inf"), []), (0, ["b.md"])):
         in_use.tried.clear()
         assert list(kept.scan().notes) == found and in_use.tried == dict.fromkeys(names, 1)

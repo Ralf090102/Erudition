@@ -28,6 +28,7 @@ import json
 import os
 import random
 import secrets
+import signal
 import subprocess
 import sys
 import tempfile
@@ -114,9 +115,8 @@ class Served:
             [sys.executable, "-P", __file__, "--serve", str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", cwd=folder,
             env={**given, "PYTHONPATH": os.pathsep.join([str(checkout), str(checkout / "tests"), str(REPO / "scripts")]), "HOME": str(folder), "USERPROFILE": str(folder),
                  "LOCALAPPDATA": str(folder), "PYTHONDONTWRITEBYTECODE": "1"})
-        self.told = self._line()
 
-    def _line(self) -> dict[str, Any]:
+    def line(self) -> dict[str, Any]:
         assert self.process.stdout is not None
         line = self.process.stdout.readline()
         if not line:
@@ -128,7 +128,7 @@ class Served:
         assert self.process.stdin is not None
         self.process.stdin.write("now\n")
         self.process.stdin.flush()
-        return self._line()
+        return self.line()
 
     def end(self) -> None:
         assert self.process.stdin is not None
@@ -249,7 +249,7 @@ def replay(checkout: Path, tabs: int, quiet: int, seconds: float) -> str:
     with tempfile.TemporaryDirectory(prefix="tabs-", ignore_cleanup_errors=True) as folder:
         served = Served(Path(folder).resolve(), checkout)
         try:
-            told = served.told
+            told = served.line()
             them = [Tab(told["port"], told["keys"][n % THREADS], f"thread-{n % THREADS}") for n in range(tabs)]
             for tab in them:
                 for topic in tab.topics:
@@ -281,6 +281,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if not 0 <= args.quiet <= args.tabs or args.tabs < 1:
         parser.error("--quiet is at most --tabs")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("ended"))
     print(hook_speed.machine(), flush=True)
     try:
         print(replay(args.version_of.resolve(), args.tabs, args.quiet, args.seconds), flush=True)

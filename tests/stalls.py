@@ -24,7 +24,9 @@ A test with a mark of `LEFT_OUT` gets nothing of all this. A red test says its s
 plays it again. Two threads can still swap places from one run to the next, so it isn't bound to fall each time.
 
 What it doesn't see: a pause inside a program that a test starts, hooks among them. The one exception is the walks' own
-server (`scripts/walks/child.py`), which is told the seed and the test, and writes its pauses down (`for_a_process`)."""
+server (`scripts/walks/child.py`), which is told the seed and the test, and writes its pauses down (`for_a_process`).
+Nor does a sleep or a read from a socket get one. And a thread that one test leaves behind takes its pauses out of the
+next one's: a place that has nothing to do with the test that fell may be such a thread's."""
 
 from __future__ import annotations
 
