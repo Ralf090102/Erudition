@@ -983,7 +983,9 @@ def test_another_branch_that_is_damaged_keeps_no_note_from_its_push(env, synced,
     _git(vault, "branch", "-q", "-u", "origin/main")
     lost = _git(vault, "rev-parse", "HEAD~1").stdout.strip()
     _git(vault, "checkout", "-q", "main")
-    (vault / ".git/objects" / lost[:2] / lost[2:]).unlink()
+    damaged = vault / ".git/objects" / lost[:2] / lost[2:]
+    damaged.chmod(0o600)
+    damaged.unlink()
     asked = ["git", "-C", str(vault), "for-each-ref", "--format=%(upstream:track)", "refs/heads"]
     assert subprocess.run(asked, capture_output=True).returncode != 0
     _write(vault / "01-Projects/Tundra/new.md", "x\n")
