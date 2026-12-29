@@ -29,7 +29,25 @@ three cases side by side, three times:
 | 17 of them quiet | 10.6, 10.5, 10.9% | 10.6% | 38%, target 40 |
 | all quiet | 6.9, 6.9, 7.5% | 6.9% | 25%, target 25 |
 
-The Mac's numbers are taken at night, when nothing else runs on it.
+The same on the Mac on 2026-12-30 at 02:00, nothing else running, load 1.7 to 2.9. In the second round 0.25.0's server
+played beside them, whose tabs are never quiet:
+
+| | First round | Second round | Middle one of six |
+|---|---|---|---|
+| 0.25.0, 18 tabs | | 10.3, 12.2, 10.3% | 10.3% (of three) |
+| 0.26.0, 18 tabs, all used | 10.7, 10.0, 10.7% | 10.5, 9.4, 8.9% | 10.2% |
+| 17 of them quiet | 4.7, 4.7, 4.8% | 3.8, 3.9, 3.6% | 4.3% |
+| all quiet | 3.0, 2.7, 3.0% | 2.8, 2.5, 2.5% | 2.8% |
+
+| Share | First round | Second round | Target |
+|---|---|---|---|
+| 17 quiet, of 18 used ones of 0.26.0 | 44% | 40.4% | 40%: **missed** |
+| all quiet, of the same | 28% | 27% | 25%: **missed** |
+| 17 quiet, of 0.25.0's 18 beside them | | 37% | |
+| all quiet, of 0.25.0's 18 beside them | | 24% | |
+
+So the check as it is written is missed by 0 to 4 and by 2 to 3 points. The plan's first targets for the Mac, 20% of a core
+with one page used and 12% with none, are met: 4 to 5% and 3%.
 
 ## Page checks
 
