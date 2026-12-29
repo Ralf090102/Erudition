@@ -707,11 +707,17 @@ def test_a_stop_a_repo_stop_and_the_program_at_once_lose_nothing(two):
             out, err = one.communicate(timeout=120)
             assert (one.returncode, json.loads(out or "{}"), err) == (0, {}, ""), n
         assert not (two.vault / ".git/index.lock").exists()
+        if n % 5 == 0:
+            listed = subprocess.run(["tasklist"], capture_output=True, text=True).stdout.lower() if os.name == "nt" else ""
+            files = sum(1 for _ in two.tmp.rglob("*"))
+            sys.__stderr__.write(f"round {n} at {time.monotonic() - _BEGAN:.0f} s; python {listed.count('python')}, git {listed.count('git')}, all {listed.count(chr(10))}, files {files}, hints {len(list((two.vault / '.erudition/hints').iterdir()))}\n")
+            sys.__stderr__.flush()
     assert two.stop() == ""
     assert two.is_level()
     assert sorted(said_by_git(two.remote, "show", f"main:{TODAY}").splitlines()) == sorted(["## Log", *lines])
 
 
+_BEGAN = time.monotonic()
 MOMENTS = int(os.environ.get("CATCHUP_MOMENTS", "4"))
 """50 were played once on each system (specs/v23/evidence)."""
 
