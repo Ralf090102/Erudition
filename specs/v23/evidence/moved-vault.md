@@ -40,16 +40,16 @@ hook and place, `test_no_hook_makes_a_vault_that_was_moved`: 24 cases, of which 
 
 | Check | Result |
 |---|---|
-| The whole suite on the Mac | 18,882 passed, 194 skipped |
-| The whole suite on GitHub's Windows (3.11) and Linux (3.15) | green but for two tests that name the trial's own workflow file |
+| The whole suite on the Mac | 18,884 passed, 194 skipped; 9 red by one fault of the fixes below (Home read a file that it didn't name), cured, and their files green since |
+| The whole suite on GitHub's Windows (3.11) and Linux (3.15), after that cure | green but for two tests that name the trial's own workflow file |
 | Page checks | 629 of 629, one of them new |
 | `ruff`, `mypy` | clean |
 
 ## The reader's findings
 
 A fresh reader found no way in which the vault is made again or a write is said that wasn't done: the vault was moved
-before each file-system event of six tools, the inbox and the objectives, 162 moments. "Ship with fixes", all fixed, each
-with a test that was red before:
+before each file-system event of six tools, the inbox and the objectives, 162 moments. "Ship with fixes": all are fixed,
+and all but the README's have a test that was red before:
 
 1. The copy's server took over the first vault's door: the switch and the pairings had been copied, so it opened a door of
    its own for them and took the first one's entry from Tailscale. Before, a copy never had a server of its own.
