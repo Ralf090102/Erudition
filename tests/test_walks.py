@@ -34,7 +34,7 @@ from test_ui_server import OWN_PORTS, _own_doors, listed, routes_in_the_code
 sys.path.append(str(Path(__file__).resolve().parent.parent / "scripts"))
 
 from erudition import ui  # noqa: E402
-from walks import around, ledger, processes, run, world  # noqa: E402
+from walks import around, child, ledger, processes, run, world  # noqa: E402
 from walks.finding import WHOLE, Finding, from_here, is_it, save, shorten, without  # noqa: E402
 from walks.mapping import Map, title  # noqa: E402
 from walks.ground import Ground, Lost  # noqa: E402
@@ -1265,6 +1265,32 @@ def test_a_silent_tailscale_is_waited_for_by_the_walks_clock(asks, owner) -> Non
     assert "didn't answer" in said["why"] and asks.elapsed - began >= 5 and time.monotonic() - real < 10
 
 
+def test_what_the_walk_holds_is_let_go_by_its_clock_alone(tmp_path, monkeypatch) -> None:
+    """A page took two seconds to load beside a held file, and the server gave up on the file before the walk let it go
+    (CI, 2026-12-29). A lock that nobody lets go is still given up after a while."""
+    place, real = tmp_path / "clock", [100.0]
+
+    def told(since: float, holds: int) -> None:
+        with place.open("r+b") as clock:
+            clock.write(child.CLOCK.pack(since, since, holds, holds))
+
+    place.write_bytes(bytes(child.CLOCK.size))
+    monkeypatch.setattr(child.time, "monotonic", lambda: real[0])
+    says = child.Deadlines(child.Clock(place))
+
+    def goes_on(seconds: float, *then: float) -> float:
+        before = says()
+        real[0] += seconds
+        if then:
+            told(*then)
+        return round(says() - before, 2)
+
+    assert goes_on(0.4) == 0 and goes_on(3) == 2.9, "nothing is held: after half a second the machine's time counts"
+    assert goes_on(0, 1, 1) == 1 and goes_on(60) == 0, "something is held"
+    assert goes_on(60, 5, 1) == 4 and goes_on(60, 6, 0) == 1, "it is let go, and what the machine took until then is forgotten"
+    assert goes_on(3) == 2.5
+
+
 @forks
 def test_files_written_at_the_same_moment_dont_sweep_each_other_away(tmp_path) -> None:
     """A walk dates each file by its own clock just before the rename. Months
@@ -1276,7 +1302,7 @@ from pathlib import Path
 from walks import child
 from erudition import dailynote
 folder = Path(sys.argv[1])
-(folder / "clock").write_bytes(child.CLOCK.pack(0, 0, 0))
+(folder / "clock").write_bytes(child.CLOCK.pack(0, 0, 0, 0))
 child.move_the_clock(child.Clock(folder / "clock"), dt.datetime(2026, 3, 10, tzinfo=dt.timezone.utc))
 failed = []
 def write(name):

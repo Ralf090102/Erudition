@@ -993,8 +993,7 @@ def written_and_held(stage: Stage, n: int) -> Did | None:
 
 def _hold(stage: Stage, path: Path, n: int) -> None:
     stage.hold(path, True)
-    stage.patience = 60
-    stage.later.append((stage.elapsed + holds_for(n), lambda: stage.hold(path, False)))
+    stage.lets_go_after(holds_for(n), lambda: stage.hold(path, False))
 
 
 def vault_locked(stage: Stage, n: int) -> Did | None:
@@ -1003,8 +1002,7 @@ def vault_locked(stage: Stage, n: int) -> Did | None:
     if lock.exists():
         return None
     lock.write_text(f"{os.getpid()}\n", encoding="utf-8")
-    stage.patience = 60
-    stage.later.append((stage.elapsed + holds_for(n), lambda: lock.unlink(missing_ok=True)))
+    stage.lets_go_after(holds_for(n), lambda: lock.unlink(missing_ok=True))
     return ()
 
 

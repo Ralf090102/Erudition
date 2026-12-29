@@ -10,7 +10,6 @@ import json
 import os
 import signal
 import socket
-import struct
 import subprocess
 import sys
 import threading
@@ -22,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from walks import holds, tailnet, world
-from walks.child import TAILNET
+from walks.child import CLOCK, TAILNET
 
 HERE = Path(__file__).resolve().parent
 PATIENCE = 8000
@@ -225,7 +224,7 @@ class Ground(Machine):
 
     def __init__(self, root: Path, first_port: int, has_tailscale: bool = True):
         self.first_port = first_port
-        (root / "clock").write_bytes(bytes(24))
+        (root / "clock").write_bytes(bytes(CLOCK.size))
         holds.in_this_process()
         self.elapsed = self.jumped = 0.0
         self.later = []
@@ -241,8 +240,8 @@ class Ground(Machine):
         self.net.anew()
         self.begins()
         self.elapsed = self.jumped = 0.0
-        self._tell_time()
         self.later.clear()
+        self._tell_time()
         self.patience = PATIENCE
         self.start()
 
@@ -258,16 +257,23 @@ class Ground(Machine):
         while True:
             step = min(LONG_SLICE if until - self.elapsed > 20 else SLICE, until - self.elapsed)
             self.elapsed += step
-            self._tell_time()
             for due, act in [one for one in self.later if one[0] <= self.elapsed]:
                 self.later.remove((due, act))
                 act()
+            self._tell_time()
             is_last = self.elapsed >= until - 1e-9
             self._goes_on(step, is_last)
             if self.patience < PATIENCE and self._waits_for_the_switch():
                 self._goes_on(0, is_last)
             if is_last:
                 return
+
+    def lets_go_after(self, seconds: float, act: Callable[[], None]) -> None:
+        """`act` lets go of what the walk holds from now on. An answer that
+        waits for it needs the walk's time, so no tab waits long for one."""
+        self.patience = 60
+        self.later.append((self.elapsed + seconds, act))
+        self._tell_time()
 
     def _waits_for_the_switch(self) -> bool:
         """Until the server did all that it can do for the switch by now.
@@ -307,7 +313,7 @@ class Ground(Machine):
 
     def _tell_time(self) -> None:
         with open(self.root / "clock", "r+b") as clock:
-            clock.write(struct.pack("ddd", self.elapsed, self.elapsed + self.jumped, float(len(holds.OWN))))
+            clock.write(CLOCK.pack(self.elapsed, self.elapsed + self.jumped, len(holds.OWN), len(self.later)))
 
     def settle(self, seconds: float = 0.0) -> None:
         """Until nothing is on its way and the server has nothing to do."""
