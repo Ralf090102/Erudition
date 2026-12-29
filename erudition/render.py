@@ -24,6 +24,7 @@ import datetime as dt
 import json
 import re
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -547,9 +548,10 @@ def _hot_spots(vault: Path, projects: list[Entry], today: dt.date, fn) -> list[t
     return [(p.name, repos[str(p.repo_path)]) for p in projects]
 
 
-def dashboard_is_stale(vault: Path, interface: Interface) -> bool:
+def dashboard_is_stale(vault: Path, interface: Interface, mtimes: Mapping[str, float] | None = None) -> bool:
     """True when a vault `.md` outside `.erudition/`, the archive and the
-    rendered files is newer than the Dashboard (or there is none yet)."""
+    rendered files is newer than the Dashboard (or there is none yet), by
+    `mtimes` or by a look at each file."""
     try:
         rendered = (Path(vault) / interface.render.dashboard).stat().st_mtime
     except OSError:
@@ -558,6 +560,6 @@ def dashboard_is_stale(vault: Path, interface: Interface) -> bool:
     archive = interface.folders.archive.strip("/") + "/"
     return any(
         mtime > rendered
-        for rel, mtime in lint.file_mtimes(vault).items()
+        for rel, mtime in (lint.file_mtimes(vault) if mtimes is None else mtimes).items()
         if rel.endswith(".md") and rel not in skip and not rel.startswith(archive)
     )

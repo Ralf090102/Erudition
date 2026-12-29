@@ -5,10 +5,11 @@ import json
 import os
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
-from erudition import git_utils, hooks, render
+from erudition import git_utils, hooks, lint, render
 from erudition.interface import load_interface
 from erudition.manifest import load_manifest
 from erudition.render import render_dashboard
@@ -379,6 +380,37 @@ def test_stop_after_a_note_changes_rerenders(hook_env, capsys):
     _hook(capsys, "stop")
 
     assert "| building | changed |" in dashboard.read_text(encoding="utf-8")
+
+
+ALPHA = "01-Projects/Alpha/Alpha.md"
+
+
+def test_a_stop_reads_each_note_once_for_lint_and_the_dashboard(hook_env, capsys, monkeypatch):
+    _hook(capsys, "session-start")
+    _write(hook_env, ALPHA, _project(objectives="### Now\n- [ ] changed\n"))
+    read, read_text = [], Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda path, *a, **k: read.append(path.name) or read_text(path, *a, **k))
+
+    _hook(capsys, "stop")
+
+    assert "| building | changed |" in (hook_env / "Dashboard.md").read_text(encoding="utf-8")
+    assert read.count("Alpha.md") == 1
+
+
+def test_a_note_that_changes_after_lint_read_it_is_in_the_dashboard(hook_env, capsys, monkeypatch):
+    _hook(capsys, "session-start")
+    _write(hook_env, ALPHA, _project(objectives="### Now\n- [ ] changed\n"))
+    linted = lint.stop_check
+
+    def another_session_writes_after(*args, **kwargs):
+        said = linted(*args, **kwargs)
+        _write(hook_env, ALPHA, _project(objectives="### Now\n- [ ] changed again\n"))
+        return said
+
+    monkeypatch.setattr(lint, "stop_check", another_session_writes_after)
+    _hook(capsys, "stop")
+
+    assert "| building | changed again |" in (hook_env / "Dashboard.md").read_text(encoding="utf-8")
 
 
 def test_stop_dashboard_failure_goes_to_stderr(hook_env, capsys, monkeypatch):

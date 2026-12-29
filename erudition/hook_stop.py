@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import dataclasses
 import os
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from erudition import access, git_utils, hook_account
 from erudition.config import configured_vault_path, from_project_folder
@@ -15,6 +17,9 @@ from erudition.hook_account import (
 from erudition.manifest import ManifestError, host_key
 from erudition.syncing import _access_hold, _daily_problems
 from erudition.vault import Vault
+
+if TYPE_CHECKING:
+    from erudition.lint import VaultScan
 
 
 def _sync_vault_memory(config, hook_input: dict | None) -> tuple[bool, str]:
@@ -113,23 +118,29 @@ def _commit_and_push(config, manifest) -> list[str]:
     return held or git_utils.sync_at_stop(config.vault_path)
 
 
-def _lint_at_stop(config) -> str | None:
+def _lint_at_stop(config, share: Callable[[VaultScan], object]) -> str | None:
     """Lint the vault when it changed; a message for new findings in changed
-    files, else None."""
+    files, else None. What it read goes to `share`."""
     from erudition import lint
 
     vault = Vault.of(config)
     interface = vault.interface
-    return lint.stop_check(config.vault_path, interface, reach=lint.Reach.of(vault)) if interface else None
+    return lint.stop_check(config.vault_path, interface, reach=lint.Reach.of(vault), share=share) if interface else None
 
 
-def _dashboard_at_stop(config) -> None:
-    """Re-render the Dashboard when a note changed since the last render."""
-    from erudition import render
+def _dashboard_at_stop(config, read: VaultScan | None) -> None:
+    """Re-render the Dashboard when a note changed since the last render,
+    from what lint `read` when no file changed since."""
+    from erudition import lint, render
 
-    interface = Vault.of(config).interface
-    if interface is not None and render.dashboard_is_stale(config.vault_path, interface):
-        render.write_dashboard(config.vault_path, interface, Vault.of(config).manifest, host_key())
+    vault = Vault.of(config)
+    interface = vault.interface
+    if interface is None:
+        return
+    mtimes = lint.file_mtimes(config.vault_path)
+    if render.dashboard_is_stale(config.vault_path, interface, mtimes):
+        model = render.build_model(config.vault_path, interface, vault.manifest, read if read and read.files == mtimes else None)
+        render.write_dashboard(config.vault_path, interface, vault.manifest, host_key(), model)
 
 
 def personal_stop(hook_input: dict) -> dict:
@@ -154,10 +165,11 @@ def personal_stop(hook_input: dict) -> dict:
         synced = attempt("memory sync failed", _sync_vault_memory, config, hook_input)
         if synced and not synced[0]:
             say(synced[1])
-        message = attempt("lint skipped", _lint_at_stop, config)
+        read: list[VaultScan] = []
+        message = attempt("lint skipped", _lint_at_stop, config, read.append)
         if message:
             lines.append(message)
-        attempt("dashboard render skipped", _dashboard_at_stop, config)
+        attempt("dashboard render skipped", _dashboard_at_stop, config, next(iter(read), None))
         refresh_deny_rules(config.vault_path, say=say)
         _git_sync_at_stop(config, say)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
