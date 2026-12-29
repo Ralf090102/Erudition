@@ -432,7 +432,7 @@ def test_stop_keeps_the_lines_it_gathered_when_it_crashes(vault, capsys, monkeyp
 
     manifest(vault, sync=True)
     (vault / "Memory").rmdir()
-    monkeypatch.setattr(git_utils, "is_git_repo", boom)
+    monkeypatch.setattr(git_utils, "git_folder", boom)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
     _, payload, err = run(capsys, "stop")
     assert payload["systemMessage"].splitlines() == [

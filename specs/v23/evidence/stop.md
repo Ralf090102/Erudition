@@ -55,6 +55,22 @@ gone now fails the `git diff`; only then is git asked for the upstream, to tell 
 `test_scoped_stop_says_that_the_access_files_are_unsure_when_the_upstream_cannot_be_compared` holds the other failure: an
 upstream whose commit isn't in the repo.
 
+## On the PC, 2026-12-29
+
+Windows 11, 12 cores, Python 3.15: 0.25.0 and this build in turns, one changed note, a vault of 1,000
+notes, medians with the fastest and the slowest. The remote on the same disk was measured 15 times each with the machine 12% busy, the
+one that answers after 1.1 s 8 times each at 5%.
+
+| Remote | Account | 0.25.0 | This build | Share |
+|---|---|---|---|---|
+| same disk | the owner's | 1238 ms (1210 to 1282) | 902 ms (885 to 912) | 72.9% |
+| same disk | a work account | 981 ms (950 to 1363) | 718 ms (686 to 809) | 73.2% |
+| after 1.1 s | the owner's | 1275 ms (1260 to 1454) | 935 ms (908 to 1147) | 73.3% |
+| after 1.1 s | a work account | 1039 ms (1009 to 1360) | 746 ms (720 to 1077) | 71.8% |
+
+The target is 75% at most. A run before it, with other work on the machine, gave 72.8, 71.7, 72.7 and 68.8%.
+Starts of the same build beside 0.25.0: 88% and 79% with the remote on the same disk, 39% and 32% with the slow one.
+
 ## A repo that never answers, and Ctrl-C (check 2), and as many at once as there are cores (check 7)
 
 Tests in `tests/test_denyrules.py`, each seen red on a broken variant: `test_a_repo_whose_git_never_answers_costs_its_own_time_and_no_other_answer`

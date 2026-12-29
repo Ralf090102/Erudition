@@ -414,6 +414,58 @@ def test_a_failed_fetch_is_told_once_by_each_session_until_it_works_again(two, n
     assert two.tells(ONE).startswith(IN_THE_REPO + "git fetch failed: "), "it had worked in between"
 
 
+def test_a_failure_is_told_once_to_a_session_whose_start_kept_nothing(two, network):
+    """It began before the upgrade, or `repo-start` had nothing to do for it. No merge was written down yet."""
+    network.broken = True
+    _behind_a_start(two)
+    two.started.add(ONE)
+    assert two.tells(ONE).startswith(IN_THE_REPO + "git fetch failed: ")
+    assert two.tells(ONE) == ""
+
+
+@pytest.mark.parametrize("at", ["the next failure", "a message"])
+def test_a_failure_that_cant_be_read_for_a_moment_isnt_told_anew(two, network, held, at):
+    """Another program has the file open, as Windows' virus scanner does."""
+    two.start(session_id=ONE)
+    network.broken = True
+    two.behind.play()
+    assert two.tells(ONE).startswith(IN_THE_REPO + "git fetch failed: ")
+    held.add("fetch.json")
+    if at == "a message":
+        assert two.tells(ONE) == ""
+    else:
+        _behind_a_start(two)
+    held.clear()
+    assert two.tells(ONE) == ""
+
+
+def test_a_session_whose_state_cant_be_read_for_a_moment_is_told_at_the_next_message(two, held):
+    """Taken for a session that was never looked at, it would never hear of what came in."""
+    two.start(session_id=ONE)
+    [state] = two.states
+    two.behind.play()
+    two.pushed(DIARY, "# Diary\n\nOne more.\n")
+    _behind_a_start(two)
+    held.add(state.name)
+    assert two.tells(ONE, "planning") == ""
+    held.clear()
+    assert two.tells(ONE, "planning") == f"Pulled 1 commit into the vault since this session began.\n{PLANNING}"
+    assert two.tells(ONE, "planning") == ""
+
+
+@pytest.mark.parametrize("merger", ["a Stop", "the page's Sync"])
+def test_a_merge_that_failed_is_over_with_the_next_that_works(two, merger):
+    """Also once the remote is ahead again."""
+    two.start(session_id=ONE)
+    two.behind.play()
+    arrivals.keep(two.vault, "merge", "⚠️ git sync skipped: a git command timed out")
+    two.pushed("02-Areas/one.md")
+    MERGERS[merger](two)
+    two.pushed("02-Areas/two.md")
+    git(two.vault, "fetch", "-q")
+    assert two.tells(ONE) == "Pulled 1 commit into the vault since this session began."
+
+
 def test_a_conflict_is_told_in_todays_words(two):
     two.start(session_id=ONE)
     _conflict(two)
@@ -559,6 +611,15 @@ def test_a_zone_that_was_taken_is_closed_as_soon_as_the_lock_came_in(two, capsys
     two.monkeypatch.setenv("ERUDITION_SCOPE", "acme")
     server = importlib.reload(importlib.import_module("erudition.server"))
     assert "Refused" in server.read_note("01-Projects/my-app/my-app.md")
+
+
+def test_the_pages_sync_names_no_accounts_rules_where_the_server_writes(two, capsys):
+    """Any account may have started the server, and reads there what it says."""
+    two.took_the_zone()
+    capsys.readouterr()
+    _by_the_pages_sync(two)
+    assert "code/App/**" in two.acmes_settings.read_text(encoding="utf-8")
+    assert capsys.readouterr() == ("", "")
 
 
 def test_a_start_that_waited_for_anothers_merge_shows_nothing_of_a_zone_it_took(two, monkeypatch):
