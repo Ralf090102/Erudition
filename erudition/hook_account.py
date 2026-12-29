@@ -251,6 +251,19 @@ def refresh_deny_rules(vault: Path, account: str | None = None, say=err) -> None
         err(access.shown(f"deny rule {'added' if change.added else 'removed'} for {change.account}: {change.rule}"))
 
 
+def follow_the_lock_unseen(vault: Path) -> None:
+    """The same for a program whose output any account may read. An account
+    that is skipped is for `doctor` to tell."""
+    from erudition import denyrules, manifest
+
+    try:
+        lock = access.load_lock(vault)
+        if isinstance(lock, access.AccessTable):
+            denyrules.follow_the_lock(vault, lock, manifest.host_key())
+    except Exception as exc:  # noqa: BLE001
+        err(f"deny rules not refreshed: {type(exc).__name__}")
+
+
 def active_scope(requested: str | None, hook_input: dict, surface: str) -> str | None:
     """The scope hook `surface` runs as (None: personal), decided by the
     account it runs under (access.current_account) and narrowed by

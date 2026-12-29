@@ -18,7 +18,7 @@ import own_temp
 
 REPO = Path(__file__).resolve().parent.parent
 RUN = """\
-import subprocess, sys, types
+import subprocess, sys, time, types
 from pathlib import Path
 from unittest.mock import MagicMock
 for name in ("playwright", "playwright.sync_api", "axe_playwright_python", "axe_playwright_python.sync_playwright"):
@@ -51,8 +51,9 @@ def like_a_repo(vault):
 with ui_check.world(MagicMock()) as site:
     s = site(like_a_repo)
     print(s.link.split(":")[2].split("/")[0], flush=True)
-    if sys.argv[2] == "it is ended":
-        sys.stdin.read()
+    # platform: a Ctrl-C that comes in the instant before a read begins is noticed only when the read is over, which it never is.
+    while sys.argv[2] == "it is ended":
+        time.sleep(0.05)
     if sys.argv[2] == "a git still writes":
         subprocess.Popen([sys.executable, "-c", LATE, str(s.vault)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     if sys.argv[2] == "a check fails":
