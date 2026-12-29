@@ -11,8 +11,8 @@ from __future__ import annotations
 from playwright.sync_api import CDPSession
 from ui_check import *  # noqa: F403
 from ui_checks.machines import DESK, GO_BACK, LAPTOP, at_the_laptop
-from ui_checks.settings import approve_all, manifest_of
-from ui_checks.shell import bar, loads, settled, without_a_server
+from ui_checks.settings import appearance_tab, approve_all, manifest_of
+from ui_checks.shell import OTHER, StandIn, bar, loads, settled, without_a_server
 from ui_checks.views import Installed, ready
 
 ASKS, PINGS, PROOFS = "/api/changes", "/api/ping", "/api/hello"
@@ -57,6 +57,21 @@ def left_alone(page: Page, minutes: float = 5.5) -> Page:
     assert not passes(page, 5)[ASKS], "the page isn't quiet"
     between_two_questions(page)
     return page
+
+
+def gets_quiet_after(page: Page, ends: Callable[[], object], what: str) -> None:
+    """Six minutes on it still asks once a second. Five minutes after what was unfinished `ends` it no longer does."""
+    page.clock.fast_forward(6 * 60_000)
+    page.wait_for_timeout(300)
+    assert is_used(page), what
+    ends()
+    passes(page, 8)
+    page.clock.fast_forward(4 * 60_000)
+    assert is_used(page), f"{what}: quiet before five minutes went by"
+    page.clock.fast_forward(60_000)
+    page.wait_for_timeout(300)
+    between_two_questions(page)
+    assert not passes(page, 5)[ASKS], f"{what}: it never gets quiet"
 
 
 def asks_at_once(page: Page) -> None:
@@ -171,19 +186,6 @@ def check_a_page_with_something_unfinished_isnt_quiet(site: Callable[..., Site])
     settled(page)
     page.evaluate(LISTENS)
 
-    def goes_on_until(ends: Callable[[], object], what: str) -> None:
-        page.clock.fast_forward(6 * 60_000)
-        page.wait_for_timeout(300)
-        assert is_used(page), what
-        ends()
-        passes(page, 8)
-        page.clock.fast_forward(4 * 60_000)
-        assert is_used(page), f"{what}: quiet before five minutes went by"
-        page.clock.fast_forward(60_000)
-        page.wait_for_timeout(300)
-        between_two_questions(page)
-        assert not passes(page, 5)[ASKS], f"{what}: it never gets quiet"
-
     said: dict[str, object] = {"sync": {"state": "syncing"}}
     answers(page, "/api/home", lambda home: home.update(said))
     page.route("**/api/sync", lambda route: route.fulfill(json=said))
@@ -191,13 +193,13 @@ def check_a_page_with_something_unfinished_isnt_quiet(site: Callable[..., Site])
     page.evaluate("import('/sync.js').then(sync => document.querySelector('#app').append(sync.syncLine({state: 'synced', at: new Date().toISOString()}, 'played')))")
     page.locator("[data-k=played]").click()
     go(page, "#/thread")  # Home itself looks again while it shows a sync
-    goes_on_until(lambda: (said.update(sync={"state": "synced", "at": "2026-03-10T09:00:00Z"}), log_line(s, "Synced")), "a sync")
+    gets_quiet_after(page, lambda: (said.update(sync={"state": "synced", "at": "2026-03-10T09:00:00Z"}), log_line(s, "Synced")), "a sync")
     go(page, "#/")
 
     page.route("**/api/refresh", lambda route: route.fulfill(json={**route.fetch().json(), **said}))
     said.update(doctor_running=True)
     page.get_by_role("button", name="Refresh").click()
-    goes_on_until(lambda: said.update(doctor_running=False), "doctor's run")
+    gets_quiet_after(page, lambda: said.update(doctor_running=False), "doctor's run")
 
     page.route("**/api/compact", lambda route: route.fulfill(json={"asked": True}))
     go(page, "#/thread")
@@ -209,7 +211,7 @@ def check_a_page_with_something_unfinished_isnt_quiet(site: Callable[..., Site])
 
     go(page, "#/thread")
     page.get_by_role("button", name="Add an objective").click()
-    goes_on_until(lambda: page.keyboard.press("Escape"), "an open edit")
+    gets_quiet_after(page, lambda: page.keyboard.press("Escape"), "an open edit")
 
     held: list[Route] = []
     page.route("**/api/capture", held.append)
@@ -217,10 +219,19 @@ def check_a_page_with_something_unfinished_isnt_quiet(site: Callable[..., Site])
     page.locator("#capture-text").press("Enter")
     page.clock.run_for(6_100)
     soon(page, lambda: bool(held))
-    page.clock.fast_forward(6 * 60_000)
-    assert is_used(page), "a line on its way"
-    page.unroute("**/api/capture")
-    held[-1].continue_()
+
+    def arrives() -> None:
+        page.unroute("**/api/capture")
+        for route in held:
+            with suppress(PlaywrightError):  # the page gave this one up and asked again
+                route.continue_()
+
+    gets_quiet_after(page, arrives, "a line on its way")
+
+    go(page, "#/settings/appearance")
+    field = page.get_by_label("Accent as a hex colour")
+    field.fill("#84")
+    gets_quiet_after(page, lambda: field.fill(""), "a field that is half filled in")
 
 
 def check_a_page_that_saw_an_install_begin_isnt_quiet(site: Callable[..., Site]) -> None:
@@ -228,10 +239,10 @@ def check_a_page_that_saw_an_install_begin_isnt_quiet(site: Callable[..., Site])
     page = here.tab("#/")
     page.evaluate(LISTENS)
     page.evaluate("sessionStorage.setItem('installing', '99.0.0')")
-    answers(page, "/api/home", lambda home: home["update"].update(state="installing", to="99.0.0"))
-    page.clock.fast_forward(6 * 60_000)
-    page.wait_for_timeout(300)
-    assert is_used(page)
+    said = {"state": "installing", "to": "99.0.0"}
+    answers(page, "/api/home", lambda home: home["update"].update(said))
+    log_line(here.s, "Greased the tins")
+    gets_quiet_after(page, lambda: (said.update(state="failed"), log_line(here.s, "Weighed the flour")), "an install")
 
 
 SECRETS = re.compile("Garden|Bakery|Oven|seeds|beds", re.IGNORECASE)
@@ -291,6 +302,13 @@ def check_a_quiet_tab_ends_with_its_login_and_its_account(site: Callable[..., Si
     s.trouble[:] = [text for text in s.trouble if "403" not in text]
 
 
+def narrows(vault: Path) -> None:
+    """The owner takes everything from `acme` but the recipes."""
+    manifest = manifest_of(vault)
+    manifest.write_text(re.sub("^grants = .*$", 'grants = [{ zone = "shared/recipes", allow = ["read"] }]', manifest.read_text(encoding="utf-8"), count=1, flags=re.MULTILINE), encoding="utf-8")
+    approve_all(vault)
+
+
 def check_a_quiet_tab_of_an_account_loses_at_once_what_its_account_loses(site: Callable[..., Site]) -> None:
     """The word of its rights comes with the ping: it doesn't wait for a quarter of the minute."""
     s = site(shop, page_world)
@@ -299,10 +317,67 @@ def check_a_quiet_tab_of_an_account_loses_at_once_what_its_account_loses(site: C
     bakery.wait_for()
     settled(theirs)
     left_alone(theirs)
-    manifest = manifest_of(s.vault)
-    manifest.write_text(re.sub("^grants = .*$", 'grants = [{ zone = "shared/recipes", allow = ["read"] }]', manifest.read_text(encoding="utf-8"), count=1, flags=re.MULTILINE), encoding="utf-8")
-    approve_all(s.vault)
+    narrows(s.vault)
     bakery.wait_for(state="detached", timeout=WITHIN)
+
+
+def check_narrowed_rights_show_although_an_answer_is_lost(site: Callable[..., Site]) -> None:
+    """The page can't reload, since a message offers to undo something, and the first document that it asks for then is
+    lost: it asks on as if it were used."""
+    s = site(shop, page_world)
+    theirs = s.open(s.new_link("acme"))
+    bakery = theirs.locator("#rail .projects a", has_text="Bakery")
+    bakery.wait_for()
+    settled(theirs)
+    theirs.evaluate("document.querySelector('#toasts').append(Object.assign(document.createElement('button'), {textContent: 'Undo'}))")
+    left_alone(theirs)
+    lost: list[Route] = []
+
+    def loses_one(route: Route) -> None:
+        lost.append(route)
+        route.abort() if len(lost) == 1 else route.continue_()
+
+    theirs.route("**/api/home*", loses_one)
+    narrows(s.vault)
+    soon(theirs, lambda: bool(lost))
+    passes(theirs, 6)
+    assert not bakery.count(), "it waits for the next quarter of the minute"
+    s.trouble[:] = [text for text in s.trouble if "ERR_FAILED" not in text]
+
+
+def check_another_program_that_says_yes_to_a_ping_is_noticed_and_gets_no_key(site: Callable[..., Site]) -> None:
+    """Its answer has this version and a wrong proof."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    s.page.close()
+    settled(page)
+    left_alone(page)
+    s.kill()
+    theirs = StandIn(int(s.origin.rsplit(":", 1)[1]))
+    try:
+        passes(page, 4)
+        bar(page, OTHER).wait_for(timeout=WITHIN)
+        assert ("/api/ping", False) in theirs.asked and not theirs.got_a_key(), theirs.asked
+    finally:
+        theirs.close()
+    without_a_server(s)
+
+
+def check_a_touch_waits_for_no_ping(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+    left_alone(page)
+    held: list[Route] = []
+    page.route("**/api/ping", held.append)
+    page.clock.run_for(2_000)
+    soon(page, lambda: bool(held))
+    page.evaluate("window.asks.length = 0")
+    page.mouse.move(310, 310)
+    asks_at_once(page)
+    for route in held:
+        with suppress(PlaywrightError):  # the page gave it up
+            route.continue_()
 
 
 def check_a_quiet_page_of_another_machine_ends_with_the_pairing(site: Callable[..., Site]) -> None:

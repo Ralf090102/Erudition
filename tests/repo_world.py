@@ -128,10 +128,13 @@ def build(tmp: Path, monkeypatch) -> World:
     monkeypatch.setenv("USERPROFILE", str(world.home))
     monkeypatch.setenv("ERUDITION_VAULT_PATH", str(world.vault))
     monkeypatch.setenv("ERUDITION_HOST", HOST)
-    monkeypatch.setattr(hook_guard, "LONGEST", 60.0)
-    monkeypatch.setattr(hook_guard, "WAITS", 60.0)
-    monkeypatch.setattr(hook_guard, "SEARCH", 60.0)
+    without_the_guards_clock(monkeypatch)
     return world
+
+
+def without_the_guards_clock(monkeypatch) -> None:
+    for limit in ("LONGEST", "WAITS", "SEARCH"):
+        monkeypatch.setattr(hook_guard, limit, 60.0)
 
 
 def guard(capsys, command: str, cwd: Path | str, transcript: str | None) -> tuple[int, str]:

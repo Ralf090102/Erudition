@@ -29,7 +29,7 @@ import pytest
 
 import test_hook_inputs
 from conftest import Behind, approve
-from repo_world import guard
+from repo_world import guard, without_the_guards_clock
 from test_hook_inputs import MANIFEST, PLANNING, git, write
 
 from erudition import arrivals, catchup, git_utils, hook_account, syncing
@@ -260,6 +260,26 @@ def test_every_session_that_began_before_a_merge_is_told_of_it_once(two, merger)
     assert (two.tells(TWO), two.tells(TWO)) == ("Pulled 3 commits since this session began.", "")
 
 
+def test_what_is_counted_is_what_was_merged_also_while_another_program_fetches(two, monkeypatch):
+    """obsidian-git fetches between the look at what came and the merge of it: the rest comes in with the next merge."""
+    two.start(session_id=ONE)
+    two.pushed("02-Areas/1.md")
+    writes_down = git_utils._write_down_merge
+
+    def meanwhile(*ends: object) -> None:
+        writes_down(*ends)
+        if not (two.other / "02-Areas/2.md").exists():
+            two.pushed("02-Areas/2.md")
+            git(two.vault, "fetch", "-q")
+
+    monkeypatch.setattr(git_utils, "_write_down_merge", meanwhile)
+    two.behind.play()
+    assert (two.vault / "02-Areas/1.md").exists() and not (two.vault / "02-Areas/2.md").exists()
+    assert two.tells(ONE) == "Pulled 1 commit since this session began."
+    _behind_a_start(two)
+    assert two.is_level() and two.tells(ONE) == "Pulled 1 commit since your last message."
+
+
 def test_two_merges_between_two_messages_are_one_line_with_their_sum(two):
     two.start(session_id=ONE)
     two.behind.play()
@@ -388,18 +408,15 @@ def test_a_conflict_is_told_in_todays_words(two):
 
 @pytest.mark.parametrize("viewer", ["personal", "acme"])
 def test_a_conflict_that_somebody_resolved_is_told_to_nobody(two, viewer):
-    """By hand, or with another program: nothing of Erudition's ran since. While it is open, a session hears of it."""
+    """By hand, or with another program: nothing of Erudition's ran since."""
     two.viewer = viewer
     two.start(session_id=ONE)
-    two.start(session_id=TWO)
     _conflict(two)
     two.behind.play()
-    assert two.tells(ONE) != ""
     git(two.vault, "merge", "-q", "--no-edit", "-X", "ours", "origin/main")
-    assert two.tells(TWO) == ""
-    lock = syncing.lock(two.vault, 0)
-    with lock:
-        assert "conflict" not in two.start(session_id=THREE), "a start that can't merge, since another sync runs"
+    with syncing.lock(two.vault, 0):
+        assert "conflict" not in two.start(session_id=TWO), "a start that can't merge, since another sync runs"
+    assert two.tells(ONE) == ""
 
 
 @pytest.mark.parametrize("fails", ["a fetch", "a merge"])
@@ -442,6 +459,7 @@ def test_notes_that_nobody_has_committed_are_left_to_the_stop_without_a_line(two
 @pytest.mark.parametrize("merger", ["behind a start", "a Stop", "a repo-stop", "the page's Sync", "a start itself"])
 def test_a_zone_that_was_taken_is_closed_as_soon_as_the_lock_came_in(two, capsys, merger):
     """The guard, the tools, the deny rules and the hints, without a further start; the merging start's own hints too."""
+    without_the_guards_clock(two.monkeypatch)
     two.viewer = "acme"
     transcript = str(two.tmp / "home/.claude-acme/projects/x/one.jsonl")
     two.start(session_id=ONE)

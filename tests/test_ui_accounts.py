@@ -896,6 +896,15 @@ def test_what_such_a_tab_sends_opens_nothing_else(start_as, vault):
         assert status == 403 and set(said) == {"error", "reason"}, path
 
 
+def test_such_a_tab_is_open_beside_its_logins_own_thread_alone(start_as, vault):
+    """Whatever it says of a thread: that thread's agent would get no link for a page that isn't there."""
+    server = start_as("").login()
+    beside = tab(server, vault, "personal", "t-1")
+    for page, key in (("a", server.key), ("b", beside.key)):
+        assert stands(server, key, body={"page": page, "nonce": NONCE, "thread": "t-2"})[0] == 200
+    assert [ui.thread_is_open(vault, "personal", thread) for thread in ("t-1", "t-2")] == [True, False]
+
+
 def test_only_what_was_made_here_for_a_living_login_says_that_it_stands(start_as, vault):
     server = start_as("").login()
     acme, gone = tab(server, vault, "acme"), tab(server, vault, "personal")

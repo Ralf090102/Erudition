@@ -1,0 +1,45 @@
+# The guard and `prompt` load only what they use (v23/11)
+
+"Old" is 0.25.0, "new" this branch, both run in turns on one machine. The guard judges
+`git status` for a work account, `prompt` gets a message that no hint matches.
+
+## On GitHub's machines, 2026-12-28
+
+Medians of 15, in ms, each hook a process of its own without the launcher:
+
+| Machine | Python | bare start | guard, old | guard, new | | `prompt`, old | `prompt`, new | |
+|---|---|---|---|---|---|---|---|---|
+| Linux | 3.15 | 6.8 | 74.8 | 35.2 | 47% | 202.5 | 64.1 | 32% |
+| Linux | 3.11 | 5.5 | 58.7 | 31.4 | 53% | 145.9 | 50.7 | 35% |
+| Windows | 3.15 | 18.7 | 120.4 | 70.3 | 58% | 288.0 | 108.2 | 38% |
+| Windows | 3.11 | 16.2 | 113.8 | 70.8 | 62% | 260.8 | 101.4 | 39% |
+| Mac | 3.15 | 23.5 | 118.2 | 70.8 | 60% | 287.9 | 101.6 | 35% |
+
+Without compiled files, as at the first run after an install:
+
+| Machine | Python | guard, old | guard, new | `prompt`, old | `prompt`, new |
+|---|---|---|---|---|---|
+| Linux | 3.15 | 161.2 | 106.7 | 560.9 | 142.2 |
+| Linux | 3.11 | 107.3 | 68.1 | 335.3 | 91.9 |
+| Windows | 3.15 | 204.5 | 133.4 | 629.1 | 174.0 |
+| Windows | 3.11 | 184.1 | 121.5 | 535.1 | 157.8 |
+| Mac | 3.15 | 221.2 | 146.8 | 675.5 | 216.9 |
+
+So nothing is slower on 3.11 (check 7).
+
+## The limit of the speed test (check 6)
+
+`test_the_guard_before_an_ordinary_command_takes_few_bare_starts_of_python`, in bare starts of Python:
+
+| Machine | Runs | The most, plus a quarter |
+|---|---|---|
+| Linux, 3.15 | 5.23, 5.22, 5.23 on one machine; 4.67, 4.72, 4.72 on another | 6.5 |
+| Windows, 3.11 | 4.40, 4.33, 4.32; 4.30, 4.23, 4.41 | 5.5 |
+
+## The same answers (check 8)
+
+A start and 11 prompts (a hint's word in capitals, in the middle, twice, in other scripts, none, an empty message, a
+number in place of a text, 81,000 characters) for both accounts, in 15 worlds: six kinds of declared Inputs, a session in
+another repo, in the vault, in no repo and in a worktree, a broken manifest, a broken note interface, a note that is no
+UTF-8, a note that is gone and an access lock that is gone. Old and new, each hook a process of its own, gave the same
+output, the same lines on stderr, the same exit codes and the same kept state, 30 of 30.
