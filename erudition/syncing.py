@@ -370,17 +370,27 @@ def _access_hold(config: EruditionConfig, tip: git_utils.Tip | None = None) -> s
     if access.inside(manifest, Path(config.vault_path)):
         paths.insert(0, str(manifest))
     try:
-        result = git_utils.run_git(config.vault_path, "status", "--porcelain", "--", *paths)
-        if result.returncode == 0 and not result.stdout.strip():
+        result = git_utils.run_git(config.vault_path, "status", "--porcelain=v2", "--branch", "--", *paths)
+        about, changed = _apart(result.stdout)
+        if result.returncode == 0 and not changed:
+            if not any(line.startswith("# branch.upstream ") for line in about):
+                return "upstream"
             result = git_utils.run_git(config.vault_path, "diff", "--name-only", _unpushed(tip), "--", *paths)
-            if (tip or result.returncode != 0) and not git_utils.has_upstream(config.vault_path):
+            changed = result.stdout.splitlines()
+            if result.returncode != 0 and not git_utils.has_upstream(config.vault_path):
                 return "upstream"
         if result.returncode != 0:
             raise RuntimeError(result.stderr)
     except Exception as exc:  # noqa: BLE001
         print(f"access file check failed: {exc}", file=sys.stderr)
         return "access"
-    return "access" if result.stdout.strip() else None
+    return "access" if changed else None
+
+
+def _apart(status: str) -> tuple[list[str], list[str]]:
+    """What `git status --porcelain=v2 --branch` says of the branch, and of files."""
+    lines = status.splitlines()
+    return [line for line in lines if line.startswith("# ")], [line for line in lines if not line.startswith("# ")]
 
 
 def _result(state: State, lines: list[str] | None = None, files: list[str] | None = None, version: str = "") -> SyncResult:

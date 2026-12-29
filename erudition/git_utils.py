@@ -131,13 +131,13 @@ _OPERATIONS = (
 )
 
 
-def operation_in_progress(vault_path: Path) -> str | None:
+def operation_in_progress(vault_path: Path, folder: Path | None = None) -> str | None:
     """The merge, rebase, cherry-pick or revert somebody has begun in the
-    vault and not finished. None also when it is no git repo."""
-    found = run_git(vault_path, "rev-parse", "--absolute-git-dir")
-    if found.returncode != 0:
+    vault and not finished. None also when it is no git repo. `folder`: the
+    vault's `git_folder`, for whoever has asked for it."""
+    folder = folder or _git_folder(vault_path)
+    if folder is None:
         return None
-    folder = Path(found.stdout.rstrip("\r\n"))
     return next((operation for name, operation in _OPERATIONS if (folder / name).exists()), None)
 
 
@@ -265,8 +265,23 @@ def conflicted_files(vault_path: Path) -> list[str]:
     return result.stdout.splitlines()
 
 
+def git_folder(vault_path: Path) -> Path | None:
+    """The `.git` of the repo whose work tree the vault lies in; None when it
+    lies in none, and when git can't be asked."""
+    try:
+        return _git_folder(vault_path)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _git_folder(vault_path: Path) -> Path | None:
+    found = run_git(vault_path, "rev-parse", "--is-inside-work-tree", "--absolute-git-dir")
+    is_inside, _, folder = found.stdout.partition("\n")
+    return Path(folder.rstrip("\r\n")) if found.returncode == 0 and is_inside.strip() == "true" else None
+
+
 def is_git_repo(vault_path: Path) -> bool:
-    return (git_output(vault_path, "rev-parse", "--is-inside-work-tree") or "").strip() == "true"
+    return git_folder(vault_path) is not None
 
 
 def is_top_folder(vault_path: Path) -> bool:
@@ -305,11 +320,13 @@ def unsafe_daily_lines(vault_path: Path, interface, deny_terms=()) -> list[str]:
     problems = []
     try:
         entries = output_lines("status", "--porcelain", "-uall", "--no-renames")
-        has_commit = run_git(vault_path, "rev-parse", "-q", "--verify", "HEAD").returncode == 0
+        has_commit: bool | None = None
         for entry in entries:
             code, rel = entry[:2], entry[3:].strip().strip('"')
             if interface.daily_date(rel) is None or "D" in code:
                 continue
+            if has_commit is None and code != "??":
+                has_commit = run_git(vault_path, "rev-parse", "-q", "--verify", "HEAD").returncode == 0
             if has_commit and code != "??":
                 diff = output_lines("diff", "-U0", "HEAD", "--", rel)
                 added = [l[1:] for l in diff if l.startswith("+") and not l.startswith("+++")]
@@ -366,7 +383,7 @@ def commit_all(vault_path: Path) -> tuple[bool, str | None]:
     return True, f"⚠️ git commit failed: {_reason(commit)}"
 
 
-def sync_at_stop(vault_path: Path, may_push: Callable[[Tip], bool] | None = None, account: str | None = None) -> list[str]:
+def sync_at_stop(vault_path: Path, may_push: Callable[[Tip], bool] | None = None, account: str | None = None, folder: Path | None = None) -> list[str]:
     """Commit everything the turn changed and push it. Returns warnings
     (for stderr); an empty list means done or nothing to do. Never raises.
     With `may_push`, only the commit it was asked about is pushed, and only
@@ -392,18 +409,19 @@ def sync_at_stop(vault_path: Path, may_push: Callable[[Tip], bool] | None = None
     while hooks, locks and other errors go to stderr.
 
     A merge that was cut off half-way is undone first; while it can't be,
-    nothing is committed.
+    nothing is committed. `folder`: the vault's `git_folder`, for whoever has
+    asked for it.
     """
     try:
-        return undo_cut_off_merge(vault_path) + _commit_and_push(vault_path, may_push, account)
+        return undo_cut_off_merge(vault_path) + _commit_and_push(vault_path, may_push, account, folder)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return [f"⚠️ git sync skipped: {_not_run(exc, 'a git command timed out')}"]
 
 
-def _commit_and_push(vault_path: Path, may_push: Callable[[Tip], bool] | None, account: str | None) -> list[str]:
+def _commit_and_push(vault_path: Path, may_push: Callable[[Tip], bool] | None, account: str | None, folder: Path | None) -> list[str]:
     if conflicted := conflicted_files(vault_path):
         return [_markers_warning(conflicted)]
-    operation = operation_in_progress(vault_path)
+    operation = operation_in_progress(vault_path, folder)
     if operation and (operation != "merge" or _unmerged(vault_path)):
         return [unfinished(operation)]
 
@@ -817,7 +835,9 @@ def _left_lock(vault_path: Path) -> str:
 class Tip:
     """The checked-out `branch` at one moment: its `commit`, its `upstream` as
     last fetched, where that lives (`ref` on `remote`), and the one a plain
-    `git push` would send it to, as fetched too; empty when to none."""
+    `git push` would send it to, as fetched too; empty when to none.
+    `track`: how far it is from the upstream, in git's words ("ahead 1,
+    behind 2"), "gone" when the upstream was never fetched or is deleted."""
 
     branch: str
     commit: str
@@ -825,18 +845,24 @@ class Tip:
     remote: str
     ref: str
     push: str
+    track: str
+
+    @property
+    def ahead(self) -> int:
+        found = re.search(r"ahead (\d+)", self.track)
+        return int(found[1]) if found else 0
 
 
 def tip(vault_path: Path) -> Tip:
     """Read in one git call, so the parts belong together whatever another
     program commits or checks out meanwhile. Raises OSError without one."""
-    fields = ("HEAD", "refname:short", "objectname", "upstream", "upstream:remotename", "upstream:remoteref", "push")
+    fields = ("HEAD", "refname:short", "objectname", "upstream", "upstream:remotename", "upstream:remoteref", "push", "upstream:track,nobracket")
     listed = run_git(vault_path, "for-each-ref", "--format=" + "%00".join(f"%({field})" for field in fields), "refs/heads")
     if listed.returncode != 0:
         raise OSError(f"git for-each-ref failed: {_reason(listed)}")
     for line in listed.stdout.splitlines():
         current, *parts = line.split("\0")
-        if current == "*" and len(parts) == 6 and all(parts[:-1]):
+        if current == "*" and len(parts) == 7 and all(parts[:5]):
             return Tip(*parts)
     raise OSError("git can't tell which commit to push, or where")
 
@@ -851,8 +877,9 @@ def push_ahead(vault_path: Path, checked: Tip) -> tuple[int, str | None]:
 
 
 def _push_checked(vault_path: Path, checked: Tip) -> _Pushed:
-    ahead = _count(vault_path, f"{checked.upstream}..{checked.commit}")
-    if ahead == 0:
+    if checked.track == "gone":
+        raise OSError(f"git has no {checked.upstream}")
+    if checked.ahead == 0:
         return _Pushed()
     if checked.push != checked.upstream:
         follows, goes = (name.removeprefix("refs/remotes/") for name in (checked.upstream, checked.push))
@@ -866,7 +893,7 @@ def _push_checked(vault_path: Path, checked: Tip) -> _Pushed:
         return _Pushed(0, PUSH_HUNG)
     except OSError as exc:
         return _Pushed(0, f"⚠️ git push failed: {_not_run(exc, '')}")
-    return _outcome(push, ahead)
+    return _outcome(push, checked.ahead)
 
 
 def hot_spots(repo: Path) -> list[tuple[str, int]] | None:

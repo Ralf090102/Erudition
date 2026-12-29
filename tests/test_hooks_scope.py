@@ -921,14 +921,31 @@ def test_scoped_stop_never_pushes_a_committed_access_change(env, synced, capsys)
     assert _head_files(synced).startswith("init")
 
 
-def test_an_upstream_that_is_unset_before_the_push_holds_it(env, synced, monkeypatch, capsys):
+@pytest.mark.parametrize("scope, asked", [
+    ((), "rev-parse status grep add diff commit push"),
+    (("--scope", "tundra"), "rev-parse status status diff grep add diff commit for-each-ref status diff push"),
+], ids=["personal", "a work account"])
+def test_a_stop_with_one_changed_note_asks_git_no_more_than_this(env, synced, monkeypatch, capsys, scope, asked):
+    """Each start of a git costs a turn about 30 ms on Windows. The origins of the repos, which are asked at once, are left out.
+    The first `status` is the scan of the Daily's automated lines."""
+    _hook(capsys, "stop", *scope)
+    _write(env["vault"] / "01-Projects/Tundra/new.md", "x\n")
+    run_git, seen = git_utils.run_git, []
+    monkeypatch.setattr(git_utils, "run_git", lambda repo, *args, **how: seen.append(args[0]) or run_git(repo, *args, **how))
+    _hook(capsys, "stop", *scope)
+    assert " ".join(name for name in seen if name not in ("config", "log", "ls-files")) == asked
+    assert "01-Projects/Tundra/new.md" in _head_files(synced)
+
+
+@pytest.mark.parametrize("how", [("branch", "--unset-upstream"), ("update-ref", "-d", "refs/remotes/origin/main")], ids=["unset", "gone"])
+def test_an_upstream_that_is_lost_before_the_push_holds_it(env, synced, monkeypatch, capsys, how):
     """The commit is made and `tip` has named the upstream: a moment later the branch has none."""
     vault, tip = env["vault"], git_utils.tip
     _write(vault / "01-Projects/Tundra/new.md", "x\n")
 
     def then_unset(where: Path) -> git_utils.Tip:
         found = tip(where)
-        _git(vault, "branch", "--unset-upstream")
+        _git(vault, *how)
         return found
 
     monkeypatch.setattr(git_utils, "tip", then_unset)
