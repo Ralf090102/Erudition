@@ -177,19 +177,19 @@ def test_a_failing_reader_fails_open(env, capsys, monkeypatch):
 def test_personal_line(env):
     config = from_project_folder()
     _cache(env, "personal", [("fail", "skills", None)])
-    assert hook_start._session_lines(config) == ["doctor (today): ❌ skills → run erudition doctor"]
+    assert hook_start._session_lines(config, {}) == ["doctor (today): ❌ skills → run erudition doctor"]
     _cache(env, "personal", [("ok", "vault", None)])
-    assert hook_start._session_lines(config) == []
+    assert hook_start._session_lines(config, {}) == []
     _cache(env, "personal", [("ok", "vault", None)], age_days=9)
-    assert hook_start._session_lines(config) == ["doctor (9d ago, stale): no problems then → rerun erudition doctor"]
+    assert hook_start._session_lines(config, {}) == ["doctor (9d ago, stale): no problems then → rerun erudition doctor"]
 
 
 def test_personal_missing_and_unreadable(env):
     config = from_project_folder()
-    assert hook_start._session_lines(config) == ["doctor: no result on this host yet → run erudition doctor"]
+    assert hook_start._session_lines(config, {}) == ["doctor: no result on this host yet → run erudition doctor"]
     path = _cache(env, "personal", [("ok", "vault", None)])
     path.write_text("nope", encoding="utf-8")
-    assert hook_start._session_lines(config) == ["doctor: last result unreadable → rerun erudition doctor"]
+    assert hook_start._session_lines(config, {}) == ["doctor: last result unreadable → rerun erudition doctor"]
 
 
 def test_the_real_hook_as_a_subprocess(env):
@@ -220,12 +220,12 @@ def _without_hosts(env):
 def test_personal_line_shows_a_cached_fail_in_a_vault_without_hosts(env):
     _without_hosts(env)
     _cache(env, "personal", [("fail", "skills", None)])
-    assert hook_start._session_lines(from_project_folder()) == ["doctor (today): ❌ skills → run erudition doctor"]
+    assert hook_start._session_lines(from_project_folder(), {}) == ["doctor (today): ❌ skills → run erudition doctor"]
 
 
 def test_personal_vault_without_hosts_and_no_file_is_quiet(env):
     _without_hosts(env)
-    assert hook_start._session_lines(from_project_folder()) == []
+    assert hook_start._session_lines(from_project_folder(), {}) == []
 
 
 @pytest.mark.parametrize("kind", ["problems", "missing", "unreadable", "stale"])
