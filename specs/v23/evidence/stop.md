@@ -73,7 +73,7 @@ Starts of the same build beside 0.25.0: 88% and 79% with the remote on the same 
 
 ## On the quiet Mac, 2026-12-30
 
-At 02:07 and again at 02:20, nothing else running, load 2.0 to 3.4: the same comparison, 15, 25 and 10 times each in turns.
+At 02:05 and again at 02:20, nothing else running, load 2.0 to 3.4: the same comparison, 15, 25 and 10 times each in turns.
 
 | Remote | Account | 0.25.0 | This build | Share |
 |---|---|---|---|---|

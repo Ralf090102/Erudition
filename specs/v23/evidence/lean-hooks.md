@@ -72,4 +72,4 @@ output, the same lines on stderr, the same exit codes and the same kept state, 3
 | `prompt` | 124, 123, 123 ms | 56, 56, 56 ms | 45 to 46%, target 55 |
 
 The speed test's number: 2.58, 2.54 and 2.59 bare starts. The limit of 4 stays.
-What the net around the guard costs: 0.9 ms (medians of 100: 29.9 without, 30.8 with it).
+What the net around the guard costs: 0.9 ms (medians of 100: 29.9 without, 30.8 with it); of this one only the medians were kept.
