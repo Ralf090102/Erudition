@@ -18,7 +18,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-REFS = {"v0.25.0": "v0.25.0", "lean": "29e5cbd815a7930be729f633df643ca82f55db6d", "stop": "a1f1af65621f5b98fd6de126e24ccc6459e0e9c5"}
+REFS = {"v0.25.0": "v0.25.0", "lean": "29e5cbd815a7930be729f633df643ca82f55db6d", "stop": "9e93cc51a836e706c83e854480bd1c047d8a2500"}
 PYTHON = "3.15"
 BUSY = 0.15
 WAIT_FOR_QUIET = 300
