@@ -2755,7 +2755,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/bye":
             session.closed(page)
         else:
-            session.seen(page, Login(self.login.account, thread), self.visit is not None)
+            has_key = self.headers.get(KEY_HEADER) is not None
+            session.seen(page, Login(self.login.account, thread) if has_key else self.login, self.visit is not None)
         if path == "/api/changes":
             return self._json(self.server.tags(body, view))
         if path == "/api/ping":

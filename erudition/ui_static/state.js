@@ -55,8 +55,9 @@ export function saved(edit) {
 /* --- what would go with the page. A module says of what it holds: `typed`,
    whether a person's words stand nowhere else, `waits`, whether a draft or a
    line for the inbox isn't known to be saved, `asks`, whether any change is on
-   its way, and `runs`, whether something that was begun here still goes on at
-   the server: a sync, doctor, an install, a compaction. --- */
+   its way, `runs`, whether something that was begun here still goes on at the
+   server: a sync, doctor, an install, a compaction, and `types`, whether a field
+   holds something half typed that nothing else knows of. --- */
 
 const holders = [{typed: () => [...edits.values()].some(isChanged)}];
 export const holds = holder => { holders.push(holder); };
@@ -65,7 +66,7 @@ export const isWaiting = () => holders.some(({waits}) => waits?.());
 export const wouldLose = () => !S.out && holders.some(({typed, waits, asks}) => typed?.() || (S.gone || !navigator.onLine) && (waits?.() || asks?.()));
 addEventListener("beforeunload", event => { if (wouldLose()) event.preventDefault(); });
 /* Whether anything that a person began here isn't finished yet. */
-export const isUnfinished = () => edits.size > 0 || holders.some(holder => ["typed", "waits", "asks", "runs"].some(what => holder[what]?.()));
+export const isUnfinished = () => edits.size > 0 || holders.some(holder => ["typed", "waits", "asks", "runs", "types"].some(what => holder[what]?.()));
 
 /* Answers are taken in the order in which they were asked for: one asked for
    before what is shown was says how things stood then. */

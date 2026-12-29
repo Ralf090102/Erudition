@@ -231,7 +231,7 @@ def test_the_hook_at_each_message_loads_these_modules_and_none_of_the_page(packa
         assert _of_python(said) <= FOR_THE_PROMPT, account
 
 
-BARE_STARTS = {"darwin": 9.0, "linux": 9.0, "win32": 9.0}
+BARE_STARTS = {"darwin": 9.0, "linux": 6.5, "win32": 5.5}
 """What the guard before an ordinary command takes at most, in bare starts of the same Python: the most of three runs of
 `Speed` on Linux with 3.15 and on Windows with 3.11, and of three on a Mac with 3.15, plus a quarter each."""
 
