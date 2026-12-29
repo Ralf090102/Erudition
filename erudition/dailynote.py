@@ -68,9 +68,9 @@ def make_in(vault: Path, folder: Path) -> None:
 
 
 def ensure_workdir(folder: Path) -> Path:
-    """Create `folder`, with those above it. A `.erudition` folder is made in
-    its vault only, with a `.gitignore` of `*`; without the vault it raises
-    VaultGone. Returns `folder`.
+    """Create `folder`, with those above it. A `.erudition` folder, or one
+    below it, is made in its vault only, with a `.gitignore` of `*`; without
+    the vault it raises VaultGone. Returns `folder`.
 
     `.erudition/` holds everything Erudition derives per machine (search
     index, lint and render caches, locks, digest state and log). Nothing in
@@ -79,7 +79,11 @@ def ensure_workdir(folder: Path) -> Path:
     even in a vault whose own `.gitignore` doesn't list it and whose git sync
     runs `git add -A`."""
     if folder.name != WORKDIR:
-        folder.mkdir(parents=True, exist_ok=True)
+        above = next((parent for parent in folder.parents if parent.name == WORKDIR), None)
+        if above is None:
+            folder.mkdir(parents=True, exist_ok=True)
+        else:
+            make_in(ensure_workdir(above).parent, folder)
         return folder
     make_in(folder.parent, folder)
     ignore = folder / ".gitignore"

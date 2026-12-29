@@ -14,7 +14,7 @@ import pytest
 
 import page_world
 import ui_world
-from erudition import access, capture, dailynote, digest, git_utils, gitsource, home, memories, memory_sync, pending, refusals, sessions, state, summarise, syncing, threadpage, threads, ui, vaultscan
+from erudition import access, capture, dailynote, digest, door, git_utils, gitsource, home, memories, memory_sync, pending, refusals, sessions, state, summarise, syncing, threadpage, threads, ui, vaultscan
 from erudition.dailynote import WORKDIR
 from erudition.vault import Vault
 from test_digest import WIDGET_SID, git, transcript
@@ -696,12 +696,12 @@ def test_a_memory_that_was_deleted_goes_from_the_mirror_though_its_record_was_he
 
 
 def test_the_port_that_a_page_kept_is_kept_while_its_file_is_held(tmp_path, held):
-    kept = tmp_path / WORKDIR / ui.ADDRESS
+    kept = tmp_path / WORKDIR / door.ADDRESS
     kept.parent.mkdir()
     kept.write_text(json.dumps({"port": ui.PORTS[5]}), encoding="utf-8")
-    held.add(ui.ADDRESS, reads=1)
+    held.add(door.ADDRESS, reads=1)
     assert ui.Address(tmp_path).kept == ui.PORTS[5]
-    held.add(ui.ADDRESS)
+    held.add(door.ADDRESS)
     once = ui.Address(tmp_path)
     once.keep(ui.PORTS[6])
     held.clear()

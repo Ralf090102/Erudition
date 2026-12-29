@@ -146,7 +146,8 @@ def test_update_file_makes_a_write_immediately_searchable(tmp_path):
     assert matched == ["new.md"]
 
 
-def test_update_file_returns_a_warning_and_does_not_raise_when_locked(tmp_path, monkeypatch):
+@pytest.mark.parametrize("step", ["_upsert_file", "sqlite3.connect"])
+def test_update_file_returns_a_warning_and_does_not_raise_when_locked(tmp_path, monkeypatch, step):
     # By the time update_file() runs, the note write to disk has already
     # succeeded (see _write_vault_file in server.py) — a locked database
     # (e.g. a concurrent writer) must degrade to a warning, mirroring
@@ -158,7 +159,7 @@ def test_update_file_returns_a_warning_and_does_not_raise_when_locked(tmp_path, 
     def _raise_locked(*args, **kwargs):
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(search_index, "_upsert_file", _raise_locked)
+    monkeypatch.setattr(f"erudition.search_index.{step}", _raise_locked)
 
     warning = search_index.update_file(tmp_path, "a.md", "hello", note.stat().st_mtime)
 
