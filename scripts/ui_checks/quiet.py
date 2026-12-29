@@ -371,6 +371,24 @@ def check_narrowed_rights_show_although_an_answer_is_lost(site: Callable[..., Si
     s.trouble[:] = [text for text in s.trouble if "ERR_FAILED" not in text]
 
 
+def check_a_quiet_page_asks_again_when_its_question_got_no_answer(site: Callable[..., Site]) -> None:
+    """The pings after it are answered, and say nothing of what changed."""
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+    left_alone(page)
+    lost: list[Route] = []
+
+    def loses_one(route: Route) -> None:
+        lost.append(route)
+        route.abort() if len(lost) == 1 else route.continue_()
+
+    page.route("**/api/changes*", loses_one)
+    passes(page, 14)
+    assert len(lost) >= 2, "it waits for the next quarter of the minute"
+    s.trouble[:] = [text for text in s.trouble if "ERR_FAILED" not in text]
+
+
 def check_another_program_that_says_yes_to_a_ping_is_noticed_and_gets_no_key(site: Callable[..., Site]) -> None:
     """Its answer has this version and a wrong proof."""
     s = site(shop, page_world)
