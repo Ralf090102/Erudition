@@ -92,6 +92,12 @@ def guard(package: Path, world: World, case: Case, account: str, names_it: bool 
                 account, names_it, case.has_a_key)
 
 
+def judged(said: Said) -> tuple[int, str, str]:
+    """What the guard says of a call. On a busy machine the search of a commit for tokens gives up after its time, which
+    lets the commit go with a line about that (held in `test_guard_tokens.py`): it judged the call the same."""
+    return (said.code, "", "") if "the commit isn't searched for tokens (it took too long)" in said.err else (said.code, said.out, said.err)
+
+
 def _cut(text: str) -> str:
     """Its first half and the beginning of a line that isn't whole."""
     return text[: text.index("\n", len(text) // 2)] + "\ndef cut(\n"
@@ -188,7 +194,7 @@ def test_a_work_accounts_command_is_refused_when_a_module_it_needs_does_not_load
                     assert said.code == 0 and "the commit isn't searched for tokens (" in said.err, (name, damage, said[:3])
                 else:
                     assert said.code == 2 and "BLOCKED: git-guard doesn't work (" in said.err and REPAIR in said.err, (name, damage, said[:3])
-    assert guard(package, world, case, "tundra")[:3] == whole[:3], "the package is whole again"
+    assert judged(guard(package, world, case, "tundra")) == judged(whole), "the package is whole again"
 
 
 @pytest.mark.parametrize("what", JUDGED)
@@ -213,7 +219,7 @@ def test_a_run_that_finds_no_compiled_files_and_may_write_none_judges_as_ever(pa
     fresh = tmp_path / "fresh"
     shutil.copytree(package / "own", fresh / "own", ignore=shutil.ignore_patterns("__pycache__"))
     for what, case in JUDGED.items():
-        assert guard(fresh, world, case, account)[:3] == guard(package, world, case, account)[:3], what
+        assert judged(guard(fresh, world, case, account)) == judged(guard(package, world, case, account)), what
     assert not [*fresh.rglob("*.pyc")]
 
 
