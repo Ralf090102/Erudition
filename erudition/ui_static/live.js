@@ -142,6 +142,7 @@ async function compare() {
   askedIn = quarter();
   const had = new Map(shown().map(topic => [topic.name, tag(topic)]));
   const said = await question(Object.fromEntries(had));
+  if (!said) askedIn = null;
   if (!said || !seen()) return EVERY_MS;
   if (!said.error) {
     for (const load of loads.values()) load.refused = null;

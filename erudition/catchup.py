@@ -42,7 +42,8 @@ def at_start(vault: Path, account: str | None = None) -> list[str]:
         was_left = arrivals.left_undone(vault)
         wish = _wish(vault)
         if not syncing.is_held(vault, LOCK):
-            if was_left and all(trouble.step != "fetch" for trouble in arrivals.troubles(vault)):
+            lasting = arrivals.troubles(vault) if was_left else None
+            if lasting is not None and all(trouble.step != "fetch" for trouble in lasting):
                 arrivals.keep(vault, "fetch", LEFT_UNDONE)
             launch.launch_catch_up(vault, account)
     except OSError as exc:

@@ -35,7 +35,7 @@ import hashlib
 import json
 import sys
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, get_args
@@ -209,6 +209,8 @@ def fetch(vault: Path, back_off: Iterable[str] = ()) -> str | None:
 
 
 def _sync(config: EruditionConfig, manifest: Manifest, push_access: str | None, back_off: bool) -> SyncResult:
+    from erudition import hook_account
+
     vault = config.vault_path
     left = git_utils.undo_cut_off_merge(vault)
     if marked := git_utils.conflicted_files(vault):
@@ -226,7 +228,7 @@ def _sync(config: EruditionConfig, manifest: Manifest, push_access: str | None, 
             return _result("failed", [warning])
 
     problem = fetch(vault, _HUNG if back_off else ())
-    merge = git_utils.Merge("current") if problem else merge_fetched(vault)
+    merge = git_utils.Merge("current") if problem else merge_fetched(vault, follow_the_lock=hook_account.follow_the_lock_unseen)
     if merge.outcome in ("conflict", "unfinished"):
         return _result("conflict", [merge.detail])
     problem = problem or (merge.detail if merge.outcome == "refused" else None)
@@ -248,7 +250,7 @@ def _sync(config: EruditionConfig, manifest: Manifest, push_access: str | None, 
     return _result("synced", notes + ([f"Pushed {_commits(pushed)}"] if pushed else []))
 
 
-def merge_fetched(vault: Path, account: str | None = None) -> git_utils.Merge:
+def merge_fetched(vault: Path, account: str | None = None, follow_the_lock: Callable[[Path], None] | None = None) -> git_utils.Merge:
     """Merge the fetched upstream while no note writer is between its read and
     its write: a note read before the merge and written after it would undo it.
     What came in is written down for the sessions that run, and the work
@@ -256,10 +258,12 @@ def merge_fetched(vault: Path, account: str | None = None) -> git_utils.Merge:
 
     The one way to merge, for whoever holds the sync lock: a start, the program
     behind it, a Stop and the page's Sync, run as `account` when it isn't the
-    personal one."""
+    personal one. `follow_the_lock`: in place of the way that tells the
+    session which rules changed."""
     from erudition import hook_account
 
     if git_utils.commits_behind(vault) == 0:
+        arrivals.keep(vault, "merge", None)
         return git_utils.Merge("current")
     with logline.vault_lock(vault):
         merge = git_utils.merge_upstream(vault)
@@ -268,7 +272,11 @@ def merge_fetched(vault: Path, account: str | None = None) -> git_utils.Merge:
             arrivals.write_down(vault, merge.before, merge.taken, merge.commits)
         except (OSError, access.AccessRefused) as exc:
             hook_account.err(f"what the merge brought wasn't written down: {type(exc).__name__}")
-        hook_account.refresh_deny_rules(vault, account)
+        arrivals.keep(vault, "merge", None)
+        if follow_the_lock:
+            follow_the_lock(vault)
+        else:
+            hook_account.refresh_deny_rules(vault, account)
     return merge
 
 
