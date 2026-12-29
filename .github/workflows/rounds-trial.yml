@@ -1,0 +1,40 @@
+name: rounds trial (never merged)
+on:
+  push:
+    branches: [try/v23-12-rounds]
+permissions:
+  contents: read
+jobs:
+  rounds:
+    name: ${{ matrix.what }} (${{ matrix.os }}, ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [at_once, killed, times, all]
+        os: [ubuntu-latest, windows-latest, macos-26-intel]
+        python: ["3.15"]
+        include:
+          - {what: all, os: windows-latest, python: "3.11"}
+          - {what: all, os: ubuntu-latest, python: "3.11"}
+    env:
+      CATCHUP_ROUNDS: ${{ matrix.what == 'at_once' && '200' || '2' }}
+      CATCHUP_MOMENTS: ${{ matrix.what == 'killed' && '50' || '4' }}
+      WHAT: ${{ matrix.what }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv pip install --system -e . --group dev ${{ runner.os == 'macOS' && '"cryptography<49"' || '' }}
+      - run: |
+          if [ "$WHAT" = all ]; then
+            pytest -n auto --dist=loadgroup --timeout=300 tests/test_catchup.py tests/test_syncing.py tests/test_sync_safety.py tests/test_sync_cut_off.py tests/test_git_sync.py tests/test_hook_loads.py tests/test_hook_inputs.py
+          else
+            pytest -n 0 --timeout=5000 --durations=5 -k "$WHAT" tests/test_catchup.py tests/test_zz_times.py
+          fi
