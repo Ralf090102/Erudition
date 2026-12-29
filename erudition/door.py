@@ -344,8 +344,8 @@ def is_a_copy(vault: Path) -> bool:
 def address_of(vault: Path) -> str | None:
     """Where the vault's page on this machine is open to its owner's others,
     None while it isn't."""
-    origin = Book(vault / WORKDIR / SWITCH).now().origin if RELEASED and not is_a_copy(vault) else None
-    return str(origin) if origin else None
+    origin = Book(vault / WORKDIR / SWITCH).now().origin if RELEASED else None
+    return str(origin) if origin and not is_a_copy(vault) else None
 
 
 class Cannot(Exception):
