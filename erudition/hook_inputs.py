@@ -21,6 +21,7 @@ from erudition.config import EruditionConfig, from_machine
 from erudition.hook_account import err, load_scope, prompt_context, scoped_error
 from erudition.interface import InterfaceError
 from erudition.manifest import ManifestError
+from erudition.records import record
 from erudition.vault import Vault
 
 if TYPE_CHECKING:
@@ -147,7 +148,7 @@ def _at_prompt(config: EruditionConfig, hook_input: dict, view: AccountView | No
     mark = arrivals.now(vault, view.account if view else None)
     kept, news = _told_all(before, mark if before.seen or mark != arrivals.NOTHING else None, view)
     lasting = arrivals.troubles(vault)
-    unknown = [one for one in lasting if one.id not in before.troubles and not _is_over(vault, one)]
+    unknown = [one for one in lasting if one.id not in before.troubles and not one.is_tried_again and not _is_over(vault, one)]
     words = inputs.prompt_words(said)
     here = _Declared(config, hook_input, view, lambda repo: _zone_kept(config, kept, repo))
     given = [*kept.given]
@@ -159,7 +160,7 @@ def _at_prompt(config: EruditionConfig, hook_input: dict, view: AccountView | No
         if line := inputs.hint_line(here.project, word, here.targets(declared), declared.why):
             given.append(key)
             hints.append(line)
-    kept = replace(kept, given=tuple(given), troubles=tuple(one.id for one in lasting))
+    kept = replace(kept, given=tuple(given), troubles=tuple(one.id for one in lasting if one.id in before.troubles or not one.is_tried_again))
     if kept != before:
         _keep(vault, state, kept)
     for one in unknown:
@@ -185,12 +186,13 @@ def _told_all(kept: _Kept, mark: arrivals.Mark | None, view: AccountView | None)
 
 def _is_over(vault: Path, trouble: arrivals.Trouble) -> bool:
     """A merge that failed is over once the branch holds what was fetched:
-    whoever merged it by hand tells nobody."""
+    whoever merged it by hand tells nobody. git has less time for it than the
+    hook has for the message."""
     if trouble.step != "merge":
         return False
     from erudition import git_utils
 
-    return (git_utils.git_output(vault, "rev-list", "--count", "HEAD..@{u}") or "").strip() == "0"
+    return (git_utils.git_output(vault, "rev-list", "--count", "HEAD..@{u}", timeout=2) or "").strip() == "0"
 
 
 def said_of(troubles: list[str], view: AccountView | None, is_in_the_vault: bool) -> list[str]:
@@ -203,27 +205,31 @@ def said_of(troubles: list[str], view: AccountView | None, is_in_the_vault: bool
     return [f"⚠️ Vault not pulled: {' '.join(said.removeprefix('⚠️ ').split())}" for said in troubles]
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class Arrived:
     """Where a session stands with the other machines' notes when it starts.
     `news`: for one that goes on, resumed or compacted, of all that came in
-    since it was last told. `troubles`: as `arrivals` keeps them."""
+    since it was last told. `troubles`: as `arrivals` keeps them.
+    `tried_again`: what failed before and may work by now."""
 
     goes_on: bool
     news: list[str]
     troubles: list[str]
+    tried_again: list[str]
 
 
 def at_arrival(vault: Path, hook_input: dict, view: AccountView | None, own: list[str]) -> Arrived:
     """To be asked right after the start's own merge and before anything is
     read: what comes in later may be missing in what is read. `own`: what that
     merge failed with, said by every start as ever. Of what an earlier program
-    failed with, only what no message told: a setup may have no `prompt`."""
+    failed with, only what no message told: a setup may have no `prompt`.
+    That a fetch failed is said as what it is by then, the last one's end."""
     state = _state(vault, hook_input)
     before = _kept(state) if state else _Kept()
     kept, news = _told_all(before, arrivals.now(vault, view.account if view else None), view)
     lasting = arrivals.troubles(vault)
-    said = [one for one in lasting if one.said in own or not (one.was_told or one.id in before.troubles or _is_over(vault, one))]
+    untold = [one for one in lasting if one.said in own or not (one.was_told or one.id in before.troubles or _is_over(vault, one))]
+    said, tried_again = ([one for one in untold if one.is_tried_again is which] for which in (False, True))
     known = {*before.troubles, *(one.id for one in said)}
     kept = replace(kept, troubles=tuple(one.id for one in lasting if one.id in known))
     if state and kept != before:
@@ -232,7 +238,7 @@ def at_arrival(vault: Path, hook_input: dict, view: AccountView | None, own: lis
     for one in said:
         if one.step == "cut-off":
             arrivals.was_told(vault, one)
-    return Arrived(before.seen is not None, news, [*own, *(one.said for one in said if one.said not in own)])
+    return Arrived(before.seen is not None, news, [*own, *(one.said for one in said if one.said not in own)], [one.in_the_past for one in tried_again])
 
 
 def _state(vault: Path, hook_input: dict) -> Path | None:

@@ -3,6 +3,9 @@
 `dataclass` writes a class' methods as text and compiles them, each time a process begins: 0.2 ms a class, which was a
 fifth of what the guard before every command took. `record` gives a class the same methods, written once for all of
 them. Everything in `dataclasses` works on such a class too: what it asks for is worked out when it asks.
+
+A record is its own fields and nothing more. A class with a `__post_init__`, a base that has fields, a `ClassVar` or
+an `InitVar` is refused when it is made: that one needs `dataclass`.
 """
 
 from __future__ import annotations
@@ -32,8 +35,12 @@ else:
         return cls(**{name: getattr(one, name) for name in cls.__match_args__} | changes)
 
     def _made(cls, frozen):
+        if hasattr(cls, "__post_init__") or any(hasattr(base, "__dataclass_fields__") for base in cls.__bases__):
+            raise TypeError(f"{cls.__name__} has a __post_init__ or a base with fields: use dataclass")
         fields = {}
-        for name in cls.__annotations__:
+        for name, kind in cls.__annotations__.items():
+            if any(word in f"{kind}" for word in ("ClassVar", "InitVar", "KW_ONLY")):
+                raise TypeError(f"{cls.__name__}.{name} is {kind}, and a record knows fields alone: use dataclass")
             given = cls.__dict__.get(name, _NONE)
             one = given if isinstance(given, _Field) else _Field(given, _NONE, True, True)
             if type(one.default).__hash__ is None:
@@ -48,20 +55,23 @@ else:
         names = cls.__match_args__ = tuple(fields)
         compared, shown = (tuple(name for name, one in fields.items() if getattr(one, what)) for what in ("compare", "repr"))
 
+        at_first = {name: one.default for name, one in fields.items()}
+        made_anew = [(name, one.default_factory) for name, one in fields.items() if one.default_factory is not _NONE]
+        needed = tuple(name for name, one in fields.items() if not _has_a_default(one))
+
         def __init__(self, *args, **named):
             own = self.__dict__
+            own.update(at_first)
             own.update(zip(names, args, strict=False))
-            for name in names[len(args) :]:
-                if name in named:
-                    own[name] = named.pop(name)
-                elif (one := fields[name]).default is not _NONE:
-                    own[name] = one.default
-                elif one.default_factory is not _NONE:
-                    own[name] = one.default_factory()
-                else:
-                    raise TypeError(f"{cls.__name__}.__init__() missing the argument {name!r}")
-            if named or len(args) > len(names):
-                raise TypeError(f"{cls.__name__}.__init__() takes no such argument: {', '.join(named) or args[len(names)]!r}")
+            if named:
+                own.update(named)
+            for name, make in made_anew:
+                if own[name] is _NONE:
+                    own[name] = make()
+            if missing := [name for name in needed[len(args) :] if own[name] is _NONE]:
+                raise TypeError(f"{cls.__name__}.__init__() missing the argument {missing[0]!r}")
+            if len(args) > len(names) or named and not named.keys() <= set(names[len(args) :]):
+                raise TypeError(f"{cls.__name__}.__init__() takes no such argument: {args[len(names) :] or [name for name in named if name not in names[len(args) :]]}")
 
         def __repr__(self):
             return f"{type(self).__qualname__}({', '.join(f'{name}={getattr(self, name)!r}' for name in shown)})"
