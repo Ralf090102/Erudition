@@ -145,11 +145,14 @@ notes = ["Acme"]
 """
 
 
+@pytest.mark.parametrize("fetched_before", [False, True])
 @pytest.mark.parametrize("pinned_in", ["manifest", "file"])
 @pytest.mark.parametrize("scope", [(), ("--scope", "acme")], ids=["personal", "account"])
-def test_the_pin_is_judged_after_the_pull_and_the_host_before_it(machines, capsys, monkeypatch, scope, pinned_in):
-    """So a pin that a pull brings is said at once, and a changed list of
-    machines at the session after it."""
+def test_the_pin_and_the_host_are_judged_after_the_starts_own_merge(
+    machines, capsys, monkeypatch, behind_the_start, scope, pinned_in, fetched_before
+):
+    """So what was fetched before counts at once, and what comes in behind the
+    start at the session after it."""
     a, b, _ = machines
     _write(a, "System/machines.toml", SYNC_ON + ACCOUNT)
     approve(a)
@@ -163,19 +166,23 @@ def test_the_pin_is_judged_after_the_pull_and_the_host_before_it(machines, capsy
     monkeypatch.setenv("ERUDITION_VAULT_PATH", str(a))
     if scope:
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(a.parent / "home/.claude-acme"))
+    if fetched_before:
+        git(a, "fetch", "-q")
 
     said = []
     for _ in range(2):
         assert hooks.run_hook_cli(["hook", "session-start", *scope], stdin_text="{}") == 0
         said.append(_context(json.loads(capsys.readouterr().out)).lower())
+        behind_the_start.play()
 
-    assert ["9.9.9" in text for text in said] == [True, True], said
-    assert [f"host {host_key()}" in text for text in said] == [False, True], said
+    assert ["9.9.9" in text for text in said] == [fetched_before, True], said
+    assert [f"host {host_key()}" in text for text in said] == [fetched_before, True], said
 
 
-def test_an_accounts_brief_goes_by_the_manifest_before_the_pull(machines, capsys, monkeypatch):
-    """The pull brings the vault's first note interface, and with it the Log
-    the brief quotes: from the next session on."""
+@pytest.mark.parametrize("fetched_before", [False, True])
+def test_an_accounts_brief_goes_by_the_manifest_after_the_starts_own_merge(machines, capsys, monkeypatch, behind_the_start, fetched_before):
+    """What comes in brings the vault's first note interface, and with it the
+    Log the brief quotes: from the next session on when it came behind this one."""
     a, b, _ = machines
     today = dt.date.today()
     shared = SYNC_ON + ACCOUNT.replace('"Acme"', '"01-Projects/Acme"').replace('"read"', '"read", "log"')
@@ -190,13 +197,16 @@ def test_an_accounts_brief_goes_by_the_manifest_before_the_pull(machines, capsys
     _push_change_from(b, "System/machines.toml", shared + '\n[notes]\ninterface = "System/note-interface.toml"\n')
     monkeypatch.setenv("ERUDITION_VAULT_PATH", str(a))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(a.parent / "home/.claude-acme"))
+    if fetched_before:
+        git(a, "fetch", "-q")
 
     said = []
     for _ in range(2):
         assert hooks.run_hook_cli(["hook", "session-start", "--scope", "acme"], stdin_text="{}") == 0
         said.append(_context(json.loads(capsys.readouterr().out)))
+        behind_the_start.play()
 
-    assert ["Opened the shop" in text for text in said] == [False, True], said
+    assert ["Opened the shop" in text for text in said] == [fetched_before, True], said
 
 
 def test_nothing_happens_when_sync_is_off(machines, capsys):
@@ -315,9 +325,20 @@ def test_markers_inside_obsidian_plugin_bundles_are_ignored(machines, capsys):
     assert _log(remote, "main")[0].startswith("erudition: stop ")
 
 
-def test_stop_commits_but_warns_when_the_push_is_rejected(machines, capsys):
+def test_stop_merges_and_pushes_when_the_remote_is_ahead(machines, capsys):
     a, b, remote = machines
-    _push_change_from(b, "Notes/new.md", "made on b\n")  # remote moves ahead
+    _push_change_from(b, "Notes/new.md", "made on b\n")
+    _write(a, "Notes/mine.md", "made on a\n")
+
+    assert _run(capsys, "stop") == (0, {}, "")
+
+    assert (a / "Notes/new.md").read_text(encoding="utf-8") == "made on b\n"
+    assert git(a, "rev-parse", "HEAD").stdout == git(remote, "rev-parse", "main").stdout
+
+
+def test_stop_commits_but_warns_when_the_push_is_rejected(machines, capsys):
+    a, _, _ = machines
+    git(a, "config", "remote.origin.receivepack", "false")
     _write(a, "Notes/mine.md", "made on a\n")
 
     exit_code, payload, err = _run(capsys, "stop")

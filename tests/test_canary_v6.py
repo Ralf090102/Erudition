@@ -42,7 +42,7 @@ from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
 from erudition import memories, objectives, projectnote, reader, refusals, roadmap, sessions, syncing, themes, threadpage, ui
-from erudition import capture, changes, commands, door, filesight, memory_sync, memoryuse, tailscale
+from erudition import arrivals, capture, changes, commands, door, filesight, hook_account, memory_sync, memoryuse, tailscale
 from erudition import hook_digest, project as project_view, shellfiles
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
@@ -2555,3 +2555,65 @@ def test_the_routes_of_other_machines_tell_an_account_of_none_it_isnt_used_on(wo
     assert page_leaks(world, account) == [] and answers["page machines state None"] == '200 {"may_change": false, "on": true, "paired": []}'
     assert answers["page machines open PERSONAL-machine-7f3a"] == answers["page machines open nobody"]
     assert {text[:4] for surface, text in answers.items() if surface.startswith("page machines ") and "state" not in surface and "open" not in surface} == {"403 "}
+
+
+# --- what comes in behind a start ----------------------------------------------------------------------------------
+
+
+def sweep_what_comes_in(world: World, mp: pytest.MonkeyPatch, behind, account: str) -> dict[str, str]:
+    """Every note changed on another machine, a note of the owner's that conflicts, and a remote that fails with a name in
+    its words, each brought by the program behind a start of `account`; what the next message in each repo adds, by step."""
+    other, own = world.tmp / "other", "05-Self/PERSONAL-conflict-7f3a.md"
+    _git(world.tmp, "clone", "-q", "-b", "main", "-c", "core.autocrlf=false", str(world.tmp / "remote.git"), str(other))
+    for key, value in (("user.name", "T"), ("user.email", "t@example.com"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")):
+        _git(other, "config", key, value)
+    mp.setenv("CLAUDE_CONFIG_DIR", str(world.config(account)))
+
+    def comes_in(step: str) -> None:
+        for repo in snap.V6_REPOS:
+            _hook(world, f"session-start {repo}, {step}", ["session-start", "--scope", account], _hook_stdin(world, account, repo))
+        assert behind.play()
+        for repo in snap.V6_REPOS:
+            _hook(world, f"prompt {repo}, {step}", ["prompt", "--scope", account], {**_hook_stdin(world, account, repo), "prompt": "go on"})
+
+    comes_in("nothing")
+    for note in other.rglob("*.md"):
+        note.write_text(note.read_text(encoding="utf-8") + "\nOne line more.\n", encoding="utf-8")
+    _write(other / own, "theirs\n")
+    _git(other, "add", "-A")
+    _git(other, "commit", "-qm", "all")
+    _git(other, "push", "-q")
+    comes_in("every note")
+    _write(other / own, "theirs again\n")
+    _git(other, "commit", "-qam", "again")
+    _git(other, "push", "-q")
+    _write(world.vault / own, "ours\n")
+    _git(world.vault, "add", "-A")
+    _git(world.vault, "commit", "-qm", "ours")
+    comes_in("a conflict")
+    _git(world.vault, "config", "remote.origin.uploadpack", "echo PERSONAL-remote-7f3a >&2; false")
+    comes_in("a failure")
+    server = _server(mp)
+    for kept in sorted((world.vault / ".erudition").rglob("*.*")):
+        world.add(f"read_note {kept.name}", server.read_note(kept.relative_to(world.vault).as_posix()))
+    return {step: "".join(text for surface, text, _ in world.outputs if surface.startswith("prompt ") and surface.endswith(f", {step}"))
+            for step in ("nothing", "every note", "a conflict", "a failure")}
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_what_comes_in_behind_a_start_names_nothing_to_an_account(world, monkeypatch, behind_the_start, account):
+    said = sweep_what_comes_in(world, monkeypatch, behind_the_start, account)
+    came_in = ("vault: ", f"wrote {world.tmp / 'other'}")
+    assert [leak for leak in leaks(world, account, []) if not leak.startswith(came_in)] == []
+    repos = len(snap.V6_REPOS)
+    assert said["every note"].count(arrivals.news(1, account, True)) == repos
+    assert said["a conflict"].count(hook_account.SCOPE_STATUS["conflict"]) == repos
+    assert said["a failure"].count(hook_account.SCOPE_STATUS["sync"]) == repos
+    kept = "".join(path.read_text(encoding="utf-8") for path in (world.vault / ".erudition/arrivals").glob("*.json"))
+    assert "PERSONAL-conflict-7f3a" in kept and "PERSONAL-remote-7f3a" in kept, "the owner is told it whole"
+
+
+def test_what_comes_in_without_the_fixed_words_is_caught(world, monkeypatch, behind_the_start):
+    monkeypatch.setattr(hook_account, "scope_sync_status", lambda warnings: warnings)
+    sweep_what_comes_in(world, monkeypatch, behind_the_start, "tundra")
+    assert {leak.rpartition(" ")[2] for leak in leaks(world, "tundra", []) if leak.startswith("prompt ")} == {"PERSONAL-remote-7f3a"}

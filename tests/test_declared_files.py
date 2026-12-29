@@ -206,13 +206,14 @@ def test_each_part_of_the_vaults_stop_says_why_it_was_skipped(machine, monkeypat
         "lint skipped: ", "dashboard render skipped: ", "git sync skipped: "]
 
 
-def test_a_sync_and_a_pull_fail_by_the_configs_manifest(machine):
+def test_a_sync_and_a_start_in_a_repo_fail_by_the_configs_manifest(machine, capsys):
     manifest = _the_manifest_elsewhere_is_broken(machine)
-    config = load_config(in_cwd=False)
-    result = syncing.sync(config)
+    result = syncing.sync(load_config(in_cwd=False))
     assert result.state == "failed"
-    for said in (result.lines[0], syncing.pull(config)):
-        assert said is not None and said.startswith(f"Can't read the machine manifest {manifest}: ")
+    assert hooks.run_hook_cli(["hook", "repo-start"], stdin_text="") == 0
+    context = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    for said in (result.lines[0], context.removeprefix("⚠️ Vault not pulled: ")):
+        assert said.startswith(f"Can't read the machine manifest {manifest}: ")
 
 
 # --- what reads the manifest at the default place, whatever the config says -------------

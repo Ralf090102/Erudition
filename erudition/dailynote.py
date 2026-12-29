@@ -155,6 +155,11 @@ def bytes_in(target: Path, within: float | None = None) -> bytes:
         return b""
 
 
+def delete(target: Path, within: float | None = None) -> None:
+    """Nothing happens to a file that isn't there."""
+    _retrying(lambda: target.unlink(missing_ok=True), target, within)
+
+
 def _mode_of(target: Path) -> int | None:
     """For the file that replaces `target`: the same, and its owner may read
     it. None for a file that isn't there, and on Windows, where files have none."""

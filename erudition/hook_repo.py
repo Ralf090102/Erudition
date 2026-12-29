@@ -1,36 +1,28 @@
 """`repo-start` and `repo-stop`: a personal session in any repo but the vault
-pulls the vault when it starts and syncs it after each turn."""
+has the vault pulled when it starts and syncs it after each turn."""
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
-
 from erudition import hook_inputs, hook_start, syncing
 from erudition.config import from_machine
-from erudition.hook_account import inside, session_context
-
-
-def _in_the_vault(hook_input: dict, vault: Path) -> bool:
-    """Whether the session's project is the vault, whose own hooks then sync
-    it. The project folder decides, not where the session has since gone:
-    Claude Code loads a project's hooks once."""
-    project = os.environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or os.getcwd()
-    return inside(project, vault)
+from erudition.hook_account import is_in_the_vault, session_context
 
 
 REPO_SYNC_WAIT_SECONDS = 5
 
 
 def repo_start(hook_input: dict) -> dict:
-    """A personal session starts in a repo: pull the vault. Says something
-    only when the user has to act, about the thread's page, or what the
-    project's note, as pulled, declares for every session."""
+    """A personal session starts in a repo: the vault gets what was fetched,
+    and what is newer behind the start (`catchup`). Says something only when
+    the user has to act, when a session that goes on has newer notes, about
+    the thread's page, or what the project's note declares for every session."""
     config = from_machine()
-    if _in_the_vault(hook_input, config.vault_path):
+    if is_in_the_vault(hook_input, config.vault_path):
         return {}
-    warning = syncing.pull(config, wait=REPO_SYNC_WAIT_SECONDS, back_off=True)
-    lines = [f"⚠️ Vault not pulled: {' '.join(warning.split())}"] if warning else []
+    try:
+        lines = hook_start.arrived(config, hook_input, is_for_a_repo=True)
+    except Exception as exc:  # noqa: BLE001
+        lines = [f"⚠️ Vault not pulled: {' '.join(syncing._failure(exc).split())}"]
     lines += hook_start.page_line(config.vault_path, hook_input)
     lines += hook_inputs.at_start(config, hook_input)
     return session_context("\n".join(lines) + "\n") if lines else {}
@@ -43,7 +35,7 @@ def repo_stop(hook_input: dict) -> dict:
     carries this change, or the next turn does."""
     config = from_machine()
     vault = config.vault_path
-    if _in_the_vault(hook_input, vault) or syncing.nothing_to_send(vault):
+    if is_in_the_vault(hook_input, vault) or syncing.nothing_to_send(vault):
         return {}
     previous = syncing.last(vault)
     result = syncing.sync(config, wait=REPO_SYNC_WAIT_SECONDS, back_off=True)

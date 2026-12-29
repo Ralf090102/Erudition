@@ -1,4 +1,5 @@
-"""Start `erudition digest`, or the page's server, detached from the hook.
+"""Start `erudition digest`, the page's server, or the pull behind a session's
+start, detached from the hook.
 
 SessionEnd must return quickly, and the summariser takes seconds per
 session, so the hooks only launch the digest and leave. The child outlives
@@ -6,8 +7,8 @@ the hook (and the Claude Code process): on Windows it gets a hidden console
 (shared by the claude and git processes it starts, so no window opens), its
 own process group, and breaks away from the hook's job object when the job
 allows it; on POSIX it starts a new session. Its output is appended to
-`.erudition/digest.log` (the server's to `ui.log`) in the vault, trimmed to
-the last 200 lines.
+`.erudition/digest.log` (the server's to `ui.log`, the pull's to
+`catch-up.log`) in the vault, trimmed to the last 200 lines.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from erudition.dailynote import ensure_workdir
 
 LOG_NAME = "digest.log"
 SERVER_LOG_NAME = "ui.log"
+CATCH_UP_LOG_NAME = "catch-up.log"
 _KEEP_LINES = 200
 
 
@@ -55,6 +57,13 @@ def launch_server(vault: Path) -> None:
     worktree the server sits in could not be removed on Windows."""
     argv = [*_this_install(), "ui", "--background"]
     launch_detached(argv, vault, log_name=SERVER_LOG_NAME, cwd=vault)
+
+
+def launch_catch_up(vault: Path, account: str | None) -> None:
+    """Start the program that `catchup` describes, as `account` when that isn't
+    the personal one. In the vault's folder, as the page's server is."""
+    scope = ["--scope", account] if account else []
+    launch_detached([*_this_install(), "hook", "catch-up", *scope], vault, log_name=CATCH_UP_LOG_NAME, cwd=vault)
 
 
 def launch_detached(

@@ -217,6 +217,6 @@ def _scope_commit_and_push(name: str, config, manifest, hold: list[str]) -> list
     else:
         held = "held" if problems else _access_hold(config)
     if held is None:
-        return git_utils.sync_at_stop(config.vault_path, may_push)
+        return git_utils.sync_at_stop(config.vault_path, may_push, name)
     hold.append(hook_account.scope_status(held))
     return []

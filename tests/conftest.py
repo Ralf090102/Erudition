@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import importlib
+import io
 import math
 import os
 import shutil
@@ -27,7 +28,7 @@ from hypothesis import settings
 
 import own_temp
 import pace
-from erudition import dailynote, lint, tailscale
+from erudition import dailynote, hooks, launch, lint, tailscale
 from erudition.access import write_lock
 from erudition.manifest import load_manifest
 from within import Within
@@ -260,6 +261,32 @@ def _no_real_tailscale(monkeypatch):
     may have the real one. `ui_world.Tailnet` stands in where a test needs it;
     the servers in processes of their own begin with the same line."""
     monkeypatch.setattr(tailscale, "installed", lambda: None)
+
+
+class Behind(list):
+    """The programs that the starts under test would have begun, each by its
+    vault and its account."""
+
+    def play(self) -> int:
+        """Run each to its end as the hook command does, in the vault's folder,
+        but in this process; how many there were."""
+        begun = self[:]
+        self.clear()
+        for vault, account in begun:
+            with pytest.MonkeyPatch.context() as there, contextlib.redirect_stdout(io.StringIO()):
+                there.setenv("ERUDITION_VAULT_PATH", str(vault))
+                there.chdir(vault)
+                assert hooks.run_hook_cli(["hook", "catch-up", *(["--scope", account] if account else [])], stdin_text="") == 0
+        return len(begun)
+
+
+@pytest.fixture(autouse=True)
+def behind_the_start(monkeypatch) -> Behind:
+    """No start under test leaves a program behind that outlives the test and
+    still asks its remote: what it would have begun is kept here."""
+    begun = Behind()
+    monkeypatch.setattr(launch, "launch_catch_up", lambda vault, account: begun.append((Path(vault), account)))
+    return begun
 
 
 GIT_BACKGROUND_OFF = (("maintenance.auto", "false"), ("gc.auto", "0"))

@@ -436,13 +436,13 @@ Two problems this solves: remembering to read a "where we left off" note at the 
 - `stop` copies the vault's memories into the `memory` folder next to the session transcript, which is where Claude Code reads memory from. It does so for sessions opened in the vault, and leaves every file it didn't write alone ([the rules](#saving-and-syncing-memories)). With a note interface, it also lints the vault (showing only findings that are new in files that changed) and re-renders `Dashboard.md` when a note changed.
 - `session-end` starts the [transcript digest](#transcript-digest) for the session that just ended, in the background, when the vault turns it on. It belongs in the user-level settings, since work happens in every repo; it reads the vault from the user-level config, not the project folder.
 - `repo-start` and `repo-stop` [sync the vault](#syncing-from-other-repos) from sessions in every other repo. `erudition bootstrap` adds them to the personal account's settings, with timeouts long enough for git.
-- `prompt` reads each prompt you send for the trigger words that the project's note declares, and names the files behind them, once a session: see [Declared inputs](#declared-inputs). `erudition bootstrap` adds it as a `UserPromptSubmit` hook. It starts no program and asks no network.
+- `prompt` reads each prompt you send for the trigger words that the project's note declares, and names the files behind them, once a session: see [Declared inputs](#declared-inputs). `erudition bootstrap` adds it as a `UserPromptSubmit` hook. It asks no network, and git only after a merge that conflicted, whether somebody has resolved it since.
 - `git-guard` blocks git commands that destroy work: force pushes (`--force`, `-f`, `--force-with-lease`, `+refspec`), remote branch deletes, `--mirror` and `--prune` pushes, hard resets, `clean -f`, forced branch deletes, and `checkout .` / `restore .`. A plain push only fast-forwards, so it goes through. Global options such as `git -C <path>` don't hide a command, and neither do quotes, a line break or `bash -c '…'`. For the personal account, a command that takes too long to judge runs, with a warning, which Claude Code shows you in the session and doesn't give to the model. It also enforces the [review policy](#review-policy) for every account, and does two more things:
   - It reads what a `git commit` would add, and refuses it when a line holds a token of a known form: a private key, or a key of Anthropic, OpenAI, GitHub, AWS, Google, Slack, PyPI or Stripe. The refusal names the file, the line and the form, never the token. A placeholder as manuals print it (twelve `x` or `0` in a row, or the word `EXAMPLE` at its end) passes. When it is no token, end the line with a comment that says `erudition: not a secret`. It searches the first 2 MB for at most a second, and a commit it couldn't search goes ahead with a warning. A generic password, a binary file and an alias that commits aren't seen.
   - It judges Claude Code's `PowerShell` tool as it judges `Bash`, once `erudition bootstrap` ran for the account; `doctor` says when that is missing. The code given to `cmd /c`, `powershell`, `Invoke-Expression`, `Start-Process`, `git rebase --exec`, `git submodule foreach` and `npx concurrently` is read too. It doesn't follow `-WorkingDirectory`, `-EncodedCommand`, or in `cmd` a variable, a bracket, `if` or `for`: a command that uses one of these and names what a rule is about is refused for a work account, and runs with a warning for the personal one, unless the part that can be read loses work.
 - `ticket-gate` holds code edits in a project until its version plan (`specs/vN/plan.md`) says `status: building`.
 
-Hooks find the vault from the project folder, so a vault opened as a Claude Code project needs no environment variables. When the manifest turns on `[git_sync]`, `session-start` also pulls the vault and `stop` commits and pushes it (both skip while conflict markers exist). Hooks never block a session: a problem goes to stderr and the session carries on. In a T3 Code thread, `session-start` and `repo-start` also open [the thread's page](#the-page-of-a-thread).
+Hooks find the vault from the project folder, so a vault opened as a Claude Code project needs no environment variables. When the manifest turns on `[git_sync]`, `session-start` also brings [the newer notes](#newer-notes-behind-a-start) of your other machines and `stop` commits and pushes yours (both skip while conflict markers exist). Hooks never block a session: a problem goes to stderr and the session carries on. In a T3 Code thread, `session-start` and `repo-start` also open [the thread's page](#the-page-of-a-thread).
 
 A work account's settings get one more, `thread-filter`, from `bootstrap --scope`. It is the exception to the rule that hooks never block a session: when it fails, the thread's content is hidden, since Claude Code would otherwise show all of it.
 
@@ -473,11 +473,12 @@ A merge or push git-guard can't place (`cd "$X" && gh pr merge`, an MCP call tha
 
 ### Syncing from other repos
 
-With `[git_sync] enabled = true`, a personal session in any repo pulls the vault when it starts, and after each turn commits, pulls and pushes whatever changed in it. The vault must be a git repo of its own with an upstream branch. A turn that changed nothing asks no network. One sync runs at a time per vault. A problem is one line in the session, said when it is new.
+With `[git_sync] enabled = true`, a personal session in any repo pulls the vault [behind its start](#newer-notes-behind-a-start), and after each turn commits, pulls and pushes whatever changed in it. The vault must be a git repo of its own with an upstream branch. A turn that changed nothing asks no network. One sync runs at a time per vault. A problem is one line in the session, said when it is new.
 
 | What happens | What the sync does |
 |---|---|
 | The remote can't be reached | keeps the local commit; the next sync pushes it |
+| Another machine pushed first | merges what it pushed, and pushes both |
 | The merge conflicts | aborts it, pushes nothing, and keeps the local commit for you to merge by hand |
 | A merge or rebase of yours is open, or a file has conflict markers | touches nothing until you finish it |
 | A new automated Daily line matches a [redaction rule](#transcript-digest), or the check can't run | still pulls, but commits and pushes nothing |
@@ -486,6 +487,18 @@ With `[git_sync] enabled = true`, a personal session in any repo pulls the vault
 A session opened in the vault itself still pushes access files at its `stop`, as before. The [page](#the-page) runs the same sync when it opens and after each change you make in it. Another account's page says only that the vault synced or didn't, never why.
 
 `repo_hooks = false` under `[bootstrap]` in the manifest, then `erudition bootstrap`, takes both hooks out, and `prompt` with them. Personal sessions outside the vault then no longer open the page by themselves or hear of declared inputs either.
+
+### Newer notes behind a start
+
+No session waits for the network. Its start merges what was fetched before and leaves the rest to a program in the background, which fetches, merges and ends. When that brought notes, the next message of each session that began earlier adds one line, once:
+
+> Pulled 3 commits into the vault since this session began.
+
+- A work account's session is told only when a note came in that it may read: "Newer notes arrived: read again what you rely on."
+- A fetch that failed or a merge that conflicted is told the same way, once for each session while the reason stays the same. If no message told it, the next start does. Of a fetch it says that the last one failed, since the next one is on its way by then.
+- A change of access holds as soon as it is merged. A newer pinned version, a changed manifest and a re-rendered `CLAUDE.md` count from the next start on.
+
+Two setups still pull before the session begins: a vault that isn't the one this machine's config names, and a vault whose git tracks what a start renders (`CURRENT.md`, `Dashboard.md`, `Installed.md`).
 
 ## Machine manifest
 
@@ -509,7 +522,7 @@ settings_fragment = "System/Claude/settings.fragment.json"
 repo_hooks = true                   # the default: personal sessions in any repo sync the vault
 
 [git_sync]
-enabled = false                     # pull at session start, commit and push at Stop
+enabled = false                     # pull behind each session start, commit and push at Stop
 
 [ticket_gate]
 exempt = ["notes"]                  # project folders the gate never blocks
@@ -1040,7 +1053,8 @@ Notes, objectives, Log lines and the vault's memories are markdown in the vault.
 | `ui-counts.json`, `ui-counts-<account>.json` | how often you opened the page, searched, and went to Obsidian, per day for 60 days, one file per account; sent nowhere |
 | `memory-keep/` | which memories and groups you chose to keep in "To tidy", per account, for 180 days |
 | `latest.json`, `upgrade-run.json`, `upgrade.log` | PyPI's newest version when it was last asked, and the last install started from the page |
-| `hints/` | which [declared inputs](#declared-inputs) each session was told of, without their text, for 60 days |
+| `hints/` | which [declared inputs](#declared-inputs) each session was told of, without their text, and how far it knows what came in, for 60 days |
+| `arrivals/`, `catch-up.log` | what the last pulls [behind a start](#newer-notes-behind-a-start) brought, and what failed in them |
 | `captures/` | which lines from "Add to inbox" were written and where, the last 200 per account, so that none is written twice |
 | `sync.json`, `doctor/` | the last sync, the last `doctor` results |
 | `digest-state.json`, `git-counted/`, `verdicts.jsonl` | the [digest's](#transcript-digest) state |
