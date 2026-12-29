@@ -215,6 +215,13 @@ class Machine:
         (self.root / "held").write_text("\n".join(sorted(holds.OWN)), encoding="utf-8")
         self._tell_time()
 
+    def lets_go_after(self, seconds: float, act: Callable[[], None]) -> None:
+        """`act` lets go of what the walk holds from now on. An answer that
+        waits for it needs the walk's time, so no tab waits long for one."""
+        self.patience = 60
+        self.later.append((self.elapsed + seconds, act))
+        self._tell_time()
+
     def _tell_time(self) -> None:
         raise NotImplementedError
 
@@ -267,13 +274,6 @@ class Ground(Machine):
                 self._goes_on(0, is_last)
             if is_last:
                 return
-
-    def lets_go_after(self, seconds: float, act: Callable[[], None]) -> None:
-        """`act` lets go of what the walk holds from now on. An answer that
-        waits for it needs the walk's time, so no tab waits long for one."""
-        self.patience = 60
-        self.later.append((self.elapsed + seconds, act))
-        self._tell_time()
 
     def _waits_for_the_switch(self) -> bool:
         """Until the server did all that it can do for the switch by now.
