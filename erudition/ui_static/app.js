@@ -1,7 +1,7 @@
 /* The page: logs the tab in, follows the address, and draws the view it
    names. What is opened, typed, focused and scrolled to survives a redraw. */
 
-import {S, $, address, routeOf, onDraw, wouldLose} from "./state.js";
+import {S, $, address, holds, routeOf, onDraw, wouldLose} from "./state.js";
 import {dayOf} from "./format.js";
 import {h, fit} from "./dom.js";
 import {bye, count, isOutdated, keep, kept, linkToken, loggedOut, logIn, onReturn, parting, ping, recall, sayOnly, startOver} from "./server.js";
@@ -342,6 +342,7 @@ function isTyping() {
   const at = document.activeElement;
   return at !== $("q") && !!at?.matches(TEXT) && nameOf(at) === typedIn && !!at.value || performance.now() - leftAt < SAVED_MS || !!document.querySelector("[aria-invalid=true]");
 }
+holds({types: isTyping});
 /* A message with a button offers to undo what isn't sent yet, or was just done. */
 onReturn(() => {
   readAgain();

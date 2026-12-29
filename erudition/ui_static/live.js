@@ -8,12 +8,12 @@
 
 import {S, $, draw, isUnfinished} from "./state.js";
 import {h} from "./dom.js";
-import {READ_MS, question, rightsChanged, stands, tagOf} from "./server.js";
+import {READ_MS, isOutdated, question, rightsChanged, stands, tagOf} from "./server.js";
 
 const EVERY_MS = 1_000, LOAD_MS = 1_500, LIMIT_MS = 5_000, LONGEST_MS = 40_000, SELDOM_MS = 60_000, UNTOLD_MS = 10_000;
 const loads = new Map();
 const QUIET_AFTER_MS = 5 * 60_000, QUIET_EVERY_MS = 15_000;
-let shown = () => [], timer = 0, asking = false, atOnce = false, rights;
+let shown = () => [], timer = 0, asking = false, atOnce = false, wake = null, rights;
 
 /* `topics()` gives what the page shows now, each `{name, held(),
    load(limit), lost()}`: the document it has, how to load it and wait for it
@@ -71,10 +71,12 @@ function counted(load, turn) {
 
 const seen = () => document.visibilityState === "visible" && S.key && S.entry && !S.out && !S.gone;
 const tag = topic => tagOf(topic.held()) ?? "";
-/* Asked now, or as soon as the question that is under way is answered. */
+/* Asked now, or as soon as the question that is under way is answered. The
+   answer to a ping isn't waited for: it says less than that question. */
 export function askNow() {
   askedIn = null;
-  if (asking) atOnce = true;
+  if (wake) wake();
+  else if (asking) atOnce = true;
   else next(0);
 }
 
@@ -85,7 +87,8 @@ export function askNow() {
    and share what the server finds. In between it asks once a second whether
    its login still stands, since another account's session can start in its
    thread. What a person began here and what isn't finished counts as use, and
-   what a script did doesn't. A browser says that a resting pointer moved when
+   so does what is shown while the account may see something else by now; what a
+   script did doesn't. A browser says that a resting pointer moved when
    the page did so below it, and that an element has the focus. */
 let touchedAt = performance.now(), askedIn = null, pointerAt = "";
 const isQuiet = () => performance.now() - touchedAt >= QUIET_AFTER_MS;
@@ -115,7 +118,7 @@ async function ask() {
   let wait = EVERY_MS;
   asking = true;
   try {
-    if (isUnfinished()) touchedAt = performance.now();
+    if (isUnfinished() || isOutdated()) touchedAt = performance.now();
     if (seen()) wait = isQuiet() && askedIn === quarter() && await isAsBefore() ? EVERY_MS : await compare();
   } finally {
     asking = false;
@@ -123,10 +126,12 @@ async function ask() {
     atOnce = false;
   }
 }
-/* False once the account may see something else than when it was last told. */
+/* False once the account may see something else than when it was last told,
+   and as soon as `askNow` wants the question itself. */
 async function isAsBefore() {
-  const said = await stands();
-  return !rights || !said.rights || said.rights === rights;
+  const said = await Promise.race([stands(), new Promise(done => { wake = done; })]);
+  wake = null;
+  return !!said && (!rights || !said.rights || said.rights === rights);
 }
 /* Loads what changed, and says when to ask again. A question that the server
    refuses says nothing of any document: each is loaded once, so its view says
