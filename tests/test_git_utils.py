@@ -158,6 +158,17 @@ def test_daily_scan_reads_an_untracked_daily_in_a_repo_with_no_commit(tmp_path, 
     assert unsafe_daily_lines(tmp_path, interface) == [f"{UNSAFE_DAILY}: line(s) match email"]
 
 
+def test_a_new_daily_is_read_without_a_question_for_the_last_commit(tmp_path, interface, monkeypatch):
+    from erudition import git_utils
+
+    _init_repo(tmp_path)
+    _unsafe_daily(tmp_path)
+    run_git, asked = git_utils.run_git, []
+    monkeypatch.setattr(git_utils, "run_git", lambda repo, *args, **how: asked.append(args[0]) or run_git(repo, *args, **how))
+    assert git_utils.unsafe_daily_lines(tmp_path, interface) == [f"{UNSAFE_DAILY}: line(s) match email"]
+    assert asked == ["status"]
+
+
 def test_daily_scan_reads_a_staged_daily_whole_in_a_repo_with_no_commit(tmp_path, interface):
     from erudition.git_utils import unsafe_daily_lines
 
@@ -253,6 +264,35 @@ def _seeded(repo):
         (repo / "Notes" / name).write_text("one\n", encoding="utf-8")
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-qm", "seed"], cwd=repo, check=True)
+
+
+def test_a_vault_is_in_a_repo_when_it_lies_in_its_work_tree(tmp_path):
+    from erudition.git_utils import git_folder, is_git_repo
+
+    repo, bare, plain = (tmp_path / name for name in ("repo", "bare.git", "plain"))
+    for folder in (repo, plain):
+        folder.mkdir()
+    _seeded(repo)
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+    for inside in (repo, repo / "Notes"):
+        found = git_folder(inside)
+        assert found is not None and found.samefile(repo / ".git") and is_git_repo(inside)
+    for outside in (bare, repo / ".git", plain, tmp_path / "nowhere"):
+        assert git_folder(outside) is None and not is_git_repo(outside), outside
+
+
+def test_a_push_whose_upstream_is_gone_says_so(tmp_path):
+    """Nothing tells how many commits it lacks: that is no "nothing to send"."""
+    from erudition.git_utils import push_ahead, tip
+
+    repo, remote = tmp_path / "repo", tmp_path / "remote.git"
+    repo.mkdir()
+    _seeded(repo)
+    for args in (("init", "-q", "--bare", str(remote)), ("remote", "add", "origin", str(remote)), ("push", "-q", "-u", "origin", "HEAD:main"),
+                 ("config", "push.default", "upstream"), ("update-ref", "-d", "refs/remotes/origin/main")):
+        subprocess.run(["git", *args], cwd=repo, check=True)
+    with pytest.raises(OSError, match="git has no refs/remotes/origin/main"):
+        push_ahead(repo, tip(repo))
 
 
 def _last(repo) -> list[str]:
