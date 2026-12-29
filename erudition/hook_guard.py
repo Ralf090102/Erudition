@@ -49,6 +49,10 @@ ANSWERS = 2.0
 """For the machine that a network share is on to say anything, which Windows may wait a minute for."""
 SEARCH = 1.0
 """By the clock, for the search of a commit for tokens. The commit goes ahead after it."""
+TURN = 0.00001
+"""Seconds after which a thread asks the one at work for its turn. Python's own 5 ms begin again each time that one lets go
+of the interpreter, as it does for a moment at every look at the disk: too short for another to have its turn, and often
+enough to keep it from asking. So the clock stood still for seconds."""
 MOST_READ = 2_000_000
 """Letters of what a commit would add."""
 NOT_A_SECRET = "erudition: not a secret"
@@ -77,7 +81,9 @@ def _in_time(judge: Callable[[], Verdict], answers: Answers, waits_only: bool = 
     that one question may wait. It works
     in a thread of its own, which is left behind then and ends with the
     process: no rule has to look at the time, whatever it is doing. A git that
-    it waits for would outlive the process, so that is ended."""
+    it waits for would outlive the process, so that is ended. TURN holds for
+    the rest of the process: the refusal is written beside the thread that was
+    left behind."""
     said: queue.SimpleQueue[Verdict | BaseException] = queue.SimpleQueue()
 
     def work() -> None:
@@ -97,6 +103,7 @@ def _in_time(judge: Callable[[], Verdict], answers: Answers, waits_only: bool = 
     ends = spent() + (SECONDS if seconds is None else seconds)
     latest = time.monotonic() + (LONGEST if longest is None else longest)
     working = threading.Thread(target=copy_context().run, args=(work,), name="git-guard", daemon=True)
+    sys.setswitchinterval(TURN)
     working.start()
     while (why := over()) is None:
         try:
