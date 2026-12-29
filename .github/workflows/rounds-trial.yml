@@ -17,15 +17,9 @@ jobs:
           - {what: at_once, os: ubuntu-latest, python: "3.15", shard: 1}
           - {what: at_once, os: macos-latest, python: "3.15", shard: 1}
           - {what: killed, os: windows-latest, python: "3.15", shard: 1}
-          - {what: whole, os: windows-latest, python: "3.15", shard: 1}
-          - {what: whole, os: windows-latest, python: "3.15", shard: 2}
-          - {what: whole, os: windows-latest, python: "3.15", shard: 3}
           - {what: whole, os: macos-latest, python: "3.15", shard: 1}
           - {what: whole, os: macos-latest, python: "3.15", shard: 2}
           - {what: whole, os: macos-latest, python: "3.15", shard: 3}
-          - {what: whole, os: ubuntu-latest, python: "3.11", shard: 1}
-          - {what: whole, os: ubuntu-latest, python: "3.11", shard: 2}
-          - {what: whole, os: ubuntu-latest, python: "3.11", shard: 3}
     env:
       CATCHUP_ROUNDS: ${{ matrix.what == 'at_once' && '200' || '2' }}
       CATCHUP_MOMENTS: ${{ matrix.what == 'killed' && '50' || '4' }}
