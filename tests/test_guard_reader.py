@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 from pace import a_pass
-from repo_world import LONGEST, build, git, guard
+from repo_world import LONGEST, SECONDS, build, git, guard
 
 from erudition import guard as git_guard
 from erudition import hook_guard, logline, review, shellread, summarise
@@ -431,9 +431,10 @@ def a_second():
     *((command, "work") for command in LONG.values()),
     *((command, "personal") for name, command in LONG.items() if name not in ("git words", "pushes in one segment")),
 ], ids=[*LONG, *(f"{name}, personal" for name in LONG if name not in ("git words", "pushes in one segment"))])
-def test_a_long_command_is_judged_or_refused_within_a_second(world, capsys, a_second, within, command, who):
+def test_a_long_command_is_judged_or_refused_within_a_second(world, capsys, monkeypatch, a_second, within, command, who):
     """Not among them: thousands of pushes without a `;` between them, for the personal account. 0.20.0 reads each to the
     end of the command, 20 seconds long, and what it refuses is refused still."""
+    monkeypatch.setattr(hook_guard, "SECONDS", SECONDS)
     transcript = world.work_transcript if who == "work" else world.personal_transcript
     within(_takes(lambda: _judged(world, capsys, command, transcript)), a_second)
 
@@ -449,7 +450,7 @@ REPEATED = [
 @pytest.mark.parametrize("around", ["{}", "echo '{}", 'bash -c "$X git {}"', "cat {}x", "git clean -{}1"])
 def test_a_long_run_of_anything_is_judged_within_a_second(world, capsys, monkeypatch, a_second, within, around):
     """Nothing can end a regular expression at work, so each has to be linear. Half the limit leaves room to see one."""
-    monkeypatch.setattr(hook_guard, "SECONDS", hook_guard.SECONDS / 2)
+    monkeypatch.setattr(hook_guard, "SECONDS", SECONDS / 2)
     within.each([(piece, _takes(lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece))))))
                  for piece in REPEATED], a_second)
 
@@ -482,6 +483,7 @@ def test_the_limit_holds_whatever_a_rule_is_doing(world, capsys, monkeypatch, do
     over = threading.Event()
     in_any_case = threading.Timer(60, over.set)
     in_any_case.start()
+    monkeypatch.setattr(hook_guard, "SECONDS", SECONDS)
     monkeypatch.setattr(hook_guard, "LONGEST", LONGEST)
     monkeypatch.setattr(hook_guard, without, 1_000.0)
     monkeypatch.setattr(shellread, "scripts", lambda command: doing(over) or [])

@@ -9,8 +9,6 @@ from __future__ import annotations
 import pytest
 from repo_world import build, guard
 
-from erudition import hook_guard
-
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
@@ -108,12 +106,9 @@ def test_working_on_erudition_itself_runs(world, capsys, command):
     "from erudition.ui import run\nrun([$WORDS])", "from erudition import cli\nprint cli . main", "from erudition import ui\nif x\n    ui.run([])", "x = " + "(" * 400 + "\nfrom erudition.ui import run",
     "x = " + "-" * 9000 + "1\nfrom erudition.ui import run", "x = 1\n" * 17000 + "from erudition.ui import run",
 ])
-def test_python_code_that_cant_be_read_is_judged_by_its_text(world, capsys, monkeypatch, code):
+def test_python_code_that_cant_be_read_is_judged_by_its_text(world, capsys, code):
     """What only the shell knows, what the hook's own Python doesn't take, what is nested too deep and what is too long:
-    then a string that names a way in counts as well, and code that names none runs as before. How long a judgement may
-    take is another test's: on 2026-12-28 an Intel Mac of CI's was over it here, where this one takes 0.01 s."""
-    monkeypatch.setattr(hook_guard, "SECONDS", 60.0)
-    monkeypatch.setattr(hook_guard, "LONGEST", 60.0)
+    then a string that names a way in counts as well, and code that names none runs as before."""
     harmless = code.replace("run", "DOCTOR").replace("main", "DOCTOR")
     for text, said in ((code, 2), (harmless + "\n'ui.run([])'", 2), (harmless, 0)):
         command = f"python3 - <<EOF\n{text}\nEOF"

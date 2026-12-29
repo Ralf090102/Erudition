@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from pace import a_pass
-from repo_world import build, git
+from repo_world import SECONDS, build, git
 from test_guard_reader import A_SECOND, _takes
 
 from erudition import hook_guard, hooks, review
@@ -681,7 +681,8 @@ def a_second():
 @pytest.mark.speed
 @pytest.mark.parametrize("who", ["work", "personal"])
 @pytest.mark.parametrize("command", LONG.values(), ids=LONG)
-def test_a_long_command_is_judged_or_refused_within_a_second(world, capsys, a_second, within, command, who):
+def test_a_long_command_is_judged_or_refused_within_a_second(world, capsys, monkeypatch, a_second, within, command, who):
+    monkeypatch.setattr(hook_guard, "SECONDS", SECONDS)
     transcript = world.work_transcript if who == "work" else world.personal_transcript
     within(_takes(lambda: _judged(world, capsys, command, transcript)), a_second)
 
@@ -698,7 +699,7 @@ REPEATED = [
 @pytest.mark.parametrize("around", ["{}", "echo '{}", 'pwsh -Command "git {}"', "cat {}x", "$x = {}", 'cmd /c "{}"', "cmd /c '{}'", "Start-Process git -ArgumentList '{}'"])
 def test_a_long_run_of_anything_is_judged_within_a_second(world, capsys, monkeypatch, a_second, within, around):
     """Nothing can end a regular expression at work, so each has to be linear. Half the limit leaves room to see one."""
-    monkeypatch.setattr(hook_guard, "SECONDS", hook_guard.SECONDS / 2)
+    monkeypatch.setattr(hook_guard, "SECONDS", SECONDS / 2)
     within.each([(piece, _takes(lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece))))))
                  for piece in REPEATED], a_second)
 
