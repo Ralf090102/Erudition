@@ -104,19 +104,20 @@ def _git_sync_at_stop(config, say) -> None:
     except ManifestError as exc:
         say(f"git sync skipped: {exc}")
         return
-    if not (manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path)):
+    folder = git_utils.git_folder(config.vault_path) if manifest.git_sync_enabled else None
+    if folder is None:
         return
-    for line in one_at_a_time(config.vault_path, _commit_and_push, config, manifest):
+    for line in one_at_a_time(config.vault_path, _commit_and_push, config, manifest, folder):
         say(line)
 
 
-def _commit_and_push(config, manifest) -> list[str]:
+def _commit_and_push(config, manifest, folder: Path) -> list[str]:
     try:
         problems = _daily_problems(config, manifest)
     except Exception as exc:  # noqa: BLE001
         return [f"⚠️ Daily scan could not run ({exc}); not committed. The next Stop retries."]
     held = [f"⚠️ {problem}; not committed. Fix the line, the next Stop commits it." for problem in problems]
-    return held or git_utils.sync_at_stop(config.vault_path)
+    return held or git_utils.sync_at_stop(config.vault_path, folder=folder)
 
 
 def _lint_at_stop(config, share: Callable[[VaultScan], object]) -> str | None:
@@ -213,14 +214,15 @@ def scope_stop(name: str, hook_input: dict) -> dict:
             messages.append(message)
     except Exception as exc:  # noqa: BLE001
         err(f"lint skipped: {scoped_error(exc, name, 'stop', config.vault_path)}")
-    if manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path):
+    folder = git_utils.git_folder(config.vault_path) if manifest.git_sync_enabled else None
+    if folder is not None:
         hold: list[str] = []
-        warnings = one_at_a_time(config.vault_path, _scope_commit_and_push, name, config, manifest, hold)
+        warnings = one_at_a_time(config.vault_path, _scope_commit_and_push, name, config, manifest, hold, folder)
         messages.extend(hold or scope_sync_status(warnings))
     return {"systemMessage": "\n".join(messages)} if messages else {}
 
 
-def _scope_commit_and_push(name: str, config, manifest, hold: list[str]) -> list[str]:
+def _scope_commit_and_push(name: str, config, manifest, hold: list[str], folder: Path | None = None) -> list[str]:
     """The account's git step: its raw warnings, or a status line in `hold`
     when nothing may be committed, or when the commit to push holds access
     files that changed after that was checked."""
@@ -238,6 +240,6 @@ def _scope_commit_and_push(name: str, config, manifest, hold: list[str]) -> list
     else:
         held = "held" if problems else _access_hold(config)
     if held is None:
-        return git_utils.sync_at_stop(config.vault_path, may_push, name)
+        return git_utils.sync_at_stop(config.vault_path, may_push, name, folder)
     hold.append(hook_account.scope_status(held))
     return []

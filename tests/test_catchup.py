@@ -180,7 +180,7 @@ def two(tmp_path, monkeypatch, capsys, behind_the_start) -> Two:
     git(world.vault, "commit", "-q", "-m", "seed")
     git(world.vault, "push", "-q", "-u", "origin", "main")
     world.other.parent.mkdir()
-    git(tmp_path, "clone", "-q", "-c", "core.autocrlf=false", str(world.remote), str(world.other))
+    git(tmp_path, "clone", "-q", "-c", "core.autocrlf=false", "-c", "user.name=T", "-c", "user.email=t@example.com", str(world.remote), str(world.other))
     hook_account.refresh_deny_rules(world.vault)
     capsys.readouterr()
     return world
