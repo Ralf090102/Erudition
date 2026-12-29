@@ -1939,11 +1939,17 @@ def check_swapping_what_fills_it_keeps_the_page_where_it_is(site: Callable[..., 
 
 def check_how_it_got_here_is_asked_once_a_change(site: Callable[..., Site]) -> None:
     """Never while "What fills it" shows, then once when it is swapped in and
-    once for each change of the thread, at least five seconds apart."""
+    once for each change of the thread, at least five seconds apart by the
+    browser's clock: a loaded machine tells this process of a request late."""
     s = site(led_world, page_world)
     page = s.beside(SHOP)
-    asked: list[float] = []
-    page.on("request", lambda request: asked.append(time.monotonic()) if request.url.endswith("/api/load-tree") else None)
+    asked: list[Request] = []
+    page.on("requestfinished", lambda request: asked.append(request) if request.url.endswith("/api/load-tree") else None)
+
+    def apart() -> list[float]:
+        at = [one.timing["startTime"] / 1_000 for one in asked]
+        return [round(after - first, 2) for first, after in zip(at, at[1:], strict=False)]
+
     page.locator(KNOWN).wait_for(timeout=12_000)
     log = led(s.vault)
     log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 400, 54_000)
@@ -1959,7 +1965,7 @@ def check_how_it_got_here_is_asked_once_a_change(site: Callable[..., Site]) -> N
         save(s.vault, log)
         page.wait_for_timeout(1_500)
     page.wait_for_timeout(11_000)
-    assert 2 <= len(asked) <= 4 and all(after - first >= 4.9 for first, after in zip(asked, asked[1:], strict=False)), asked
+    assert 2 <= len(asked) <= 4 and min(apart()) >= 4.9, apart()
     assert page.locator(".how .turn").first.locator("a", has_text="Beds").count() == 1
     page.get_by_role("button", name=WHAT).click()
     count = len(asked)
@@ -1971,7 +1977,7 @@ def check_how_it_got_here_is_asked_once_a_change(site: Callable[..., Site]) -> N
     save(s.vault, log)
     page.get_by_role("button", name=HOW).click()
     page.wait_for_timeout(9_000)
-    assert len(asked) == count + 2 and asked[-1] - asked[-2] >= 4.9, ("a poll soon after the swap", asked)
+    assert len(asked) == count + 2 and apart()[-1] >= 4.9, ("a poll soon after the swap", apart())
 
 
 def check_how_it_got_here_is_asked_again_when_the_agent_starts(site: Callable[..., Site]) -> None:
