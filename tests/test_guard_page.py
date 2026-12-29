@@ -14,7 +14,7 @@ import shutil
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from repo_world import build, guard
+from repo_world import SECONDS, build, guard
 from test_guard_files import in_a_cage, needs_a_cage, stand_in
 from test_guard_reader import _judged, _takes, a_second  # noqa: F401  (a_second: a fixture)
 from test_guard_reads import built, judged  # noqa: F401  (fixtures)
@@ -678,7 +678,7 @@ def test_code_that_cant_be_read_and_changes_tailscale_is_refused(judged, words, 
 @pytest.mark.parametrize("around", ["{}", "echo {}", "ssh desk-pc {}", "python3 -c \"{}\"", "python3 - <<'EOF'\nfrom erudition import door\n{}\nEOF"], ids=["alone", "printed", "over ssh", "inline", "a heredoc"])
 def test_a_long_run_of_its_words_is_judged_within_a_second(world, capsys, monkeypatch, a_second, within, around):
     """As in tests/test_guard_reader.py: what is asked for each word may not go through all the others."""
-    monkeypatch.setattr(hook_guard, "SECONDS", hook_guard.SECONDS / 2)
+    monkeypatch.setattr(hook_guard, "SECONDS", SECONDS / 2)
     pieces = ["tailscale ", "-n tailscale ", "tailscale --socket ", "tailscale status; ", "$T ", "ssh ", "'tailscale', ", "/tailscale", "erudition import door ", "import erudition.door as d\n", "door.", "ui-",
               "kubectl -n tailscale get pods; ", "sudo -n ", "-exec tailscale ", "-exec ssh x ", "$X -n ", "$X -n tailscale; ", "ssh x 'tailscale status; ", "sudo --weird ", "go \"$1\" $(echo tailscale); ", "s.run(['sudo', *c]);", "s.run('tailscale status')\n", "s.run(['tailscale', 'status']);"]
     within.each([(piece, _takes(lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece))), world.work_transcript)))

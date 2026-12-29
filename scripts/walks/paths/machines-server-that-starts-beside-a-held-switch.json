@@ -1,0 +1,12 @@
+{
+  "name": "The server is started again while another program holds the file with its switch: it comes up, and the page tells the switch as it is",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": ""},
+    {"do": "go", "tab": 0, "at": "#/settings/machines", "then": 1.0},
+    {"do": "press", "tab": 0, "k": "machine pages", "how": "click", "then": 8},
+    {"do": "outside", "what": "a file is held", "n": 0, "about": "machine pages", "then": 0},
+    {"do": "server", "what": "starts again", "then": 3.0},
+    {"do": "wait", "then": 30}
+  ]
+}

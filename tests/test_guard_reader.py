@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 from pace import a_pass
-from repo_world import LONGEST, build, git, guard
+from repo_world import LONGEST, SECONDS, build, git, guard
 
 from erudition import guard as git_guard
 from erudition import hook_guard, logline, review, shellread, summarise
@@ -431,9 +431,10 @@ def a_second():
     *((command, "work") for command in LONG.values()),
     *((command, "personal") for name, command in LONG.items() if name not in ("git words", "pushes in one segment")),
 ], ids=[*LONG, *(f"{name}, personal" for name in LONG if name not in ("git words", "pushes in one segment"))])
-def test_a_long_command_is_judged_or_refused_within_a_second(world, capsys, a_second, within, command, who):
+def test_a_long_command_is_judged_or_refused_within_a_second(world, capsys, monkeypatch, a_second, within, command, who):
     """Not among them: thousands of pushes without a `;` between them, for the personal account. 0.20.0 reads each to the
     end of the command, 20 seconds long, and what it refuses is refused still."""
+    monkeypatch.setattr(hook_guard, "SECONDS", SECONDS)
     transcript = world.work_transcript if who == "work" else world.personal_transcript
     within(_takes(lambda: _judged(world, capsys, command, transcript)), a_second)
 
@@ -449,7 +450,7 @@ REPEATED = [
 @pytest.mark.parametrize("around", ["{}", "echo '{}", 'bash -c "$X git {}"', "cat {}x", "git clean -{}1"])
 def test_a_long_run_of_anything_is_judged_within_a_second(world, capsys, monkeypatch, a_second, within, around):
     """Nothing can end a regular expression at work, so each has to be linear. Half the limit leaves room to see one."""
-    monkeypatch.setattr(hook_guard, "SECONDS", hook_guard.SECONDS / 2)
+    monkeypatch.setattr(hook_guard, "SECONDS", SECONDS / 2)
     within.each([(piece, _takes(lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece))))))
                  for piece in REPEATED], a_second)
 
@@ -482,6 +483,7 @@ def test_the_limit_holds_whatever_a_rule_is_doing(world, capsys, monkeypatch, do
     over = threading.Event()
     in_any_case = threading.Timer(60, over.set)
     in_any_case.start()
+    monkeypatch.setattr(hook_guard, "SECONDS", SECONDS)
     monkeypatch.setattr(hook_guard, "LONGEST", LONGEST)
     monkeypatch.setattr(hook_guard, without, 1_000.0)
     monkeypatch.setattr(shellread, "scripts", lambda command: doing(over) or [])
@@ -746,10 +748,31 @@ def test_many_slow_answers_lose_the_personal_account_no_refusal(world, capsys, m
     assert code == 2 and "needs a reviewer" in err, err
 
 
+IN_EARNEST = {
+    "a long message": "git commit -m \"" + "it's `x` $(y) and more. " * 250 + "\"",
+    "a long file": f"cat > notes.md <<'EOF'\n{'a line of text, no more. ' * 2_400}\nEOF",
+    "a JSON body": LONG["a JSON body"],
+}
+
+
 def test_a_long_message_and_a_long_file_still_run(world, capsys):
-    assert _judged(world, capsys, "git commit -m \"" + "it's `x` $(y) and more. " * 250 + "\"") == (0, "")
-    assert _judged(world, capsys, f"cat > notes.md <<'EOF'\n{'a line of text, no more. ' * 2_400}\nEOF") == (0, "")
-    assert _judged(world, capsys, LONG["a JSON body"]) == (0, "")
+    assert {name: _judged(world, capsys, command) for name, command in IN_EARNEST.items()} == dict.fromkeys(IN_EARNEST, (0, ""))
+
+
+@pytest.mark.speed
+def test_what_an_agent_runs_in_earnest_is_judged_in_the_time_there_is(world, capsys, a_second, within):
+    """The limit is lifted here, so a guard too slow for one of these is told by its time: at the limit as shipped it would
+    refuse the command, in every session. The time is the processor's; what the guard waits for git isn't in it."""
+    listing = ["find ~/.. -type f | wc -l; for f in a b; do echo $f; done | xargs echo", 'find ~/.. -type f | grep "$(date +%F)"',
+               "if find ~/.. -name ui.json; then echo; fi; while read -r f; do echo x; done < y | xargs echo"]
+    said: dict[str, tuple[int, str]] = {}
+    commands = IN_EARNEST | {command: command for command in (*ORDINARY, *listing)}
+
+    def judge(name: str) -> None:
+        said[name] = _judged(world, capsys, commands[name])
+
+    within.each([(name, _takes(lambda name=name: judge(name))) for name in commands], SECONDS * a_second)
+    assert said == dict.fromkeys(commands, (0, ""))
 
 
 # --- the review policy reads the same commands ------------------------------------------------

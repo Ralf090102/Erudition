@@ -14,7 +14,7 @@ from erudition.access import write_lock
 from erudition.manifest import load_manifest
 
 HOST = "testbox"
-LONGEST, SEARCH = hook_guard.LONGEST, hook_guard.SEARCH
+SECONDS, LONGEST, SEARCH = hook_guard.SECONDS, hook_guard.LONGEST, hook_guard.SEARCH
 """As shipped, for a test about the limit itself."""
 
 MANIFEST = """\
@@ -106,8 +106,8 @@ def clone(code: Path, name: str, origin: str | None) -> Path:
 
 
 def build(tmp: Path, monkeypatch) -> World:
-    """The guard's three limits by the clock are lifted: a slow machine's git may take seconds to start, and what a test
-    asks for is the verdict. The limit of processor time stays."""
+    """The guard's limits are lifted: a slow machine's git may take seconds to start, and what a test asks for is the
+    verdict. A test about a limit puts back the one as shipped."""
     world = World(tmp / "vault", tmp / "home", tmp / "Code")
     for rel, text in {
         "System/note-interface.toml": '[folders]\nprojects = "01-Projects"\ndaily = "Daily/{yyyy}-{mm}-{dd}.md"\n'
@@ -133,7 +133,7 @@ def build(tmp: Path, monkeypatch) -> World:
 
 
 def without_the_guards_clock(monkeypatch) -> None:
-    for limit in ("LONGEST", "WAITS", "SEARCH"):
+    for limit in ("SECONDS", "LONGEST", "WAITS", "SEARCH"):
         monkeypatch.setattr(hook_guard, limit, 60.0)
 
 

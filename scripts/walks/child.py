@@ -45,8 +45,9 @@ REFUSED = "refused"
 """The file beside the vault with the drafts that the server didn't settle."""
 TAILNET = "WALK_TAILNET"
 """The variable that tells of the tailnet that the walk plays (`tailnet.py`)."""
-CLOCK = struct.Struct("ddd")
-"""Seconds since the start: for deadlines, and for the date. Then how many files are held."""
+CLOCK = struct.Struct("dddd")
+"""Seconds since the start: for deadlines, and for the date. Then how many files are held, and how much the walk has yet to
+let go."""
 
 
 class Clock:
@@ -68,7 +69,12 @@ class Clock:
             os.close(file)
 
     def deadlines(self) -> float:
-        return CLOCK.unpack(self.shared[:CLOCK.size])[0]
+        return self.beside_what_is_held()[0]
+
+    def beside_what_is_held(self) -> tuple[float, bool]:
+        """The time for deadlines, and whether the walk holds something, which it lets go by this clock."""
+        since, _, _, holds = CLOCK.unpack(self.shared[:CLOCK.size])
+        return since, holds > 0
 
     def date(self) -> float:
         return CLOCK.unpack(self.shared[:CLOCK.size])[1]
@@ -78,26 +84,34 @@ class Deadlines:
     """What `time.monotonic()` says: the walk's time. The machine's own is
     left out for the first half second after each move of the walk's clock, or
     a busy machine would decide how old a thing is. Then it counts, for a lock
-    that is waited for until some time is over."""
+    that is waited for until some time is over. Not while the walk holds
+    something: it lets go by its own clock, and a busy machine would decide
+    whether the server had given up by then. But while a server starts, the
+    walk waits for it and its clock stands still, so that only the machine's
+    time ends what the server waits for."""
 
     FREE, TINY = 0.5, 1e-5
     """The time still goes on by `TINY` a second, so that what is later is later."""
 
     def __init__(self, clock: Clock):
-        self.clock, self.real, self.lock = clock, time.monotonic, threading.Lock()
-        self.before, self.moved_at, self.moved_to = self.real(), self.real(), clock.deadlines()
+        self.clock, self.real, self.lock, self.is_up = clock, time.monotonic, threading.Lock(), False
+        self.before, self.moved_at, self.moved_to = self.real(), self.real(), self._told()
 
     def __call__(self) -> float:
         with self.lock:
-            now, to = self.real(), self.clock.deadlines()
+            now, to = self.real(), self._told()
             if to != self.moved_to:
                 self.before += self._run(now)
                 self.moved_at, self.moved_to = now, to
-            return self.before + to + self._run(now)
+            return self.before + to[0] + self._run(now)
+
+    def _told(self) -> tuple[float, bool]:
+        since, is_holding = self.clock.beside_what_is_held()
+        return since, is_holding and self.is_up
 
     def _run(self, now: float) -> float:
         ran = now - self.moved_at
-        return ran * self.TINY + max(ran - self.FREE, 0)
+        return ran * self.TINY + (0 if self.moved_to[1] else max(ran - self.FREE, 0))
 
 
 def move_the_clock(clock: Clock, start: dt.datetime) -> None:
@@ -987,6 +1001,7 @@ def serve(order: dict, pages: range, answers: int, way=None) -> None:
         threading.Thread(target=tell, args=(listener, self), daemon=True).start()
 
     def say(link: str, no_open: bool, opened: str) -> None:
+        time.monotonic.is_up = True  # type: ignore[attr-defined]
         said = {"link": link, "pid": os.getpid(), "control": listener.getsockname()[1]}
         os.write(answers, (json.dumps(said) + "\n").encode())
 

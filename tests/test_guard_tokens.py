@@ -41,11 +41,9 @@ def built(tmp_path_factory):
 
 @pytest.fixture
 def world(built, monkeypatch):
-    """`Playground` is a repo that the work account may commit to. The search has all the time it needs, but where its
-    limit is the subject: this machine may be busy."""
+    """`Playground` is a repo that the work account may commit to."""
     monkeypatch.setenv("HOME", str(built.home))
     monkeypatch.setenv("USERPROFILE", str(built.home))
-    monkeypatch.setattr(hook_guard, "SECONDS", 60.0)
     assert own_temp.holds(Path.home())
     return built
 
