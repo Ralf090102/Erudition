@@ -40,6 +40,7 @@ class VaultGone(OSError):
 
     def __init__(self, vault: Path) -> None:
         super().__init__(f"The vault isn't at its place: {vault}")
+        self.strerror = "The vault isn't at its place"
 
 
 @contextlib.contextmanager

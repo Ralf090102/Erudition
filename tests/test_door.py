@@ -175,6 +175,7 @@ class World:
 
     def __init__(self, folder: Path):
         self.vault = folder / "vault"
+        self.vault.mkdir()
         self.tailscale = ui_world.Tailscale(folder / "tailnet", "my-laptop")
         self.entrance, self.told, self.cannot_tell = Entrance(), [], None
         self.now = dt.datetime(2026, 3, 9, 12, tzinfo=dt.timezone.utc).timestamp()
@@ -304,6 +305,25 @@ def test_where_no_other_machine_would_hear_of_it_it_cant_be_turned_on(world):
     with pytest.raises(door.Cannot, match="isn't synced"):
         world.host.turn_on()
     assert world.entrance.opened == [] and world.tailscale.asked == [] and not world.book.on
+
+
+def test_beside_a_vault_that_was_moved_it_cant_be_turned_on_and_says_why(world):
+    world.vault.rename(world.vault.with_name("moved"))
+    with pytest.raises(door.Cannot) as told:
+        world.host.turn_on()
+    assert str(told.value) == "The vault isn't at its place"
+    assert world.entrance.port is None and not world.host.is_on and not world.vault.exists()
+
+
+def test_a_vault_that_is_moved_and_put_back_has_its_door_as_before(world):
+    world.host.turn_on()
+    address, moved = world.host.state()["address"], world.vault.with_name("moved")
+    world.vault.rename(moved)
+    world.host.settle()
+    assert not world.host.state()["on"] and not world.vault.exists()
+    moved.rename(world.vault)
+    world.host.settle()
+    assert world.host.state()["on"] and world.host.state()["address"] == address
 
 
 def test_a_file_that_cant_be_written_to_other_machines_turns_nothing_on(world):
@@ -982,6 +1002,8 @@ class Two:
         self.desk = self.tailnet.machine("desk-pc")
         self.world = World.__new__(World)
         self.world.vault = folder / "vault"
+        for vault in (self.world.vault, folder / "desk"):
+            vault.mkdir()
         self.world.tailscale = self.tailnet.machine("my-laptop")
         self.world.entrance, self.world.told, self.world.cannot_tell = Entrance(), [], None
         self.world.now = time.time()

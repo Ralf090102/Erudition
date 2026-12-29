@@ -1573,7 +1573,9 @@ class OpenDoor:
         self.server = self.starts(account, **limits)
 
     def visits(self, name: str) -> door.Visitor:
-        return door.Visitor(self.tmp / name, self.way(self.tailnet.machine(name)), name)
+        vault = self.tmp / name
+        vault.mkdir(exist_ok=True)
+        return door.Visitor(vault, self.way(self.tailnet.machine(name)), name)
 
     @property
     def door(self) -> int:
