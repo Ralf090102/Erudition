@@ -206,6 +206,14 @@ def test_a_start_ends_while_the_remote_is_silent_and_says_what_the_disk_gives(tw
     assert re.sub(r"\d\d:\d\d", "", said) == re.sub(r"\d\d:\d\d", "", without)
 
 
+def test_a_start_waits_for_a_running_sync_a_second_at_most(two, monkeypatch):
+    """That sync may wait for the network itself (`test_the_vaults_own_hooks_wait_for_a_running_sync` plays one)."""
+    lock, waits = syncing.lock, []
+    monkeypatch.setattr(syncing, "lock", lambda vault, wait, *name: waits.append(wait) or lock(vault, wait, *name))
+    two.start(session_id=ONE)
+    assert waits and max(waits) <= 1
+
+
 # --- told once ---------------------------------------------------------------------------------------------------
 
 
