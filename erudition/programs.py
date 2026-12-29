@@ -11,6 +11,7 @@ from __future__ import annotations
 import errno
 import os
 import sys
+import threading
 from pathlib import Path
 
 _PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC"
@@ -40,6 +41,13 @@ def environment_given() -> dict[str, str]:
     """This process's environment without what `leave_out_the_current_folder`
     added, for a program that is the person's own and outlives this one."""
     return {name: value for name, value in os.environ.items() if not (_added and name == _LEAVES_IT_OUT)}
+
+
+def closes_files() -> bool:
+    """`close_fds` of `subprocess` for a program that is started now: whether
+    it is to close this process's files, or is known to be given none."""
+    # platform: to close them, Python on macOS copies its whole process first (3 to 5 ms for a start, not 0.5). Every file is made as one that no program is given, but a pipe or a socket only a moment later there, and another thread may start a program in between.
+    return sys.platform != "darwin" or threading.active_count() > 1
 
 
 # platform: Windows looks in the current folder before the PATH: `shutil.which` in Python 3.11 always, later unless

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -103,19 +104,20 @@ def _git_sync_at_stop(config, say) -> None:
     except ManifestError as exc:
         say(f"git sync skipped: {exc}")
         return
-    if not (manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path)):
+    folder = git_utils.git_folder(config.vault_path) if manifest.git_sync_enabled else None
+    if folder is None:
         return
-    for line in one_at_a_time(config.vault_path, _commit_and_push, config, manifest):
+    for line in one_at_a_time(config.vault_path, _commit_and_push, config, manifest, folder):
         say(line)
 
 
-def _commit_and_push(config, manifest) -> list[str]:
+def _commit_and_push(config, manifest, folder: Path) -> list[str]:
     try:
         problems = _daily_problems(config, manifest)
     except Exception as exc:  # noqa: BLE001
         return [f"⚠️ Daily scan could not run ({exc}); not committed. The next Stop retries."]
     held = [f"⚠️ {problem}; not committed. Fix the line, the next Stop commits it." for problem in problems]
-    return held or git_utils.sync_at_stop(config.vault_path)
+    return held or git_utils.sync_at_stop(config.vault_path, folder=folder)
 
 
 def _lint_at_stop(config, share: Callable[[VaultScan], object]) -> str | None:
@@ -128,10 +130,12 @@ def _lint_at_stop(config, share: Callable[[VaultScan], object]) -> str | None:
     return lint.stop_check(config.vault_path, interface, reach=lint.Reach.of(vault), share=share) if interface else None
 
 
-def _dashboard_at_stop(config, read: VaultScan | None) -> None:
-    """Re-render the Dashboard when a note changed since the last render,
-    from what lint `read` when no file changed since."""
-    from erudition import lint, render
+def _dashboard_at_stop(config, read: VaultScan | None, since: int) -> None:
+    """Re-render the Dashboard when a note changed since the last render, from
+    what lint `read` when no file changed since: when each has the time that
+    lint saw, and none a time so near to `since`, when lint began, that a
+    write after its look could have left the same."""
+    from erudition import lint, render, vaultscan
 
     vault = Vault.of(config)
     interface = vault.interface
@@ -139,7 +143,8 @@ def _dashboard_at_stop(config, read: VaultScan | None) -> None:
         return
     mtimes = lint.file_mtimes(config.vault_path)
     if render.dashboard_is_stale(config.vault_path, interface, mtimes):
-        model = render.build_model(config.vault_path, interface, vault.manifest, read if read and read.files == mtimes else None)
+        is_as_read = read is not None and read.files == mtimes and not any(vaultscan.may_hide_a_write(int(at * 1e9), since) for at in mtimes.values())
+        model = render.build_model(config.vault_path, interface, vault.manifest, read if is_as_read else None)
         render.write_dashboard(config.vault_path, interface, vault.manifest, host_key(), model)
 
 
@@ -166,10 +171,11 @@ def personal_stop(hook_input: dict) -> dict:
         if synced and not synced[0]:
             say(synced[1])
         read: list[VaultScan] = []
+        since = time.time_ns()
         message = attempt("lint skipped", _lint_at_stop, config, read.append)
         if message:
             lines.append(message)
-        attempt("dashboard render skipped", _dashboard_at_stop, config, next(iter(read), None))
+        attempt("dashboard render skipped", _dashboard_at_stop, config, next(iter(read), None), since)
         refresh_deny_rules(config.vault_path, say=say)
         _git_sync_at_stop(config, say)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
@@ -208,14 +214,15 @@ def scope_stop(name: str, hook_input: dict) -> dict:
             messages.append(message)
     except Exception as exc:  # noqa: BLE001
         err(f"lint skipped: {scoped_error(exc, name, 'stop', config.vault_path)}")
-    if manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path):
+    folder = git_utils.git_folder(config.vault_path) if manifest.git_sync_enabled else None
+    if folder is not None:
         hold: list[str] = []
-        warnings = one_at_a_time(config.vault_path, _scope_commit_and_push, name, config, manifest, hold)
+        warnings = one_at_a_time(config.vault_path, _scope_commit_and_push, name, config, manifest, hold, folder)
         messages.extend(hold or scope_sync_status(warnings))
     return {"systemMessage": "\n".join(messages)} if messages else {}
 
 
-def _scope_commit_and_push(name: str, config, manifest, hold: list[str]) -> list[str]:
+def _scope_commit_and_push(name: str, config, manifest, hold: list[str], folder: Path | None = None) -> list[str]:
     """The account's git step: its raw warnings, or a status line in `hold`
     when nothing may be committed, or when the commit to push holds access
     files that changed after that was checked."""
@@ -233,6 +240,6 @@ def _scope_commit_and_push(name: str, config, manifest, hold: list[str]) -> list
     else:
         held = "held" if problems else _access_hold(config)
     if held is None:
-        return git_utils.sync_at_stop(config.vault_path, may_push, name)
+        return git_utils.sync_at_stop(config.vault_path, may_push, name, folder)
     hold.append(hook_account.scope_status(held))
     return []

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from repo_world import World, build, git
+from repo_world import MANIFEST, World, build, git
 
 import erudition
 from erudition import guard as guard_rules
@@ -55,7 +55,10 @@ def package(tmp_path_factory) -> Path:
 
 @pytest.fixture
 def world(tmp_path, monkeypatch) -> World:
+    """The work account's folder lies elsewhere on another machine, so whose session it is hangs on which one this is."""
     world = build(tmp_path, monkeypatch)
+    world.write_manifest(f"{MANIFEST}\n[hosts.another.account_config_dir]\ntundra = '~/work/.claude'\n")
+    world.approve()
     for name in ("Playground", "Kestrel"):
         repo = world.code / name
         for setting in ("user.name=x", "user.email=x@example.com"):
@@ -65,23 +68,28 @@ def world(tmp_path, monkeypatch) -> World:
     return world
 
 
-def hook(package: Path, world: World, name: str, sent: dict, account: str) -> Said:
+def hook(package: Path, world: World, name: str, sent: dict, account: str, names_it: bool = True, has_a_key: bool = True) -> Said:
     """The hook `name` run by `account` as Claude Code runs it, and the modules it loaded, in their order. Without the
-    folder of installed packages, where a finder of the repo's own install would give what is missing in the copy."""
+    folder of installed packages, where a finder of the repo's own install would give what is missing in the copy.
+    `names_it`: a work account's own hook says whose it is."""
     is_work = account != "personal"
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(package / "library"), str(package / "own")]), "PYTHONUTF8": "1",
            "LOADED": str(world.home / "loaded.txt")}
     if is_work:
         env["CLAUDE_CONFIG_DIR"] = str(world.work_config)
+    if not has_a_key:
+        del env["ERUDITION_HOST"]
     sent = {"transcript_path": world.work_transcript if is_work else world.personal_transcript, "cwd": str(world.code / "Playground"), **sent}
-    done = subprocess.run([sys.executable, "-S", "-P", "-c", AS_CLAUDE_CODE_RUNS_IT, "hook", name, *(["--scope", account] if is_work else [])],
+    done = subprocess.run([sys.executable, "-S", "-P", "-c", AS_CLAUDE_CODE_RUNS_IT, "hook", name, *(["--scope", account] if is_work and names_it else [])],
                           input=json.dumps(sent), capture_output=True, text=True, encoding="utf-8", env=env, cwd=world.home, timeout=60)
     loaded = (world.home / "loaded.txt").read_text(encoding="utf-8").split()
     return Said(done.returncode, done.stdout, done.stderr.strip(), tuple(name for name in loaded if name != "__main__"))
 
 
-def guard(package: Path, world: World, command: str, account: str, cwd: str = "Playground", tool: str = "Bash") -> Said:
-    return hook(package, world, "git-guard", {"tool_name": tool, "tool_input": {"command": command}, "cwd": str(world.code / cwd)}, account)
+def guard(package: Path, world: World, case: Case, account: str, names_it: bool = True) -> Said:
+    sent = {"command": case.sent} if isinstance(case.sent, str) else case.sent
+    return hook(package, world, "git-guard", {"tool_name": case.tool, "tool_input": sent, "cwd": str(world.code / case.folder)},
+                account, names_it, case.has_a_key)
 
 
 def _cut(text: str) -> str:
@@ -134,14 +142,32 @@ def _is_pythons_file(name: str) -> bool:
     return found is not None and (found.origin or "").endswith(".py")
 
 
+class Case(NamedTuple):
+    """A call, and how the guard ends for the work account and for the personal one while all of it loads."""
+
+    sent: str | dict
+    work: int
+    personal: int
+    folder: str = "Playground"
+    tool: str = "Bash"
+    has_a_key: bool = True
+    """Whether `ERUDITION_HOST` says which machine of the manifest this one is."""
+
+
 JUDGED = {
-    "an ordinary command": ("git status", "Playground", "Bash", 0),
-    "a forced push": ("git push --force origin main", "Playground", "Bash", 2),
-    "a commit where the account may not write": ("git commit -m x", "Kestrel", "Bash", 2),
-    "a commit where it may": ("git commit -m x", "Playground", "Bash", 0),
-    "PowerShell": ("git status", "Playground", "PowerShell", 0),
-    "a forced push in PowerShell": ("git push --force origin main", "Playground", "PowerShell", 2),
-    "Python": ("python3 -c 'from erudition import home; print(home.main)'", "Playground", "Bash", 0),
+    "an ordinary command": Case("git status", 0, 0),
+    "a commit on a machine that goes by its own name": Case("git commit -m x", 2, 0, has_a_key=False),
+    "a forced push": Case("git push --force origin main", 2, 2),
+    "a push that needs a reviewer": Case("git push origin main", 2, 2),
+    "a merge that needs a reviewer": Case("gh pr merge 5", 2, 2),
+    "a merge by a tool": Case({"repository": "Tundra/playground", "number": 5}, 2, 2, tool="mcp__t3-code__pull_request_merge"),
+    "a merge by a tool on a machine that goes by its own name": Case({"repository": "Tundra/playground", "number": 5}, 2, 2,
+                                                                     tool="mcp__t3-code__pull_request_merge", has_a_key=False),
+    "a commit where the account may not write": Case("git commit -m x", 2, 0, "Kestrel"),
+    "a commit where it may": Case("git commit -m x", 0, 0),
+    "PowerShell": Case("git status", 0, 0, tool="PowerShell"),
+    "a forced push in PowerShell": Case("git push --force origin main", 2, 2, tool="PowerShell"),
+    "Python": Case("python3 -c 'from erudition import home; print(home.main)'", 0, 0),
 }
 FOR_THE_SEARCH = {"erudition.redact"}
 """What only the search of a commit for tokens loads: a commit that couldn't be searched goes ahead."""
@@ -149,30 +175,31 @@ FOR_THE_SEARCH = {"erudition.redact"}
 
 @pytest.mark.parametrize("what", JUDGED)
 def test_a_work_accounts_command_is_refused_when_a_module_it_needs_does_not_load(package, world, what):
-    command, folder, tool, code = JUDGED[what]
-    whole = guard(package, world, command, "tundra", folder, tool)
-    assert whole.code == code, whole
+    """Also by a hook whose command names no account, as one in a repo's own settings: whose session it is, it finds itself."""
+    case = JUDGED[what]
+    whole = guard(package, world, case, "tundra")
+    assert whole.code == case.work, whole
     for name in loaded_late(package, whole):
         for damage in DAMAGES:
             with Damaged(package, name, damage):
-                said = guard(package, world, command, "tundra", folder, tool)
-            if name in FOR_THE_SEARCH and code == 0:
-                assert said.code == 0 and "the commit isn't searched for tokens (" in said.err, (name, damage, said[:3])
-            else:
-                assert said.code == 2 and "BLOCKED: git-guard doesn't work (" in said.err and REPAIR in said.err, (name, damage, said[:3])
-    assert guard(package, world, command, "tundra", folder, tool)[:3] == whole[:3], "the package is whole again"
+                told = [guard(package, world, case, "tundra", names_it) for names_it in ((True, False) if damage == "missing" else (True,))]
+            for said in told:
+                if name in FOR_THE_SEARCH and case.work == 0:
+                    assert said.code == 0 and "the commit isn't searched for tokens (" in said.err, (name, damage, said[:3])
+                else:
+                    assert said.code == 2 and "BLOCKED: git-guard doesn't work (" in said.err and REPAIR in said.err, (name, damage, said[:3])
+    assert guard(package, world, case, "tundra")[:3] == whole[:3], "the package is whole again"
 
 
 @pytest.mark.parametrize("what", JUDGED)
 def test_the_personal_accounts_command_runs_with_one_line_when_a_module_does_not_load(package, world, what):
-    command, folder, tool, code = JUDGED[what]
-    whole = guard(package, world, command, "personal", folder, tool)
-    forbidden = "a forced push" in what
-    assert whole.code == (2 if forbidden else 0), whole
+    case = JUDGED[what]
+    whole = guard(package, world, case, "personal")
+    assert whole.code == case.personal, whole
     for name in loaded_late(package, whole):
         for damage in DAMAGES:
             with Damaged(package, name, damage):
-                said = guard(package, world, command, "personal", folder, tool)
+                said = guard(package, world, case, "personal")
             lines = said.err.splitlines()
             assert said.code == 0 and len(lines) == 1 and lines[0].startswith("erudition hook git-guard"), (name, damage, said[:3])
             assert json.loads(said.out) == {"systemMessage": lines[0]}, (name, damage)
@@ -185,8 +212,8 @@ def test_a_run_that_finds_no_compiled_files_and_may_write_none_judges_as_ever(pa
     monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
     fresh = tmp_path / "fresh"
     shutil.copytree(package / "own", fresh / "own", ignore=shutil.ignore_patterns("__pycache__"))
-    for what, (command, folder, tool, _) in JUDGED.items():
-        assert guard(fresh, world, command, account, folder, tool)[:3] == guard(package, world, command, account, folder, tool)[:3], what
+    for what, case in JUDGED.items():
+        assert guard(fresh, world, case, account)[:3] == guard(package, world, case, account)[:3], what
     assert not [*fresh.rglob("*.pyc")]
 
 
@@ -219,7 +246,7 @@ def test_the_guard_before_each_command_loads_these_modules_and_no_other(package,
     where a command needs it (`erudition.records` says what a class costs, `shellread.lazily` a pattern)."""
     for command in ("git status", "ls -la | head -3", "uv run pytest -q tests/test_x.py 2>&1 | tail -5"):
         for account in ("tundra", "personal"):
-            said = guard(package, world, command, account)
+            said = guard(package, world, Case(command, 0, 0), account)
             assert (said.code, said.out, said.err) == (0, "", "") and _own(said) == GUARD, (command, account)
             assert _of_python(said) <= LIBRARY, (command, account)
 
@@ -231,9 +258,10 @@ def test_the_hook_at_each_message_loads_these_modules_and_none_of_the_page(packa
         assert _of_python(said) <= FOR_THE_PROMPT, account
 
 
-BARE_STARTS = {"darwin": 9.0, "linux": 6.5, "win32": 5.5}
+BARE_STARTS = {"darwin": 4.0, "linux": 6.5, "win32": 5.5}
 """What the guard before an ordinary command takes at most, in bare starts of the same Python: the most of three runs of
-`Speed` on Linux with 3.15 and on Windows with 3.11, and of three on a Mac with 3.15, plus a quarter each."""
+`Speed` on Linux with 3.15 and on Windows with 3.11, and of three on a Mac with 3.15, plus a quarter each. 0.25.0's took
+11 on Linux, 7 on Windows and 5 to 6 on a Mac."""
 
 
 @pytest.mark.speed
@@ -253,5 +281,4 @@ def test_the_guard_before_an_ordinary_command_takes_few_bare_starts_of_python(pa
                 took[what].append(time.perf_counter() - began)
     bare, guards = (statistics.median(took[what]) for what in ("bare", "guard"))
     within(guards, BARE_STARTS[sys.platform] * bare, f"the guard, {guards / bare:.2f} bare starts of {bare * 1000:.1f} ms,")
-    command, folder, tool, code = JUDGED["a forced push"]
-    assert guard(package, world, command, "tundra", folder, tool).code == code, "it was the guard that answered so soon"
+    assert guard(package, world, forced := JUDGED["a forced push"], "tundra").code == forced.work, "it was the guard that answered so soon"

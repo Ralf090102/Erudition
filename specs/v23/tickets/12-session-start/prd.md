@@ -10,7 +10,7 @@ A start took 1.9 s at the median and 6.3 s at the 95th percentile, 613 times in 
 
 A start takes about a second less. If newer notes came from the other machine meanwhile, the next message in that session is told so, once:
 
-> Pulled 3 commits since this session began.
+> Pulled 3 commits into the vault since this session began.
 
 ## Behaviour
 
@@ -21,7 +21,7 @@ A start takes about a second less. If newer notes came from the other machine me
    - the guard, the MCP server and the page read the approved lock at each question, as today;
    - the zone of a session's repo, which the start judges and `prompt` goes by (`hook_inputs._Kept`), is kept with a mark of the lock and the manifest that judged it, not of those on the disk by then, and counts for nothing under others. A start that merged a new lock judges by the new one. `prompt` then names none of the repo's files until the next start.
 4. **What came in is told once,** at the next message of each session that began before it. Each merge is written down (rule 3): from which commit to which, how many commits, and for each account whether a note came in that it may read, judged by the lock as merged. A session keeps the last merge it knows of, from its start on. One message tells all that came since as one line:
-   - the personal account: "Pulled 3 commits since this session began.", and later "since your last message";
+   - the personal account: "Pulled 3 commits into the vault since this session began.", and later "since your last message";
    - another account, only if a note that it may read came in, with no name and no number: "Newer notes arrived: read again what you rely on."
 5. **A conflict or a failed fetch** is told at the next message in today's words (another account: today's fixed sentences), once for each session while the reason stays the same. What no message told, since the setup has no `prompt` hook, the next start says.
 6. **Two setups pull at the start and wait for it, as today:**

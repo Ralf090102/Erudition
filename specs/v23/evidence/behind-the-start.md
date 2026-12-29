@@ -55,7 +55,12 @@ Seen with git 2.56.1, two gits in one clone:
 
 - A push while another git holds `refs/remotes/origin/main` here succeeds: the remote has the commits and git ends with 0.
   Only the reference here stays old, with an error on stderr.
-- A fetch at that moment ends with 1, "cannot lock ref". The second try works, which is why the fetch is tried twice.
+- A fetch at that moment ends with 1, "cannot lock ref", and says which of two things it was. "is at … but expected …":
+  another one moved the reference between this fetch's look and its change of it. In 50 of 75 fetches that were made to
+  overlap it was that, and each time the reference had the newest commit. "Unable to create …main.lock: File exists": some
+  git holds the reference, or one that was killed left the file there.
+- So a fetch is tried again, up to four times. Overtaken a second time, it is no failure: whoever overtook it had asked
+  the remote after it began. A file that is still there after the fourth try is one, and is told by its name.
 - A push with the remote ahead is refused as `[rejected]`, `(fetch first)`, or `(non-fast-forward)` when the news was
   fetched before. That refusal is what makes a Stop fetch, merge and push once more.
 - A push while the remote's own reference is held is refused as `[remote rejected]`, "cannot lock ref".
@@ -66,3 +71,5 @@ Seen with git 2.56.1, two gits in one clone:
 that was seen red on it: a start that waits for the sync's lock as long as the program does; a failed merge that is still
 announced after somebody resolved it by hand; a merge that takes the commit the name shows by then and not the one that
 was counted. The second was a fault in the code too: a session that began before was told of a conflict that was gone.
+
+After the review 19 more, one or more for each finding ([the plan](../plan.md), "12, after its review"): all turned a test red.

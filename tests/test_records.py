@@ -9,7 +9,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from functools import cached_property
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -146,3 +146,48 @@ def test_defining_records_loads_neither_dataclasses_nor_typing():
     root = str(__import__("pathlib").Path(records.__file__).parents[1])
     done = subprocess.run([sys.executable, "-S", "-P", "-c", f"import sys; sys.path.insert(0, {root!r})\n{code}"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
     assert (done.returncode, done.stdout.strip()) == (0, ""), done
+
+
+def _checked():
+    class Checked:
+        size: int
+
+        def __post_init__(self) -> None:
+            raise ValueError("too small")
+
+    return Checked
+
+
+def _above():
+    @records.record
+    class Below:
+        a: int
+
+    class Above(Below):
+        b: int
+
+    return Above
+
+
+def _with_a_constant():
+    class Limits:
+        MOST: ClassVar[int] = 3
+        wait: float
+
+    return Limits
+
+
+def _with_what_only_starts_it():
+    class Begun:
+        wait: float
+        folder: dataclasses.InitVar[str]
+
+    return Begun
+
+
+@pytest.mark.parametrize("make", [_checked, _above, _with_a_constant, _with_what_only_starts_it])
+def test_a_class_that_needs_more_of_dataclass_is_refused_when_it_is_made(make):
+    """mypy takes it, since it sees `dataclass` there: without this it would do something else in silence."""
+    assert dataclasses.dataclass(make())
+    with pytest.raises(TypeError, match="use dataclass"):
+        records.record(make())

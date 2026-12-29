@@ -20,7 +20,7 @@ def repo_start(hook_input: dict) -> dict:
     if is_in_the_vault(hook_input, config.vault_path):
         return {}
     try:
-        lines = hook_start.arrived(config, hook_input, is_for_a_repo=True).lines
+        lines = hook_start.arrived(config, hook_input, is_for_a_repo=True)
     except Exception as exc:  # noqa: BLE001
         lines = [f"⚠️ Vault not pulled: {' '.join(syncing._failure(exc).split())}"]
     lines += hook_start.page_line(config.vault_path, hook_input)

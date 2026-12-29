@@ -544,7 +544,7 @@ def test_a_failure_is_said_at_the_start_and_once_after_a_turn(world, session):
     git(world["a"], "remote", "set-url", "origin", str(world["remote"]) + ".gone")
     assert session("repo-start") == {}, "it doesn't wait for the remote's answer"
     context = session("repo-start")["hookSpecificOutput"]["additionalContext"]
-    assert context.startswith("⚠️ Vault not pulled: git fetch failed") and context.count("\n") == 1
+    assert context.startswith("⚠️ The vault's last fetch failed, and it is being tried again: ") and context.count("\n") == 1
 
     _write(world["a"], "Notes/mine.md", "x\n")
     assert "git fetch failed" in session("repo-stop")["systemMessage"]

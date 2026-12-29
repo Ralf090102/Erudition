@@ -26,7 +26,7 @@ from erudition.vault import Vault
 LOCK = "catch-up.lock"
 START_WAIT_SECONDS = 1.0
 WAIT_SECONDS = 120.0
-_WISH = "wish-"
+LEFT_UNDONE = "⚠️ git fetch failed: the program behind an earlier start ended before it was done"
 
 
 def at_start(vault: Path, account: str | None = None) -> list[str]:
@@ -37,12 +37,18 @@ def at_start(vault: Path, account: str | None = None) -> list[str]:
     lines = _merged(vault, account, START_WAIT_SECONDS)
     if not git_utils.has_upstream(vault):
         return lines
+    wish = None
     try:
-        _wish(vault)
+        was_left = arrivals.left_undone(vault)
+        wish = _wish(vault)
         if not syncing.is_held(vault, LOCK):
+            if was_left and all(trouble.step != "fetch" for trouble in arrivals.troubles(vault)):
+                arrivals.keep(vault, "fetch", LEFT_UNDONE)
             launch.launch_catch_up(vault, account)
     except OSError as exc:
         arrivals.keep(vault, "fetch", f"⚠️ git fetch failed: it couldn't be started ({exc})")
+        if wish:
+            _served(wish)
     return lines
 
 
@@ -54,15 +60,18 @@ def scope_catch_up(name: str, hook_input: dict) -> dict:
     return _serve(from_machine(), name)
 
 
-def _wish(vault: Path) -> None:
+def _wish(vault: Path) -> Path:
     folder = arrivals.folder(vault)
     dailynote.ensure_workdir(folder.parent)
     folder.mkdir(exist_ok=True)
-    (folder / f"{_WISH}{secrets.token_hex(8)}").touch()
+    wish = folder / f"{arrivals.WISH}{secrets.token_hex(8)}"
+    wish.touch()
+    return wish
 
 
-def _wishes(vault: Path) -> set[Path]:
-    return set(arrivals.folder(vault).glob(f"{_WISH}*"))
+def _served(wish: Path) -> None:
+    with contextlib.suppress(OSError):
+        wish.unlink()
 
 
 def _serve(config: EruditionConfig, account: str | None) -> dict:
@@ -70,14 +79,13 @@ def _serve(config: EruditionConfig, account: str | None) -> dict:
     vault = config.vault_path
     served: set[Path] = set()
     with contextlib.suppress(syncing.SyncBusy):
-        while _wishes(vault) - served:
+        while arrivals.wishes(vault) - served:
             with syncing.lock(vault, 0, LOCK):
-                while wishes := _wishes(vault) - served:
+                while wishes := arrivals.wishes(vault) - served:
                     _pull(config, account)
                     served |= wishes
                     for wish in wishes:
-                        with contextlib.suppress(OSError):
-                            wish.unlink()
+                        _served(wish)
     return {}
 
 
@@ -86,7 +94,10 @@ def _pull(config: EruditionConfig, account: str | None) -> None:
     vault = config.vault_path
     if not Vault.of(config).manifest.git_sync_enabled:
         return
-    arrivals.keep(vault, "fetch", syncing.fetch(vault))
+    warning = syncing.fetch(vault)
+    if not vault.is_dir():
+        return
+    arrivals.keep(vault, "fetch", warning)
     _merged(vault, account, WAIT_SECONDS)
 
 

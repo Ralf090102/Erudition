@@ -207,9 +207,22 @@ def account_of(hook_input: dict, quiet: bool):
         if not quiet:
             err(f"account check without a vault: {exc}")
         lock = access.LockProblem("unreadable", f"no vault: {exc}")
+    return vault, lock, _account(hook_input, vault, lock)
+
+
+def _account(hook_input: dict, vault: Path | None, lock: access.AccessTable | access.LockProblem) -> access.Account:
     transcript = hook_input.get("transcript_path")
-    account = access.current_account(vault or Path("."), transcript if isinstance(transcript, str) else None, lock=lock)
-    return vault, lock, account
+    return access.current_account(vault or Path("."), transcript if isinstance(transcript, str) else None, lock=lock)
+
+
+def account_after_a_failure(hook_input: dict) -> access.Account:
+    """Whose session it is when something didn't load. The lock may be what
+    can't be read for that: its folder still tells the personal account from
+    every other one."""
+    try:
+        return account_of(hook_input, quiet=True)[2]
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
+        return _account(hook_input, None, access.LockProblem("unreadable", type(exc).__name__))
 
 
 def refresh_deny_rules(vault: Path, account: str | None = None, say=err) -> None:

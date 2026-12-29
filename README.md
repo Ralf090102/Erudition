@@ -241,7 +241,7 @@ The hooks follow the account too. `session-start` injects a short brief about th
 - Python code that starts Erudition's own command line or its page (`from erudition.cli import main`), whether it comes by `python -c`, `py`, `ipython`, `pypy3`, a heredoc or `uv run -`. The `erudition` command is the way in. A script that only edits or prints such text runs
 - a command that takes more than about a second to judge, or whose git doesn't answer within about three: "run it again"
 
-When Erudition is broken or missing, a work account's `git-guard` refuses every shell command and its `thread-filter` hides every thread; the refusal says what to run ([Recovery](#recovery)). An account that was set up before 0.25.0 gets this with `erudition bootstrap --scope <name>`, which `doctor` and the session start ask for. With Claude Code 2.1.295 or newer the command is refused as well when the guard hangs or is killed; an older one runs it. The personal account's commands run, with a warning.
+When Erudition is missing, a work account's `git-guard` refuses every shell command and its `thread-filter` hides every thread. When it is damaged, the guard refuses each command that needs what doesn't load. The refusal says what to run ([Recovery](#recovery)). An account that was set up before 0.25.0 gets this with `erudition bootstrap --scope <name>`, which `doctor` and the session start ask for. With Claude Code 2.1.295 or newer the command is refused as well when the guard hangs or is killed; an older one runs it. The personal account's commands run, with a warning.
 
 **Credentials.** Erudition blocks a commit to an ungranted repo in the hook, but the git identity is yours to set: give the work config its own git email and token (or SSH key), so its pushes never go out as you. `erudition doctor --scope acme` warns when they match the personal ones. If they are meant to match, `[checks] shared_identity = ["acme"]` in the manifest says so, and the check is ok. A remote through an SSH host alias (`git@github-acme:acme-corp/app.git`) is recognised as long as `ssh -G` resolves it. In a new work repo, add the remote (or a `repos` claim) before the first commit: a repo with no remote counts as personal, so the guard blocks the work account's commit.
 
@@ -436,7 +436,7 @@ Two problems this solves: remembering to read a "where we left off" note at the 
 - `stop` copies the vault's memories into the `memory` folder next to the session transcript, which is where Claude Code reads memory from. It does so for sessions opened in the vault, and leaves every file it didn't write alone ([the rules](#saving-and-syncing-memories)). With a note interface, it also lints the vault (showing only findings that are new in files that changed) and re-renders `Dashboard.md` when a note changed.
 - `session-end` starts the [transcript digest](#transcript-digest) for the session that just ended, in the background, when the vault turns it on. It belongs in the user-level settings, since work happens in every repo; it reads the vault from the user-level config, not the project folder.
 - `repo-start` and `repo-stop` [sync the vault](#syncing-from-other-repos) from sessions in every other repo. `erudition bootstrap` adds them to the personal account's settings, with timeouts long enough for git.
-- `prompt` reads each prompt you send for the trigger words that the project's note declares, and names the files behind them, once a session: see [Declared inputs](#declared-inputs). `erudition bootstrap` adds it as a `UserPromptSubmit` hook. It starts no program and asks no network.
+- `prompt` reads each prompt you send for the trigger words that the project's note declares, and names the files behind them, once a session: see [Declared inputs](#declared-inputs). `erudition bootstrap` adds it as a `UserPromptSubmit` hook. It asks no network, and git only after a merge that conflicted, whether somebody has resolved it since.
 - `git-guard` blocks git commands that destroy work: force pushes (`--force`, `-f`, `--force-with-lease`, `+refspec`), remote branch deletes, `--mirror` and `--prune` pushes, hard resets, `clean -f`, forced branch deletes, and `checkout .` / `restore .`. A plain push only fast-forwards, so it goes through. Global options such as `git -C <path>` don't hide a command, and neither do quotes, a line break or `bash -c '…'`. For the personal account, a command that takes too long to judge runs, with a warning, which Claude Code shows you in the session and doesn't give to the model. It also enforces the [review policy](#review-policy) for every account, and does two more things:
   - It reads what a `git commit` would add, and refuses it when a line holds a token of a known form: a private key, or a key of Anthropic, OpenAI, GitHub, AWS, Google, Slack, PyPI or Stripe. The refusal names the file, the line and the form, never the token. A placeholder as manuals print it (twelve `x` or `0` in a row, or the word `EXAMPLE` at its end) passes. When it is no token, end the line with a comment that says `erudition: not a secret`. It searches the first 2 MB for at most a second, and a commit it couldn't search goes ahead with a warning. A generic password, a binary file and an alias that commits aren't seen.
   - It judges Claude Code's `PowerShell` tool as it judges `Bash`, once `erudition bootstrap` ran for the account; `doctor` says when that is missing. The code given to `cmd /c`, `powershell`, `Invoke-Expression`, `Start-Process`, `git rebase --exec`, `git submodule foreach` and `npx concurrently` is read too. It doesn't follow `-WorkingDirectory`, `-EncodedCommand`, or in `cmd` a variable, a bracket, `if` or `for`: a command that uses one of these and names what a rule is about is refused for a work account, and runs with a warning for the personal one, unless the part that can be read loses work.
@@ -486,19 +486,19 @@ With `[git_sync] enabled = true`, a personal session in any repo pulls the vault
 
 A session opened in the vault itself still pushes access files at its `stop`, as before. The [page](#the-page) runs the same sync when it opens and after each change you make in it. Another account's page says only that the vault synced or didn't, never why.
 
+`repo_hooks = false` under `[bootstrap]` in the manifest, then `erudition bootstrap`, takes both hooks out, and `prompt` with them. Personal sessions outside the vault then no longer open the page by themselves or hear of declared inputs either.
+
 ### Newer notes behind a start
 
 No session waits for the network. Its start merges what was fetched before and leaves the rest to a program in the background, which fetches, merges and ends. When that brought notes, the next message of each session that began earlier adds one line, once:
 
-> Pulled 3 commits since this session began.
+> Pulled 3 commits into the vault since this session began.
 
 - A work account's session is told only when a note came in that it may read: "Newer notes arrived: read again what you rely on."
-- A fetch that failed or a merge that conflicted is told the same way, once for each session while the reason stays the same. If no message told it, the next start does.
+- A fetch that failed or a merge that conflicted is told the same way, once for each session while the reason stays the same. If no message told it, the next start does. Of a fetch it says that the last one failed, since the next one is on its way by then.
 - A change of access holds as soon as it is merged. A newer pinned version, a changed manifest and a re-rendered `CLAUDE.md` count from the next start on.
 
 Two setups still pull before the session begins: a vault that isn't the one this machine's config names, and a vault whose git tracks what a start renders (`CURRENT.md`, `Dashboard.md`, `Installed.md`).
-
-`repo_hooks = false` under `[bootstrap]` in the manifest, then `erudition bootstrap`, takes both hooks out, and `prompt` with them. Personal sessions outside the vault then no longer open the page by themselves or hear of declared inputs either.
 
 ## Machine manifest
 

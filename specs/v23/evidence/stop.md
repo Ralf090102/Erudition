@@ -17,13 +17,13 @@ remote, what is left uncommitted or unsent, and the work account's settings.
 
 | Case | personal, old | new | a work account, old | new | The ends |
 |---|---|---|---|---|---|
-| nothing changed | 16 | 16 | 19 | 18 | the same |
-| one note changed | 19 | 19 | 26 | 24 | the same |
-| ahead of the remote | 19 | 19 | 26 | 24 | the same |
+| nothing changed | 16 | 15 | 19 | 17 | the same |
+| one note changed | 19 | 18 | 26 | 22 | the same |
+| ahead of the remote | 19 | 18 | 26 | 22 | the same |
 | a held Daily line | 14 | 14 | 15 | 14 | the same |
-| a changed manifest | 19 | 19 | 13 | 13 | the same |
-| a conflict with the remote | 19 | 31 | 26 | 36 | 12's: the note in conflict is named |
-| the remote is ahead | 19 | 40 | 26 | 49 | 12's rule 7: fetched, merged and pushed |
+| a changed manifest | 19 | 18 | 13 | 13 | the same |
+| a conflict with the remote | 19 | 30 | 26 | 34 | 12's: the note in conflict is named |
+| the remote is ahead | 19 | 39 | 26 | 46 | 12's rule 7: fetched, merged and pushed |
 
 A personal Stop with one changed note, in order:
 
@@ -31,9 +31,8 @@ A personal Stop with one changed note, in order:
 |---|---|
 | `git log --since=30.days --name-only` in each repo a project note names (2, at once) | the Dashboard's hot spots; asked once a day for each repo |
 | `git config --get-regexp …` in each repo of the projects folder (10, now at once) | its origin, for the deny rules |
-| `git rev-parse --is-inside-work-tree` | whether the vault is a repo |
+| `git rev-parse --is-inside-work-tree --absolute-git-dir` | whether the vault is a repo, and where its `.git` is, by whose files one sees that somebody has a merge or a rebase open |
 | `git grep --untracked -l` | whether a note holds conflict markers, which holds the commit back |
-| `git rev-parse --absolute-git-dir` | whether somebody has a merge or a rebase open |
 | `git add -A` | |
 | `git diff --cached --quiet` | whether there is anything to commit |
 | `git commit` | |
@@ -44,20 +43,20 @@ A work account's Stop has no Dashboard and asks more:
 | Program | What it answers |
 |---|---|
 | `git config` in one repo that the account may write to | whether lint may look at the project's repo: a step of its own, after the deny rules were written |
-| `git status` of the manifest and the access lock, before the commit and again before the push | whether one of them was changed here; asked again on purpose, since another session can change it in between |
+| `git status --branch` of the manifest and the access lock, before the commit and again before the push | whether one of them was changed here, and whether the branch has an upstream; asked again on purpose, since another session can change both in between |
 | `git diff @{upstream}...HEAD` of the two, before the commit; from the remote's commit to the one to push, before the push | whether a commit that isn't sent yet changes one |
-| `git for-each-ref` | which commit is to be pushed, and where to |
-| `git rev-list --count` | whether there is anything to send |
+| `git for-each-ref` | which commit is to be pushed, where to, and how many the remote lacks |
 | `git push origin <commit>:refs/heads/…` | |
 
-Gone: `git rev-parse --verify @{upstream}` before each of the two `git diff`. The diff gives the same answer, since it fails
-where there is no upstream; only then is that asked, to tell the one failure from another.
+Gone as programs of their own, with their answers told by another at the same step: `git rev-parse --absolute-git-dir`,
+`git rev-parse --verify @{upstream}` before each `git diff`, and `git rev-list --count`. One that was fetched once and is
+gone now fails the `git diff`; only then is git asked for the upstream, to tell the one failure from another.
 `test_scoped_stop_says_that_the_access_files_are_unsure_when_the_upstream_cannot_be_compared` holds the other failure: an
 upstream whose commit isn't in the repo.
 
 ## A repo that never answers, and Ctrl-C (check 2), and as many at once as there are cores (check 7)
 
-Tests in `tests/test_denyrules.py`, each seen red on a broken variant: `test_a_repo_whose_git_never_answers_costs_the_survey_its_time_and_no_other_answer`,
-`test_ctrl_c_ends_a_survey_and_the_gits_it_waits_for` (with one core and with four), and
+Tests in `tests/test_denyrules.py`, each seen red on a broken variant: `test_a_repo_whose_git_never_answers_costs_its_own_time_and_no_other_answer`
+and `test_ctrl_c_ends_a_survey_and_the_gits_it_waits_for` (each with one core and with four), and
 `test_as_many_repos_are_asked_at_once_as_the_machine_has_cores_and_never_more_than_ten`, which counts and holds no time.
 Whether a git is gone is told by a connection that ends with it.
