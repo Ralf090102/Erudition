@@ -356,7 +356,7 @@ export async function stands() {
   const said = !standing || !S.key || S.out ? null : await fetch("/api/ping", {method: "POST", redirect: "manual", signal: AbortSignal.timeout(HELLO_MS),
     headers: {"Content-Type": "application/json", "X-Erudition-Standing": standing.word}, body: JSON.stringify({...body, nonce})})
     .then(answer => answer.ok ? answer.json() : null).catch(() => null);
-  if (said?.version !== VERSION || said.proof !== await standing.proves(nonce)) return told("/api/ping", body, {limit: READ_MS, isOneOfMany: true});
+  if (said?.version !== VERSION || said.proof !== await standing.proves(nonce)) return told("/api/ping", body, {limit: HELLO_MS, isOneOfMany: true});
   missed = 0;
   answered = performance.now();
   return said;
