@@ -52,7 +52,8 @@ SEARCH = 1.0
 TURN = 0.00001
 """Seconds after which a thread asks the one at work for its turn. Python's own 5 ms begin again each time that one lets go
 of the interpreter, as it does for a moment at every look at the disk: too short for another to have its turn, and often
-enough to keep it from asking. So the clock stood still for seconds."""
+enough to keep it from asking. So the clock stood still for seconds. Windows, which never showed that, takes it for no wait
+at all: there a thread asks at once."""
 MOST_READ = 2_000_000
 """Letters of what a commit would add."""
 NOT_A_SECRET = "erudition: not a secret"
