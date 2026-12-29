@@ -56,7 +56,8 @@ def _environment(given: Mapping[str, str] | None) -> dict[str, str]:
 
 
 def run_git(repo: Path, *args: str, timeout: float = 10, env: Mapping[str, str] | None = None,
-            input: str | None = None, grace: float = 0, encoding: str = "utf-8") -> subprocess.CompletedProcess:
+            input: str | None = None, grace: float = 0, encoding: str = "utf-8",
+            run: Callable[..., subprocess.CompletedProcess] | None = None) -> subprocess.CompletedProcess:
     """`git -C <repo> <args>`, captured as text, with `env` in place of this
     process's environment when given and `input` on stdin, which is empty
     without it: what waits on this process's own is for the MCP server. The
@@ -65,7 +66,8 @@ def run_git(repo: Path, *args: str, timeout: float = 10, env: Mapping[str, str] 
     messages are in English whatever the user's language, since callers read
     them.
     With `grace`, a git past its `timeout` is first asked to end, with that
-    many seconds to remove its lock files, and only then killed.
+    many seconds to remove its lock files, and only then killed. Without it,
+    `run` starts git and waits for it, in place of `subprocess.run`.
     Raises FileNotFoundError (no git), TimeoutExpired or OSError; the caller
     reads the return code."""
     clean = _environment(env)
@@ -74,7 +76,7 @@ def run_git(repo: Path, *args: str, timeout: float = 10, env: Mapping[str, str] 
         from erudition import summarise
 
         return summarise.run([git, "-C", str(repo), *args], input or "", timeout, None, clean, grace)
-    return subprocess.run(
+    return (run or subprocess.run)(
         [git, "-C", str(repo), *args],
         capture_output=True,
         text=True,
