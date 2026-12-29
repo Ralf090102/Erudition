@@ -373,7 +373,7 @@ def _access_hold(config: EruditionConfig, tip: git_utils.Tip | None = None) -> s
         result = git_utils.run_git(config.vault_path, "status", "--porcelain", "--", *paths)
         if result.returncode == 0 and not result.stdout.strip():
             result = git_utils.run_git(config.vault_path, "diff", "--name-only", _unpushed(tip), "--", *paths)
-            if result.returncode != 0 and not git_utils.has_upstream(config.vault_path):
+            if (tip or result.returncode != 0) and not git_utils.has_upstream(config.vault_path):
                 return "upstream"
         if result.returncode != 0:
             raise RuntimeError(result.stderr)

@@ -17,7 +17,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import time
 import unicodedata
 from collections import Counter
@@ -86,7 +85,7 @@ def run_git(repo: Path, *args: str, timeout: float = 10, env: Mapping[str, str] 
         timeout=timeout,
         env=clean,
         input=input or "",
-        close_fds=sys.platform != "darwin",  # platform: with it, Python on macOS copies its whole process to start one (3 to 5 ms, not 0.5)
+        close_fds=programs.closes_files(),
     )
 
 

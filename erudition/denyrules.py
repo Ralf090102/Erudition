@@ -66,7 +66,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NamedTuple, TypeVar
 
-from erudition import access, config, dailynote, logline
+from erudition import access, config, dailynote, logline, programs
 from erudition.access import PERSONAL, AccessTable
 from erudition.git_utils import git_output, in_projects_root, linked_worktree
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, folded, host_key, same_path_key
@@ -178,31 +178,38 @@ a repo without the others still gets an answer."""
 _REPOS_OWN = ("local", "worktree")
 
 ASKED_AT_ONCE = 10
-SURVEY_SECONDS = 10.0
-"""What all the gits of a survey have together: what one alone has."""
+REPO_SECONDS = 10.0
+"""What all the questions to one repo of a survey have together: what one question has elsewhere."""
 
 
 class _Survey:
-    """The gits that ask for the origins of many repos at once: they share
-    one time limit, and whoever waits for them can end them all."""
+    """The gits that ask for the origins of many repos at once. Whoever waits
+    for them can end them all. Each repo has a time of its own from its turn
+    on: one that hangs takes none from those that come after it."""
 
-    def __init__(self, seconds: float) -> None:
-        self._until = time.monotonic() + seconds
+    def __init__(self) -> None:
         self._lock = threading.Lock()
         self._running: set[subprocess.Popen] = set()
         self._is_over = False
+        self._turn = threading.local()
+        self._closes_files = programs.closes_files()
+
+    def begins(self) -> None:
+        """This thread asks its next repo."""
+        self._turn.until = time.monotonic() + REPO_SECONDS
 
     def git_output(self, folder: Path, *args: str) -> str | None:
-        """git's answer, None when it has none by the end of the time."""
-        left = self._until - time.monotonic()
+        """git's answer, None when it has none by the end of the repo's time."""
+        left = self._turn.until - time.monotonic()
         return git_output(folder, *args, timeout=left, run=self._run) if left > 0 else None
 
     def _run(self, argv: list[str], *, input: str, timeout: float, capture_output: bool, **options) -> subprocess.CompletedProcess:
-        """As `subprocess.run`, for a git that `end` reaches."""
+        """As `subprocess.run`, for a git that `end` reaches. They are started
+        one at a time, so none is given what another is being made with."""
         with self._lock:
             if self._is_over:
                 raise subprocess.TimeoutExpired(argv, 0)
-            git = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
+            git = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **{**options, "close_fds": self._closes_files})
             self._running.add(git)
         with git:
             try:
@@ -232,13 +239,14 @@ def _config(folder: Path, *args: str) -> str | None:
 
 def _origins_of(folders: list[Path]) -> list[str | None]:
     """`origin_of` each, in their order. They are asked at once, by as many
-    threads as the machine has cores and `ASKED_AT_ONCE` at most, and have
-    `SURVEY_SECONDS` together: a repo that didn't answer by then has no
-    origin, as one that can't be asked. No git is left when this ends, also
-    by Ctrl-C. Raises what the first of them raised."""
+    threads as the machine has cores and `ASKED_AT_ONCE` at most, or by fewer
+    when it gives no more. A repo that didn't answer within `REPO_SECONDS` has
+    no origin, as one that can't be asked. No git is left when this ends, also
+    by Ctrl-C; only a signal that ends this process at once leaves some.
+    Raises what the first of them raised."""
     origins: list[str | None] = [None] * len(folders)
     failed: list[BaseException] = []
-    gits = _Survey(SURVEY_SECONDS)
+    gits = _Survey()
     waiting: queue.SimpleQueue[int] = queue.SimpleQueue()
     for n in range(len(folders)):
         waiting.put(n)
@@ -250,6 +258,7 @@ def _origins_of(folders: list[Path]) -> list[str | None]:
             except queue.Empty:
                 return
             try:
+                gits.begins()
                 origins[n] = origin_of(folders[n])
             except BaseException as exc:  # noqa: BLE001
                 failed.append(exc)
@@ -259,11 +268,13 @@ def _origins_of(folders: list[Path]) -> list[str | None]:
     others = [threading.Thread(target=copy_context().run, args=(ask,), daemon=True)
               for _ in range(min(os.cpu_count() or 1, ASKED_AT_ONCE, len(folders)) - 1)]
     try:
-        for other in others:
-            other.start()
+        with contextlib.suppress(RuntimeError):  # platform: "can't start new thread"
+            for other in others:
+                other.start()
         ask()
         for other in others:
-            other.join()
+            if other.ident is not None:
+                other.join()
     finally:
         _SURVEY.reset(token)
         gits.end()
