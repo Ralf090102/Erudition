@@ -4531,7 +4531,7 @@ class TestReleases:
         record has a hash of; then two files in place, each one with uv's
         cache, so what is made from there is damaged as well. The cache is a
         copy, since the other tests share theirs."""
-        from test_hook_net import HARMLESS, REFUSED, as_claude_code_runs
+        from test_hook_net import HARMLESS, as_claude_code_runs
 
         cache = among_releases["tmp"] / "a cache of its own"
         if (shelf / "uv-cache").is_dir():
@@ -4565,7 +4565,7 @@ class TestReleases:
         for damages in (where_no_hash_is, in_place):
             damages(next(machine.versions.folder(THIRD).glob("**/site-packages")))
             code, said = guard()
-            assert code == 2 and REFUSED in said
+            assert code == 2 and "BLOCKED: git-guard doesn't work (" in said
             install, then = upgrade.MEND.split(", then ")
             assert f"to close every session and run {install}, then {then}." in said
 
