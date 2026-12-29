@@ -17,9 +17,10 @@ from __future__ import annotations
 import contextlib
 import secrets
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
-from erudition import arrivals, dailynote, git_utils, launch, syncing
+from erudition import arrivals, dailynote, git_utils, hook_account, launch, syncing
 from erudition.config import EruditionConfig, from_machine
 from erudition.vault import Vault
 
@@ -42,8 +43,8 @@ def at_start(vault: Path, account: str | None = None) -> list[str]:
         was_left = arrivals.left_undone(vault)
         wish = _wish(vault)
         if not syncing.is_held(vault, LOCK):
-            lasting = arrivals.troubles(vault) if was_left else None
-            if lasting is not None and all(trouble.step != "fetch" for trouble in lasting):
+            lasting, is_all = arrivals.troubles(vault) if was_left else ([], False)
+            if is_all and all(trouble.step != "fetch" for trouble in lasting):
                 arrivals.keep(vault, "fetch", LEFT_UNDONE)
             launch.launch_catch_up(vault, account)
     except OSError as exc:
@@ -54,7 +55,13 @@ def at_start(vault: Path, account: str | None = None) -> list[str]:
 
 
 def catch_up(hook_input: dict) -> dict:
-    return _serve(from_machine(), None)
+    """What it says goes into a file that any account may read, and an error
+    may name another one, so only its kind is told."""
+    try:
+        return _serve(from_machine(), None)
+    except Exception as exc:  # noqa: BLE001
+        hook_account.err(f"erudition hook catch-up failed: {type(exc).__name__}")
+        return {}
 
 
 def scope_catch_up(name: str, hook_input: dict) -> dict:
@@ -99,20 +106,21 @@ def _pull(config: EruditionConfig, account: str | None) -> None:
     if not vault.is_dir():
         return
     arrivals.keep(vault, "fetch", warning)
-    _merged(vault, account, WAIT_SECONDS)
+    _merged(vault, account, WAIT_SECONDS, hook_account.follow_the_lock_unseen)
 
 
-def _merged(vault: Path, account: str | None, wait: float) -> list[str]:
+def _merged(vault: Path, account: str | None, wait: float, follow_the_lock: Callable[[Path], None] | None = None) -> list[str]:
     """Merge what was fetched and keep what stood in the way for the sessions
     to come. Notes that nobody has committed yet are no news: the Stop that
-    commits them merges too."""
+    commits them merges too. `follow_the_lock`: as `syncing.merge_fetched`
+    takes it."""
     said: list[str] = []
     try:
         with syncing.lock(vault, wait):
             said = git_utils.undo_cut_off_merge(vault)
             for line in said:
                 arrivals.keep(vault, "cut-off", line)
-            merge = git_utils.merge_unless_open(vault, account)
+            merge = git_utils.merge_unless_open(vault, account, follow_the_lock)
     except syncing.SyncBusy:
         return said
     except (OSError, subprocess.TimeoutExpired) as exc:

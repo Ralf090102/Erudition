@@ -161,25 +161,30 @@ def keep(vault: Path, step: str, said: str | None) -> None:
     path = folder(vault) / f"{step}.json"
     with contextlib.suppress(OSError):
         if said is None:
-            path.unlink(missing_ok=True)
+            dailynote.delete(path, READ_WAIT_SECONDS)
         elif dailynote.json_to_change(path, READ_WAIT_SECONDS).get("said") != said:
             dailynote.write_atomic(vault, path, json.dumps({"id": secrets.token_hex(8), "said": said}) + "\n", newline="\n")
 
 
-def troubles(vault: Path) -> list[Trouble] | None:
-    """None while another program holds one of their files: what lasts isn't
-    known then."""
-    found = []
-    try:
-        for step in STEPS:
-            held = dailynote.json_to_change(folder(vault) / f"{step}.json", READ_WAIT_SECONDS)
+def troubles(vault: Path) -> tuple[list[Trouble], bool]:
+    """What lasts, and whether that is all of it: a step whose file another
+    program holds is left out. All of them together are waited for as long as
+    one is."""
+    found, is_all, until = [], True, time.monotonic() + READ_WAIT_SECONDS
+
+    def read(name: str) -> dict:
+        return dailynote.json_to_change(folder(vault) / f"{name}.json", max(until - time.monotonic(), 0))
+
+    for step in STEPS:
+        try:
+            held = read(step)
             id, said = held.get("id"), held.get("said")
             if isinstance(id, str) and isinstance(said, str):
-                told = dailynote.json_to_change(folder(vault) / f"{step}-told.json", READ_WAIT_SECONDS).get("id")
+                told = read(f"{step}-told").get("id")
                 found.append(Trouble(step, id, said, told == id, step == "fetch" and is_on_its_way(vault)))
-    except OSError:
-        return None
-    return found
+        except OSError:
+            is_all = False
+    return found, is_all
 
 
 def was_told(vault: Path, trouble: Trouble) -> None:

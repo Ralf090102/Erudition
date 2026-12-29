@@ -8,6 +8,7 @@ import contextlib
 import hashlib
 import json
 import os
+import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -44,7 +45,8 @@ class _Kept:
     `mark`: of the rights that judged it (`rights_mark`), and under others it
     counts for nothing. `seen`: how far the session was told of what came in,
     None before it was ever looked at, `was_told` whether it was told of any,
-    and `troubles` those it was told of that still last."""
+    and `troubles` those it was told of that still last. `start`: the last
+    start that couldn't read the file and is taken in (`_beside`)."""
 
     given: tuple[str, ...] = ()
     repo: str = ""
@@ -53,6 +55,7 @@ class _Kept:
     seen: arrivals.Mark | None = None
     was_told: bool = False
     troubles: tuple[str, ...] = ()
+    start: str = ""
 
 
 class _Declared:
@@ -138,7 +141,8 @@ def _at_prompt(config: EruditionConfig, hook_input: dict, view: AccountView | No
     """What came in since the session was last told, then the lines for the
     prompt's inputs it hasn't been given, and the note of having told and
     given them, kept first: a crash in between costs a line and repeats none.
-    What can't be read for a moment is told and given at a later message.
+    What can't be read for a moment is told at a later message, and an input
+    is given with the next one that has its word.
     An account's repo is in the zone that the start kept for it, as long as
     the rights are those it was judged by: to judge it again would start git,
     and maybe ssh."""
@@ -150,8 +154,7 @@ def _at_prompt(config: EruditionConfig, hook_input: dict, view: AccountView | No
         return {}
     mark = arrivals.now(vault, view.account if view else None)
     kept, news = _told_all(before, mark if before.seen or mark != arrivals.NOTHING else None, view)
-    found = arrivals.troubles(vault)
-    lasting = found or []
+    lasting, is_all = arrivals.troubles(vault)
     unknown = [one for one in lasting if one.id not in before.troubles and not one.is_tried_again and not _is_over(vault, one)]
     words = inputs.prompt_words(said)
     here = _Declared(config, hook_input, view, lambda repo: _zone_kept(config, kept, repo))
@@ -164,8 +167,8 @@ def _at_prompt(config: EruditionConfig, hook_input: dict, view: AccountView | No
         if line := inputs.hint_line(here.project, word, here.targets(declared), declared.why):
             given.append(key)
             hints.append(line)
-    told = tuple(one.id for one in lasting if one.id in before.troubles or not one.is_tried_again)
-    kept = replace(kept, given=tuple(given), troubles=before.troubles if found is None else told)
+    told = [one.id for one in lasting if one.id in before.troubles or not one.is_tried_again]
+    kept = replace(kept, given=tuple(given), troubles=_known(before, told, is_all))
     if kept != before:
         _keep(vault, state, kept)
     for one in unknown:
@@ -187,6 +190,12 @@ def _told_all(kept: _Kept, mark: arrivals.Mark | None, view: AccountView | None)
     count = arrivals.between(kept.seen, mark) if kept.seen else 0
     news = [arrivals.news(count, view.account if view else None, not kept.was_told)] if count else []
     return replace(kept, seen=mark, was_told=kept.was_told or count > 0), news
+
+
+def _known(before: _Kept, told: list[str], is_all: bool) -> tuple[str, ...]:
+    """The troubles that a session knows. Those it knew before last on where
+    not all could be read."""
+    return tuple(told) if is_all else (*before.troubles, *(id for id in told if id not in before.troubles))
 
 
 def _is_over(vault: Path, trouble: arrivals.Trouble) -> bool:
@@ -228,24 +237,25 @@ def at_arrival(vault: Path, hook_input: dict, view: AccountView | None, own: lis
     read: what comes in later may be missing in what is read. `own`: what that
     merge failed with, said by every start as ever. Of what an earlier program
     failed with, only what no message told: a setup may have no `prompt`.
-    That a fetch failed is said as what it is by then, the last one's end."""
+    That a fetch failed is said as what it is by then, the last one's end.
+    Where the session stood can't always be read. It had begun then, and its
+    next message tells it all but `own`."""
     state = _state(vault, hook_input)
     held = _kept(state) if state else None
-    before = held or _Kept()
+    before, is_unknown = held or _Kept(), state is not None and held is None
     kept, news = _told_all(before, arrivals.now(vault, view.account if view else None), view)
-    found = arrivals.troubles(vault)
-    lasting = found or []
-    untold = [one for one in lasting if one.said in own or not (one.was_told or one.id in before.troubles or _is_over(vault, one))]
+    lasting, is_all = arrivals.troubles(vault)
+    untold = [one for one in lasting if one.said in own or not (is_unknown or one.was_told or one.id in before.troubles or _is_over(vault, one))]
     said, tried_again = ([one for one in untold if one.is_tried_again is which] for which in (False, True))
     known = {*before.troubles, *(one.id for one in said)}
-    kept = replace(kept, troubles=before.troubles if found is None else tuple(one.id for one in lasting if one.id in known))
+    kept = replace(kept, troubles=_known(before, [one.id for one in lasting if one.id in known], is_all))
     if state and held and kept != before:
         with contextlib.suppress(OSError):
             _keep(vault, state, kept)
     for one in said:
         if one.step == "cut-off":
             arrivals.was_told(vault, one)
-    return Arrived(before.seen is not None, news, [*own, *(one.said for one in said if one.said not in own)], [one.in_the_past for one in tried_again])
+    return Arrived(is_unknown or before.seen is not None, news, [*own, *(one.said for one in said if one.said not in own)], [one.in_the_past for one in tried_again])
 
 
 def _state(vault: Path, hook_input: dict) -> Path | None:
@@ -257,18 +267,46 @@ def _state(vault: Path, hook_input: dict) -> Path | None:
     return vault / dailynote.WORKDIR / FOLDER / f"{_hash(session)}.json"
 
 
+def _beside(state: Path) -> Path:
+    """The file of the last start that couldn't read the state: an id, and
+    whether the session was compacted. Whoever reads the state does for that
+    start what it does itself (`_anew`), until the state names the id. So
+    neither file has to be written or removed in time with the other."""
+    return state.with_suffix(".start")
+
+
+def _leave_beside(vault: Path, state: Path, is_compacted: bool) -> None:
+    """A compaction that an earlier start left there holds on, also where
+    that can't be read: a hint given twice is better than one never given."""
+    try:
+        was_compacted = dailynote.json_to_change(_beside(state), arrivals.READ_WAIT_SECONDS).get("compacted") is True
+    except OSError:
+        was_compacted = True
+    left = {"id": secrets.token_hex(8), "compacted": is_compacted or was_compacted}
+    dailynote.write_atomic(vault, _beside(state), json.dumps(left) + "\n")
+
+
+def _anew(kept: _Kept, is_compacted: bool) -> _Kept:
+    """What holds on when the session starts again, before its repo is judged."""
+    return replace(kept, given=() if is_compacted else kept.given, repo="", zone="", mark="")
+
+
 def _kept(state: Path) -> _Kept | None:
     """Nothing for a file of any other shape or size, None while another
     program holds it: what it says isn't known then."""
     try:
-        if not state.is_file() or state.stat().st_size > MAX_READ:
-            return _Kept()
-        held = dailynote.json_to_change(state, arrivals.READ_WAIT_SECONDS)
+        is_one = state.is_file() and state.stat().st_size <= MAX_READ
+        held = dailynote.json_to_change(state, arrivals.READ_WAIT_SECONDS) if is_one else {}
+        left = dailynote.json_to_change(_beside(state), arrivals.READ_WAIT_SECONDS)
     except OSError:
         return None
     judged = [one for name in ("repo", "zone", "mark") if isinstance(one := held.get(name), str)]
     repo, zone, mark = judged if len(judged) == 3 else ("", "", "")
-    return _Kept(_texts(held.get("given")), repo, zone, mark, _seen(held.get("seen")), held.get("told") is True, _texts(held.get("troubles")))
+    start = one if isinstance(one := held.get("start"), str) else ""
+    kept = _Kept(_texts(held.get("given")), repo, zone, mark, _seen(held.get("seen")), held.get("told") is True, _texts(held.get("troubles")), start)
+    if not isinstance(id := left.get("id"), str) or id == start:
+        return kept
+    return replace(_anew(kept, left.get("compacted") is True), start=id)
 
 
 def _texts(held: object) -> tuple[str, ...]:
@@ -286,14 +324,15 @@ def _keep(vault: Path, state: Path, kept: _Kept) -> None:
     at every start, so one in use isn't dropped for its age. The old ones go
     when a new one comes: each session leaves one, and a look at them all at
     every message would be felt."""
-    if kept == _Kept():
+    if replace(kept, start="") == _Kept():
         state.unlink(missing_ok=True)
         return
     judged = {"repo": kept.repo, "zone": kept.zone, "mark": kept.mark} if kept.zone else {}
     told = {"seen": kept.seen, "told": kept.was_told} if kept.seen else {}
     lasting = {"troubles": kept.troubles} if kept.troubles else {}
+    begun = {"start": kept.start} if kept.start else {}
     is_new = not state.exists()
-    dailynote.write_atomic(vault, state, json.dumps({"given": kept.given, **judged, **told, **lasting}) + "\n")
+    dailynote.write_atomic(vault, state, json.dumps({"given": kept.given, **judged, **told, **lasting, **begun}) + "\n")
     if is_new:
         _drop_old(state.parent)
 
@@ -319,18 +358,23 @@ def at_start(config: EruditionConfig, hook_input: dict, view: AccountView | None
     """The lines a session start adds: the `always:` inputs. After a
     compaction the session's `when` inputs are news again, and every start
     judges an account's repo for the prompts to come, forgetting the last
-    answer first: one that fails half-way leaves none, and a state that can't
-    be read is begun anew. The answer is kept with
+    answer first: one that fails half-way leaves none. Where another program
+    holds the state, the last answer is forgotten by a file beside it, and
+    this one isn't kept. The answer is kept with
     the mark of the rights it was judged by, so they are read here once more,
     and not if they change meanwhile. Never raises: the
     start's other lines go out without these. A manifest or interface that
     doesn't parse is left to the lines before these and to `prompt`, which
     says so at every prompt."""
     try:
-        state = _state(config.vault_path, hook_input)
-        kept = (_kept(state) if state else None) or _Kept()
-        unjudged = replace(kept, given=() if hook_input.get("source") == "compact" else kept.given, repo="", zone="", mark="")
-        if state and unjudged != kept:
+        state, is_compacted = _state(config.vault_path, hook_input), hook_input.get("source") == "compact"
+        kept = _kept(state) if state else _Kept()
+        if state and kept is None:
+            _leave_beside(config.vault_path, state, is_compacted)
+            state = None
+        before = kept or _Kept()
+        unjudged = _anew(before, is_compacted)
+        if state and unjudged != before:
             _keep(config.vault_path, state, unjudged)
         mark = hook_account.rights_mark(config) if view else ""
         view = load_scope(view.account, "session-start")[2] if view else None
