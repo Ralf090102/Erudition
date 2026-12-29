@@ -191,16 +191,24 @@ def start(root: Path, folder: Path, tests: list[str], workers: str) -> subproces
             cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=said, stderr=subprocess.STDOUT, start_new_session=os.name != "nt")
 
 
-def end(run: subprocess.Popen, until: float) -> None:
-    """Wait for it, and at the time end it with all that it started."""
+def end(run: subprocess.Popen, until: float, log: Path) -> Ran:
+    """Wait for it, and at the time end it with all that it started. What it told by then counts: while it is ended, it can take the end of its worker for
+    a crash of the test."""
     try:
         run.wait(max(until - time.monotonic(), 0.1))
+        return read(log)
     except subprocess.TimeoutExpired:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(run.pid)], capture_output=True, stdin=subprocess.DEVNULL, check=False)
-        else:
-            os.killpg(run.pid, signal.SIGKILL)
-        run.wait(30)
+        told = read(log)
+        kill(run)
+        return told
+
+
+def kill(run: subprocess.Popen) -> None:
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(run.pid)], capture_output=True, stdin=subprocess.DEVNULL, check=False)
+    else:
+        os.killpg(run.pid, signal.SIGKILL)
+    run.wait(30)
 
 
 COLLECTED = (0, 2, 5)
@@ -304,15 +312,11 @@ def results(root: Path, found: Changed, copies: int, workers: str, until: float,
     wanted = [test for test in found.tests if test in names]
     lost = [test for test in found.tests if test not in names.union(case.partition("[")[0] for cases in marked.values() for case in cases)]
     once = start(root, folder / "once", [*wanted, *sorted({test.partition("::")[0] for test in lost})], workers) if wanted or lost else None
-    if once:
-        end(once, until)
-    first = read(folder / "once" / "log.jsonl")
-    runs = []
+    first = end(once, until, folder / "once" / "log.jsonl") if once else Ran({}, {}, {})
+    beside: list[Ran] = []
     if wanted and until - time.monotonic() > 1:
         runs = [start(root, folder / f"copy-{number}", wanted, workers) for number in range(1, copies + 1)]
-        for run in runs:
-            end(run, until)
-    beside = [read(folder / f"copy-{number}" / "log.jsonl") for number in range(1, len(runs) + 1)]
+        beside = [end(run, until, folder / f"copy-{number}" / "log.jsonl") for number, run in enumerate(runs, 1)]
     unread = [Case(rel, "it doesn't parse") for rel in found.unread] + [Case(rel, said) for rel, said in first.failed.items() if "::" not in rel]
     under_load = []
     for case in here:
@@ -326,7 +330,7 @@ def results(root: Path, found: Changed, copies: int, workers: str, until: float,
     asked_for = set(here)
     ran = {case: took for case, took in first.took.items() if case in asked_for}
     return Results(
-        found, len(ran), sum(ran.values()), len(runs), [Case(case, said) for case, said in first.failed.items() if case in asked_for], under_load,
+        found, len(ran), sum(ran.values()), len(beside), [Case(case, said) for case, said in first.failed.items() if case in asked_for], under_load,
         [case for case in here if case not in ran and case not in first.skipped], sum(any(case not in one.took for one in beside) for case in ran), unread, not_here,
         sorted(ran.items(), key=lambda one: -one[1])[:MOST_SLOW])
 

@@ -55,8 +55,10 @@ def test_fails(tmp_path):
 
 def runs(*args: str, **more) -> subprocess.CompletedProcess:
     """A suite of its own. It is no worker of the one that this test is in."""
+    # platform: pytest looks at everything in each folder above a test file, up to `--confcutdir`, and on Windows again at each: a folder that another test deletes in between is an error there.
+    above = Path(args[-1].partition("::")[0]).parent
     kept = {name: value for name, value in os.environ.items() if not name.startswith("PYTEST_") and name != own_temp.BASE}
-    return subprocess.run([sys.executable, "-m", "pytest", "-q", "-c", str(TESTS.parent / "pyproject.toml"), "--rootdir", str(TESTS.parent), "-p", "conftest", *args],
+    return subprocess.run([sys.executable, "-m", "pytest", "-q", "-c", str(TESTS.parent / "pyproject.toml"), "--rootdir", str(TESTS.parent), "--confcutdir", str(above), "-p", "conftest", *args],
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120, cwd=TESTS.parent,
                           **{**more, "env": {**kept, "PYTHONPATH": str(TESTS), **more.get("env", {})}})
 
