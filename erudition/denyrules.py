@@ -592,10 +592,32 @@ def closed_by_map(table: AccessTable, vault: Path, host: str | None) -> dict[Pat
     return noteless(table, vault, [(folder, origin_of(folder)) for folder in folders], live)
 
 
+# platform: Claude Code (2.1.356) reads a rule's path as a gitignore pattern, but gitignore's backslash fails in it.
+_AS_ITSELF = {"[": "[[]", "?": "[>-@]", "*": "[)-+]", "\\": "[[-^]", " ": "[ ]"}
+
+
+def vault_rule(vault: Path | str, windows: bool | None = None) -> str:
+    """The vault in Claude Code's permission-rule form: an absolute path
+    written `//path`, with a Windows drive as a lowercase first segment
+    (`D:\\GitHub\\my-notes` → `//d/GitHub/my-notes`, `/Users/me/my-notes` → `//Users/me/my-notes`),
+    and a sign that means something in such a rule as a range around it, which
+    matches the sign and at most its neighbours. With a backslash before it
+    `?` would match nothing, a backslash itself would be gone, and a folder
+    named `*` would match every other one."""
+    return re.sub(r"[\\*?\[]|(?<=/) | (?=/|$)", lambda sign: _AS_ITSELF.get(sign[0], sign[0]), _rule_path(vault, windows))
+
+
+def _rule_path(vault: Path | str, windows: bool | None = None) -> str:
+    windows = os.name == "nt" if windows is None else windows
+    path = str(vault).replace("\\", "/") if windows else Path(vault).as_posix()
+    drive = re.match(r"^([A-Za-z]):(/|$)", path)
+    if windows and drive:
+        path = f"/{drive.group(1).lower()}/{path[3:]}".rstrip("/") or "/"
+    return "/" + path
+
+
 def path_rules(path: Path | str, inside: str = "**") -> list[str]:
     """`Read` and `Edit` denied on `path`, or on what `inside` names in it."""
-    from erudition.bootstrap import vault_rule
-
     rule = vault_rule(path)
     return [f"Read({rule}/{inside})", f"Edit({rule}/{inside})"]
 

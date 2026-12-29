@@ -194,7 +194,7 @@ def test_a_rule_in_the_spelling_of_an_older_release_is_replaced(world, monkeypat
     assert plain != _rules(repo)
     with monkeypatch.context() as older:
         older.setattr(denyrules, "RULES_VERSION", 4)
-        older.setattr("erudition.bootstrap._AS_ITSELF", {})
+        older.setattr(denyrules, "_AS_ITSELF", {})
         _refresh(world)
     assert set(plain) <= set(_deny(world)) and not set(_rules(repo)) & set(_deny(world))
     assert {(change.rule, change.added) for change in _refresh(world)} == {

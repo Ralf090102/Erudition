@@ -86,9 +86,7 @@ def run_git(repo: Path, *args: str, timeout: float = 10, env: Mapping[str, str] 
         timeout=timeout,
         env=clean,
         input=input or "",
-        # platform: macOS starts a program at once (0.5 ms) unless files are to be closed for it; then Python copies this
-        # whole process first (3 to 5 ms). No file that Python opens is passed on in either way.
-        close_fds=sys.platform != "darwin",
+        close_fds=sys.platform != "darwin",  # platform: with it, Python on macOS copies its whole process to start one (3 to 5 ms, not 0.5)
     )
 
 

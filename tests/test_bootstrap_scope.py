@@ -19,7 +19,7 @@ import pytest
 
 from conftest import approve
 
-from erudition import access, bootstrap, doctor
+from erudition import access, bootstrap, denyrules, doctor
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from test_bootstrap import saves_after_every_read
 
@@ -236,7 +236,7 @@ def test_scope_settings_hooks_deny_and_fragment(setup, capsys):
 )
 def test_deny_rule_absolute_form(vault, windows, expected, monkeypatch):
     assert bootstrap.vault_rule(vault, windows=windows) == expected
-    monkeypatch.setattr(bootstrap, "os", SimpleNamespace(name="nt" if windows else "posix"))
+    monkeypatch.setattr(denyrules, "os", SimpleNamespace(name="nt" if windows else "posix"))
     assert bootstrap.vault_rule(vault) == expected
 
 
