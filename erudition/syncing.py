@@ -257,12 +257,9 @@ def merge_fetched(vault: Path, account: str | None = None) -> git_utils.Merge:
     from erudition import hook_account
 
     if git_utils.commits_behind(vault) == 0:
-        arrivals.keep(vault, "merge", None)
         return git_utils.Merge("current")
     with logline.vault_lock(vault):
         merge = git_utils.merge_upstream(vault)
-    if merge.outcome in ("current", "merged"):
-        arrivals.keep(vault, "merge", None)
     if merge.outcome == "merged":
         try:
             arrivals.write_down(vault, merge.before, merge.taken, merge.commits)
