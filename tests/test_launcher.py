@@ -24,7 +24,7 @@ import time
 import venv
 from collections import Counter
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -450,13 +450,13 @@ def test_each_shell_takes_the_same_form_of_current(broken, tmp_path, shell):
 
 
 STARTS, MOMENTS = 500, 10
-MOMENT, REST = 0.02, 0.3
-"""Seconds that `current` is changed without a pause, and seconds until it is
-again. An upgrade changes it once and a way back is minutes later, while a
-start on Windows looks three times within a tenth of a second: a writer that
-never rested took all three from it now and then (2 of 500 starts on a loaded
-PC). The rest is longer than a start looks, so no more than one look of a
-start meets a change."""
+MOMENT = 0.02
+"""Seconds that `current` is changed without a pause. An upgrade changes it
+once and a way back is minutes later, so no start meets two changes: the next
+one waits until each start that may have met the last has ended. A rest of 0.3 s
+wasn't enough on a busy machine, where a start's three looks, a tenth of a
+second otherwise, each fell into a change of its own (2 of 500 starts on a
+loaded PC, one on an Intel Mac of CI's, 2026-12-30)."""
 TAKEN_AWAY = 0.023
 """The longest that Windows took the name away while the file was replaced."""
 LOOKED_FOR = 0.1
@@ -507,7 +507,7 @@ def test_no_start_fails_while_current_is_changed(tmp_path, away):
                 if time.monotonic() >= began + MOMENT and version == ends_with:
                     break
             changed.append((began, time.monotonic()))
-            time.sleep(REST)
+            wait([one for one in running if one.running()])
     too_long = [one for one in changed if away and one[1] - one[0] >= LOOKED_FOR]
     said = Counter((done.returncode, done.stdout.strip(), done.stderr) for began, done, ended in (one.result() for one in running)
                    if not any(began < until and since < ended for since, until in too_long))
