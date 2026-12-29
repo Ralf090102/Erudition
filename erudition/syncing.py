@@ -87,8 +87,10 @@ def is_held(vault: Path, name: str = SYNC_LOCK) -> bool:
 
 def holder(vault: Path, name: str) -> Literal["nobody", "at work", "in doubt"]:
     """Whether the lock called `name` belongs to a program that runs. `in
-    doubt`: it is there, but its holder ended or never wrote its name in it,
-    so nobody can count on that program."""
+    doubt`: it is there, but its holder ended or hasn't written its name in
+    it, or it can't be read, so nobody can count on that program. A number
+    that the system gave away again, or another machine's name, looks like a
+    program at work until the lock is old."""
     path = Path(vault) / WORKDIR / name
     try:
         return "at work" if path.read_bytes() and not logline._abandoned(path) else "in doubt"
