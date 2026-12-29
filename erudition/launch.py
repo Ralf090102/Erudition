@@ -63,6 +63,9 @@ def launch_catch_up(vault: Path, account: str | None) -> None:
     """Start the program that `catchup` describes, as `account` when that isn't
     the personal one. In the vault's folder, as the page's server is."""
     scope = ["--scope", account] if account else []
+    if seen := os.environ.get("CATCHUP_SEEN"):
+        with open(seen, "a") as out:
+            out.write(os.environ.get("PYTEST_CURRENT_TEST", "?") + "\n")
     launch_detached([*_this_install(), "hook", "catch-up", *scope], vault, log_name=CATCH_UP_LOG_NAME, cwd=vault)
 
 
