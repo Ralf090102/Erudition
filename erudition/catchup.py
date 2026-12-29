@@ -6,7 +6,8 @@ looks whether a program runs (`at_start`). The program serves every wish that
 it finds with a fetch that begins after it looked, and looks again once it has
 let go of its lock, until there is none: so no start goes without a fetch that
 began after it, and one program at a time is enough. Its lock is the outermost,
-and nobody waits for it.
+and nobody waits for a program that runs. The lock of one that was killed is
+no reason to leave a wish: it is waited for until it can be taken over.
 
 It outlives the session and is started once for any number of them. A wish
 whose program was killed is served by the next one.
@@ -27,6 +28,8 @@ from erudition.vault import Vault
 LOCK = "catch-up.lock"
 START_WAIT_SECONDS = 1.0
 WAIT_SECONDS = 120.0
+LEFT_LOCK_SECONDS = 45.0
+"""Longer than any lock outlasts its holder: one without a name is taken over once it is 30 seconds old."""
 LEFT_UNDONE = "⚠️ git fetch failed: the program behind an earlier start ended before it was done"
 
 
@@ -42,7 +45,7 @@ def at_start(vault: Path, account: str | None = None) -> list[str]:
     try:
         was_left = arrivals.left_undone(vault)
         wish = _wish(vault)
-        if not syncing.is_held(vault, LOCK):
+        if syncing.holder(vault, LOCK) != "at work":
             lasting, is_all = arrivals.troubles(vault) if was_left else ([], False)
             if is_all and all(trouble.step != "fetch" for trouble in lasting):
                 arrivals.keep(vault, "fetch", LEFT_UNDONE)
@@ -88,7 +91,7 @@ def _serve(config: EruditionConfig, account: str | None) -> dict:
     served: set[Path] = set()
     with contextlib.suppress(syncing.SyncBusy):
         while arrivals.wishes(vault) - served:
-            with syncing.lock(vault, 0, LOCK):
+            with syncing.lock(vault, LEFT_LOCK_SECONDS if syncing.holder(vault, LOCK) == "in doubt" else 0, LOCK):
                 while wishes := arrivals.wishes(vault) - served:
                     _pull(config, account)
                     served |= wishes
