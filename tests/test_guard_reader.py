@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 import types
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -499,6 +500,35 @@ def test_the_limit_holds_whatever_a_rule_is_doing(world, capsys, monkeypatch, do
         assert (code, err) == (2, f"BLOCKED: {why}.\n")
     else:
         assert code == 0 and why in err and len(err.splitlines()) == 1, err
+
+
+def _looks(every: float, over: threading.Event) -> None:
+    """Works, and looks at the disk now and then, for which Python lets go of the interpreter for a moment."""
+    while not over.is_set():
+        until = time.perf_counter() + every
+        while time.perf_counter() < until:
+            pass
+        os.path.isdir("nowhere")
+
+
+@pytest.mark.speed
+def test_a_rule_that_looks_at_the_disk_now_and_then_does_not_shut_the_clock_out(world, capsys, monkeypatch, within):
+    """Each look wakes the thread that holds the clock too late to have its turn, and it begins its wait again: with the
+    5 ms of Python's own it got none for up to 2 s here, and on a machine of CI's for 10 (2026-12-30). Five judgements for
+    each pace, as it is chance that shuts it out."""
+    monkeypatch.setattr(hook_guard, "SECONDS", 0.1)
+    monkeypatch.setattr(hook_guard, "LONGEST", 1_000.0)
+
+    def judged(every: float) -> None:
+        over = threading.Event()
+        monkeypatch.setattr(shellread, "scripts", lambda command: _looks(every, over) or [])
+        try:
+            assert _judged(world, capsys, "ls") == (2, f"BLOCKED: {TOO_MUCH}.\n")
+        finally:
+            over.set()
+
+    within.each([(f"a look every {every * 1_000:g} ms", sum(_takes(partial(judged, every)) for _ in range(5)))
+                 for every in (0.00005, 0.0002, 0.001, 0.003, 0.0045)], 1.0)
 
 
 def test_a_judgement_given_up_on_ends_at_its_next_question(world, capsys, monkeypatch):

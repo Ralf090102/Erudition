@@ -1310,6 +1310,23 @@ def test_all_that_is_due_is_let_go_before_the_server_hears_of_the_time(asks, mon
 
 
 @forks
+def test_the_clock_stands_still_while_the_server_does_what_it_had_waited_for(asks, monkeypatch) -> None:
+    """Two discards, sent by a page as it went, waited for the vault. Once it was let go one of them held it for its own
+    work, and the other gave up on it by the walk's clock, which went on meanwhile (CI, 2026-12-30)."""
+    asks.anew()
+    assert around.vault_locked(asks, 1) == ()
+    due, asked_at = asks.elapsed + around.holds_for(1), list[float]()
+
+    def says(what: str) -> list[str]:
+        asked_at.extend([asks.elapsed] if asks.elapsed >= due else [])
+        return [] if len(asked_at) > 20 else ["what waits for a file"]
+
+    monkeypatch.setattr(asks, "_asks", says)
+    asks.pass_time(around.holds_for(1) + 5)
+    assert asked_at[:20] == [due] * 20 and asks.elapsed == due + 5
+
+
+@forks
 def test_files_written_at_the_same_moment_dont_sweep_each_other_away(tmp_path) -> None:
     """A walk dates each file by its own clock just before the rename. Months
     lie between that and the disk's, by which a write tells what a killed one
