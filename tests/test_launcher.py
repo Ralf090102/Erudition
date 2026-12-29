@@ -453,10 +453,11 @@ STARTS, MOMENTS = 500, 10
 MOMENT = 0.02
 """Seconds that `current` is changed without a pause. An upgrade changes it
 once and a way back is minutes later, so no start meets two changes: the next
-one waits until each start that may have met the last has ended. A rest of 0.3 s
-wasn't enough on a busy machine, where a start's three looks, a tenth of a
-second otherwise, each fell into a change of its own (2 of 500 starts on a
-loaded PC, one on an Intel Mac of CI's, 2026-12-30)."""
+one waits until each start that may have met the last has ended. A writer that
+never rested took all three looks from 2 of 500 starts on a loaded PC. A rest
+of 0.3 s wasn't enough on a busy Intel Mac of CI's (one start, 2026-12-30),
+where a start's looks, a tenth of a second otherwise, fell into different
+changes."""
 TAKEN_AWAY = 0.023
 """The longest that Windows took the name away while the file was replaced."""
 LOOKED_FOR = 0.1
