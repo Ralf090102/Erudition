@@ -18,6 +18,18 @@ On the Mac this is built on (macOS, Python 3.15) and on GitHub's machines, 2026-
 | 4: `pytest -m wheels tests/test_versions.py` | 12 pass, one skipped: 0.25.0 as it is on PyPI upgrades to this build beside an account that it set up, and a move goes forward, back and forward again |
 | 3: `Speed` on this pull request | red on Linux, three tries of three: [52585117153](https://github.com/Ralf090102/Erudition/actions/runs/52585117153). `test_a_long_command_is_judged_or_refused_within_a_second[git words]` took 3.1, 10.1 and 9.5 s where 2.4 is the limit. A fault of the guard that 0.25.0 has too, below. Its cure went to `main` first |
 
+### Again after #233
+
+`main` got a cure of the guard after these checks (#233, c1760f4c), so what the release rules ask for was done again on it. The release differs from it in its version, one page check and these notes.
+
+| Check | Result |
+|---|---|
+| #233's own checks | 32 of 32 green; its three new and changed tests ran in five copies at once and none failed; three fresh readers. What the first two asked for was fixed before the merge; the third said "ship", and a small finding of theirs about the walks goes into 0.26.1 |
+| `Speed` on `main` | [52600212549](https://github.com/Ralf090102/Erudition/actions/runs/52600212549): green at the first try. Linux 385 pass, Windows 379 pass and 6 skipped, the new test of the guard's clock among them |
+| `Daily Mac` on `main` | [52600224541](https://github.com/Ralf090102/Erudition/actions/runs/52600224541): green. GitHub lost the Mac of one of 12 parts (3.15, 6): `cancelled` after 35 minutes, its step without a result, no log. It alone was started again and passed in 16 minutes; on the Mac here the same part takes 6 minutes with Python 3.15 and passes (3,136 tests) |
+| `pytest -m speed -n 0` on the Mac | 385 pass, none misses, on a Mac in use |
+| every saved walk on the Mac | 322 of 322 as they should be |
+
 ## What the runs before the release found
 
 None of it was a fault that 0.26.0 brings, but one: the first row. The last row is the one that counts most.
