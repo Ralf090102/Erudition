@@ -358,7 +358,7 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 | 09 | one-look | dropped 2026-12-26, before it was signed: v23's D15 | – | – |
 | 10 | [quiet-tabs](v23/tickets/10-quiet-tabs/prd.md) | built, its numbers on the quiet Mac to come | 08 | 10 |
 | 11 | [lean-hooks](v23/tickets/11-lean-hooks/prd.md) | built, its numbers on the quiet Mac to come ([on GitHub's machines](v23/evidence/lean-hooks.md) the guard takes 47 to 62% of 0.25.0's time, `prompt` 32 to 39%) | 10 | 11 |
-| 12 | [session-start](v23/tickets/12-session-start/prd.md) | built, check 1 on the quiet Mac to come: 200 rounds of three programs at once lost nothing on Linux and the Mac, 800 on Windows, nor did 50 kills on each; on Linux and Windows a start takes at most 52 ms more with a remote that is slow, dead or fails ([evidence](v23/evidence/behind-the-start.md)) | 11 | 12 |
+| 12 | [session-start](v23/tickets/12-session-start/prd.md) | built, check 1 on the quiet Mac to come: 200 rounds of three programs at once lost nothing on Linux and the Mac, 800 on Windows, nor did 50 kills on each; on Linux and Windows a start takes at most 52 ms more with a remote that is slow, dead or fails, on the PC 15 ([evidence](v23/evidence/behind-the-start.md)) | 11 | 12 |
 | 13 | [stop](v23/tickets/13-stop/prd.md) | ready | 12 | 13 |
 | 14 | [release-26](v23/tickets/14-release-26/prd.md) | ready | 10 to 13, 16, 17 | 14 |
 | 15 | [real-use](v23/tickets/15-real-use/prd.md) | ready | 14 | 15 |

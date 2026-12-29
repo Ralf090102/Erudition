@@ -38,14 +38,16 @@ may wait a second for it.
 |---|---|---|---|---|---|---|---|
 | `session-start` | GitHub's Linux | 195 | 204 | 197 | 202 | 205 | 1198 |
 | | GitHub's Windows | 433 | 475 | 464 | 480 | 473 | 1412 |
+| | the PC, 6% busy (medians of 8) | 526 | 532 | 529 | 533 | 541 | 1487 |
 | | GitHub's Mac, first run | 1150 | 1154 | 1491 | 1214 | 1091 | 2193 |
 | | GitHub's Mac, second run | 922 | 998 | 996 | 1136 | 1124 | 1892 |
 | `repo-start` | GitHub's Linux | 187 | 198 | 193 | 191 | 194 | 1193 |
 | | GitHub's Windows | 364 | 403 | 396 | 415 | 416 | 1337 |
+| | the PC | 442 | 447 | 455 | 439 | 448 | 1395 |
 | | GitHub's Mac, first run | 853 | 910 | 873 | 905 | 1155 | 1897 |
 | | GitHub's Mac, second run | 860 | 919 | 862 | 894 | 874 | 1821 |
 
-On Linux and Windows every case is within 52 ms of a start that fetches nothing. GitHub's Macs scatter by more than the 100 ms
+On Linux and Windows every case is within 52 ms of a start that fetches nothing, on the PC within 15. GitHub's Macs scatter by more than the 100 ms
 that the check allows, and not by what the remote does: the slow remote was 341 ms above in the first run and 74 in the
 second.
 
