@@ -2,7 +2,7 @@
 
 Ticket 06 came on `main` with #221 on 2026-12-28 at 19:40 UTC. Counted since then: each finished run of Tests on a pull request or on `main`. Cancelled runs don't count. The times are UTC.
 
-## The count so far: 24 of 40, 4 red, 2 of them false alarms
+## The count so far: 25 of 40, 5 red, 2 of them false alarms
 
 The goal was at most one false alarm in 40, so it is missed. Both were cured at their cause on the same day, and nothing was rerun. A second reader judges the red runs again once 40 are there (check 2).
 
@@ -12,6 +12,7 @@ The goal was at most one false alarm in 40, so it is missed. Both were cured at 
 | [52439897420](https://github.com/Ralf090102/Erudition/actions/runs/52439897420) (#225) | **false alarm** | `test_ui_server.py::test_what_counts_as_a_use_of_a_server_in_the_background` raced a server's deadline on a busy machine (Linux, `locked`). It reads the deadline itself since d67e78f6. |
 | [52448857302](https://github.com/Ralf090102/Erudition/actions/runs/52448857302) (#227) | real | The walks (`saved`, 1 and 2): since 12 a start leaves the pull to a program, which may write the deny rules of the approved access; the walks' rule didn't know of it (89d46c49). |
 | [52460943983](https://github.com/Ralf090102/Erudition/actions/runs/52460943983) (#228) | real | Two of 13's own new tests were wrong on Windows and failed there each time: a stand-in refused the threads that Python's reader starts, and git's objects are read-only (271465e3). |
+| [52474015261](https://github.com/Ralf090102/Erudition/actions/runs/52474015261) (#230) | real, with a false one beside it | Windows: #230's own new test took a folder for a lock that nobody can remove, and Windows answers that otherwise. Linux: `test_stalls.py::test_the_walks_own_server_has_pauses_for_the_test_at_work_and_the_message_names_them`, with nothing wrong in the change: a seed draws its pauses by the numbers of Erudition's lines, #230 moved one, and none was left. No clock and no busy machine, but a test that falls by luck; each place is held up there now. The next push may have cancelled the run; it is counted all the same. |
 
 `Speed` measures on `main` and on a release pull request alone; on the others it ends green without measuring. It measured each of `main`'s runs in the list and was never red.
 
@@ -41,6 +42,7 @@ The goal was at most one false alarm in 40, so it is missed. Both were cured at 
 | 12-29 06:01 | #228 | [52460943983](https://github.com/Ralf090102/Erudition/actions/runs/52460943983) | red |
 | 12-29 06:28 | #228 | [52464684138](https://github.com/Ralf090102/Erudition/actions/runs/52464684138) | green |
 | 12-29 06:49 | `main` | [52467554410](https://github.com/Ralf090102/Erudition/actions/runs/52467554410) | green |
+| 12-29 07:35 | #230 | [52474015261](https://github.com/Ralf090102/Erudition/actions/runs/52474015261) | red |
 
 ## What the report on new tests named
 
