@@ -8,6 +8,7 @@ import contextlib
 import hashlib
 import json
 import os
+import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -44,7 +45,8 @@ class _Kept:
     `mark`: of the rights that judged it (`rights_mark`), and under others it
     counts for nothing. `seen`: how far the session was told of what came in,
     None before it was ever looked at, `was_told` whether it was told of any,
-    and `troubles` those it was told of that still last."""
+    and `troubles` those it was told of that still last. `start`: the last
+    start that couldn't read the file and is taken in (`_beside`)."""
 
     given: tuple[str, ...] = ()
     repo: str = ""
@@ -53,6 +55,7 @@ class _Kept:
     seen: arrivals.Mark | None = None
     was_told: bool = False
     troubles: tuple[str, ...] = ()
+    start: str = ""
 
 
 class _Declared:
@@ -234,13 +237,15 @@ def at_arrival(vault: Path, hook_input: dict, view: AccountView | None, own: lis
     read: what comes in later may be missing in what is read. `own`: what that
     merge failed with, said by every start as ever. Of what an earlier program
     failed with, only what no message told: a setup may have no `prompt`.
-    That a fetch failed is said as what it is by then, the last one's end."""
+    That a fetch failed is said as what it is by then, the last one's end.
+    Where the session stood can't always be read. It had begun then, and its
+    next message tells it all but `own`."""
     state = _state(vault, hook_input)
     held = _kept(state) if state else None
-    before = held or _Kept()
+    before, is_unknown = held or _Kept(), state is not None and held is None
     kept, news = _told_all(before, arrivals.now(vault, view.account if view else None), view)
     lasting, is_all = arrivals.troubles(vault)
-    untold = [one for one in lasting if one.said in own or not (one.was_told or one.id in before.troubles or _is_over(vault, one))]
+    untold = [one for one in lasting if one.said in own or not (is_unknown or one.was_told or one.id in before.troubles or _is_over(vault, one))]
     said, tried_again = ([one for one in untold if one.is_tried_again is which] for which in (False, True))
     known = {*before.troubles, *(one.id for one in said)}
     kept = replace(kept, troubles=_known(before, [one.id for one in lasting if one.id in known], is_all))
@@ -250,7 +255,7 @@ def at_arrival(vault: Path, hook_input: dict, view: AccountView | None, own: lis
     for one in said:
         if one.step == "cut-off":
             arrivals.was_told(vault, one)
-    return Arrived(before.seen is not None, news, [*own, *(one.said for one in said if one.said not in own)], [one.in_the_past for one in tried_again])
+    return Arrived(is_unknown or before.seen is not None, news, [*own, *(one.said for one in said if one.said not in own)], [one.in_the_past for one in tried_again])
 
 
 def _state(vault: Path, hook_input: dict) -> Path | None:
@@ -262,31 +267,46 @@ def _state(vault: Path, hook_input: dict) -> Path | None:
     return vault / dailynote.WORKDIR / FOLDER / f"{_hash(session)}.json"
 
 
-def _started_since(state: Path) -> Path:
-    """The file that a start leaves beside a state which another program held:
-    its source. Whoever reads that state takes back for it what a start does."""
-    return state.with_suffix(".started")
+def _beside(state: Path) -> Path:
+    """The file of the last start that couldn't read the state: an id, and
+    whether the session was compacted. Whoever reads the state does for that
+    start what it does itself (`_anew`), until the state names the id. So
+    neither file has to be written or removed in time with the other."""
+    return state.with_suffix(".start")
 
 
-def _anew(kept: _Kept, source: object) -> _Kept:
+def _leave_beside(vault: Path, state: Path, is_compacted: bool) -> None:
+    """A compaction that an earlier start left there holds on, also where
+    that can't be read: a hint given twice is better than one never given."""
+    try:
+        was_compacted = dailynote.json_to_change(_beside(state), arrivals.READ_WAIT_SECONDS).get("compacted") is True
+    except OSError:
+        was_compacted = True
+    left = {"id": secrets.token_hex(8), "compacted": is_compacted or was_compacted}
+    dailynote.write_atomic(vault, _beside(state), json.dumps(left) + "\n")
+
+
+def _anew(kept: _Kept, is_compacted: bool) -> _Kept:
     """What holds on when the session starts again, before its repo is judged."""
-    return replace(kept, given=() if source == "compact" else kept.given, repo="", zone="", mark="")
+    return replace(kept, given=() if is_compacted else kept.given, repo="", zone="", mark="")
 
 
 def _kept(state: Path) -> _Kept | None:
     """Nothing for a file of any other shape or size, None while another
     program holds it: what it says isn't known then."""
     try:
-        if not state.is_file() or state.stat().st_size > MAX_READ:
-            return _Kept()
-        held = dailynote.json_to_change(state, arrivals.READ_WAIT_SECONDS)
-        source = dailynote.bytes_in(_started_since(state), arrivals.READ_WAIT_SECONDS).decode(errors="replace").strip()
+        is_one = state.is_file() and state.stat().st_size <= MAX_READ
+        held = dailynote.json_to_change(state, arrivals.READ_WAIT_SECONDS) if is_one else {}
+        left = dailynote.json_to_change(_beside(state), arrivals.READ_WAIT_SECONDS)
     except OSError:
         return None
     judged = [one for name in ("repo", "zone", "mark") if isinstance(one := held.get(name), str)]
     repo, zone, mark = judged if len(judged) == 3 else ("", "", "")
-    kept = _Kept(_texts(held.get("given")), repo, zone, mark, _seen(held.get("seen")), held.get("told") is True, _texts(held.get("troubles")))
-    return _anew(kept, source) if source else kept
+    start = one if isinstance(one := held.get("start"), str) else ""
+    kept = _Kept(_texts(held.get("given")), repo, zone, mark, _seen(held.get("seen")), held.get("told") is True, _texts(held.get("troubles")), start)
+    if not isinstance(id := left.get("id"), str) or id == start:
+        return kept
+    return replace(_anew(kept, left.get("compacted") is True), start=id)
 
 
 def _texts(held: object) -> tuple[str, ...]:
@@ -304,25 +324,17 @@ def _keep(vault: Path, state: Path, kept: _Kept) -> None:
     at every start, so one in use isn't dropped for its age. The old ones go
     when a new one comes: each session leaves one, and a look at them all at
     every message would be felt."""
-    if kept == _Kept():
+    if replace(kept, start="") == _Kept():
         state.unlink(missing_ok=True)
-        _forget_start(state)
         return
     judged = {"repo": kept.repo, "zone": kept.zone, "mark": kept.mark} if kept.zone else {}
     told = {"seen": kept.seen, "told": kept.was_told} if kept.seen else {}
     lasting = {"troubles": kept.troubles} if kept.troubles else {}
+    begun = {"start": kept.start} if kept.start else {}
     is_new = not state.exists()
-    dailynote.write_atomic(vault, state, json.dumps({"given": kept.given, **judged, **told, **lasting}) + "\n")
-    _forget_start(state)
+    dailynote.write_atomic(vault, state, json.dumps({"given": kept.given, **judged, **told, **lasting, **begun}) + "\n")
     if is_new:
         _drop_old(state.parent)
-
-
-def _forget_start(state: Path) -> None:
-    """The state is written by then, so a file that can't be removed costs a
-    hint given twice and no message its news."""
-    with contextlib.suppress(OSError):
-        dailynote.delete(_started_since(state), arrivals.READ_WAIT_SECONDS)
 
 
 def _key(declared: inputs.Input) -> str:
@@ -355,13 +367,13 @@ def at_start(config: EruditionConfig, hook_input: dict, view: AccountView | None
     doesn't parse is left to the lines before these and to `prompt`, which
     says so at every prompt."""
     try:
-        state, source = _state(config.vault_path, hook_input), hook_input.get("source")
+        state, is_compacted = _state(config.vault_path, hook_input), hook_input.get("source") == "compact"
         kept = _kept(state) if state else _Kept()
         if state and kept is None:
-            dailynote.write_atomic(config.vault_path, _started_since(state), f"{source}\n")
+            _leave_beside(config.vault_path, state, is_compacted)
             state = None
         before = kept or _Kept()
-        unjudged = _anew(before, source)
+        unjudged = _anew(before, is_compacted)
         if state and unjudged != before:
             _keep(config.vault_path, state, unjudged)
         mark = hook_account.rights_mark(config) if view else ""

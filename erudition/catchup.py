@@ -43,7 +43,8 @@ def at_start(vault: Path, account: str | None = None) -> list[str]:
         was_left = arrivals.left_undone(vault)
         wish = _wish(vault)
         if not syncing.is_held(vault, LOCK):
-            if was_left and all(trouble.step != "fetch" for trouble in arrivals.troubles(vault)[0]):
+            lasting, is_all = arrivals.troubles(vault) if was_left else ([], False)
+            if is_all and all(trouble.step != "fetch" for trouble in lasting):
                 arrivals.keep(vault, "fetch", LEFT_UNDONE)
             launch.launch_catch_up(vault, account)
     except OSError as exc:
@@ -54,7 +55,13 @@ def at_start(vault: Path, account: str | None = None) -> list[str]:
 
 
 def catch_up(hook_input: dict) -> dict:
-    return _serve(from_machine(), None)
+    """What it says goes into a file that any account may read, and an error
+    may name another one, so only its kind is told."""
+    try:
+        return _serve(from_machine(), None)
+    except Exception as exc:  # noqa: BLE001
+        hook_account.err(f"erudition hook catch-up failed: {type(exc).__name__}")
+        return {}
 
 
 def scope_catch_up(name: str, hook_input: dict) -> dict:

@@ -408,6 +408,16 @@ def approves(files: dict[str, str]) -> list[ledger.Right]:
     return ledger.access(0, "/w")
 
 
+def syncs(*may: str) -> Callable:
+    """The account may do this in the zone of its own repo."""
+    return lambda files: [ledger.synced(0, "/w", "acme", lambda: {"professional/acme": [*may]} if may else {})]
+
+
+def closed(*what: str) -> str:
+    """The account's rules, with its own repo closed as well."""
+    return CLOSED.replace('"Bash', "".join(f'"{one}(//w/code/Shop-Site/**)", ' for one in what) + '"Bash')
+
+
 SWITCH, PAIRED, REPORT = ledger.SWITCH, ledger.PAIRED, ledger.OWN_REPORT
 
 
@@ -513,6 +523,18 @@ def looks_at_what_is_new(files: dict[str, str]) -> list[ledger.Right]:
     ("a machine's page is opened, and its secret is another", pairs("open"), opens(desk="b"), opens(desk="c"), True),
     ("one just added and ticked is open again", adds_and_ticks, {R: swapped(NOTE, (BAKES, TICKED))}, {R: NOTE}, False),
     ("one just added and ticked is gone", adds_and_ticks, {R: swapped(NOTE, (BAKES, TICKED))}, {R: swapped(NOTE, (BAKES, ""))}, True),
+    ("a sync closes folders for an account", syncs("read", "write"), {RULES: OWN_RULES}, {RULES: CLOSED}, False),
+    ("a sync opens a folder again", syncs("read", "write"), {RULES: CLOSED}, {RULES: OWN_RULES}, True),
+    ("a sync closes the repo that is taken", syncs(), {RULES: CLOSED}, {RULES: closed("Read", "Edit")}, False),
+    ("a sync closes the repo that is only to be read", syncs("read"), {RULES: CLOSED}, {RULES: closed("Edit")}, False),
+    ("a sync closes a repo that may be read", syncs("read"), {RULES: CLOSED}, {RULES: closed("Read", "Edit")}, True),
+    ("a sync closes a repo that is given", syncs("read", "write"), {RULES: CLOSED}, {RULES: closed("Edit")}, True),
+    ("a sync opens the repo that is given", syncs("read", "write"), {RULES: closed("Read", "Edit")}, {RULES: CLOSED}, False),
+    ("a sync opens a repo that isn't given", syncs(), {RULES: closed("Read", "Edit")}, {RULES: CLOSED}, True),
+    ("a sync opens a repo for writing that is only to be read", syncs("read"), {RULES: closed("Read", "Edit")}, {RULES: CLOSED}, True),
+    ("a sync closes folders for the owner", syncs("read", "write"), {OWNERS_RULES: OWN_RULES}, {OWNERS_RULES: CLOSED}, True),
+    ("a sync takes a rule of the person's own", syncs("read", "write"), {RULES: OWN_RULES}, {RULES: swapped(CLOSED, (', "Read(~/.keys/**)"', ""))}, True),
+    ("a sync gives an access", syncs("read", "write"), BEFORE_IT, {**BEFORE_IT, MANIFEST: WIDER}, True),
     ("an access that nobody asked for is in force", approves, BEFORE_IT, {**BEFORE_IT, LOCK: IN_FORCE % ("b", NARROW, '"A", "B"')}, True),
 ], ids=lambda one: one.replace(" ", "-") if isinstance(one, str) else "")
 def test_a_change_may_touch_what_it_is_about_and_nothing_else(what: str, right: Callable, was: dict[str, str], now: dict[str, str], is_harm: bool) -> None:
@@ -1143,6 +1165,7 @@ def there(asks, calls: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[There]
         one.anew()
         assert one.rests()  # its door opens beside the server's start
         yield one
+        assert one.rests()  # a git that still sends a note would write into the folder that goes
     finally:
         one.close()
         shutil.rmtree(one.root)

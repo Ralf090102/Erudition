@@ -168,15 +168,19 @@ def keep(vault: Path, step: str, said: str | None) -> None:
 
 def troubles(vault: Path) -> tuple[list[Trouble], bool]:
     """What lasts, and whether that is all of it: a step whose file another
-    program holds at this moment is left out. Nobody waits for it, since a
-    later message tells it."""
-    found, is_all = [], True
+    program holds is left out. All of them together are waited for as long as
+    one is."""
+    found, is_all, until = [], True, time.monotonic() + READ_WAIT_SECONDS
+
+    def read(name: str) -> dict:
+        return dailynote.json_to_change(folder(vault) / f"{name}.json", max(until - time.monotonic(), 0))
+
     for step in STEPS:
         try:
-            held = dailynote.json_to_change(folder(vault) / f"{step}.json", 0)
+            held = read(step)
             id, said = held.get("id"), held.get("said")
             if isinstance(id, str) and isinstance(said, str):
-                told = dailynote.json_to_change(folder(vault) / f"{step}-told.json", 0).get("id")
+                told = read(f"{step}-told").get("id")
                 found.append(Trouble(step, id, said, told == id, step == "fetch" and is_on_its_way(vault)))
         except OSError:
             is_all = False
