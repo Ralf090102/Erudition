@@ -76,6 +76,7 @@ class Two:
         self.context = self.browser.new_context(**{"viewport": {"width": 1280, "height": 900}, "timezone_id": "Europe/Paris", "reduced_motion": "reduce", **context})
         self.context.set_default_timeout(12_000)
         self.context.clock.install(time=ui_world.NOW)
+        self.context.add_init_script(f"({ANSWERS_HANDLED})()")
 
     def _environment(self, name: str, account: str) -> dict[str, str]:
         return {**self.machines.environment(name, f".claude-{account}" if account else None), "UI_WORLD_CLOCK": "1"}

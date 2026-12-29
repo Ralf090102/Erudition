@@ -495,7 +495,7 @@ def check_an_unchanged_answer_draws_nothing(site: Callable[..., Site]) -> None:
     a fixed time: under load a view's first answers came after 500 ms and
     were counted as a redraw. The count starts before the page asks
     anything, so a slow first answer (the thread's split) is waited for too."""
-    s, page = working(site, at="#/memories", counted=True)
+    s, page = working(site, at="#/memories")
     count = "window.drawn = 0; new MutationObserver(() => window.drawn++).observe(document.querySelector('#app'), {childList: true})"
     page.evaluate(count)
     for at, path in (("", "memories"), (f"#/note/{OVEN}", "note"), (f"#/note/{BAKERY}", "note"), ("#/objectives", "objectives")):

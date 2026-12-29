@@ -166,6 +166,7 @@ class Site:
         self.context = browser.new_context(**{"viewport": {"width": 1280, "height": 900}, "timezone_id": "Europe/Paris",
                                               "reduced_motion": "reduce", **context})
         self.context.clock.install(time=ui_world.NOW)
+        self.context.add_init_script(f"({ANSWERS_HANDLED})()")
         self.page = self.open(self.link)
 
     def start(self, version: str = "") -> None:
@@ -638,16 +639,13 @@ def memory(page: Page, words: str) -> Locator:
 THREE = "- [ ] First\n- [ ] Second\n- [ ] Third\n"
 
 
-def working(site: Callable[..., Site], at: str = "", counted: bool = False) -> tuple[Site, Page]:
-    """The thread's tab, with First, Second and Third to do; `counted`, with
-    `ANSWERS_HANDLED` in place before the page's own scripts ask anything."""
+def working(site: Callable[..., Site], at: str = "") -> tuple[Site, Page]:
+    """The thread's tab, with First, Second and Third to do."""
     def change(vault: Path) -> None:
         shop(vault)
         write_objectives(vault, "- [ ] Holiday menu page\n", THREE)
 
     s = site(change, page_world)
-    if counted:
-        s.context.add_init_script(f"({ANSWERS_HANDLED})()")
     page = s.beside(SHOP, at=at)
     page.locator(".objective, .memory, .hit").first.wait_for()
     page.locator(KNOWN).wait_for() if not at else None
