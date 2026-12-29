@@ -113,15 +113,11 @@ def arrived(config: EruditionConfig, hook_input: dict, view: access.AccountView 
     vault, account = config.vault_path, view.account if view else None
     if not Vault.of(config).manifest.git_sync_enabled:
         return Arrived([])
-    is_own = _is_the_machines(vault)
-    if waits := not is_own or (view is None and not is_for_a_repo and _tracks_a_render(config)):
-        if not git_utils.is_git_repo(vault):
-            return Arrived([])
-        said = one_at_a_time(vault, git_utils.sync_at_session_start, vault, account)
-    elif git_utils.has_upstream(vault) and (not is_for_a_repo or git_utils.is_top_folder(vault)):
-        said = catchup.at_start(vault, account)
-    else:
+    if not (git_utils.is_top_folder(vault) if is_for_a_repo else git_utils.is_git_repo(vault)):
         return Arrived([])
+    is_own = _is_the_machines(vault)
+    waits = not is_own or (view is None and not is_for_a_repo and _tracks_a_render(config))
+    said = one_at_a_time(vault, git_utils.sync_at_session_start, vault, account) if waits else catchup.at_start(vault, account)
     warnings = [line for line in said if line.startswith("⚠️")]
     if waits and not warnings:
         for step in ("fetch", "merge"):

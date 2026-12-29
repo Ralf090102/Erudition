@@ -209,6 +209,7 @@ def test_a_merge_past_its_limit_ends_without_breaking_the_next_sync(world, sessi
     if diverged:
         _write(a, "Notes/mine.md", "x\n")
         _commit_all(a, "mine")
+    git(a, "fetch", "-q")
 
     with monkeypatch.context() as short:
         short.setattr(git_utils, "MERGE_TIMEOUT_SECONDS", 1.5)
@@ -228,6 +229,7 @@ def test_a_merge_past_its_limit_ends_without_breaking_the_next_sync(world, sessi
 def test_a_start_reports_a_lock_that_stays_and_names_it(world, session, monkeypatch):  # noqa: F811
     monkeypatch.setattr(git_utils, "_LOCK_RETRY_SECONDS", 0.2)
     _push_change_from(world["b"], "Notes/theirs.md", "y\n")
+    git(world["a"], "fetch", "-q")
     lock = world["a"] / ".git" / "index.lock"
     lock.write_text("", encoding="utf-8")
 
@@ -336,6 +338,7 @@ def test_a_note_being_written_when_the_vaults_session_starts_keeps_both_changes(
 def test_the_vaults_session_starts_when_a_writer_never_lets_go(world, monkeypatch, capsys):  # noqa: F811
     monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 0.3)
     _push_change_from(world["b"], "Notes/theirs.md", "y\n")
+    git(world["a"], "fetch", "-q")
     entered, release = threading.Event(), threading.Event()
 
     def hold():
@@ -377,21 +380,27 @@ def hanging(world, monkeypatch):  # noqa: F811
 
 
 def test_a_remote_that_hangs_is_asked_once_in_five_minutes(world, session, hanging, monkeypatch):  # noqa: F811
+    """By those that make somebody wait: the program behind a start asks each time."""
     ran, hung = hanging
     _write(world["a"], "Notes/mine.md", "x\n")
     assert "it timed out" in _said(session("repo-stop"))
     assert session("repo-stop") == {}
-    assert "it timed out" in _said(session("repo-start"))
     assert ran == ["fetch"]
 
-    assert syncing.sync(world["A"]).state == "failed"
+    assert session("repo-start") == {}
     assert ran == ["fetch", "fetch"]
+    assert "it timed out" in _said(session("repo-start"))
+
+    ran.clear()
+    assert syncing.sync(world["A"]).state == "failed"
+    assert session("repo-stop") == {}
+    assert ran == ["fetch"]
 
     hung.clear()
     now = time.time()
     monkeypatch.setattr(time, "time", lambda: now + 301)
     assert session("repo-stop") == {}
-    assert ran[2:] == ["fetch", "push"] and _head(world["a"]) == _head(world["remote"], "main")
+    assert ran[1:] == ["fetch", "push"] and _head(world["a"]) == _head(world["remote"], "main")
 
 
 def test_a_sync_that_gets_through_ends_the_wait(world, session, hanging):  # noqa: F811
@@ -469,7 +478,7 @@ def test_a_vault_inside_a_code_repo_is_never_synced(world, session, monkeypatch)
     before = _head(a), _head(world["remote"], "main"), git(a, "status", "--porcelain").stdout
 
     assert session("repo-start") == session("repo-stop") == {}
-    assert syncing.sync(config).state == "off" and syncing.pull(config) is None
+    assert syncing.sync(config).state == "off"
     assert (_head(a), _head(world["remote"], "main"), git(a, "status", "--porcelain").stdout) == before
 
 

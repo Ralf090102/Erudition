@@ -13,7 +13,7 @@ from test_git_sync import _commit_all, _write, git, machines  # noqa: F401
 from test_syncing import MANIFEST, _head, _merging, session, world  # noqa: F401
 from test_sync_safety import _vault_hook
 
-from erudition import git_utils, syncing
+from erudition import catchup, git_utils, syncing
 
 OLD = {name: "".join(f"{name} {n}\n" for n in range(1, 11)) for name in ("missing", "cut", "whole", "gone", "both")}
 THEIRS = {name: OLD[name].replace(" 2\n", " two\n") for name in ("missing", "cut", "whole", "both")}
@@ -116,14 +116,18 @@ def test_it_is_undone_too_when_git_had_already_replaced_its_index(behind, cut_of
     _as_before_the_merge(a)
 
 
-@pytest.mark.parametrize("entry", ["sync", "pull", "repo-start", "repo-stop", "session-start", "stop"])
-def test_whatever_runs_first_after_a_crash_undoes_the_half_merge(behind, cut_off, session, monkeypatch, capsys, entry):  # noqa: F811
+@pytest.mark.parametrize("entry", ["sync", "catch-up", "repo-start", "repo-stop", "session-start", "stop"])
+def test_whatever_runs_first_after_a_crash_undoes_the_half_merge(behind, cut_off, session, monkeypatch, capsys, behind_the_start, entry):  # noqa: F811
     """None of them commits a deletion nobody made, whoever comes first."""
     a, mine = behind["a"], _head(behind["a"])
     cut_off(died=True)
 
-    if entry in ("sync", "pull"):
-        getattr(syncing, entry)(behind["A"])
+    if entry == "sync":
+        syncing.sync(behind["A"])
+    elif entry == "catch-up":
+        catchup._wish(a)
+        behind_the_start.append((a, None))
+        assert behind_the_start.play() == 1
     elif entry.startswith("repo"):
         assert session(entry) == {}
     else:

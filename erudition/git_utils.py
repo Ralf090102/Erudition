@@ -21,7 +21,7 @@ import time
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -417,7 +417,7 @@ def _commit_and_push(vault_path: Path, may_push: Callable[[Tip], bool] | None, a
     if pushed.is_behind:
         if warning := syncing.fetch(vault_path):
             return [warning]
-        merge = merge_for_a_session(vault_path, account)
+        merge = merge_unless_open(vault_path, account)
         if merge.detail:
             return [] if merge.uncommitted else [merge.detail]
         pushed = _push(vault_path, may_push)
@@ -473,7 +473,7 @@ def _fetch_and_merge(vault_path: Path, account: str | None) -> list[str]:
     fetch = run_git(vault_path, "fetch", "--quiet")
     if fetch.returncode != 0:
         return [f"⚠️ git fetch failed: {_reason(fetch)}"]
-    return merge_for_a_session(vault_path, account).lines
+    return merge_unless_open(vault_path, account).lines
 
 
 def _open_conflict(vault_path: Path) -> str | None:
@@ -483,19 +483,17 @@ def _open_conflict(vault_path: Path) -> str | None:
     return unfinished(operation) if operation else None
 
 
-def merge_for_a_session(vault_path: Path, account: str | None = None) -> Merge:
-    """Merge what was fetched, with `detail` as a session is told it. The
-    caller holds the sync lock and has called `undo_cut_off_merge`."""
+def merge_unless_open(vault_path: Path, account: str | None = None) -> Merge:
+    """Merge what was fetched, unless a conflict or an operation is open in
+    the tree. The caller holds the sync lock and has called
+    `undo_cut_off_merge`."""
     from erudition import syncing
 
     if in_the_way := _open_conflict(vault_path):
         return Merge("unfinished", in_the_way)
     if not has_upstream(vault_path):
         return Merge("current")
-    merge = syncing.merge_fetched(vault_path, account)
-    if merge.outcome == "conflict":
-        return replace(merge, detail="⚠️ Pull conflicted and was aborted; resolve by hand")
-    return replace(merge, detail=merge.detail.replace("git merge failed", "git pull failed", 1))
+    return syncing.merge_fetched(vault_path, account)
 
 
 def has_upstream(vault_path: Path) -> bool:

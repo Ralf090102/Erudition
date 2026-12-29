@@ -17,7 +17,7 @@ import pytest
 from conftest import approve
 from test_git_sync import CONFLICTED, SYNC_ON, _commit_all, _log, _push_change_from, _write, git, machines  # noqa: F401
 
-from erudition import bootstrap, dailynote, git_utils, hook_account, hook_repo, hooks, logline, syncing
+from erudition import bootstrap, catchup, dailynote, git_utils, hook_account, hook_repo, hooks, logline, syncing
 from erudition.config import load_config
 
 MANIFEST = "System/machines.toml"
@@ -405,9 +405,11 @@ def test_a_note_written_during_the_merge_keeps_both_changes(world, monkeypatch):
 
 
 @pytest.mark.parametrize("subcommand", ["stop", "session-start"])
-def test_the_vaults_own_hooks_wait_for_a_running_sync(world, monkeypatch, capsys, subcommand):
+def test_the_vaults_own_hooks_wait_for_a_running_sync(world, monkeypatch, capsys, behind_the_start, subcommand):
+    """A start only for a moment, and without a line: what it leaves is merged behind it."""
     monkeypatch.setenv("ERUDITION_VAULT_PATH", str(world["a"]))
     monkeypatch.setattr(hook_account, "SYNC_WAIT_SECONDS", 0.2)
+    monkeypatch.setattr(catchup, "START_WAIT_SECONDS", 0.2)
     _write(world["a"], "Notes/mine.md", "x\n")
     _push_change_from(world["b"], "Notes/theirs.md", "y\n")
     before = _head(world["a"])
@@ -427,18 +429,20 @@ def test_the_vaults_own_hooks_wait_for_a_running_sync(world, monkeypatch, capsys
         release.set()
         holder.join()
 
-    assert "git sync skipped: another sync is running" in capsys.readouterr().out
+    assert ("git sync skipped: another sync is running" in capsys.readouterr().out) == (subcommand == "stop")
     assert _head(world["a"]) == before
+    assert behind_the_start.play() == (subcommand == "session-start")
+    assert (_head(world["a"]) == _head(world["b"])) == (subcommand == "session-start")
 
 
 # --- repo hooks --------------------------------------------------------------
 
 
 @pytest.fixture
-def session(world, tmp_path, monkeypatch, capsys):
+def session(world, tmp_path, monkeypatch, capsys, behind_the_start):
     """`run(hook, cwd)`: the hook as Claude Code runs it in a code repo, on
     clone `a`, which only the user-level config file names; returns what it
-    printed."""
+    printed, once the program that a start leaves behind it is done too."""
     repo = tmp_path / "code" / "some-repo"
     _write(repo, "erudition.toml", f"vault_path = '{tmp_path / 'not-this-one'}'\n")
     _write(Path.home(), ".config/erudition/erudition.toml", f"vault_path = '{world['a']}'\n")
@@ -448,6 +452,7 @@ def session(world, tmp_path, monkeypatch, capsys):
         monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(cwd))
         monkeypatch.chdir(cwd)
         assert hooks.run_hook_cli(["hook", subcommand, *extra], stdin_text=json.dumps({"cwd": str(cwd)})) == 0
+        behind_the_start.play()
         return json.loads(capsys.readouterr().out or "{}")
 
     return run
@@ -537,6 +542,7 @@ def test_a_held_state_is_said_once_and_again_when_it_comes_back(world, session):
 
 def test_a_failure_is_said_at_the_start_and_once_after_a_turn(world, session):
     git(world["a"], "remote", "set-url", "origin", str(world["remote"]) + ".gone")
+    assert session("repo-start") == {}, "it doesn't wait for the remote's answer"
     context = session("repo-start")["hookSpecificOutput"]["additionalContext"]
     assert context.startswith("⚠️ Vault not pulled: git fetch failed") and context.count("\n") == 1
 
@@ -597,10 +603,12 @@ def test_a_turn_with_nothing_to_send_never_asks_the_network(world, session, monk
 
 
 @pytest.mark.parametrize("merges", ["cleanly", "with a conflict"])
-def test_the_hook_timeouts_hold_every_git_limit_of_a_run(world, session, monkeypatch, merges):
+def test_the_hook_timeouts_hold_every_git_limit_of_a_run(world, session, monkeypatch, behind_the_start, merges):
     """Adds up what each git call of a long run may take: its limit, the time
     to end it in, and the wait for another tool's lock. Not in the sum: a
-    commit tried again, and the Daily scan's one diff per changed note."""
+    commit tried again, the Daily scan's one diff per changed note, and the
+    program behind a start, for which no hook waits."""
+    monkeypatch.setattr(behind_the_start, "play", lambda: 0)
     real, limits = git_utils.run_git, []
 
     def counted(repo, *args, timeout=10, grace=0, **more):
@@ -618,6 +626,8 @@ def test_the_hook_timeouts_hold_every_git_limit_of_a_run(world, session, monkeyp
                 _commit_all(world["a"], "from a")
         elif change == "stop":
             _write(world["a"], "Notes/mine.md", "x\n")
+        if change == "start":
+            git(world["a"], "fetch", "-q")
         limits.clear()
         session(command.rsplit(" ", 1)[-1])
         assert _text(world["a"], note) == ("from b\n" if merges == "cleanly" else "from a\n")

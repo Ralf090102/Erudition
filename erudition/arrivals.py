@@ -103,10 +103,19 @@ def news(count: int, account: str | None, is_first: bool) -> str:
     return f"Pulled {count} commit{'s' if count != 1 else ''} since {'this session began' if is_first else 'your last message'}."
 
 
+_ABORTED = "and was aborted; resolve by hand"
+
+
+def in_the_vaults_words(said: str) -> str:
+    """What a merge failed with, as a session in the vault is told it. One in
+    a repo is told which notes conflict."""
+    return f"⚠️ Pull conflicted {_ABORTED}" if said.endswith(_ABORTED) else said.replace("git merge failed", "git pull failed", 1)
+
+
 @record
 class Trouble:
-    """What a step failed with, in the words for a session in the vault; `id`
-    is another once it failed for another reason, or again after it worked.
+    """What a step failed with, as `git_utils` words it; `id` is another once
+    it failed for another reason, or again after it worked.
     `was_told`: by the message of some session."""
 
     step: str

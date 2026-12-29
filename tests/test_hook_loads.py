@@ -197,7 +197,7 @@ def test_each_pattern_that_is_compiled_when_it_is_needed_can_be(module):
 
 
 GUARD = set("access cli config guard hook_account hook_guard hooks manifest programs records review shellread".split())
-PROMPT = set("access cli config dailynote gate git_utils hook_account hook_inputs hooks inputs interface lint logline manifest programs projectnote records"
+PROMPT = set("access arrivals cli config dailynote gate git_utils hook_account hook_inputs hooks inputs interface lint logline manifest programs projectnote records"
              " sessionrepo state transcript vault".split())
 LIBRARY = set("collections contextlib contextvars copyreg datetime enum fnmatch functools glob hashlib heapq ipaddress json keyword ntpath operator pathlib posixpath queue re"
               " reprlib shlex string threading tomllib typing urllib warnings".split())

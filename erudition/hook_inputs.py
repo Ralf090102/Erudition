@@ -187,9 +187,9 @@ def said_of(troubles: list[str], view: AccountView | None, is_in_the_vault: bool
     """What kept notes out, in the words for this session: a work account's
     fixed ones, and in a repo that it was the vault."""
     if view:
-        return hook_account.scope_sync_status(troubles)
+        return hook_account.scope_sync_status([*map(arrivals.in_the_vaults_words, troubles)])
     if is_in_the_vault:
-        return troubles
+        return [*map(arrivals.in_the_vaults_words, troubles)]
     return [f"⚠️ Vault not pulled: {' '.join(said.removeprefix('⚠️ ').split())}" for said in troubles]
 
 
@@ -197,7 +197,7 @@ def said_of(troubles: list[str], view: AccountView | None, is_in_the_vault: bool
 class Arrived:
     """Where a session stands with the other machines' notes when it starts.
     `news`: for one that goes on, resumed or compacted, of all that came in
-    since it was last told. `troubles`: in the words for one in the vault."""
+    since it was last told. `troubles`: as `arrivals` keeps them."""
 
     goes_on: bool
     news: list[str]

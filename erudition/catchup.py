@@ -30,11 +30,13 @@ _WISH = "wish-"
 
 
 def at_start(vault: Path, account: str | None = None) -> list[str]:
-    """What the merge of what was fetched before says, in the words for a
-    session in the vault; the rest is left to the program. Nothing when
-    another sync holds the vault for longer than a moment: then the program
-    merges that too."""
+    """What the merge of what was fetched before says; the rest is left to
+    the program, unless the branch follows none. Nothing when another sync
+    holds the vault for longer than a moment: then the program merges that
+    too."""
     lines = _merged(vault, account, START_WAIT_SECONDS)
+    if not git_utils.has_upstream(vault):
+        return lines
     try:
         _wish(vault)
         if not syncing.is_held(vault, LOCK):
@@ -98,13 +100,12 @@ def _merged(vault: Path, account: str | None, wait: float) -> list[str]:
             said = git_utils.undo_cut_off_merge(vault)
             for line in said:
                 arrivals.keep(vault, "cut-off", line)
-            merge = git_utils.merge_for_a_session(vault, account)
+            merge = git_utils.merge_unless_open(vault, account)
     except syncing.SyncBusy:
         return said
     except (OSError, subprocess.TimeoutExpired) as exc:
         merge = git_utils.Merge("refused", f"⚠️ git sync skipped: {git_utils._not_run(exc, 'a git command timed out')}")
     if merge.uncommitted:
         return said
-    if merge.detail:
-        arrivals.keep(vault, "merge", merge.detail)
+    arrivals.keep(vault, "merge", merge.detail or None)
     return said + merge.lines

@@ -1,0 +1,721 @@
+"""A session starts with the notes that are here, and the other machines' come
+in behind it (ticket v23/12).
+
+Real git on a bare remote with two clones: the vault of this machine, in the
+world of `test_hook_inputs`, and the other machine's. A script stands before
+the remote, as the network does: it counts who asks, and answers when the test
+lets it, or never, or with an error. Where a test speaks of the program, it is
+a process of its own; elsewhere `behind_the_start` plays it."""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import importlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+
+import test_hook_inputs
+from conftest import Behind, approve
+from repo_world import guard
+from test_hook_inputs import MANIFEST, PLANNING, git, write
+
+from erudition import arrivals, catchup, git_utils, hook_account, syncing
+from erudition.config import load_config
+
+NOTE = "01-Projects/my-app/Plans.md"
+DIARY = "02-Areas/Diary.md"
+TODAY = f"Daily/{dt.date.today()}.md"
+ONE, TWO, THREE = "session-one", "session-two", "session-three"
+REST = '\n[zones."professional/rest"]\nnotes = ["01-Projects/Rest"]\n'
+SHARED = "[git_sync]\nenabled = true\n\n" + MANIFEST + REST
+TAKEN = SHARED.replace('grants = [{{ zone = "professional/acme"', 'grants = [{{ zone = "professional/rest"')
+"""The same with everything taken from the account but a zone of nothing."""
+OURS, THEIRS, A_THIRDS = (f"- [[my-app]] Said {who} (manual)" for who in ("ours", "theirs", "a third session's"))
+NEWER = "Newer notes arrived: read again what you rely on."
+SYNC_FAILED = hook_account.SCOPE_STATUS["sync"]
+IN_ITS_WAY = """\
+import os, pathlib, secrets, subprocess, sys, time
+
+here = pathlib.Path(__file__).parent
+asked = here / "asked" / f"{time.time_ns()}-{secrets.token_hex(4)}"
+asked.touch()
+if os.name == "nt":
+    import ctypes
+    console = ctypes.windll.kernel32.GetConsoleWindow()
+    asked.write_text("a window" if console and ctypes.windll.user32.IsWindowVisible(console) else "")
+while (here / "silent").exists():
+    time.sleep(0.02)
+if (here / "broken").exists():
+    sys.exit("the remote is out of order")
+sys.exit(subprocess.run(["git", "upload-pack", *sys.argv[1:]]).returncode)
+"""
+
+
+class Network:
+    """What stands between this machine and the remote."""
+
+    def __init__(self, folder: Path) -> None:
+        self._folder = folder
+        (folder / "asked").mkdir(parents=True)
+        script = write(folder / "in_its_way.py", IN_ITS_WAY)
+        self.command = f'"{Path(sys.executable).as_posix()}" "{script.as_posix()}"'
+
+    def __setattr__(self, name: str, value: object) -> None:
+        """`silent` and `broken`: from now on, for those that wait too."""
+        if name in ("silent", "broken"):
+            sign = self._folder / name
+            sign.touch() if value else sign.unlink(missing_ok=True)
+        else:
+            super().__setattr__(name, value)
+
+    @property
+    def asked(self) -> list[int]:
+        """When each fetch reached the remote."""
+        return sorted(int(one.name.partition("-")[0]) for one in (self._folder / "asked").iterdir())
+
+    @property
+    def windows(self) -> list[str]:
+        return [said for one in (self._folder / "asked").iterdir() if (said := one.read_text())]
+
+
+@dataclass
+class Two(test_hook_inputs.World):
+    """The world of this machine, and another one's clone of the same vault."""
+
+    behind: Behind = field(default_factory=Behind)
+
+    @property
+    def other(self) -> Path:
+        return self.tmp / "elsewhere/my-vault"
+
+    @property
+    def remote(self) -> Path:
+        return self.tmp / "remote.git"
+
+    @property
+    def acmes_settings(self) -> Path:
+        return self.tmp / "home/.claude-acme/settings.json"
+
+    def pushed(self, rel: str, text: str = "x\n", *, is_access: bool = False) -> None:
+        """One commit of the other machine."""
+        git(self.other, "pull", "-q", "--no-rebase", "--no-edit")
+        write(self.other / rel, text)
+        if is_access:
+            with self.monkeypatch.context() as personal:
+                personal.delenv("CLAUDE_CONFIG_DIR", raising=False)
+                approve(self.other)
+        git(self.other, "add", "-A")
+        git(self.other, "commit", "-q", "-m", "from the other machine")
+        git(self.other, "push", "-q")
+
+    def took_the_zone(self) -> None:
+        self.pushed("System/machines.toml", TAKEN.format(code=(self.tmp / "code").as_posix()), is_access=True)
+
+    def stop(self, **given: object) -> str:
+        """What the vault's own Stop warns of, run as the viewer."""
+        return self.run("stop", cwd=str(self.vault), **given).get("systemMessage", "")
+
+    def tells(self, session: str, text: str = "go on", **given: object) -> str:
+        return self.prompt(text, session_id=session, **given)
+
+    def head(self, where: Path | None = None, ref: str = "HEAD") -> str:
+        return said_by_git(where or self.vault, "rev-parse", ref).strip()
+
+    def is_level(self) -> bool:
+        return self.head() == self.head(self.remote, "main") and said_by_git(self.vault, "status", "--porcelain") == ""
+
+    def is_quiet(self) -> bool:
+        """No program runs behind a start, and none is wished for."""
+        return not syncing.is_held(self.vault, catchup.LOCK) and not catchup._wishes(self.vault)
+
+
+def said_by_git(where: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=where, check=True, capture_output=True, text=True, encoding="utf-8", timeout=60).stdout
+
+
+def until(happens: Callable[[], object], seconds: float = 60) -> None:
+    deadline = time.monotonic() + seconds
+    while not happens():
+        assert time.monotonic() < deadline, "it didn't happen"
+        time.sleep(0.02)
+
+
+@pytest.fixture
+def two(tmp_path, monkeypatch, capsys, behind_the_start) -> Two:
+    world = Two(tmp_path, monkeypatch, capsys, behind=behind_the_start)
+    test_hook_inputs.build(tmp_path, monkeypatch, capsys)
+    write(world.vault / "System/machines.toml", SHARED.format(code=(tmp_path / "code").as_posix()))
+    write(world.vault / ".gitattributes", "Daily/** merge=union\n")
+    write(world.vault / ".gitignore", "CURRENT.md\nDashboard.md\nSystem/Installed.md\n.erudition/\n")
+    write(world.vault / TODAY, "## Log\n")
+    write(world.vault / "Memory/MEMORY.md", "")
+    write(world.acmes_settings, "{}\n")
+    approve(world.vault)
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(world.remote))
+    git(world.vault, "init", "-q", "-b", "main")
+    git(world.vault, "remote", "add", "origin", str(world.remote))
+    for name, value in (("user.name", "T"), ("user.email", "t@example.com"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")):
+        git(world.vault, "config", name, value)
+    git(world.vault, "add", "-A")
+    git(world.vault, "commit", "-q", "-m", "seed")
+    git(world.vault, "push", "-q", "-u", "origin", "main")
+    world.other.parent.mkdir()
+    git(tmp_path, "clone", "-q", str(world.remote), str(world.other))
+    git(world.other, "config", "core.autocrlf", "false")
+    hook_account.refresh_deny_rules(world.vault)
+    capsys.readouterr()
+    return world
+
+
+@pytest.fixture
+def network(two) -> Iterator[Network]:
+    between = Network(two.tmp / "network")
+    git(two.vault, "config", "remote.origin.uploadpack", between.command)
+    yield between
+    between.silent = False
+
+
+# --- the start doesn't wait --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("viewer", ["personal", "acme"])
+def test_a_start_ends_while_the_remote_is_silent_and_says_what_the_disk_gives(two, network, viewer):
+    """Its program is asking the remote by then. Without a sync the same start says the same."""
+    two.viewer = viewer
+    two.pushed(NOTE)
+    network.silent = True
+    said = two.process("session-start", cwd=str(two.vault), source="startup")
+    until(lambda: network.asked)
+    assert not two.is_quiet() and not (two.vault / NOTE).exists()
+
+    write(two.vault / "System/machines.toml", (two.vault / "System/machines.toml").read_text(encoding="utf-8").replace("enabled = true", "enabled = false"))
+    without = two.process("session-start", cwd=str(two.vault), source="startup", session_id=TWO)
+    assert re.sub(r"\d\d:\d\d", "", said) == re.sub(r"\d\d:\d\d", "", without)
+
+
+# --- told once ---------------------------------------------------------------------------------------------------
+
+
+def _behind_a_start(two: Two) -> None:
+    two.start(session_id="another")
+    assert two.behind.play()
+
+
+def _by_a_stop(two: Two) -> None:
+    write(two.vault / DIARY, "# Diary\n\nA line of the other session.\n")
+    assert two.stop(session_id="another") == ""
+
+
+def _by_a_repo_stop(two: Two) -> None:
+    write(two.vault / DIARY, "# Diary\n\nA line of the other session.\n")
+    assert two.run("repo-stop", session_id="another") == {}
+
+
+def _by_the_pages_sync(two: Two) -> None:
+    assert syncing.sync(load_config(in_cwd=False)).state == "synced"
+
+
+def _by_a_start_itself(two: Two) -> None:
+    git(two.vault, "fetch", "-q")
+    two.start(session_id="another")
+    two.behind.clear()
+
+
+MERGERS = {"behind a start": _behind_a_start, "a Stop": _by_a_stop, "a repo-stop": _by_a_repo_stop, "the page's Sync": _by_the_pages_sync,
+           "a start itself": _by_a_start_itself}
+
+
+@pytest.mark.parametrize("merger", MERGERS)
+def test_every_session_that_began_before_a_merge_is_told_of_it_once(two, merger):
+    two.start(session_id=ONE)
+    two.start(session_id=TWO)
+    two.behind.play()
+    for n in range(3):
+        two.pushed(f"02-Areas/{n}.md")
+    MERGERS[merger](two)
+
+    assert two.is_level()
+    assert (two.tells(ONE), two.tells(ONE)) == ("Pulled 3 commits since this session began.", "")
+    assert two.tells(THREE) == "", "it began with these notes"
+    assert (two.tells(TWO), two.tells(TWO)) == ("Pulled 3 commits since this session began.", "")
+
+
+def test_two_merges_between_two_messages_are_one_line_with_their_sum(two):
+    two.start(session_id=ONE)
+    two.behind.play()
+    for commits in (1, 2):
+        for n in range(commits):
+            two.pushed(f"02-Areas/{commits}-{n}.md")
+        _behind_a_start(two)
+    assert two.tells(ONE) == "Pulled 3 commits since this session began."
+    two.pushed(DIARY, "# Diary\n\nOne more.\n")
+    _behind_a_start(two)
+    assert two.tells(ONE) == "Pulled 1 commit since your last message."
+
+
+@pytest.mark.parametrize("source", ["resume", "compact"])
+def test_a_session_that_goes_on_is_told_by_its_start(two, source):
+    two.tells(ONE)
+    two.behind.play()
+    two.pushed(DIARY, "# Diary\n\nOne more.\n")
+    _behind_a_start(two)
+    assert two.start(source, session_id=ONE).splitlines()[0] == "Pulled 1 commit since this session began."
+    assert two.tells(ONE) == ""
+
+
+def test_the_hint_of_a_message_stands_below_the_news(two):
+    two.start(session_id=ONE)
+    two.pushed(DIARY, "# Diary\n\nOne more.\n")
+    two.behind.play()
+    assert two.tells(ONE, "planning") == f"Pulled 1 commit since this session began.\n{PLANNING}"
+
+
+def test_a_count_that_cant_be_read_is_told_at_the_next_message(two, held):
+    """The merge may be writing it at this moment."""
+    two.start(session_id=ONE)
+    two.behind.play()
+    two.pushed(DIARY, "# Diary\n\nOne more.\n")
+    _behind_a_start(two)
+    held.add("merges.json")
+    assert two.tells(ONE) == ""
+    held.clear()
+    assert two.tells(ONE) == "Pulled 1 commit since this session began."
+
+
+def test_a_lost_count_begins_again(two):
+    two.start(session_id=ONE)
+    for n in range(2):
+        two.pushed(f"02-Areas/{n}.md")
+        _behind_a_start(two)
+        assert two.tells(ONE).startswith("Pulled 1 commit since")
+        (two.vault / ".erudition/arrivals/merges.json").unlink()
+
+
+def test_where_nothing_ever_came_in_a_message_writes_nothing(two):
+    two.start(session_id=ONE)
+    before = [(state, state.stat().st_mtime_ns) for state in two.states]
+    assert two.tells(ONE) == ""
+    assert [(state, state.stat().st_mtime_ns) for state in two.states] == before
+
+
+# --- a work account ----------------------------------------------------------------------------------------------
+
+
+def test_an_account_is_told_only_of_notes_it_may_read_and_with_no_name_or_number(two):
+    two.viewer = "acme"
+    two.start(session_id=ONE)
+    two.behind.play()
+    two.pushed(DIARY, "# Diary\n\nPrivate.\n")
+    two.pushed("01-Projects/Other/Other.md", "Private too.\n")
+    _behind_a_start(two)
+    assert two.tells(ONE) == ""
+    two.pushed(NOTE)
+    two.pushed(DIARY, "# Diary\n\nPrivate again.\n")
+    _behind_a_start(two)
+    assert (two.tells(ONE), two.tells(ONE)) == (NEWER, "")
+    assert two.tells(ONE, "planning") == PLANNING, "its rights are the ones that its start judged by"
+
+
+def test_a_note_that_went_away_is_no_news_to_an_account(two):
+    two.viewer = "acme"
+    two.pushed(NOTE)
+    _behind_a_start(two)
+    two.start(session_id=ONE)
+    git(two.other, "rm", "-q", NOTE)
+    two.pushed(DIARY, "# Diary\n\nOne more.\n")
+    two.behind.play()
+    assert not (two.vault / NOTE).exists() and two.tells(ONE) == ""
+
+
+# --- what failed -------------------------------------------------------------------------------------------------
+
+
+def _conflict(two: Two) -> None:
+    two.pushed(DIARY, "# Diary\n\nTheirs.\n")
+    write(two.vault / DIARY, "# Diary\n\nOurs.\n")
+    git(two.vault, "commit", "-q", "-a", "-m", "ours")
+
+
+IN_THE_REPO, IN_THE_VAULT = "⚠️ Vault not pulled: ", "⚠️ "
+ABORTED = "The merge conflicted in 02-Areas/Diary.md and was aborted; resolve by hand"
+
+
+def test_a_failed_fetch_is_told_once_by_each_session_until_it_works_again(two, network):
+    two.start(session_id=ONE)
+    network.broken = True
+    two.behind.play()
+    for session in (ONE, TWO):
+        said = two.tells(session)
+        assert said.startswith(IN_THE_REPO + "git fetch failed: ") and "\n" not in said
+        two.behind.play()
+        assert two.tells(session) == "", "the same reason, however often it was tried since"
+    network.broken = False
+    _behind_a_start(two)
+    network.broken = True
+    _behind_a_start(two)
+    assert two.tells(ONE).startswith(IN_THE_REPO + "git fetch failed: "), "it had worked in between"
+
+
+def test_a_conflict_is_told_in_todays_words(two):
+    two.start(session_id=ONE)
+    _conflict(two)
+    two.behind.play()
+    assert (two.tells(ONE), two.tells(ONE)) == (IN_THE_REPO + ABORTED, "")
+    two.start(session_id=TWO, cwd=str(two.vault))
+    assert two.tells(TWO, cwd=str(two.vault)) == f"{IN_THE_VAULT}Pull conflicted and was aborted; resolve by hand"
+    assert said_by_git(two.vault, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("fails", ["a fetch", "a merge"])
+def test_an_account_is_told_a_failure_in_the_fixed_words(two, network, fails):
+    two.viewer = "acme"
+    two.start(session_id=ONE)
+    if fails == "a fetch":
+        network.broken = True
+    else:
+        _conflict(two)
+    two.behind.play()
+    assert (two.tells(ONE), two.tells(ONE)) == (hook_account.SCOPE_STATUS["sync" if fails == "a fetch" else "conflict"], "")
+
+
+def test_without_a_prompt_hook_the_next_start_says_it(two, network):
+    two.start(session_id=ONE)
+    network.broken = True
+    two.behind.play()
+    assert "git fetch failed" in two.start(session_id=TWO)
+    assert "git fetch failed" in two.start(session_id=THREE), "no message told it"
+    two.tells(ONE)
+    assert "git fetch failed" not in two.start(session_id="four"), "a message did"
+
+
+def test_notes_that_nobody_has_committed_are_left_to_the_stop_without_a_line(two):
+    two.start(session_id=ONE)
+    two.pushed(DIARY, "# Diary\n\nTheirs.\n\n\n\nEnd.\n")
+    write(two.vault / TODAY, f"## Log\n{OURS}\n")
+    two.pushed(TODAY, f"## Log\n{THEIRS}\n")
+    two.behind.play()
+    assert two.tells(ONE) == "" and not two.is_level()
+    assert two.stop(session_id=ONE) == ""
+    assert two.is_level() and {OURS, THEIRS} <= set((two.vault / TODAY).read_text(encoding="utf-8").splitlines())
+    assert two.tells(ONE) == "Pulled 2 commits since this session began."
+
+
+# --- a change of access holds with the merge -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("merger", ["behind a start", "a Stop", "a repo-stop", "the page's Sync", "a start itself"])
+def test_a_zone_that_was_taken_is_closed_as_soon_as_the_lock_came_in(two, capsys, merger):
+    """The guard, the tools, the deny rules and the hints, without a further start; the merging start's own hints too."""
+    two.viewer = "acme"
+    transcript = str(two.tmp / "home/.claude-acme/projects/x/one.jsonl")
+    two.start(session_id=ONE)
+    two.behind.play()
+    assert guard(capsys, "git push", two.repo, transcript)[0] == 0
+    assert "code/App/**" not in two.acmes_settings.read_text(encoding="utf-8")
+    two.took_the_zone()
+    two.viewer = "personal" if merger in ("a repo-stop", "the page's Sync") else "acme"
+    two.monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+
+    MERGERS[merger](two)
+
+    assert two.is_level()
+    two.viewer = "acme"
+    code, said = guard(capsys, "git push", two.repo, transcript)
+    assert code == 2 and "BLOCKED" in said
+    assert "code/App/**" in two.acmes_settings.read_text(encoding="utf-8")
+    for session in (ONE, "another"):
+        two.started.add(session)
+        assert two.tells(session, "planning the menu") in ("", NEWER)
+    two.monkeypatch.setenv("ERUDITION_SCOPE", "acme")
+    server = importlib.reload(importlib.import_module("erudition.server"))
+    assert "Refused" in server.read_note("01-Projects/my-app/my-app.md")
+
+
+# --- one program, and no start without a fetch after it --------------------------------------------------------------
+
+
+def test_ten_starts_within_one_fetch_are_one_program_and_two_fetches(two, network):
+    """Processes, as sessions are; what was pushed after the first fetch began is there when the second is done."""
+    network.silent = True
+    two.process("repo-start", session_id="first")
+    until(lambda: network.asked)
+    two.pushed(NOTE)
+    for n in range(9):
+        two.process("repo-start", session_id=f"s{n}")
+    last = time.time_ns()
+    assert len(network.asked) == 1
+    network.silent = False
+    until(two.is_quiet)
+    assert len(network.asked) == 2 and network.asked[1] > last
+    assert two.is_level()
+
+
+@pytest.mark.parametrize("moment", ["after its last look, before it let go", "during its second fetch"])
+def test_a_start_at_a_bad_moment_gets_a_fetch_that_began_after_it(two, network, monkeypatch, moment):
+    """The program is stopped there, and the start comes: it sees the program's lock and begins none of its own."""
+    came: list[int] = []
+
+    def comes() -> None:
+        came.append(len(network.asked))
+        catchup.at_start(two.vault)
+        assert two.behind == [], "the program holds its lock"
+
+    if moment.startswith("after"):
+        looks = catchup._wishes
+
+        def look(vault: Path) -> set[Path]:
+            found = looks(vault)
+            if not found and not came:
+                comes()
+            return found
+
+        monkeypatch.setattr(catchup, "_wishes", look)
+    else:
+        fetch = syncing.fetch
+
+        def fetches(vault: Path) -> str | None:
+            said = fetch(vault)
+            if len(network.asked) == 1:
+                catchup._wish(vault)
+            elif not came:
+                comes()
+            return said
+
+        monkeypatch.setattr(syncing, "fetch", fetches)
+    catchup.at_start(two.vault)
+    assert two.behind.play() == 1
+    assert len(came) == 1 and len(network.asked) == came[0] + 1 and two.is_quiet()
+
+
+def test_a_start_after_a_fetch_that_hung_asks_again(two, network, monkeypatch):
+    with monkeypatch.context() as hangs:
+        hangs.setattr(git_utils, "fetch_upstream", lambda vault: git_utils.FETCH_HUNG)
+        _behind_a_start(two)
+    assert json.loads((two.vault / ".erudition/sync-hung.json").read_text(encoding="utf-8")).keys() == {"fetch"}
+    program(two)
+    until(two.is_quiet)
+    assert len(network.asked) == 1 and not (two.vault / ".erudition/sync-hung.json").exists()
+
+
+def program(two: Two, *, wished: bool = True) -> subprocess.Popen:
+    """The program behind a start, on its own."""
+    if wished:
+        catchup._wish(two.vault)
+    return subprocess.Popen([sys.executable, "-P", "-m", "erudition", "hook", "catch-up"], cwd=two.vault, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=sys.platform != "win32")
+
+
+# --- the Stop that comes first -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("brings", ["a note", "a manifest too"])
+@pytest.mark.parametrize("viewer", ["personal", "acme"])
+def test_a_stop_before_the_fetch_is_done_loses_nothing_and_warns_of_nothing(two, network, viewer, brings):
+    two.viewer = viewer
+    two.pushed(TODAY, f"## Log\n{THEIRS}\n")
+    if brings == "a manifest too":
+        two.pushed("System/machines.toml", SHARED.format(code=(two.tmp / "code").as_posix()) + "\n[hosts.another]\n", is_access=True)
+    network.silent = True
+    two.process("session-start", cwd=str(two.vault), source="startup")
+    until(lambda: network.asked)
+    threading.Timer(0.5, setattr, (network, "silent", False)).start()
+    write(two.vault / TODAY, f"## Log\n{OURS}\n")
+
+    assert two.stop() == ""
+
+    assert two.is_level()
+    assert set(said_by_git(two.remote, "show", f"main:{TODAY}").splitlines()) == {"## Log", OURS, THEIRS}
+    until(two.is_quiet)
+    assert two.is_level() and arrivals.troubles(two.vault) == []
+
+
+def _stop_while(two: Two, happens: Callable[[], object]) -> str:
+    """What a Stop warns of, with `happens` in the middle of its fetch."""
+    fetch = git_utils.fetch_upstream
+
+    def fetches(vault: Path) -> str | None:
+        happens()
+        return fetch(vault)
+
+    with two.monkeypatch.context() as during:
+        during.setattr(git_utils, "fetch_upstream", fetches)
+        return two.stop()
+
+
+def test_a_manifest_that_changes_here_while_an_accounts_stop_fetches_holds_its_push(two):
+    two.viewer = "acme"
+    two.pushed(TODAY, f"## Log\n{THEIRS}\n")
+    write(two.vault / TODAY, f"## Log\n{OURS}\n")
+    manifest, before = two.vault / "System/machines.toml", two.head(two.remote, "main")
+
+    def forged() -> None:
+        manifest.write_text(manifest.read_text(encoding="utf-8") + "\n# a line more\n", encoding="utf-8")
+        git(two.vault, "commit", "-q", "-m", "vault backup", "--", "System/machines.toml")
+
+    assert _stop_while(two, forged) == hook_account.SCOPE_STATUS["access"]
+    assert two.head(two.remote, "main") == before
+
+
+def test_what_another_session_writes_while_a_stop_fetches_goes_out_with_the_next(two):
+    two.pushed(TODAY, f"## Log\n{THEIRS}\n")
+    write(two.vault / "02-Areas/New.md", "ours\n")
+    assert _stop_while(two, lambda: write(two.vault / TODAY, f"## Log\n{A_THIRDS}\n")) == ""
+    assert (two.vault / TODAY).read_text(encoding="utf-8") == f"## Log\n{A_THIRDS}\n"
+    assert two.stop() == ""
+    assert two.is_level()
+    assert set(said_by_git(two.remote, "show", f"main:{TODAY}").splitlines()) == {"## Log", A_THIRDS, THEIRS}
+
+
+# --- those that wait as before --------------------------------------------------------------------------------------
+
+
+def test_a_session_in_another_vault_than_the_machines_waits_for_its_notes(two, network):
+    second = two.tmp / "second/my-vault"
+    git(two.tmp, "clone", "-q", str(two.remote), str(second))
+    two.pushed(NOTE)
+    two.monkeypatch.delenv("ERUDITION_VAULT_PATH")
+    write(two.tmp / "home/.config/erudition/erudition.toml", f"vault_path = '{two.vault.as_posix()}'\n")
+    two.monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(second))
+    said = two.run("session-start", cwd=str(second), source="startup")["hookSpecificOutput"]["additionalContext"]
+    assert "Pulled 1 commit\n" in said and (second / NOTE).exists()
+    assert two.behind == []
+
+
+def test_a_vault_that_tracks_what_a_start_renders_never_conflicts_in_it(two):
+    """The other machine is first each time, and its render says another minute."""
+    git(two.other, "add", "-f", write(two.other / "CURRENT.md", "# Current (rendered elsewhere)\n").name)
+    two.pushed(".gitignore", ".erudition/\nDashboard.md\nSystem/Installed.md\n")
+    git(two.vault, "pull", "-q")
+    for n in range(3):
+        two.pushed("CURRENT.md", f"# Current (rendered 2026-01-0{n + 1} elsewhere)\n")
+        said = two.run("session-start", cwd=str(two.vault), source="startup", session_id=f"s{n}")["hookSpecificOutput"]["additionalContext"]
+        assert "⚠️" not in said and "Pulled 1 commit\n" in said
+        assert two.stop(session_id=f"s{n}") == "" and two.is_level()
+    assert two.behind == []
+
+
+@pytest.mark.parametrize("why", ["the sync is off", "no upstream", "no repo", "the digest's own"])
+def test_where_there_is_nothing_to_pull_nothing_is_started_and_nothing_said(two, network, why):
+    manifest = two.vault / "System/machines.toml"
+    if why == "the sync is off":
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace("enabled = true", "enabled = false"), encoding="utf-8")
+    elif why == "no upstream":
+        git(two.vault, "branch", "--unset-upstream")
+    elif why == "no repo":
+        (two.vault / ".git").rename(two.tmp / "gone")
+    else:
+        two.monkeypatch.setenv("ERU_AUTOMATION", "1")
+    assert "⚠️" not in two.start(session_id=ONE)
+    two.run("session-start", cwd=str(two.vault), session_id=TWO)
+    assert two.behind == [] and network.asked == [] and not (two.vault / ".erudition/arrivals").exists()
+
+
+# --- all at once, and killed ---------------------------------------------------------------------------------------
+
+
+def test_the_program_outlives_its_start_and_opens_no_window_nor_holds_the_sessions_folder(two, network):
+    """The session's worktree can be removed while the program runs, on Windows too."""
+    tree = two.tmp / "tree"
+    git(two.repo, "add", "-A")
+    git(two.repo, "commit", "-q", "-m", "app")
+    git(two.repo, "worktree", "add", "-q", "-b", "side", str(tree))
+    two.pushed(NOTE)
+    network.silent = True
+    two.monkeypatch.chdir(tree)
+    two.process("repo-start", cwd=str(tree))
+    two.monkeypatch.chdir(two.tmp)
+    until(lambda: network.asked)
+
+    shutil.rmtree(tree)
+
+    assert not two.is_quiet()
+    network.silent = False
+    until(two.is_quiet)
+    assert two.is_level() and network.windows == []
+
+
+ROUNDS = int(os.environ.get("CATCHUP_ROUNDS", "2"))
+"""200 were run once on each system (specs/v23/evidence)."""
+
+
+def test_a_stop_a_repo_stop_and_the_program_at_once_lose_nothing(two):
+    lines = []
+    for n in range(ROUNDS):
+        here, there = (f"- [[my-app]] {who} {n} (manual)" for who in ("Ours", "Theirs"))
+        git(two.other, "pull", "-q", "--no-rebase", "--no-edit")
+        two.pushed(TODAY, (two.other / TODAY).read_text(encoding="utf-8") + f"{there}\n")
+        write(two.vault / TODAY, (two.vault / TODAY).read_text(encoding="utf-8") + f"{here}\n")
+        write(two.vault / f"02-Areas/{n}.md", f"{n}\n")
+        lines += [here, there]
+        ran = [program(two), *(_hook(two, name, cwd) for name, cwd in (("stop", two.vault), ("repo-stop", two.repo)))]
+        for one in ran:
+            out, err = one.communicate(timeout=120)
+            assert (one.returncode, json.loads(out or "{}"), err) == (0, {}, ""), n
+        assert not (two.vault / ".git/index.lock").exists()
+    assert two.stop() == ""
+    assert two.is_level()
+    assert sorted(said_by_git(two.remote, "show", f"main:{TODAY}").splitlines()) == sorted(["## Log", *lines])
+
+
+MOMENTS = int(os.environ.get("CATCHUP_MOMENTS", "4"))
+"""50 were played once on each system (specs/v23/evidence)."""
+
+
+def test_a_program_killed_at_any_moment_leaves_a_whole_vault(two):
+    """By itself, as when it fails, and with the gits it runs, as when the machine is shut off. What a killed git leaves
+    locked is told by its name, and is deleted here as that line says."""
+    notes = {f"02-Areas/{n}.md": f"{n}\n" * 2000 for n in range(40)}
+    began = time.monotonic()
+    assert program(two).wait(120) == 0
+    whole_run = time.monotonic() - began
+    for moment in range(MOMENTS):
+        git(two.other, "pull", "-q", "--no-rebase", "--no-edit")
+        for rel, text in notes.items():
+            write(two.other / rel, f"{moment}\n{text}")
+        two.pushed(NOTE, f"{moment}\n")
+        running = program(two)
+        time.sleep(whole_run * 1.5 * moment / MOMENTS)
+        _kill(running, with_its_gits=bool(moment % 2))
+
+        lock = two.vault / ".git/index.lock"
+        if moment % 2:
+            lock.unlink(missing_ok=True)
+        until(lambda lock=lock: not lock.exists())
+        two.process("repo-start", session_id=f"s{moment}")
+        until(two.is_quiet)
+        write(two.vault / DIARY, f"# Diary\n\n{moment}\n")
+        assert two.stop(session_id=f"s{moment}") == ""
+        assert two.is_level(), moment
+        assert all((two.vault / rel).read_text(encoding="utf-8") == f"{moment}\n{text}" for rel, text in notes.items())
+
+
+def _kill(running: subprocess.Popen, *, with_its_gits: bool) -> None:
+    if with_its_gits and sys.platform == "win32":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(running.pid)], capture_output=True)
+    elif with_its_gits:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(running.pid, signal.SIGKILL)
+    running.kill()
+    running.communicate(timeout=60)
+
+
+def _hook(two: Two, name: str, cwd: Path) -> subprocess.Popen:
+    asked = subprocess.Popen([sys.executable, "-P", "-m", "erudition", "hook", name], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, encoding="utf-8", cwd=cwd)
+    asked.stdin.write(json.dumps(two.stdin(cwd=str(cwd), session_id=name)))
+    asked.stdin.close()
+    asked.stdin = None
+    return asked
