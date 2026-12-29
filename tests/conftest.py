@@ -125,6 +125,14 @@ def _the_guards_time_is_its_own():
         yield
 
 
+@pytest.fixture(autouse=True)
+def _the_guards_turn_ends_with_the_test():
+    """The hook's process ends with its answer, so the guard leaves the interpreter as it set it."""
+    pythons_own = sys.getswitchinterval()
+    yield
+    sys.setswitchinterval(pythons_own)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _this_runs_temp(tmp_path_factory):
     os.environ[own_temp.BASE] = str(tmp_path_factory.getbasetemp())

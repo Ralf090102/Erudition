@@ -1944,7 +1944,8 @@ MANY = {
 
 
 def a_note_with_no_term() -> str:
-    return "\n".join(f"- the note [[n{n}]] is a note \u2014 of {_made_up()} and a {_made_up()}, `x{n}`" for n in range(60))
+    """Its made-up words begin otherwise than any term: with 5,000 names, one in 390 runs had a word of the note among them."""
+    return "\n".join(f"- the note [[n{n}]] is a note \u2014 of {_made_up(start='qx')} and a {_made_up(start='qx')}, `x{n}`" for n in range(60))
 
 
 @pytest.mark.parametrize("terms", MANY)
