@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import html
 import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -271,6 +272,23 @@ def test_a_test_that_hangs_ends_with_the_time_and_never_counts_as_passed(repo, r
     assert "test_b_hangs" in not_run and f"**Not run in time: {len(not_run)}**" in said.seen
     how = "1 case, 0 s** (run once, with no time left for the copies)" if len(not_run) == 1 else "0 cases, 0 s** (none ran)"
     assert f"2 functions, {how}" in said.seen.splitlines()[0]
+
+
+def test_what_a_run_tells_while_it_is_ended_is_no_test_that_failed(script, repo, monkeypatch):
+    """Where its worker goes first, as on Windows, pytest lives on for a moment and takes that for a crash of the test."""
+    repo.write("tests/test_mine.py", "import time\n\n\ndef test_hangs():\n    time.sleep(100)\n")
+    kill = script.kill
+
+    def its_worker_first(run: subprocess.Popen) -> None:
+        log = Path(next(option for option in run.args if option.startswith("--report-log=")).removeprefix("--report-log="))
+        with log.open("a", encoding="utf-8") as told:
+            told.write(json.dumps({"$report_type": "TestReport", "nodeid": "tests/test_mine.py::test_hangs", "outcome": "failed", "when": "???", "duration": 0,
+                                   "longrepr": "worker 'gw0' crashed while running 'tests/test_mine.py::test_hangs'"}) + "\n")
+        kill(run)
+
+    monkeypatch.setattr(script, "kill", its_worker_first)
+    text, warnings = script.report(repo.root, "main", 2, "1", 0.01)
+    assert "**Not run in time: 1**" in text and "**Failed" not in text and not warnings
 
 
 def test_without_what_every_test_needs_there_is_no_report(repo, report):

@@ -388,6 +388,7 @@ ALPHA = "01-Projects/Alpha/Alpha.md"
 def test_a_stop_reads_each_note_once_for_lint_and_the_dashboard(hook_env, capsys, monkeypatch):
     _hook(capsys, "session-start")
     _write(hook_env, ALPHA, _project(objectives="### Now\n- [ ] changed\n"))
+    _dated(hook_env, -100)
     read, read_text = [], Path.read_text
     monkeypatch.setattr(Path, "read_text", lambda path, *a, **k: read.append(path.name) or read_text(path, *a, **k))
 
@@ -395,6 +396,39 @@ def test_a_stop_reads_each_note_once_for_lint_and_the_dashboard(hook_env, capsys
 
     assert "| building | changed |" in (hook_env / "Dashboard.md").read_text(encoding="utf-8")
     assert read.count("Alpha.md") == 1
+
+
+@pytest.mark.own_clock("it is about two writes in one tick of the disk's clock, and a run with pauses has no ticks")
+@pytest.mark.parametrize("ago", [0.0, 0.01], ids=["at once", "a tick before"])
+@pytest.mark.parametrize("is_whole", [False, True], ids=["fine times", "whole seconds"])
+def test_two_writes_that_leave_one_time_are_told_apart_by_a_second_look(hook_env, capsys, monkeypatch, ago, is_whole):
+    """The later one comes after lint read the note, within the tick of the disk's times."""
+    _hook(capsys, "session-start")
+    _write(hook_env, ALPHA, _project(objectives="### Now\n- [ ] changed\n"))
+    _dated(hook_env, -100)
+    linted = lint.stop_check
+
+    def another_session_writes_after(*args, **kwargs):
+        at = time.time() - ago
+        at = float(int(at)) if is_whole else int(at * 1000) / 1000 + 0.0005
+        os.utime(hook_env / ALPHA, (at, at))
+        said = linted(*args, **kwargs)
+        _write(hook_env, ALPHA, _project(objectives="### Now\n- [ ] changed again\n"))
+        os.utime(hook_env / ALPHA, (at, at))
+        return said
+
+    monkeypatch.setattr(lint, "stop_check", another_session_writes_after)
+    _hook(capsys, "stop")
+
+    assert "| building | changed again |" in (hook_env / "Dashboard.md").read_text(encoding="utf-8")
+
+
+def _dated(vault: Path, seconds: float) -> None:
+    """Every file as if written that long before now, the Dashboard a while before the notes."""
+    at = time.time() + seconds
+    for path in vault.rglob("*"):
+        if path.is_file():
+            os.utime(path, (at, at) if path.name != "Dashboard.md" else (at - 100, at - 100))
 
 
 def test_a_note_that_changes_after_lint_read_it_is_in_the_dashboard(hook_env, capsys, monkeypatch):

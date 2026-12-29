@@ -15,7 +15,7 @@ import pytest
 from conftest import approve
 from repo_world import build, guard
 
-from erudition import access, bootstrap, brief as brief_module, digest, hook_account, hook_digest, hook_stop, hooks, state, syncing
+from erudition import access, bootstrap, brief as brief_module, digest, git_utils, hook_account, hook_digest, hook_stop, hooks, state, syncing
 from erudition.summarise import Summary
 from test_doctor import went_back_to
 
@@ -919,6 +919,23 @@ def test_scoped_stop_never_pushes_a_committed_access_change(env, synced, capsys)
         "stop: access files changed outside the personal account; not committed"
     )
     assert _head_files(synced).startswith("init")
+
+
+def test_an_upstream_that_is_unset_before_the_push_holds_it(env, synced, monkeypatch, capsys):
+    """The commit is made and `tip` has named the upstream: a moment later the branch has none."""
+    vault, tip = env["vault"], git_utils.tip
+    _write(vault / "01-Projects/Tundra/new.md", "x\n")
+
+    def then_unset(where: Path) -> git_utils.Tip:
+        found = tip(where)
+        _git(vault, "branch", "--unset-upstream")
+        return found
+
+    monkeypatch.setattr(git_utils, "tip", then_unset)
+    before = _head_files(synced)
+    _, out, _ = _hook(capsys, "stop", "--scope", "tundra")
+    assert json.loads(out)["systemMessage"] == hook_account.scope_status("upstream")
+    assert _head_files(synced) == before
 
 
 def test_a_manifest_outside_the_vault_never_holds_the_stop(env, synced, tmp_path, capsys):
