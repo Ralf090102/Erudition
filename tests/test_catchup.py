@@ -153,10 +153,32 @@ def said_by_git(where: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=where, check=True, capture_output=True, text=True, encoding="utf-8", timeout=60).stdout
 
 
+SEEN: list = []
+
+
+def left() -> str:
+    if not SEEN:
+        return "nothing is known"
+    two, moment, step, kept = SEEN[-1]
+    said = [f"moment {moment}, {step}", f"right after the kill: {kept}", f"now: {what_lies(two.vault)}"]
+    log = two.vault / ".erudition/catch-up.log"
+    said.append("log: " + (log.read_text(encoding="utf-8")[-800:] if log.exists() else "none"))
+    said.append(subprocess.run("ps -eo pid,ppid,pgid,etimes,stat,args | grep -v 'ps -eo' | grep 'catch-up\\|[g]it ' | cut -c1-200", shell=True, capture_output=True, text=True).stdout)
+    return " || ".join(said)
+
+
+def what_lies(vault: Path) -> str:
+    found = []
+    for one in [*(vault / ".erudition").glob("*.lock*"), *(vault / ".erudition/arrivals").glob("*"), vault / ".git/index.lock"]:
+        with contextlib.suppress(OSError):
+            found.append(f"{one.name} {time.time() - one.stat().st_mtime:.1f}s {one.read_text(encoding='utf-8')[:60]!r}")
+    return "; ".join(found) or "nothing"
+
+
 def until(happens: Callable[[], object], seconds: float = 60) -> None:
     deadline = time.monotonic() + seconds
     while not happens():
-        assert time.monotonic() < deadline, "it didn't happen"
+        assert time.monotonic() < deadline, "it didn't happen: " + left()
         time.sleep(0.02)
 
 
@@ -1301,12 +1323,15 @@ def test_a_program_killed_at_any_moment_leaves_a_whole_vault(two):
         running = program(two)
         time.sleep(whole_run * 1.5 * moment / MOMENTS)
         _kill(running, with_its_gits=bool(moment % 2))
+        kept = what_lies(two.vault)
+        SEEN.append((two, moment, "the index lock", kept))
 
         lock = two.vault / ".git/index.lock"
         if moment % 2:
             lock.unlink(missing_ok=True)
         until(lambda lock=lock: not lock.exists())
         two.process("repo-start", session_id=f"s{moment}")
+        SEEN.append((two, moment, "quiet after the start", kept))
         until(two.is_quiet)
         write(two.vault / DIARY, f"# Diary\n\n{moment}\n")
         assert two.stop(session_id=f"s{moment}") == ""

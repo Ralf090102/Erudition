@@ -1,0 +1,41 @@
+name: killed trial (never merged)
+on:
+  push:
+    branches: [try/v23-12-killed]
+permissions:
+  contents: read
+jobs:
+  killed:
+    name: killed (${{ matrix.copies }} copies, ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {copies: 5, shard: 1}
+          - {copies: 5, shard: 2}
+          - {copies: 10, shard: 1}
+          - {copies: 10, shard: 2}
+    env:
+      CATCHUP_MOMENTS: "12"
+      COPIES: ${{ matrix.copies }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv pip install --system -e . --group dev
+      - run: |
+          end=$((SECONDS + 420)); round=0
+          while [ $SECONDS -lt $end ]; do
+            round=$((round + 1))
+            for n in $(seq "$COPIES"); do
+              timeout 400 pytest -q -n 0 --timeout=300 --basetemp="/tmp/b$n" -p no:cacheprovider -k killed_at_any_moment tests/test_catchup.py > "out-$round-$n.txt" 2>&1 || cp "out-$round-$n.txt" "red-$round-$n.txt" &
+            done
+            wait
+          done
+          echo "$round rounds of $COPIES copies, $(ls red-* 2>/dev/null | wc -l) red"
+          for one in red-*; do [ -e "$one" ] && { echo "== $one"; grep -a "^E  \|passed\|failed" "$one" | cut -c1-3000 | head -20; }; done
+          [ -z "$(ls red-* 2>/dev/null)" ]
