@@ -32,6 +32,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import page_world
 import pytest
@@ -1485,7 +1486,8 @@ def test_a_split_kept_for_one_account_is_not_shown_to_another_with_the_same_sess
 
 def test_the_threads_project_without_its_filters_is_caught(world, monkeypatch):
     """Its note is looked up for the account and then read for it again."""
-    monkeypatch.setattr(threadpage, "project_of", _personal_view(projectnote, "project_of", 2))
+    every_note = _personal_view(projectnote, "project_of", 2)
+    monkeypatch.setattr(threadpage, "projectnote", SimpleNamespace(**{**vars(projectnote), "project_of": every_note}))
     sweep_page(world, "tundra")
     assert page_leaks(world, "tundra") == []
     world.outputs.clear()
