@@ -363,7 +363,8 @@ def _access_hold(config: EruditionConfig, tip: git_utils.Tip | None = None) -> s
     yet upstream) or git can't tell, "upstream" when the branch has none to
     compare with. The tree is then left for the personal account to review
     instead of pushing a forged access table. None when both files are the
-    pushed ones. With `tip`, what counts as committed is the commit about to
+    pushed ones: with no commit that waits for its push, the files in the tree
+    say it all. With `tip`, what counts as committed is the commit about to
     be pushed. A manifest outside the vault is not the vault's to push."""
     paths = [access.LOCK_PATH]
     manifest = Path(config.vault_path) / config.manifest_path
@@ -375,6 +376,8 @@ def _access_hold(config: EruditionConfig, tip: git_utils.Tip | None = None) -> s
         if result.returncode == 0 and not changed:
             if not any(line.startswith("# branch.upstream ") for line in about):
                 return "upstream"
+            if tip is None and any(line.startswith("# branch.ab +0 ") for line in about):
+                return None
             result = git_utils.run_git(config.vault_path, "diff", "--name-only", _unpushed(tip), "--", *paths)
             changed = result.stdout.splitlines()
             if result.returncode != 0 and not git_utils.has_upstream(config.vault_path):

@@ -365,11 +365,14 @@ _RACED_COMMIT = (*_NOTHING_TO_COMMIT, *_LOCK_HELD, _MESSAGE_LOST)
 def commit_all(vault_path: Path) -> tuple[bool, str | None]:
     """Commit everything in the tree: (whether there was something to commit,
     a warning when that failed). Raises OSError or TimeoutExpired when git
-    can't run. `sync_at_stop` says which failures are retried."""
-    add = _git_retrying_lock(vault_path, "add", "-A")
+    can't run. `sync_at_stop` says which failures are retried. Whether
+    anything is staged is asked only when `git add` names no file: what it
+    names is something to commit, or was staged and taken back, which the
+    commit finds out."""
+    add = _git_retrying_lock(vault_path, "add", "-A", "--verbose")
     if add.returncode != 0:
         return False, f"⚠️ git add failed: {_reason(add)}"
-    if _nothing_staged(vault_path):
+    if not add.stdout.strip() and _nothing_staged(vault_path):
         return False, None
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     for _ in range(_COMMIT_ATTEMPTS):
