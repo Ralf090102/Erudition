@@ -710,7 +710,7 @@ def test_a_stop_a_repo_stop_and_the_program_at_once_lose_nothing(two):
         if n % 5 == 0:
             listed = subprocess.run(["tasklist"], capture_output=True, text=True).stdout.lower() if os.name == "nt" else ""
             files = sum(1 for _ in two.tmp.rglob("*"))
-            sys.__stderr__.write(f"round {n} at {time.monotonic() - _BEGAN:.0f} s; python {listed.count('python')}, git {listed.count('git')}, all {listed.count(chr(10))}, files {files}, hints {len(list((two.vault / '.erudition/hints').iterdir()))}\n")
+            sys.__stderr__.write(f"round {n} at {time.monotonic() - _BEGAN:.0f} s; python {listed.count('python')}, git {listed.count('git')}, all {listed.count(chr(10))}, files {files}, hints {len(list((two.vault / '.erudition').glob('hints/*')))}\n")
             sys.__stderr__.flush()
     assert two.stop() == ""
     assert two.is_level()
