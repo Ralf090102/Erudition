@@ -88,6 +88,7 @@ _VERSION_META = b'<meta name="version" content="%s">'
 CONTROL_HEADER = "X-Erudition-Control"
 KEY_HEADER = "X-Erudition-Key"
 LEAVING_HEADER = "X-Erudition-Leaving"
+STANDING_HEADER = "X-Erudition-Standing"
 FOLLOWS_HEADER = "X-Erudition-Follows"
 CHANGE_HEADER = "X-Erudition-Change"
 _CHANGE_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -1279,13 +1280,13 @@ class Session:
         known = self._known(id, at)
         return proof(known, nonce, origin) if known else None
 
-    def leaving(self, said: str, origin: str, at: int | None = None) -> str | None:
-        """The hash of the login whose tab closes or reloads. It can't wait
-        for a proof then, so it says its id and a value that it made for this
-        address, and never its key."""
+    def says(self, word: str, said: str, origin: str, at: int | None = None) -> str | None:
+        """The hash of the login whose tab says that it is `leaving` or
+        `standing`: without its key, which waits for a proof, but by its id and
+        a value that it made for that word and this address."""
         id, _, value = said.partition(" ")
         known = self._known(id, at)
-        return known if known and same(value, proof(known, "leaving", origin)) else None
+        return known if known and same(value, proof(known, word, origin)) else None
 
     def bound(self, account: str, thread: str) -> None:
         """`account` works in `thread` now: its agent shares that thread's
@@ -1493,7 +1494,7 @@ class Server(_Listener):
         self.access_desk = accesspage.Desk(config.vault_path, limits.access_plan, self._send_approved)
         self.documents = changes.Documents(config.vault_path, config.manifest_path)
         self.inputs = inputsread.Comparison(config, self.documents)
-        self.counted = Counter({"documents sent": 0, "bytes sent": 0, "questions": 0})
+        self.counted = Counter({"documents sent": 0, "bytes sent": 0, "questions": 0, "pings": 0})
         self.counting = threading.Lock()
         self.remembered: dict[str, tuple[float, list[reader.Extra]]] = {}
         self.tidying = memoryuse.Tidying(config, self.documents)
@@ -1602,9 +1603,9 @@ class Server(_Listener):
 
     def hello(self, body: dict[str, Any], origin: str, at: int) -> dict[str, Any]:
         """The proof a tab asks for before it sends its key to `origin`."""
-        id, nonce = (_text(body, name, _ID_CHARS) for name in ("id", "nonce"))
-        if not re.fullmatch(rf"[0-9a-f]{{{ID_DIGITS}}}", id) or not re.fullmatch(r"[0-9a-f]{32}", nonce):
-            raise Refused(400, "id is 16 and nonce 32 hex digits.")
+        id, nonce = _text(body, "id", _ID_CHARS), _nonce(body)
+        if not re.fullmatch(rf"[0-9a-f]{{{ID_DIGITS}}}", id):
+            raise Refused(400, f"id is {ID_DIGITS} hex digits.")
         return {"version": erudition.__version__, "proof": self.session.proof(id, nonce, origin, at)}
 
     def visitors_token(self, account: str, visit: door.Visit) -> str | None:
@@ -1733,12 +1734,21 @@ class Server(_Listener):
         look = self.documents.look(self._look_every())
         tags = {topic: self._tag(topic, view, look) for topic in have}
         again = self._after_t3(view)
-        return {"tags": {topic: self._tag(topic, view, again) for topic in have} if again else tags, **({"rights": self._rights(view)} if view else {})}
+        return {"tags": {topic: self._tag(topic, view, again) for topic in have} if again else tags, **self._rights(view)}
 
-    def _rights(self, view: AccountView) -> str:
-        """Another text once the account may see or do something else. It names
-        nothing, nobody can work out from it what it was made of, and what
-        changes for other accounts alone leaves it as it is."""
+    def pinged(self, view: AccountView | None) -> dict[str, Any]:
+        """What a tab that nobody uses is told each second, without a look at
+        the vault: that its login stands, and by which rights."""
+        self.tally(pings=1)
+        return {"ok": True, **self._rights(view)}
+
+    def _rights(self, view: AccountView | None) -> dict[str, str]:
+        """`rights`, for an account: another text once it may see or do
+        something else. It names nothing, nobody can work out from it what it
+        was made of, and what changes for other accounts alone leaves it as it
+        is."""
+        if view is None:
+            return {}
         table, told = self.rights.get(view.account, (None, ""))
         if table is not view.table:
             account = view.table.accounts[view.account]
@@ -1746,7 +1756,7 @@ class Server(_Listener):
             own = [dataclasses.replace(account, host_config_dirs={}), access.account_config_dir(view.table, view.account, host_key()), zones]
             told = hmac.new(self.salt, repr(own).encode(), "sha256").hexdigest()[:changes.TAG_DIGITS]
             self.rights[view.account] = view.table, told
-        return told
+        return {"rights": told}
 
     def _after_t3(self, view: AccountView | None) -> changes.Look | None:
         """The world with T3 Code's word on what a transcript just showed; None
@@ -2681,7 +2691,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._login(self._document())
         if path == "/api/hello":
             return self._json(self.server.hello(self._document(), self.origin, self.port))
-        view = self._viewer(may_leave=path in _LEAVING)
+        view = self._viewer(path)
         id = self.headers.get(CHANGE_HEADER)
         return self._asked(path, view) if id is None else self._once(id, path, view)
 
@@ -2745,14 +2755,19 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/bye":
             session.closed(page)
         else:
-            session.seen(page, Login(self.login.account, thread), self.visit is not None)
+            has_key = self.headers.get(KEY_HEADER) is not None
+            session.seen(page, Login(self.login.account, thread) if has_key else self.login, self.visit is not None)
         if path == "/api/changes":
             return self._json(self.server.tags(body, view))
-        if path == "/api/bye":
-            if sign_out:
-                session.sign_out(self.headers.get(KEY_HEADER))
-            if not session.has_pages():
-                self.server.t3.rest()
+        if path == "/api/ping":
+            said = self.server.pinged(view)
+            if body.get("nonce") is not None:
+                said |= {"version": erudition.__version__, "proof": proof(self.hash, _nonce(body), self.origin)}
+            return self._json(said)
+        if sign_out:
+            session.sign_out(self.headers.get(KEY_HEADER))
+        if not session.has_pages():
+            self.server.t3.rest()
         return self._json({"ok": True})
 
     def _access(self, path: str) -> None:
@@ -2803,12 +2818,14 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(400, "Not a JSON object.")
         return document
 
-    def _viewer(self, may_leave: bool = False) -> AccountView | None:
+    def _viewer(self, path: str = "") -> AccountView | None:
         """What the request's login may see, None for personal: that of its
-        key, or, where a tab `may_leave`, of what it says instead."""
+        key, or of what a tab may say instead at this `path`."""
         key, session = self.headers.get(KEY_HEADER), self.server.session
-        if key is None and may_leave:
-            hash = session.leaving(self.headers.get(LEAVING_HEADER) or "", self.origin, self.port)
+        if key is None and path in _LEAVING:
+            hash = session.says("leaving", self.headers.get(LEAVING_HEADER) or "", self.origin, self.port)
+        elif key is None and path == "/api/ping":
+            hash = session.says("standing", self.headers.get(STANDING_HEADER) or "", self.origin, self.port)
         else:
             hash = hash_of(key or "")
         kept = self.server.login_of(hash, self.port)
@@ -2892,8 +2909,8 @@ class DoorHandler(Handler):
         if not is_so:
             raise Refused(403, f"Do this at {self.server.host.name}.", "elsewhere")
 
-    def _viewer(self, may_leave: bool = False) -> AccountView | None:
-        view = super()._viewer(may_leave)
+    def _viewer(self, path: str = "") -> AccountView | None:
+        view = super()._viewer(path)
         assert self.visit is not None
         self.server.host.used(self.visit.pairing)
         return view
@@ -2905,6 +2922,15 @@ def _text(body: dict[str, Any], name: str, longest: int = 4096, empty: bool = Fa
     if not isinstance(value, str) or not (empty or 0 < len(value) <= longest):
         raise Refused(400, f"{name} is missing.")
     return value
+
+
+def _nonce(body: dict[str, Any]) -> str:
+    """What a tab wants a proof for, which can't be a word that a tab itself
+    says (`Session.says`)."""
+    nonce = _text(body, "nonce", _ID_CHARS)
+    if not re.fullmatch(r"[0-9a-f]{32}", nonce):
+        raise Refused(400, "nonce is 32 hex digits.")
+    return nonce
 
 
 def _ask(state: dict[str, Any], path: str, timeout: float, body: dict[str, Any]) -> dict[str, Any] | None:

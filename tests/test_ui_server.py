@@ -1013,13 +1013,19 @@ SHORT = {"bye": 0.2, "idle": 0.2, "no_page": 0.2}
 
 
 def test_a_server_in_the_background_outlives_its_last_page(start, vault):
-    server = in_background(start, vault, unused=2, **SHORT)
+    server = in_background(start, vault, **SHORT)
     server.ask("POST", "/api/ping", {"page": "a"})
     server.ask("POST", "/api/bye", {"page": "a"})
     assert is_up(server, 1), "a closed page ended it"
+
+
+def test_a_server_in_the_background_ends_when_its_time_from_the_last_use_is_over(start, vault):
+    server = in_background(start, vault, unused=2, **SHORT)
+    time.sleep(0.5)
+    last = time.monotonic()
     server.home()
-    assert is_up(server, 1.2), "its time runs from the last use"
-    assert server.ends() == 0 and not (vault / ".erudition/ui.json").exists()
+    assert server.ends() == 0 and time.monotonic() - last >= 2, "its time runs from the last use"
+    assert not (vault / ".erudition/ui.json").exists()
 
 
 def test_a_server_in_the_background_has_eight_hours_from_each_use():
@@ -1044,24 +1050,26 @@ def test_a_server_in_the_background_has_eight_hours_from_each_use():
     (("GET", "/api/home"), True), (("POST", "/api/look", {}), True), (("POST", "/api/ping", {"page": "a"}), True), ("login-link", True),
     (("GET", "/"), False), (("POST", "/api/hello", {"id": "a" * 16, "nonce": "a" * 32}), False), ("thread-open", False), ("bind", False),
     ("nobody", False)])
-def test_what_counts_as_a_use_of_a_server_in_the_background(start, vault, use, keeps):
-    """Each is done every half second for three seconds, against a second and a half."""
-    server = in_background(start, vault, unused=1.5, **SHORT)
-    running = state(vault)
-    begun = time.monotonic()
-    while time.monotonic() - begun < 3 and server.process.poll() is None:
-        try:
-            if use == "nobody":
-                server.ask("GET", "/api/home", X_Erudition_Key="wrong")
-            elif isinstance(use, str):
-                ui._ask(running, use, 2, {"account": "personal", "thread": "t-1"})
-            else:
-                server.ask(*use)
-        except OSError:
-            assert not keeps, "it ended although it was used"
-            break
-        time.sleep(0.3)
-    assert is_up(server, 0 if keeps else 1) is keeps
+def test_what_counts_as_a_use_of_a_server_in_the_background(vault, use, keeps):
+    """Whether the moment at which it would end is later after it. The server runs in this process, where that can be read."""
+    server, path = ui.Server(ui_world.config(), ui.Limits(), ("true",), background=True), vault / ".erudition/ui.json"
+    ui._write_state(path, server, "personal")
+    threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+    at, running = f"127.0.0.1:{server.server_port}", state(vault)
+    page = Client(server.server_port, [("Host", at), ("Origin", f"http://{at}")])
+    try:
+        token = (ui._ask(running, "login-link", 20, {"account": "personal"}) or {})["link"].split("#login=")[1]
+        page.key = json.loads(page.ask("POST", "/api/login", {"token": token})[1])["key"]
+        server.session.deadline = soon = time.monotonic() + 600
+        if use == "nobody":
+            assert page.ask("GET", "/api/home", key="wrong")[0] == 403
+        elif isinstance(use, str):
+            assert ui._ask(running, use, 20, {"account": "personal", "thread": "t-1"}) is not None
+        else:
+            assert page.ask(*use)[0] == 200
+        assert (server.session.deadline > soon + 7 * 3600) is keeps and (keeps or server.session.deadline == soon)
+    finally:
+        server.finish()
 
 
 @EITHER_WAY
@@ -1435,14 +1443,15 @@ def test_stats_prints_what_the_running_server_did_in_numbers_only(start, vault, 
     page = start(split_after=3600).login()
     page.settled() if account == "personal" else page.home()
     before = stats()
-    assert list(before) == ["vault files read", "vault walks", "documents built", "documents sent", "bytes sent", "questions"]
+    assert list(before) == ["vault files read", "vault walks", "documents built", "documents sent", "bytes sent", "questions", "pings"]
     assert all(type(number) is int for number in before.values()) and before["questions"] == 0
     status, text, _ = page.ask("GET", "/api/home?poll=1")
     page.ask("POST", "/api/changes", {"page": "tab-1", "have": {"home": ""}})
     page.ask("POST", "/api/changes", {"page": "tab-1", "have": {"home": ""}})
+    page.ask("POST", "/api/ping", {"page": "tab-1"})
     now = stats()
     told = {name: now[name] - before[name] for name in now}
-    assert (status, told["questions"], told["documents sent"]) == (200, 2, 1)
+    assert (status, told["questions"], told["pings"], told["documents sent"]) == (200, 2, 1, 1)
     assert told["documents built"] <= 1, "one, where the machine is so slow that a moment Home counts to has come"
     assert told["bytes sent"] >= len(text.encode()) and told["vault files read"] == 0 and told["vault walks"] <= 3
     assert page.process.poll() is None

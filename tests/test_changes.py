@@ -1363,7 +1363,11 @@ def test_an_account_hears_that_its_rights_changed_and_nothing_of_the_others(vaul
     approved(vault)
 
     def said(whose: Tab) -> str | None:
-        return whose.get("/api/changes", {"page": "tab-1", "thread": None, "have": {}})[2].get("rights")
+        """The word that a tab which nobody uses gets each second is the same one."""
+        pinged = whose.get("/api/ping", {"page": "tab-1", "thread": None})[2]
+        word = whose.get("/api/changes", {"page": "tab-1", "thread": None, "have": {}})[2].get("rights")
+        assert pinged == {"ok": True, **({"rights": word} if word else {})}
+        return word
 
     zone = '[zones."professional/{0}"]\nnotes = ["{1}"]\n\n[zones."professional/acme"]'
     told = [said(acmes)]
@@ -1379,6 +1383,20 @@ def test_an_account_hears_that_its_rights_changed_and_nothing_of_the_others(vaul
         approve(vault, old, new)
         assert said(acmes) not in told, new
         told.append(said(acmes))
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_a_ping_looks_at_no_note_and_builds_nothing(vault, tab, clock, account):
+    """Whatever changed meanwhile: a tab that nobody uses sends one each second."""
+    page = tab(account)
+    before = page.tags("home")
+    counted = page.server.stats()
+    for n in range(20):
+        today(vault, "Log", f"- [[Bakery]] Loaf {n} (manual)")
+        clock.passes(seconds=1)
+        assert page.get("/api/ping", {"page": "tab-1", "thread": None})[0] == 200
+    assert {name: number - counted[name] for name, number in page.server.stats().items() if number != counted[name] and name != "bytes sent"} == {"pings": 20}
+    assert page.tags("home") != before
 
 
 def test_the_list_of_all_objectives_offers_a_change_only_where_the_account_may_write(vault, tab, clock):

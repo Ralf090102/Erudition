@@ -16,7 +16,7 @@
    unsent(thread) -> that text in a form to copy it from, for a page that
      draws no control for the thread any more; null when there is none */
 
-import {draw, drawSoon, edits, say} from "./state.js";
+import {draw, drawSoon, edits, holds, say} from "./state.js";
 import {h, reason, editForm, field, GONE} from "./dom.js";
 import {tokens} from "./format.js";
 import {call} from "./server.js";
@@ -25,6 +25,7 @@ const WAIT_MS = 5 * 60_000, WATCHING = ["asked", "unsure"], KEEP = "What the com
 const SAYS = {sending: "Asking T3 Code\u2026", asked: "Compaction asked", done: "Compacted", none: "No compaction seen",
   unsure: "T3 Code took long to answer; the compaction may still come"};
 const kept = new Map();
+holds({runs: () => [...kept.values()].some(({state}) => WATCHING.includes(state))});
 const of = id => {
   if (!kept.has(id)) kept.set(id, {state: "idle"});
   return kept.get(id);

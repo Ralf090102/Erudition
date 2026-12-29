@@ -1,13 +1,16 @@
 /* The sync line. The personal page says what is wrong and can push changed
    access files; an account's page knows synced or failed, no more. */
 
-import {S, reload} from "./state.js";
+import {S, holds, reload} from "./state.js";
 import {h, btn, doItThere} from "./dom.js";
 import {when, stem} from "./format.js";
 import {call} from "./server.js";
+import {homeDoc} from "./rail.js";
 
 const AGAIN_MS = 2_000;
-let timer = 0;
+let timer = 0, isMine = false;
+holds({runs: () => isMine});
+addEventListener("home-changed", () => { isMine &&= homeDoc()?.sync?.state === "syncing"; });
 
 export const isTrouble = sync => !!sync && ["failed", "conflict", "held"].includes(sync.state);
 
@@ -32,7 +35,8 @@ export function syncLine(sync, key = "sync") {
 const access = path => `${/lock/i.test(stem(path)) ? "the approved access list" : "the list of machines and accounts"} (${path})`;
 
 async function syncNow(version) {
-  await call("/api/sync", version ? {push_access: version} : {});
+  const said = await call("/api/sync", version ? {push_access: version} : {});
+  isMine = !said.error;
   reload();
 }
 /* While a sync runs, the view that saw it asks again; a view left before

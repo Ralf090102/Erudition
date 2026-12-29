@@ -5,7 +5,7 @@
    `/api/active`, and each part that couldn't be read says why in its
    place while the others stand. */
 
-import {S, address, drawSoon} from "./state.js";
+import {S, address, drawSoon, holds} from "./state.js";
 import {h, btn, muted, bad, stateText, tag} from "./dom.js";
 import {longDay, dayOf, asDay, time, percent, plain, plural, t3Link, tokens as size} from "./format.js";
 import {isOutdated, read} from "./server.js";
@@ -18,7 +18,8 @@ import {syncLine, watch} from "./sync.js";
 import {heard, homeDoc, homeFailed, refresh as poll} from "./rail.js";
 
 const DOCTOR_MS = 5_000, YESTERDAY_LINES = 3;
-const H = {error: null, timer: 0, active: null, activeDoc: null, askedAt: 0, activeError: null, panel: null};
+const H = {error: null, timer: 0, active: null, activeDoc: null, askedAt: 0, activeError: null, panel: null, isMyDoctor: false};
+holds({runs: () => H.isMyDoctor});
 
 function load(refresh) {
   loadHome(refresh === true);
@@ -32,6 +33,7 @@ async function loadHome(refresh = false, limit = undefined) {
   H.error = home.error ?? null;
   if (!home.error) {
     S.home = home;
+    H.isMyDoctor ||= refresh;
     heard(home);
     watch(home.sync);
     clearTimeout(H.timer);
@@ -58,6 +60,7 @@ const follows = () => [
   {name: "active", held: () => H.activeDoc, load: loadActive, lost() {}},
 ];
 addEventListener("home-changed", () => {
+  H.isMyDoctor &&= !!homeDoc()?.doctor_running;
   if (S.route.name !== "home" || !S.home) return;
   [S.home, H.error] = [homeDoc(), homeFailed()];
   drawSoon();
