@@ -123,7 +123,6 @@ class Thread:
         in, so there this goes on until the last one ended."""
         until, was, moved = time.monotonic() + 30, self.vault, list[Path]()
         while True:
-            self.vault = was
             self.stop()
             try:
                 moved.append(was.rename(self.tmp / f"vault-of-before-{len(moved)}"))
