@@ -2564,7 +2564,7 @@ def sweep_what_comes_in(world: World, mp: pytest.MonkeyPatch, behind, account: s
     """Every note changed on another machine, a note of the owner's that conflicts, and a remote that fails with a name in
     its words, each brought by the program behind a start of `account`; what the next message in each repo adds, by step."""
     other, own = world.tmp / "other", "05-Self/PERSONAL-conflict-7f3a.md"
-    _git(world.tmp, "clone", "-q", "-b", "main", str(world.tmp / "remote.git"), str(other))
+    _git(world.tmp, "clone", "-q", "-b", "main", "-c", "core.autocrlf=false", str(world.tmp / "remote.git"), str(other))
     for key, value in (("user.name", "T"), ("user.email", "t@example.com"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")):
         _git(other, "config", key, value)
     mp.setenv("CLAUDE_CONFIG_DIR", str(world.config(account)))
