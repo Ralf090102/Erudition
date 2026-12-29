@@ -271,6 +271,16 @@ def test_a_vault_that_was_moved_is_never_made_again(vault, name):
     assert (elsewhere / "01-Projects/Oven.md").read_text(encoding="utf-8") == "old\n"
 
 
+@pytest.mark.parametrize("below", ["", "locks", "a/b"])
+def test_a_folder_below_the_vaults_own_never_makes_the_vault(vault, below):
+    folder = vault / ".erudition" / below
+    assert dailynote.ensure_workdir(folder).is_dir() and (vault / ".erudition/.gitignore").read_text(encoding="utf-8").endswith("*\n")
+    _moved(vault)
+    with pytest.raises(dailynote.VaultGone):
+        dailynote.ensure_workdir(folder)
+    assert not vault.exists()
+
+
 MOMENTS = ["the folder of its own files", "the note's folder", "the temp file", "the rename"]
 
 

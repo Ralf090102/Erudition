@@ -347,7 +347,9 @@ def r10_no_vault_anew(modules: list[tuple[str, ast.Module]]) -> list[str]:
         for scope in _functions(tree):
             for call in (node for node in _own_nodes(scope) if isinstance(node, ast.Call)):
                 called = getattr(call.func, "attr", getattr(call.func, "id", None))
-                makes_all = called == "makedirs" or called == "mkdir" and _keyword(call, "parents")
+                is_the_systems = isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name) and call.func.value.id == "os"
+                by_place = not is_the_systems and len(call.args) > 1 and not (isinstance(call.args[1], ast.Constant) and call.args[1].value is False)
+                makes_all = called == "makedirs" or called == "mkdir" and (_keyword(call, "parents") or by_place)
                 if makes_all and (name, getattr(scope, "name", None)) not in MAKES_ALL_ABOVE:
                     problems.append(
                         f"R10 {name}:{call.lineno}: makes the vault anew after a person moved it; use dailynote.make_in, "
@@ -846,8 +848,10 @@ def test_r9_flags_the_manifests_version_however_it_is_read():
 
 
 def test_r10_flags_a_folder_that_is_made_with_those_above_it():
-    for made in ("path.parent.mkdir(parents=True, exist_ok=True)", "os.makedirs(path)", "makedirs(path, exist_ok=True)"):
+    for made in ("path.parent.mkdir(parents=True, exist_ok=True)", "path.mkdir(0o777, True, True)", "path.mkdir(0o700, above)",
+                 "os.makedirs(path)", "makedirs(path, exist_ok=True)"):
         source = f"def mirror():\n    {made}\n"
         assert len(r10_no_vault_anew(_parsed(source))) == 1, made
         assert r10_no_vault_anew(_parsed(source, "memory_sync.py")) == []
-    assert r10_no_vault_anew(_parsed("def f():\n    folder.mkdir(exist_ok=True)\n")) == []
+    for made in ("folder.mkdir(exist_ok=True)", "folder.mkdir(0o700)", "folder.mkdir(0o700, False, True)", "os.mkdir(folder, 0o700)"):
+        assert r10_no_vault_anew(_parsed(f"def f():\n    {made}\n")) == [], made

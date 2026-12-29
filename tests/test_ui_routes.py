@@ -328,6 +328,8 @@ def test_a_page_says_that_its_vault_was_moved_and_makes_none(visit, vault):
         status, said = server.ask(method, path, body)[:2]
         assert (status, json.loads(said)["reason"]) == (503, "vault"), (path, said)
     assert post(server, "/api/bye", {})[0] != 503 and server.ask("GET", "/")[0] == 200
+    status, answer = post(server, "/api/bye", {"page": "a", "thread": None, "sign_out": True})
+    assert (status, answer["reason"]) == (503, "vault"), "a login whose end can't be written down comes back with the next server"
     assert not vault.exists()
     elsewhere.rename(vault)
     assert server.home()["rail"]["projects"] and post(server, "/api/capture", {"id": "a", "text": "Buy string"})[1]["state"] == "done"

@@ -563,7 +563,7 @@ Every file it replaces is backed up first, and running it again on a set-up mach
 
 With `--dry-run` it says what would change in each file: the keys, the hooks and how many entries of a list, but no value except the vault's path. Files that Windows saved with a byte order mark are read; Erudition writes them back without it, except the deny rules in an account's settings.
 
-**Moving the vault.** Move or rename its folder, then run `erudition bootstrap --vault <its new place>`, the same with `--scope <account>` for each work account, and start new sessions. On Windows close the page and the sessions first: it moves no folder that a program works in. While the vault isn't at its place, nothing is written: the MCP tools and an open page say so, and nothing makes a new folder at the old place. When the folder is back or its disk is connected again, all goes on by itself. `erudition ui` at the new place ends the page's server of the old one, and its tabs go on there. A copy of a vault has a page of its own.
+**Moving the vault.** Move or rename its folder, then run `erudition bootstrap --vault <its new place>`, the same with `--scope <account>` for each work account, and start new sessions. On Windows close the page and the sessions first: it moves no folder that a program works in. While the vault isn't at its place, nothing is written: the MCP tools and your own page say so, and nothing makes a new folder at the old place. When the folder is back or its disk is connected again, both go on by themselves. A work account's tab ends in the meantime, since nobody can tell what it may see: open it again with a new link. `erudition ui` at the new place ends the page's server of the old one, and your tabs go on there. A copy of a vault gets a page of its own, which starts without the first one's logins and paired machines.
 
 `erudition doctor` checks the same things without changing anything and prints one line per check: `✅` fine, `⚠️` works but has drifted, `❌ <problem> → <fix>`. It exits 1 if anything is `❌`. The personal run ends by naming the command that checks each other account set up on the machine. Run it after bootstrap, after pulling manifest changes, or whenever a session behaves oddly. It also warns when Claude Code's hooks are switched off, or when one of Erudition's runs in the background, where it can stop nothing. `--json` prints the same checks as one JSON document for an agent to read, with the same exit code:
 
@@ -1049,7 +1049,7 @@ Notes, objectives, Log lines and the vault's memories are markdown in the vault.
 | `search.db`, `lint.json`, `sessions/` | caches, rebuilt when missing: the search index, the last lint, context sizes |
 | `threads/` | which session runs in which T3 Code thread, for 60 days |
 | `memory-trash/` | memories deleted in the page, for 30 days; often the only copy left |
-| `ui-address.json`, `ui-logins.json` | the page's address, and the logins of its tabs as hashes of their keys, for 7 days |
+| `ui-address.json`, `ui-logins.json` | the page's address and its vault's folder, and the logins of its tabs as hashes of their keys, for 7 days |
 | `ui-machines.json`, `ui-paired.json` | whether [your other machines](#your-other-machine) may open this page, and which are paired (hashes of their secrets); and this machine's own secrets for the pages it may open |
 | `ui-settings.json` | the page's settings and the groups left open, per account |
 | `ui-seen.json`, `ui-seen-<account>.json` | the Log lines your last visit showed, one file per account |

@@ -200,6 +200,8 @@ def update_file(vault_path: Path, rel_path: str, content: str, mtime: float) -> 
         conn = open_index(vault_path)
     except SearchIndexUnavailable:
         return None
+    except sqlite3.OperationalError as exc:
+        return f"search index update skipped: {exc}"
     with closing(conn):
         try:
             with _writing(conn):

@@ -545,13 +545,23 @@ def test_a_vault_at_a_new_place_gets_a_server_of_its_own_and_its_tabs_back(start
     is now. The server of the old place, which can show nothing any more, is
     named in the vault as the one that runs."""
     old, moved = start().login(), tmp_path / "elsewhere"
+    ui_world.write(vault, f".erudition/{door.PAIRED}", json.dumps({"desk-pc": "s" * 43}))
     vault.rename(moved)
     new = start(env=beside(moved)).login()
     assert old.ends() == 0 and state(moved)["pid"] == new.pid and new.port == old.port
     new.home()
     new.key = old.key
     new.home()
-    assert not vault.exists()
+    assert not vault.exists() and door.paired_with(moved) == {"desk-pc"}
+
+
+def test_a_vault_that_was_moved_while_no_server_ran_keeps_its_page(start, vault, tmp_path):
+    old, moved = start().login(), tmp_path / "elsewhere"
+    quits(old, vault)
+    vault.rename(moved)
+    new = start(env=beside(moved)).login()
+    new.key = old.key
+    assert new.port == old.port and new.home()
 
 
 @EITHER_WAY
@@ -559,11 +569,64 @@ def test_a_copy_of_a_vault_gets_a_server_of_its_own_beside_the_firsts(start, vau
     """A copy names the server of the vault that it was made from."""
     first, copy = start().login(), tmp_path / "copy"
     shutil.copytree(vault, copy)
+    assert ui.stop_running(copy, 5) is None
     second = start(env=beside(copy)).login()
     assert second.port != first.port
     assert (state(vault)["pid"], state(copy)["pid"]) == (first.pid, second.pid)
     first.home()
     second.home()
+
+
+SWITCHED_ON = {"on": True, "port": tailscale.PORTS[3], "name": "my-laptop.tail0000.ts.net", "entries": [tailscale.PORTS[3]],
+               "pairings": [{"name": "desk-pc", "hash": "ab" * 32, "paired": "2026-12-01", "used": "2026-12-04"}]}
+
+
+@pytest.mark.parametrize("runs", [True, False], ids=["beside the first", "after it"])
+def test_a_copy_of_a_vault_begins_without_the_firsts_logins_and_machines(start, vault, tmp_path, runs):
+    """The copy has the files, and with them the first vault's keys, its door and those who may come in there: its
+    server opened a door of its own for them and took the first one's entry from Tailscale."""
+    first, copy = start().login(), tmp_path / "copy"
+    ui_world.write(vault, f".erudition/{door.PAIRED}", json.dumps({"garden-pc": "s" * 43}))
+    if not runs:
+        quits(first, vault)
+    shutil.copytree(vault, copy)
+    ui_world.write(copy, f".erudition/{door.SWITCH}", json.dumps(SWITCHED_ON))
+    assert door.address_of(copy) is None
+    second = start(env=beside(copy)).login()
+    own, second.key = second.key, first.key
+    assert second.ask("GET", "/api/home")[0] == 403
+    second.key = own
+    machines = json.loads(second.ask("POST", "/api/machines/state", {})[1])
+    assert machines["on"] is False and machines["paired"] == []
+    assert door.paired_with(copy) == frozenset() and door.paired_with(vault) == {"garden-pc"}
+    assert used_logins(vault)
+    quits(second, copy)
+    third = start(env=beside(copy)).ready()
+    third.key = own
+    third.home()
+
+
+def test_the_first_page_of_a_copy_waits_for_no_port_of_the_firsts(start, vault, tmp_path):
+    """The first server gives its port back never: whoever waits for it here waits until the test is ended."""
+    first, copy = start().login(), tmp_path / "copy"
+    shutil.copytree(vault, copy)
+    second = start(port_wait=100_000, env=beside(copy)).login()
+    assert second.port != first.port
+    second.home()
+    first.home()
+
+
+def test_a_vault_whose_path_is_spelled_otherwise_has_one_server(start, vault, tmp_path):
+    link = tmp_path / "link"
+    try:
+        link.symlink_to(vault, target_is_directory=True)
+    except OSError:
+        pytest.skip("this account may not create symlinks")
+    first = start().login()
+    again = start(env=beside(link)).login()
+    assert again.port == first.port and again.ends() == 0
+    again.key = first.key
+    again.home()
 
 
 @EITHER_WAY
@@ -585,7 +648,7 @@ def test_a_server_whose_vault_was_moved_goes_on_and_ends_without_making_it_anew(
 
 def kept_port(vault: Path) -> object:
     path = vault / ".erudition/ui-address.json"
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    return json.loads(path.read_text(encoding="utf-8"))["port"] if path.exists() else None
 
 
 def used_logins(vault: Path) -> list[dict]:
@@ -608,7 +671,7 @@ def test_a_server_that_starts_again_has_the_same_address(start, vault):
     the port's closing, and the port has just answered requests."""
     first = start().login()
     first.home()
-    assert first.port in range(*OWN_PORTS) and kept_port(vault) == {"port": first.port}
+    assert first.port in range(*OWN_PORTS) and kept_port(vault) == first.port
     quits(first, vault)
     second = start().login()
     assert second.port == first.port
@@ -616,7 +679,7 @@ def test_a_server_that_starts_again_has_the_same_address(start, vault):
     second.kill()
     third = start().login()
     third.home()
-    assert third.port == first.port and kept_port(vault) == {"port": first.port}
+    assert third.port == first.port and kept_port(vault) == first.port
 
 
 def test_a_port_that_just_closed_is_bound_at_once(vault):
@@ -678,7 +741,7 @@ def test_a_kept_port_that_is_taken_gives_the_next_free_one_from_then_on(start, v
     ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": last}))
     with Taken(last, first):
         moved = start().login()
-        assert moved.port == first + 1 and kept_port(vault) == {"port": first + 1}
+        assert moved.port == first + 1 and kept_port(vault) == first + 1
         moved.process.send_signal(signal.SIGTERM)
         moved.ends()
         said = moved.process.stdout.read() if moved.process.stdout else ""
@@ -700,7 +763,7 @@ def test_a_program_that_listens_on_every_address_holds_the_port_too(start, vault
     with others:
         server = start().login()
         server.home()
-        assert server.port == port + 1 and kept_port(vault) == {"port": port + 1}
+        assert server.port == port + 1 and kept_port(vault) == port + 1
         assert len([line for line in server.said if "taken by another program" in line]) == 1
 
 
@@ -720,7 +783,7 @@ def test_a_program_that_answers_nobody_holds_the_port_too(start, vault):
             pass
         server = start().login()
         server.home()
-        assert server.port == port + 1 and kept_port(vault) == {"port": port + 1}
+        assert server.port == port + 1 and kept_port(vault) == port + 1
         for connection in waiting:
             connection.close()
 
@@ -755,7 +818,7 @@ def test_a_start_beside_a_server_that_is_slow_for_a_moment_gets_its_link(start, 
     finally:
         waking.join()
     assert beside.port == old.port and beside.ends() == 0
-    assert kept_port(vault) == {"port": old.port} and state(vault)["pid"] == old.pid
+    assert kept_port(vault) == old.port and state(vault)["pid"] == old.pid
     assert logins and used_logins(vault) == logins
     assert old.home() and not any("taken" in line for line in beside.said)
 
@@ -818,7 +881,7 @@ def test_a_start_beside_a_paused_server_with_a_full_queue_gets_its_link(start, v
         for connection in waiting:
             connection.close()
     assert beside.port == old.port and beside.ends() == 0
-    assert state(vault)["pid"] == old.pid and kept_port(vault) == {"port": old.port}
+    assert state(vault)["pid"] == old.pid and kept_port(vault) == old.port
     old.home()
 
 
@@ -961,7 +1024,7 @@ def test_a_start_that_ends_another_version_waits_for_its_port(start, vault):
     path = vault / ".erudition/ui.json"
     path.write_text(json.dumps({**state(vault), "version": "0.1.0"}), encoding="utf-8")
     new = start().login()
-    assert new.port == old.port and old.ends() == 0 and kept_port(vault) == {"port": old.port}
+    assert new.port == old.port and old.ends() == 0 and kept_port(vault) == old.port
     new.home()
     assert not any("taken" in line for line in new.said)
 
@@ -982,7 +1045,7 @@ def test_with_every_port_taken_any_port_serves_and_none_is_kept(start, vault):
     with Taken(*range(*OWN_PORTS)):
         server = start().login()
         server.home()
-        assert server.port not in range(*OWN_PORTS) and kept_port(vault) == {"port": first + 5}
+        assert server.port not in range(*OWN_PORTS) and kept_port(vault) == first + 5
 
 
 # --- stopping --------------------------------------------------------------------------
