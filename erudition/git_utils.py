@@ -17,6 +17,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 import unicodedata
 from collections import Counter
@@ -85,6 +86,9 @@ def run_git(repo: Path, *args: str, timeout: float = 10, env: Mapping[str, str] 
         timeout=timeout,
         env=clean,
         input=input or "",
+        # platform: macOS starts a program at once (0.5 ms) unless files are to be closed for it; then Python copies this
+        # whole process first (3 to 5 ms). No file that Python opens is passed on in either way.
+        close_fds=sys.platform != "darwin",
     )
 
 
@@ -493,9 +497,12 @@ def merge_unless_open(vault_path: Path, account: str | None = None) -> Merge:
 
     if in_the_way := _open_conflict(vault_path):
         return Merge("unfinished", in_the_way)
-    if not has_upstream(vault_path):
+    try:
+        return syncing.merge_fetched(vault_path, account)
+    except OSError:
+        if has_upstream(vault_path):
+            raise
         return Merge("current")
-    return syncing.merge_fetched(vault_path, account)
 
 
 def has_upstream(vault_path: Path) -> bool:

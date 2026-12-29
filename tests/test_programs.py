@@ -203,6 +203,24 @@ def test_git_is_looked_for_on_the_path_it_is_given(tmp_path, monkeypatch):
 REAL_PATH = os.environ["PATH"]
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="elsewhere a program starts as quickly either way")
+def test_git_starts_without_a_copy_of_this_process(tmp_path, monkeypatch):
+    """Counted, not timed: a copy costs 3 to 5 ms for each of a Stop's twenty gits."""
+
+    def copies(*_: object) -> int:
+        raise OSError("this process was copied")
+
+    monkeypatch.setattr(subprocess, "_fork_exec", copies)
+    assert git_utils.run_git(tmp_path, "--version").stdout.startswith("git version")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a program is given its files by name there")
+def test_git_is_given_no_file_that_is_open_here(tmp_path):
+    with open(tmp_path / "notes", "w") as notes, subprocess.Popen(["cat"], stdin=subprocess.PIPE) as running:
+        said = git_utils.run_git(tmp_path, "-c", "alias.has=!for n in $(seq 3 60); do [ -e /dev/fd/$n ] && echo $n; done; echo looked", "has").stdout.split()
+        assert said[-1] == "looked" and not {str(notes.fileno()), str(running.stdin.fileno())} & {*said}
+
+
 # --- every start ---------------------------------------------------------------
 
 

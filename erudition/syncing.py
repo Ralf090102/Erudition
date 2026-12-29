@@ -369,9 +369,9 @@ def _access_hold(config: EruditionConfig, tip: git_utils.Tip | None = None) -> s
     try:
         result = git_utils.run_git(config.vault_path, "status", "--porcelain", "--", *paths)
         if result.returncode == 0 and not result.stdout.strip():
-            if git_utils.run_git(config.vault_path, "rev-parse", "--verify", "-q", "@{upstream}").returncode != 0:
-                return "upstream"
             result = git_utils.run_git(config.vault_path, "diff", "--name-only", _unpushed(tip), "--", *paths)
+            if result.returncode != 0 and not git_utils.has_upstream(config.vault_path):
+                return "upstream"
         if result.returncode != 0:
             raise RuntimeError(result.stderr)
     except Exception as exc:  # noqa: BLE001
