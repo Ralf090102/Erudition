@@ -535,7 +535,7 @@ def test_a_question_left_unanswered_long_ago_is_a_new_one(world, comparison, pro
     declare(world, "always: `README.md`")
     path, other = read_the_board(world), read_the_board(world, days_ago=1)
     provider.may_read.clear()
-    comparison.document(BAKERY, None)
+    ui_world.until(lambda: comparison.document(BAKERY, None) and provider.begun.is_set())
     provider.may_read.set()
     with comparison.news:
         assert comparison.news.wait_for(lambda: not comparison.queue, 60)
