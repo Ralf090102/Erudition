@@ -7,6 +7,7 @@ the same note during the pause, and checks no acknowledged write was lost.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 import sys
@@ -271,6 +272,19 @@ def test_stale_takeover_leaves_the_lock_to_a_takeover_in_progress(tmp_path):
     guard.write_text("456", encoding="utf-8")
     logline._take_over(lock)
     assert lock.exists() and guard.exists()
+
+
+def test_an_old_lock_that_cant_be_removed_is_waited_for_with_pauses(tmp_path, monkeypatch):
+    """One that a program has open, on Windows; elsewhere that keeps nobody from deleting it, but a folder does. Without
+    the pauses there were 13,000 tries a second."""
+    lock, tries = tmp_path / "log.lock", []
+    lock.touch() if sys.platform == "win32" else lock.mkdir()
+    os.utime(lock, (time.time() - 3600,) * 2)
+    take_over = logline._take_over
+    monkeypatch.setattr(logline, "_take_over", lambda path: (tries.append(1), take_over(path)))
+    with lock.open() if sys.platform == "win32" else contextlib.nullcontext(), pytest.raises(TimeoutError), logline.file_lock(lock, 0.5):
+        pass
+    assert 1 <= len(tries) <= 60
 
 
 def test_a_short_wait_ends_though_a_takeover_died_too(tmp_path):

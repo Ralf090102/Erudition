@@ -271,14 +271,14 @@ def for_a_process(notes: Path) -> dict[str, list[Any]]:
         return {}
     if notes not in _now.beside:
         _now.beside.append(notes)
-    return {"stalls": [_now.seed, _now.test, str(notes), ONE_IN]}
+    return {"stalls": [_now.seed, _now.test, str(notes), [ONE_IN, LAST_PASS, SHORTEST, LONGEST, MOST, MOST_SLOW]]}
 
 
-def begins_in_a_process(seed: str, test: str, notes: str, one_in: int) -> None:
-    global ONE_IN
+def begins_in_a_process(seed: str, test: str, notes: str, rates: list[Any]) -> None:
+    global ONE_IN, LAST_PASS, SHORTEST, LONGEST, MOST, MOST_SLOW
     from erudition import vaultscan
 
-    ONE_IN = one_in
+    ONE_IN, LAST_PASS, SHORTEST, LONGEST, MOST, MOST_SLOW = rates
     vaultscan._FINE_TICK = vaultscan._COARSE_TICK = 0
     _now.seed, _now.notes = seed, Path(notes)
     _now.begins(test)

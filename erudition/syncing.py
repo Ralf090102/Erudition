@@ -85,6 +85,21 @@ def is_held(vault: Path, name: str = SYNC_LOCK) -> bool:
     return path.exists() and not logline._abandoned(path)
 
 
+def holder(vault: Path, name: str) -> Literal["nobody", "at work", "in doubt"]:
+    """Whether the lock called `name` belongs to a program that runs. `in
+    doubt`: it is there, but its holder ended or hasn't written its name in
+    it, or it can't be read, so nobody can count on that program. A number
+    that the system gave away again, or another machine's name, looks like a
+    program at work until the lock is old."""
+    path = Path(vault) / WORKDIR / name
+    try:
+        return "at work" if path.read_bytes() and not logline._abandoned(path) else "in doubt"
+    except FileNotFoundError:
+        return "nobody"
+    except OSError:
+        return "in doubt"
+
+
 @contextlib.contextmanager
 def lock(vault: Path, wait: float, name: str = SYNC_LOCK) -> Iterator[None]:
     """Hold the vault's sync lock, or the one called `name`. Raises SyncBusy

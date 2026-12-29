@@ -236,7 +236,8 @@ def test_an_ordinary_one():
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="the walks' server is a fork")
 def test_the_walks_own_server_has_pauses_for_the_test_at_work_and_the_message_names_them(run):
-    """Two tests at one server process, as in tests/test_walks.py: each is told of its own."""
+    """Two tests at one server process, as in tests/test_walks.py: each is told of its own. Each place is held up: which
+    ones a seed draws hangs on the numbers of Erudition's lines."""
     said = run(f'''
 sys.path[:0] = ["{TESTS.parent / 'scripts'}"]
 
@@ -254,12 +255,12 @@ def asks(tmp_path_factory):
 @pytest.mark.parametrize("number", [1, 2])
 def test_a_walk(asks, number):
     from walks import server
-    server.play(asks, [{{"do": "open", "account": ""}}])
+    server.play(asks, [{{"do": "open", "account": "", "thread": "thread-garden"}}])
     raise ZeroDivisionError
-''', often=2)
+''', often=1)
     for number in (1, 2):
         inside = [one for one in said.pauses(f"test_a_walk[{number}]") if one.startswith("in the walk's server: ")]
-        assert inside and all(re.fullmatch(r"in the walk's server: \w+( program)? at \S+:\d+, .*: \d\.\d\d s", one) for one in inside), said.text[-4000:]
+        assert inside and all(re.fullmatch(r"in the walk's server: \w+( program)? at \S+:\d+, .*: 0\.01 s", one) for one in inside), said.text[-4000:]
 
 
 def test_it_wants_a_seed(run):

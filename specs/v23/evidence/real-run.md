@@ -1,0 +1,55 @@
+# 07: the new checks in real work
+
+Ticket 06 came on `main` with #221 on 2026-12-28 at 19:40 UTC. Counted since then: each finished run of Tests on a pull request or on `main`. Cancelled runs don't count. The times are UTC.
+
+## The count so far: 25 of 40, 5 red, 2 of them false alarms
+
+The goal was at most one false alarm in 40, so it is missed. Both were cured at their cause on the same day, and nothing was rerun. A second reader judges the red runs again once 40 are there (check 2).
+
+| Run | Verdict | What failed, and its cure |
+|---|---|---|
+| [52434459594](https://github.com/Ralf090102/Erudition/actions/runs/52434459594) (#225) | **false alarm** | Two tests on Windows, neither about the change. `test_new_tests.py::test_a_test_that_hangs_ends_with_the_time_and_never_counts_as_passed`: the report took the end of a run for a crash. `test_suite_runs.py::test_no_test_gets_a_path_that_another_had`: a pytest that the test starts looked at a neighbour's folder that went away. Both cured in 6e6c3543. |
+| [52439897420](https://github.com/Ralf090102/Erudition/actions/runs/52439897420) (#225) | **false alarm** | `test_ui_server.py::test_what_counts_as_a_use_of_a_server_in_the_background` raced a server's deadline on a busy machine (Linux, `locked`). It reads the deadline itself since d67e78f6. |
+| [52448857302](https://github.com/Ralf090102/Erudition/actions/runs/52448857302) (#227) | real | The walks (`saved`, 1 and 2): since 12 a start leaves the pull to a program, which may write the deny rules of the approved access; the walks' rule didn't know of it (89d46c49). |
+| [52460943983](https://github.com/Ralf090102/Erudition/actions/runs/52460943983) (#228) | real | Two of 13's own new tests were wrong on Windows and failed there each time: a stand-in refused the threads that Python's reader starts, and git's objects are read-only (271465e3). |
+| [52474015261](https://github.com/Ralf090102/Erudition/actions/runs/52474015261) (#230) | real, with a false one beside it | Windows: #230's own new test took a folder for a lock that nobody can remove, and Windows answers that otherwise. Linux: `test_stalls.py::test_the_walks_own_server_has_pauses_for_the_test_at_work_and_the_message_names_them`, with nothing wrong in the change: a seed draws its pauses by the numbers of Erudition's lines, #230 moved one, and none was left. No clock and no busy machine, but a test that falls by luck; each place is held up there now. The next push may have cancelled the run; it is counted all the same. |
+
+`Speed` measures on `main` and on a release pull request alone; on the others it ends green without measuring. It measured each of `main`'s runs in the list and was never red.
+
+| Started | Where | Run | Result |
+|---|---|---|---|
+| 12-28 19:40 | `main` | [52370835400](https://github.com/Ralf090102/Erudition/actions/runs/52370835400) | green |
+| 12-28 19:53 | #222 | [52373145871](https://github.com/Ralf090102/Erudition/actions/runs/52373145871) | green |
+| 12-28 20:18 | #222 | [52377548196](https://github.com/Ralf090102/Erudition/actions/runs/52377548196) | green |
+| 12-28 21:16 | `main` | [52387241008](https://github.com/Ralf090102/Erudition/actions/runs/52387241008) | green |
+| 12-28 22:01 | #223 | [52394775251](https://github.com/Ralf090102/Erudition/actions/runs/52394775251) | green |
+| 12-28 23:06 | `main` | [52405134191](https://github.com/Ralf090102/Erudition/actions/runs/52405134191) | green |
+| 12-28 23:51 | #224 | [52411891659](https://github.com/Ralf090102/Erudition/actions/runs/52411891659) | green |
+| 12-29 00:06 | `main` | [52413986660](https://github.com/Ralf090102/Erudition/actions/runs/52413986660) | green |
+| 12-29 00:16 | #225 | [52415455216](https://github.com/Ralf090102/Erudition/actions/runs/52415455216) | green |
+| 12-29 00:44 | #225 | [52419375768](https://github.com/Ralf090102/Erudition/actions/runs/52419375768) | green |
+| 12-29 02:37 | #225 | [52434459594](https://github.com/Ralf090102/Erudition/actions/runs/52434459594) | red |
+| 12-29 02:58 | #225 | [52437213438](https://github.com/Ralf090102/Erudition/actions/runs/52437213438) | green |
+| 12-29 03:18 | #225 | [52439897420](https://github.com/Ralf090102/Erudition/actions/runs/52439897420) | red |
+| 12-29 03:31 | #226 | [52441628411](https://github.com/Ralf090102/Erudition/actions/runs/52441628411) | green |
+| 12-29 03:55 | #225 | [52444701188](https://github.com/Ralf090102/Erudition/actions/runs/52444701188) | green |
+| 12-29 04:12 | `main` | [52446852384](https://github.com/Ralf090102/Erudition/actions/runs/52446852384) | green |
+| 12-29 04:12 | `main` | [52446902268](https://github.com/Ralf090102/Erudition/actions/runs/52446902268) | green |
+| 12-29 04:27 | #227 | [52448857302](https://github.com/Ralf090102/Erudition/actions/runs/52448857302) | red |
+| 12-29 05:04 | #227 | [52453510986](https://github.com/Ralf090102/Erudition/actions/runs/52453510986) | green |
+| 12-29 05:39 | #227 | [52458157725](https://github.com/Ralf090102/Erudition/actions/runs/52458157725) | green |
+| 12-29 06:00 | `main` | [52460804745](https://github.com/Ralf090102/Erudition/actions/runs/52460804745) | green |
+| 12-29 06:01 | #228 | [52460943983](https://github.com/Ralf090102/Erudition/actions/runs/52460943983) | red |
+| 12-29 06:28 | #228 | [52464684138](https://github.com/Ralf090102/Erudition/actions/runs/52464684138) | green |
+| 12-29 06:49 | `main` | [52467554410](https://github.com/Ralf090102/Erudition/actions/runs/52467554410) | green |
+| 12-29 07:35 | #230 | [52474015261](https://github.com/Ralf090102/Erudition/actions/runs/52474015261) | red |
+
+## What the report on new tests named
+
+24 runs on eight pull requests. One named a test under "Failed under load": `test_catchup.py::test_a_program_killed_at_any_moment_leaves_a_whole_vault`, once in five copies, in the last run of #227 ([52458157697](https://github.com/Ralf090102/Erudition/actions/runs/52458157697)). The check is green whatever it finds, and #227 was merged without anybody having read it. The log says only "it didn't happen". Repeated under load on GitHub with a look at what was left ([52470244644](https://github.com/Ralf090102/Erudition/actions/runs/52470244644)), it failed 15 times of 335, each time beside a lock without a name: the program had been killed before it wrote its name in it, and the next start left its fetch to that program. Cured in #230; with the cure, 345 repeats passed ([52471857760](https://github.com/Ralf090102/Erudition/actions/runs/52471857760)).
+
+## Still to come
+
+- The first pull request of Dependabot's: none has come since. The first ordinary one was #222: all checks green.
+- The release pull request, the first that `Speed` can block.
+- The time of the tests on each system over the 40 runs, and the wait of an ordinary pull request (check 3).

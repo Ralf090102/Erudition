@@ -513,7 +513,8 @@ def file_lock(path: Path, wait: float | None = None) -> Iterator[None]:
                 raise TimeoutError(f"Log lock {path} held for over {wait:.0f}s") from None
             if _abandoned(path):
                 _take_over(path)
-                continue
+                if not path.exists():
+                    continue
             time.sleep(0.01)
         except PermissionError:
             # platform: Windows refuses O_EXCL create while the previous holder's delete is pending.
