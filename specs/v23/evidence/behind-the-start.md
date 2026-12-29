@@ -14,11 +14,12 @@ warned; after the last one and one more Stop, both clones' lines of every round 
 |---|---|---|
 | GitHub's Linux, Python 3.15 | 200 passed | 83 s |
 | GitHub's Mac, Python 3.15 | 200 passed | about 8 min |
-| GitHub's Windows, Python 3.15 | 200 passed | 7 min 42 s |
+| GitHub's Windows, Python 3.15 | 200 passed, twice | 7 min 42 s and 8 min 58 s |
+| GitHub's Windows, Python 3.11 | 200 passed, twice | 9 min 14 s and 9 min 22 s |
 
 A first run on Windows never ended: GitHub lost that machine after 48 minutes ("The hosted runner lost communication
-with the server"), and there is no log. So the run above also counted, after every fifth round, what else ran: one
-Python (the test's own), no git, and 142 to 149 processes in all from the first round to the last.
+with the server"), and there is no log. So the four runs above also counted, after every fifth round, what else ran: one
+Python (the test's own), no git, and 140 to 149 processes in all from the first round to the last.
 
 ## Killed (check 8)
 
