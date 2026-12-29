@@ -1180,6 +1180,35 @@ def test_a_vault_that_is_moved_during_a_fetch_leaves_nothing_behind(two, monkeyp
     assert moved.is_dir() and not two.vault.exists()
 
 
+MOVED_BEFORE = {"the hook": None, "a program it starts": (subprocess.Popen, "__init__"),
+                "a folder it makes": (os, "mkdir"), "a file it replaces": (os, "replace")}
+
+
+@pytest.mark.parametrize("moment", MOVED_BEFORE)
+@pytest.mark.parametrize("hook", ["session-start", "prompt", "stop", "session-end", "repo-start", "repo-stop"])
+def test_no_hook_makes_a_vault_that_was_moved(two, hook, moment):
+    """What a hook wrote into a new folder at the vault's old place, nobody
+    would ever read, and the page would show that folder as an empty vault."""
+    moved = two.tmp / "elsewhere/moved"
+    write(two.vault / "00-Inbox/New.md", "x\n")
+
+    def goes() -> None:
+        if not moved.exists():
+            two.vault.rename(moved)
+
+    with two.monkeypatch.context() as patched:
+        if MOVED_BEFORE[moment] is None:
+            goes()
+        else:
+            place, name = MOVED_BEFORE[moment]
+            was = getattr(place, name)
+            patched.setattr(place, name, lambda *args, **more: (goes(), was(*args, **more))[1])
+        two.run(hook, cwd=str(two.repo if hook.startswith("repo") else two.vault), prompt="planning", source="startup")
+    goes()
+    assert not two.vault.exists()
+    assert (moved / "00-Inbox/New.md").read_text(encoding="utf-8") == "x\n"
+
+
 # --- the Stop that comes first -------------------------------------------------------------------------------------
 
 

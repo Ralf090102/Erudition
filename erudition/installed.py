@@ -52,7 +52,7 @@ def render_installed(
 def write_installed(vault: Path, interface: Interface, manifest: Manifest, host: str) -> None:
     from erudition.render import _write
 
-    _write(vault / interface.render.installed, render_installed(vault, manifest, dt.datetime.now(), host))
+    _write(vault, interface.render.installed, render_installed(vault, manifest, dt.datetime.now(), host))
 
 
 def _section(title: str, header: list[str], rows: list[list[str]] | None) -> str:

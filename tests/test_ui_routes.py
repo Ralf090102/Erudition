@@ -315,6 +315,34 @@ def test_a_vault_another_program_writes_to_is_busy_and_answered(visit, vault):
     assert (status, answer["state"]) == (200, "busy")
 
 
+def test_a_page_says_that_its_vault_was_moved_and_makes_none(visit, vault):
+    """It showed an empty vault, and what was typed was "done" in a new folder at the old place. Every route that
+    looks into the vault says so; back at its place, the page goes on with the same login."""
+    server, elsewhere = visit(), vault.with_name("elsewhere")
+    vault.rename(elsewhere)
+    asked = [("GET", "/api/home", None), ("GET", "/api/context-settings?thread=thread-garden", None), ("GET", "/api/image?path=a.png", None),
+             ("POST", "/api/capture", {"id": "a", "text": "Buy string"}), ("POST", "/api/changes", {"have": {"home": "x"}}),
+             ("POST", "/api/objectives", {"path": BAKERY, "request": {"do": "add", "text": "Late"}}), ("POST", "/api/note", {"path": BAKERY}),
+             ("POST", "/api/refresh", {}), ("POST", "/api/sync", {}), ("POST", "/api/machines/state", {}), ("POST", "/api/access/state", {})]
+    for method, path, body in asked:
+        status, said = server.ask(method, path, body)[:2]
+        assert (status, json.loads(said)["reason"]) == (503, "vault"), (path, said)
+    assert post(server, "/api/bye", {})[0] != 503 and server.ask("GET", "/")[0] == 200
+    assert not vault.exists()
+    elsewhere.rename(vault)
+    assert server.home()["rail"]["projects"] and post(server, "/api/capture", {"id": "a", "text": "Buy string"})[1]["state"] == "done"
+
+
+def test_an_accounts_page_whose_vault_was_moved_ends_as_before(visit, vault):
+    """Nobody can tell what the account may see while the approved access isn't there."""
+    acme = visit("acme")
+    vault.rename(vault.with_name("elsewhere"))
+    for path, body in (("/api/capture", {"id": "a", "text": "Buy string"}), ("/api/note", {"path": BAKERY})):
+        status, answer = post(acme, path, body)
+        assert (status, answer["reason"]) == (403, "access")
+    assert not vault.exists()
+
+
 def test_an_objective_added_twice_by_one_id_is_there_once(visit, vault):
     """As the page asks again when no answer came."""
     server, body = visit(), {"path": BAKERY, "request": {"do": "add", "text": "Order flour"}}

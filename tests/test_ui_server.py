@@ -17,6 +17,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import socket
 import ssl
@@ -533,6 +534,52 @@ def test_a_server_of_another_version_is_replaced(start, vault, theirs):
     assert state(vault)["pid"] == new.pid and state(vault)["version"] == erudition.__version__
 
 
+def beside(vault: Path) -> dict[str, str]:
+    """The environment of a machine whose vault is `vault`."""
+    return {**os.environ, "ERUDITION_VAULT_PATH": str(vault)}
+
+
+@EITHER_WAY
+def test_a_vault_at_a_new_place_gets_a_server_of_its_own_and_its_tabs_back(start, vault, tmp_path):
+    """The person moved it while its page was open and told Erudition where it
+    is now. The server of the old place, which can show nothing any more, is
+    named in the vault as the one that runs."""
+    old, moved = start().login(), tmp_path / "elsewhere"
+    vault.rename(moved)
+    new = start(env=beside(moved)).login()
+    assert old.ends() == 0 and state(moved)["pid"] == new.pid and new.port == old.port
+    new.home()
+    new.key = old.key
+    new.home()
+    assert not vault.exists()
+
+
+@EITHER_WAY
+def test_a_copy_of_a_vault_gets_a_server_of_its_own_beside_the_firsts(start, vault, tmp_path):
+    """A copy names the server of the vault that it was made from."""
+    first, copy = start().login(), tmp_path / "copy"
+    shutil.copytree(vault, copy)
+    second = start(env=beside(copy)).login()
+    assert second.port != first.port
+    assert (state(vault)["pid"], state(copy)["pid"]) == (first.pid, second.pid)
+    first.home()
+    second.home()
+
+
+@EITHER_WAY
+def test_a_server_whose_vault_was_moved_goes_on_and_ends_without_making_it_anew(start, vault, tmp_path):
+    server, moved = start().login(), tmp_path / "elsewhere"
+    says, page = state(vault), {"page": "a", "thread": None}
+    vault.rename(moved)
+    assert server.ask("GET", "/api/home")[0] == 503 and server.ask("POST", "/api/ping", page)[0] == 200
+    moved.rename(vault)
+    server.home()
+    vault.rename(moved)
+    ui._ask(says, "stop", 5, {})
+    assert server.ends() == 0 and not vault.exists()
+    assert (moved / ".erudition/ui.json").exists()
+
+
 # --- one address --------------------------------------------------------------------------
 
 
@@ -867,11 +914,13 @@ def test_a_state_file_without_a_port_names_no_server(start, vault, port, does):
 
 
 def test_a_server_that_answers_is_the_vaults_whatever_its_number(start, vault):
-    """One that runs in WSL has its number there, and is reached from Windows."""
+    """One that runs in WSL has its number there, and is reached from Windows.
+    It names the vault as that is spelled there."""
     running = start().login()
     ended = subprocess.Popen([sys.executable, "-c", ""], stdin=subprocess.DEVNULL)
     ended.wait(20)
-    (vault / ".erudition/ui.json").write_text(json.dumps({**state(vault), "pid": ended.pid}), encoding="utf-8")
+    spelled = "/mnt/c/my-vault" if sys.platform == "win32" else "C:\\my-vault"
+    (vault / ".erudition/ui.json").write_text(json.dumps({**state(vault), "pid": ended.pid, "vault": spelled}), encoding="utf-8")
     beside = start().ready()
     assert beside.port == running.port and beside.ends() == 0
     running.home()

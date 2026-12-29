@@ -17,7 +17,10 @@ it is told `-P` or `-I`. R8 has every start name its stdin: below the MCP server
 the inherited one is the client's next request, and what reads it ends the
 session or waits for ever (v21/29). R9 keeps the version the vault wants to
 one reader: five modules read the manifest's `erudition_version`, and one that
-still did would go by the floor alone (v21/08).
+still did would go by the floor alone (v21/08). R10 lets only `dailynote.py` make
+a folder in the vault: whoever makes one together with those above it makes the
+vault too, so what was written to one that a person had moved lay in a new folder
+at its old place, told as saved (v23).
 
 A failure names the rule, file:line and the fix.
 """
@@ -324,6 +327,35 @@ def r9_one_pin(modules: list[tuple[str, ast.Module]]) -> list[str]:
     return problems
 
 
+MAKES_ALL_ABOVE = {
+    ("access_cli.py", "export"): "the folder of an export, which is refused inside the vault",
+    ("bootstrap.py", "write"): "an account's config folder, or the machine's",
+    ("bootstrap.py", "link_skills"): "the skills of an account's config folder",
+    ("bootstrap.py", "run_scope"): "an account's config folder",
+    ("dailynote.py", "ensure_workdir"): "a folder that isn't a vault's `.erudition`",
+    ("dailynote.py", "_replace_while"): "the folder of a file outside the vault",
+    ("memory_sync.py", "mirror"): "the memory folder of an account",
+    ("summarise.py", "work_dir"): "a folder in the temp folder",
+    ("versions.py", "locked"): "the folder of the versions",
+    ("versions.py", "_take_the_place"): "the folder of the launcher",
+}
+
+
+def r10_no_vault_anew(modules: list[tuple[str, ast.Module]]) -> list[str]:
+    problems = []
+    for name, tree in modules:
+        for scope in _functions(tree):
+            for call in (node for node in _own_nodes(scope) if isinstance(node, ast.Call)):
+                called = getattr(call.func, "attr", getattr(call.func, "id", None))
+                makes_all = called == "makedirs" or called == "mkdir" and _keyword(call, "parents")
+                if makes_all and (name, getattr(scope, "name", None)) not in MAKES_ALL_ABOVE:
+                    problems.append(
+                        f"R10 {name}:{call.lineno}: makes the vault anew after a person moved it; use dailynote.make_in, "
+                        "or name the function in MAKES_ALL_ABOVE when its folder is never in the vault"
+                    )
+    return problems
+
+
 def _sources(package: Path = PACKAGE) -> list[tuple[str, str]]:
     """Every module with its path in the package, such as `launcher/windows.py`."""
     return [(p.relative_to(package).as_posix(), p.read_text(encoding="utf-8")) for p in sorted(package.rglob("*.py"))]
@@ -375,6 +407,11 @@ def test_r8_every_start_names_its_stdin():
 
 def test_r9_the_wanted_version_is_read_in_one_place():
     problems = r9_one_pin(_modules())
+    assert not problems, _report(problems)
+
+
+def test_r10_a_vault_that_was_moved_isnt_made_anew():
+    problems = r10_no_vault_anew(_modules())
     assert not problems, _report(problems)
 
 
@@ -806,3 +843,11 @@ def test_r9_flags_the_manifests_version_however_it_is_read():
         assert len(r9_one_pin(_parsed(source))) == 1, source
         assert r9_one_pin(_parsed(source, "vault.py")) == []
     assert r9_one_pin(_parsed("x = Vault(vault).pin.version\n")) == []
+
+
+def test_r10_flags_a_folder_that_is_made_with_those_above_it():
+    for made in ("path.parent.mkdir(parents=True, exist_ok=True)", "os.makedirs(path)", "makedirs(path, exist_ok=True)"):
+        source = f"def mirror():\n    {made}\n"
+        assert len(r10_no_vault_anew(_parsed(source))) == 1, made
+        assert r10_no_vault_anew(_parsed(source, "memory_sync.py")) == []
+    assert r10_no_vault_anew(_parsed("def f():\n    folder.mkdir(exist_ok=True)\n")) == []

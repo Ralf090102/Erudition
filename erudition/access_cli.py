@@ -379,12 +379,12 @@ def _create_folders(vault: Path, interface: Interface | None, root: str, display
     created = []
     note = vault / root / display / f"{display}.md"
     if not note.exists():
-        note.parent.mkdir(parents=True, exist_ok=True)
+        dailynote.make_in(vault, note.parent)
         note.write_text(_project_note(vault, interface, display), encoding="utf-8", newline="\n")
         created.append(note.relative_to(vault).as_posix())
     inbox = vault / "00-Inbox" / display
     if not inbox.exists():
-        inbox.mkdir(parents=True)
+        dailynote.make_in(vault, inbox)
         keep = inbox / ".gitkeep"
         keep.write_text("", encoding="utf-8")
         created.append(keep.relative_to(vault).as_posix())

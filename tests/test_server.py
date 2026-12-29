@@ -2,6 +2,7 @@
 throwaway temp vault via the `server` / `reload_server` fixtures.
 """
 
+import asyncio
 import contextlib
 import datetime
 import os
@@ -885,3 +886,55 @@ def test_the_memory_index_keeps_its_line_endings(server, vault_path):
     assert "indexed in" in result, result
     raw = index.read_bytes()
     assert b"New fact" in raw and b"\r" not in raw, raw
+
+
+# ---------------------------------------------------------------------------
+# A vault that isn't at its place
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def vault_path(tmp_path):
+    """A folder of its own, so that a test can move it."""
+    vault = tmp_path / "my-vault"
+    vault.mkdir()
+    return vault
+
+
+CALLS = {
+    "read_note": ("Oven.md",), "list_notes": (), "search_notes": ("oven",), "rebuild_search_index": (),
+    "write_note": ("Beds.md", "3 m"), "append_to_note": ("Oven.md", "hot"), "str_replace_in_note": ("Oven.md", "warm", "hot"),
+    "append_log_line": ("Oven", "greased the tins"), "list_pending": (), "resolve_pending": ("x", "approve"), "recent_log": (),
+    "scope_info": (), "list_memory_types": (), "save_memory": ("user", "Bread", "likes rye", "Rye."), "sync_memory": (),
+}
+
+
+def test_every_tool_has_a_call_here(server):
+    assert set(CALLS) == {tool.name for tool in asyncio.run(server.mcp.list_tools())}
+
+
+@pytest.mark.parametrize("tool", CALLS)
+def test_a_tool_says_that_the_vault_was_moved_and_makes_none(server, vault_path, tool):
+    """0.26.0 made the folder again and said "Written". Back at its place, the vault is used as before."""
+    (vault_path / "Oven.md").write_text("warm\n", encoding="utf-8")
+    elsewhere = vault_path.with_name("elsewhere")
+    vault_path.rename(elsewhere)
+    said = getattr(server, tool)(*CALLS[tool])
+    assert said.startswith("Nothing was read or written: the vault isn't at its place.") and str(vault_path) not in said
+    assert not vault_path.exists() and [p.name for p in elsewhere.iterdir()] == ["Oven.md"]
+    elsewhere.rename(vault_path)
+    assert "warm" in server.read_note("Oven.md")
+
+
+def test_a_tool_whose_vault_goes_meanwhile_says_that_it_wasnt_finished(server, vault_path, monkeypatch):
+    elsewhere, was = vault_path.with_name("elsewhere"), os.replace
+
+    def goes(*args, **kwargs):
+        if vault_path.is_dir():
+            vault_path.rename(elsewhere)
+        return was(*args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", goes)
+    said = server.write_note("Beds.md", "3 m")
+    assert said.startswith("This call wasn't finished, and what it wrote is in the vault, wherever that is now: the vault isn't at its place.")
+    assert not vault_path.exists() and not (elsewhere / "Beds.md").exists()

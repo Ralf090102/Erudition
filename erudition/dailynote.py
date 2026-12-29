@@ -22,7 +22,7 @@ import secrets
 import stat
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from erudition.manifest import text_in
@@ -35,9 +35,41 @@ PENDING = "Log (pending)"
 _HEADING_RE = re.compile(r"^#{1,2}\s")
 
 
+class VaultGone(OSError):
+    """The vault isn't at its place: it was moved or renamed, or its disk isn't connected."""
+
+    def __init__(self, vault: Path) -> None:
+        super().__init__(f"The vault isn't at its place: {vault}")
+
+
+@contextlib.contextmanager
+def _while_it_is_there(vault: Path) -> Iterator[None]:
+    """What fails since `vault` went raises VaultGone."""
+    try:
+        yield
+    except OSError as exc:
+        if isinstance(exc, VaultGone) or os.path.isdir(vault):
+            raise
+        raise VaultGone(vault) from exc
+
+
+def make_in(vault: Path, folder: Path) -> None:
+    """`folder` and those above it, one by one up to `vault`, which is never
+    made: at the old place of a vault that was moved, a note would lie in a
+    folder that nobody looks into. Raises VaultGone instead."""
+    if os.path.isdir(folder):
+        return
+    if folder == vault:
+        raise VaultGone(vault)
+    make_in(vault, folder.parent)
+    with _while_it_is_there(vault):
+        folder.mkdir(exist_ok=True)
+
+
 def ensure_workdir(folder: Path) -> Path:
-    """Create `folder` (and parents). When it is a `.erudition` folder, also
-    its `.gitignore` of `*`. Returns `folder`.
+    """Create `folder`, with those above it. A `.erudition` folder is made in
+    its vault only, with a `.gitignore` of `*`; without the vault it raises
+    VaultGone. Returns `folder`.
 
     `.erudition/` holds everything Erudition derives per machine (search
     index, lint and render caches, locks, digest state and log). Nothing in
@@ -45,9 +77,12 @@ def ensure_workdir(folder: Path) -> Path:
     moment two machines share the vault. The `.gitignore` makes that hold
     even in a vault whose own `.gitignore` doesn't list it and whose git sync
     runs `git add -A`."""
-    folder.mkdir(parents=True, exist_ok=True)
+    if folder.name != WORKDIR:
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+    make_in(folder.parent, folder)
     ignore = folder / ".gitignore"
-    if folder.name == WORKDIR and not _filled(ignore):
+    if not _filled(ignore):
         try:
             ignore.write_text("# Derived, per machine: never commit.\n*\n", encoding="utf-8", newline="\n")
         except OSError:
@@ -118,9 +153,19 @@ def replace_while(vault: Path, target: Path, data: bytes, may_go: Callable[[], b
     what is there at that moment; whether it did. It is asked once the new
     bytes are on disk, and again at every try, so waiting for a file in use
     never overwrites what its writer left there. A file that is replaced
-    keeps its mode."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    workdir = ensure_workdir(Path(vault) / WORKDIR)
+    keeps its mode. Raises VaultGone, with nothing written, when the vault
+    isn't at its place, also when it goes meanwhile."""
+    with _while_it_is_there(Path(vault)):
+        return _replace_while(Path(vault), target, data, may_go)
+
+
+def _replace_while(vault: Path, target: Path, data: bytes, may_go: Callable[[], bool]) -> bool:
+    workdir = ensure_workdir(vault / WORKDIR)
+    root = next((root for root in (vault, Path(os.path.realpath(vault))) if target.is_relative_to(root)), None)
+    if root is None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        make_in(root, target.parent)
     temp_dir = workdir if os.stat(workdir).st_dev == os.stat(target.parent).st_dev else target.parent
     temp = temp_dir / f".write-{secrets.token_hex(16)}.erudition.tmp"
     mode = _mode_of(target)
