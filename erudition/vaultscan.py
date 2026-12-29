@@ -65,12 +65,20 @@ class Stamp(NamedTuple):
     looked: int
 
 
+def _tick(mtime: int) -> int:
+    # platform: a file's time moves in ticks: up to 2 s on FAT and some network shares, whose times are whole seconds, and up to about 16 ms elsewhere. Windows dates files by a clock up to 16 ms behind `time.time_ns()` (Python 3.13 and newer).
+    return _FINE_TICK if mtime % _SECOND else _COARSE_TICK
+
+
+def may_hide_a_write(mtime: int, since: int) -> bool:
+    """Whether a file written after `since` could have the time `mtime`."""
+    return mtime > since - _tick(mtime)
+
+
 def stamp_of(stat: os.stat_result, before: int, after: int, place: str = "") -> Stamp:
     """`before`, `after`: `time.time_ns()` on either side of the look."""
-    # platform: a file's time moves in ticks: up to 2 s on FAT and some network shares, whose times are whole seconds, and up to about 16 ms elsewhere. Windows dates files by a clock up to 16 ms behind `time.time_ns()` (Python 3.13 and newer).
-    tick = _FINE_TICK if stat.st_mtime_ns % _SECOND else _COARSE_TICK
-    may_hide_a_write = before - tick < stat.st_mtime_ns < after + tick
-    return Stamp(stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns, S_IFMT(stat.st_mode), place, next(_LOOKS) if may_hide_a_write else 0)
+    is_near = may_hide_a_write(stat.st_mtime_ns, before) and stat.st_mtime_ns < after + _tick(stat.st_mtime_ns)
+    return Stamp(stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns, S_IFMT(stat.st_mode), place, next(_LOOKS) if is_near else 0)
 
 
 def _unknown() -> Stamp:

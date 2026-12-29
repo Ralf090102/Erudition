@@ -15,7 +15,7 @@ import pytest
 from conftest import approve
 from repo_world import build, guard
 
-from erudition import access, bootstrap, brief as brief_module, digest, hook_account, hook_digest, hook_stop, hooks, state, syncing
+from erudition import access, bootstrap, brief as brief_module, digest, git_utils, hook_account, hook_digest, hook_stop, hooks, state, syncing
 from erudition.summarise import Summary
 from test_doctor import went_back_to
 
@@ -921,6 +921,89 @@ def test_scoped_stop_never_pushes_a_committed_access_change(env, synced, capsys)
     assert _head_files(synced).startswith("init")
 
 
+@pytest.mark.parametrize("scope, asked", [
+    ((), "rev-parse status grep add commit push"),
+    (("--scope", "tundra"), "rev-parse status status grep add commit for-each-ref status diff push"),
+], ids=["personal", "a work account"])
+def test_a_stop_with_one_changed_note_asks_git_no_more_than_this(env, synced, monkeypatch, capsys, scope, asked):
+    """Each start of a git costs a turn about 30 ms on Windows. The origins of the repos, which are asked at once, are left out.
+    The first `status` is the scan of the Daily's automated lines."""
+    _hook(capsys, "stop", *scope)
+    _write(env["vault"] / "01-Projects/Tundra/new.md", "x\n")
+    run_git, seen = git_utils.run_git, []
+    monkeypatch.setattr(git_utils, "run_git", lambda repo, *args, **how: seen.append(args[0]) or run_git(repo, *args, **how))
+    _hook(capsys, "stop", *scope)
+    assert " ".join(name for name in seen if name not in ("config", "log", "ls-files")) == asked
+    assert "01-Projects/Tundra/new.md" in _head_files(synced)
+
+
+@pytest.mark.parametrize("how", [("branch", "--unset-upstream"), ("update-ref", "-d", "refs/remotes/origin/main")], ids=["unset", "gone"])
+def test_an_upstream_that_is_lost_before_the_push_holds_it(env, synced, monkeypatch, capsys, how):
+    """The commit is made and `tip` has named the upstream: a moment later the branch has none."""
+    vault, tip = env["vault"], git_utils.tip
+    _write(vault / "01-Projects/Tundra/new.md", "x\n")
+
+    def then_unset(where: Path) -> git_utils.Tip:
+        found = tip(where)
+        _git(vault, *how)
+        return found
+
+    monkeypatch.setattr(git_utils, "tip", then_unset)
+    before = _head_files(synced)
+    _, out, _ = _hook(capsys, "stop", "--scope", "tundra")
+    assert json.loads(out)["systemMessage"] == hook_account.scope_status("upstream")
+    assert _head_files(synced) == before
+
+
+@pytest.mark.parametrize("is_behind", [False, True], ids=["ahead", "ahead and behind"])
+def test_an_access_change_in_a_commit_that_waits_holds_the_next(env, synced, capsys, is_behind):
+    """Nothing of it stands in the tree: only the commit that nobody pushed tells."""
+    vault, manifest = env["vault"], env["vault"] / "System/machines.toml"
+    if is_behind:
+        _git(vault, "commit", "-q", "--allow-empty", "-m", "theirs")
+        _git(vault, "push", "-q")
+        _git(vault, "update-ref", "HEAD", "HEAD~1")
+    manifest.write_text(manifest.read_text(encoding="utf-8") + "\n# forged\n", encoding="utf-8")
+    _git(vault, "commit", "-qam", "forged")
+    _write(vault / "01-Projects/Tundra/new.md", "x\n")
+    before = _git(vault, "rev-parse", "HEAD").stdout
+    _, out, _ = _hook(capsys, "stop", "--scope", "tundra")
+    assert json.loads(out)["systemMessage"] == "stop: access files changed outside the personal account; not committed"
+    assert _git(vault, "rev-parse", "HEAD").stdout == before
+
+
+def test_another_branch_that_is_damaged_keeps_no_note_from_its_push(env, synced, capsys):
+    """git asked how far each branch is from its upstream fails at a commit that one of them lacks."""
+    vault, commit = env["vault"], ("commit", "-q", "--allow-empty", "-m")
+    _git(vault, *commit, "theirs")
+    _git(vault, "push", "-q")
+    _git(vault, "checkout", "-q", "-b", "side", "HEAD~1")
+    _git(vault, *commit, "ours")
+    _git(vault, *commit, "ours too")
+    _git(vault, "branch", "-q", "-u", "origin/main")
+    lost = _git(vault, "rev-parse", "HEAD~1").stdout.strip()
+    _git(vault, "checkout", "-q", "main")
+    damaged = vault / ".git/objects" / lost[:2] / lost[2:]
+    damaged.chmod(0o600)
+    damaged.unlink()
+    asked = ["git", "-C", str(vault), "for-each-ref", "--format=%(upstream:track)", "refs/heads"]
+    assert subprocess.run(asked, capture_output=True).returncode != 0
+    _write(vault / "01-Projects/Tundra/new.md", "x\n")
+    _, out, _ = _hook(capsys, "stop", "--scope", "tundra")
+    assert json.loads(out) == {} and "01-Projects/Tundra/new.md" in _head_files(synced)
+
+
+def test_a_branch_with_a_line_break_in_its_name_is_no_changed_access_file(env, synced, capsys):
+    vault, name = env["vault"], "a\u2028b"
+    _git(vault, "checkout", "-q", "-b", name)
+    _git(vault, "push", "-q", "-u", "origin", name)
+    _write(vault / "01-Projects/Tundra/new.md", "x\n")
+    _, out, _ = _hook(capsys, "stop", "--scope", "tundra")
+    assert json.loads(out) == {}
+    pushed = subprocess.run(["git", "--git-dir", str(synced), "log", "-1", "--name-only", "--format=", name], capture_output=True, text=True, check=True)
+    assert "01-Projects/Tundra/new.md" in pushed.stdout
+
+
 def test_a_manifest_outside_the_vault_never_holds_the_stop(env, synced, tmp_path, capsys):
     from types import SimpleNamespace
 
@@ -1129,6 +1212,19 @@ def test_scoped_stop_holds_the_commit_when_the_branch_has_no_upstream(env, synce
     before = _local_head(vault)
     _, out, _ = _hook(capsys, "stop", "--scope", "tundra")
     assert json.loads(out)["systemMessage"] == "Vault commit held: the branch has no upstream; open a personal session."
+    assert _local_head(vault) == before
+
+
+def test_scoped_stop_says_that_the_access_files_are_unsure_when_the_upstream_cannot_be_compared(env, synced, capsys):
+    """The branch has an upstream, but its commit isn't in the repo, as after
+    a crash: "no upstream" would send the person looking for the wrong thing."""
+    vault = env["vault"]
+    (vault / ".git" / _git(vault, "rev-parse", "--symbolic-full-name", "@{upstream}").stdout.strip()).write_text("1" * 40 + "\n", encoding="utf-8", newline="\n")
+    _write(vault / "01-Projects/Tundra/new.md", "x\n")
+    before = _local_head(vault)
+    _, out, err = _hook(capsys, "stop", "--scope", "tundra")
+    assert json.loads(out)["systemMessage"] == "stop: access files changed outside the personal account; not committed"
+    assert "access file check failed" in err
     assert _local_head(vault) == before
 
 

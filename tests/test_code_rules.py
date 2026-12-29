@@ -36,7 +36,7 @@ import pytest
 PACKAGE = Path(__file__).resolve().parent.parent / "erudition"
 
 SUBPROCESS_CALLS = {"run", "check_output", "Popen"}
-POPEN_ALLOWED = {"launch.py", "summarise.py", "installed.py", "launcher/windows.py"}
+POPEN_ALLOWED = {"denyrules.py", "launch.py", "summarise.py", "installed.py", "launcher/windows.py"}
 UNBOUNDED_POPEN = {"launch.py", "launcher/windows.py"}
 """`launch.py` never waits for what it starts. The launcher stands in for the
 version it starts, which can be an MCP server, and waits as long as that runs."""

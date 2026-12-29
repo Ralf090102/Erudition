@@ -1597,7 +1597,7 @@ def _wait_until_free(state: Path) -> None:
 
 def stop_check(
     vault: Path, interface: Interface, only: tuple[str, ...] | None = None, state_name: str | None = None,
-    reach: Reach | None = None,
+    reach: Reach | None = None, share: Callable[[VaultScan], object] = lambda scan: None,
 ) -> str | None:
     """Lint when something changed since the last run; return a message
     naming findings that are new in changed files, else None. The first run
@@ -1607,6 +1607,7 @@ def stop_check(
     kept and the state to those folders; `state_name` keeps that state in
     its own `.erudition/<state_name>.json`, apart from the vault's; `reach`
     is what the run may look at, the whole vault and no repo without it.
+    `share` is given the vault as it was read, for whoever needs it next.
     While a note can't be read, what was found in it still stands, and so
     does what it may decide of the other files (`_ASK_OTHER_NOTES`), and what
     a rule found whose own file can't be read (`Seen.unjudged`). The files
@@ -1630,6 +1631,7 @@ def stop_check(
             and previous.get("mtimes") == {k: v for k, v in file_mtimes(vault, reach).items() if kept(k)}):
         return None
     seen = Seen.of(vault, interface, reach)
+    share(seen.scan)
     broken = [f for f in seen.broken if f.path != RULES_BASELINE or kept(f.path)]
     findings = [f for f in lint_seen(seen) if kept(f.path)]
     mtimes = {rel: mtime for rel, mtime in seen.scan.files.items() if kept(rel)}
