@@ -33,7 +33,7 @@ from lifelines import Lifelines
 from repo_world import guard, without_the_guards_clock
 from test_hook_inputs import MANIFEST, PLANNING, git, write
 
-from erudition import arrivals, catchup, git_utils, hook_account, hook_start, launch, syncing
+from erudition import arrivals, catchup, dailynote, git_utils, hook_account, hook_start, launch, syncing
 from erudition.config import load_config
 
 NOTE = "01-Projects/my-app/Plans.md"
@@ -507,6 +507,12 @@ def test_a_hint_is_news_again_after_a_compaction_that_couldnt_read_the_sessions_
     assert (two.tells(ONE, "planning"), two.tells(ONE, "planning")) == (PLANNING, "")
 
 
+def _beside(state: Path) -> Path:
+    """What a start left that couldn't read the state."""
+    [left] = [one for one in state.parent.glob(f"{state.stem}.*") if one != state]
+    return left
+
+
 def test_what_came_in_is_told_although_the_file_a_start_left_cant_be_removed(two, held):
     two.start(session_id=ONE)
     [state] = two.states
@@ -516,8 +522,7 @@ def test_what_came_in_is_told_although_the_file_a_start_left_cant_be_removed(two
     held.add(state.name)
     two.start("compact", session_id=ONE)
     held.clear()
-    [left] = state.parent.glob("*.started")
-    _is_held_fast(two, type(held)(), left.name)
+    _is_held_fast(two, type(held)(), _beside(state).name)
     assert two.tells(ONE) == "Pulled 1 commit into the vault since this session began."
     assert two.tells(ONE) == ""
 
@@ -535,6 +540,143 @@ def test_a_start_that_couldnt_read_the_sessions_state_leaves_no_zone_of_the_last
     assert "specs/" not in two.tells(ONE, "planning")
     two.start("compact", session_id=ONE)
     assert two.tells(ONE, "planning") == PLANNING, "and the next start judges it again"
+
+
+def test_a_zone_judged_after_a_start_that_couldnt_read_the_sessions_state_counts(two, held):
+    two.viewer = "acme"
+    two.start(session_id=ONE)
+    [state] = two.states
+    held.add(state.name)
+    two.start("resume", session_id=ONE)
+    held.clear()
+    _is_held_fast(two, type(held)(), _beside(state).name)
+    two.start("resume", session_id=ONE)
+    assert two.tells(ONE, "planning") == PLANNING
+
+
+@pytest.mark.parametrize("is_free_by_then", [False, True], ids=["the state is held", "what the compaction left is held"])
+def test_a_hint_is_news_again_after_a_compaction_and_another_start_that_couldnt_read_the_sessions_state(two, held, is_free_by_then):
+    two.start(session_id=ONE)
+    [state] = two.states
+    assert two.tells(ONE, "planning") == PLANNING
+    held.add(state.name)
+    two.start("compact", session_id=ONE)
+    if is_free_by_then:
+        held.clear()
+        held.add(_beside(state).name)
+    two.start("resume", session_id=ONE)
+    held.clear()
+    assert (two.tells(ONE, "planning"), two.tells(ONE, "planning")) == (PLANNING, "")
+
+
+def test_a_message_that_was_at_it_while_the_session_was_compacted_takes_nothing_back(two, held):
+    two.start(session_id=ONE)
+    [state] = two.states
+    assert two.tells(ONE, "planning") == PLANNING
+    two.behind.play()
+    two.pushed(NOTE)
+    _behind_a_start(two)
+    keep, inside = test_hook_inputs.hook_inputs._keep, []
+
+    def keeps(vault, at, kept):
+        if not inside:
+            inside.append(at)
+            held.add(state.name)
+            two.start("compact", session_id=ONE)
+            held.clear()
+        keep(vault, at, kept)
+
+    with two.monkeypatch.context() as slow:
+        slow.setattr(test_hook_inputs.hook_inputs, "_keep", keeps)
+        two.tells(ONE)
+    assert inside and two.tells(ONE, "planning") == PLANNING
+
+
+def test_in_the_vault_a_starts_own_merge_is_told_once_by_a_start_that_couldnt_read_the_sessions_state(two, held):
+    def start(source: str) -> str:
+        return two.run("session-start", source=source, session_id=ONE, cwd=str(two.vault))["hookSpecificOutput"]["additionalContext"]
+
+    two.started.add(ONE)
+    start("startup")
+    [state] = two.states
+    two.behind.play()
+    two.pushed(NOTE)
+    git(two.vault, "fetch", "-q")
+    held.add(state.name)
+    said = start("resume")
+    held.clear()
+    assert [one for one in (said, two.tells(ONE), two.tells(ONE)) if "Pulled 1 commit" in one] == ["Pulled 1 commit into the vault since this session began."]
+
+
+def test_a_failure_behind_another_start_is_told_once_after_a_start_that_couldnt_read_the_sessions_state(two, held):
+    two.start(session_id=ONE)
+    [state] = two.states
+    two.behind.play()
+    two.pushed(NOTE)
+    git(two.vault, "fetch", "-q")
+    arrivals.keep(two.vault, "merge", "⚠️ git merge failed: it lasts")
+    held.add(state.name)
+    with syncing.lock(two.vault, 0):
+        said = two.start("resume", session_id=ONE)
+    held.clear()
+    assert [one.count("it lasts") for one in (said, two.tells(ONE), two.tells(ONE))] == [0, 1, 0]
+
+
+def test_a_failed_fetch_that_cant_be_read_at_first_isnt_taken_for_none(two, held):
+    """A start finds a wish that nobody served, and would write that down as the failure if there was no other."""
+    two.start(session_id=ONE)
+    two.behind.play()
+    arrivals.keep(two.vault, "fetch", "⚠️ git fetch failed: it lasts")
+    assert two.tells(ONE) == IN_THE_REPO + "git fetch failed: it lasts"
+    os.utime(catchup._wish(two.vault), (time.time() - 3600,) * 2)
+    fetch = arrivals.folder(two.vault) / "fetch.json"
+    before = fetch.read_bytes()
+    held.add(fetch.name)
+    keep = arrivals.keep
+
+    def keeps(vault, step, said):
+        if step == "fetch":
+            held.clear()
+        keep(vault, step, said)
+
+    two.monkeypatch.setattr(arrivals, "keep", keeps)
+    two.start("resume", session_id=ONE)
+    held.clear()
+    assert fetch.read_bytes() == before
+
+
+@pytest.mark.parametrize("viewer", ["personal", "acme"])
+def test_a_starts_own_conflict_whose_file_is_held_for_a_moment_isnt_told_again(two, held, viewer):
+    two.viewer = viewer
+    _conflict(two)
+    git(two.vault, "fetch", "-q")
+    write, scanned = dailynote.write_atomic, []
+
+    def writes(vault, target, *given, **more):
+        write(vault, target, *given, **more)
+        if target.name == "merge.json" and not scanned:
+            scanned.append(target)
+            held.add(target.name, 1)
+
+    two.monkeypatch.setattr(dailynote, "write_atomic", writes)
+    said = two.start(session_id=ONE)
+    assert scanned and ("conflict" in said.lower() or SYNC_FAILED in said)
+    two.behind.clear()
+    for wish in arrivals.wishes(two.vault):
+        wish.unlink()
+    assert two.tells(ONE) == ""
+
+
+def test_the_program_behind_a_start_names_nobody_when_the_manifest_doesnt_load(two):
+    """Any account may read what it writes."""
+    manifest = two.vault / "System/machines.toml"
+    write(manifest, manifest.read_text(encoding="utf-8").replace('zone = "professional/acme"', 'zone = "professional/gone"'))
+    arrivals.folder(two.vault).mkdir(parents=True, exist_ok=True)
+    catchup._wish(two.vault)
+    two.capsys.readouterr()
+    two.run("catch-up")
+    assert "ManifestError" in two.err
+    assert not any(name in two.err for name in ("acme", "professional", "gone"))
 
 
 def test_a_failure_that_cant_be_read_hides_no_other_and_is_told_later(two, held):

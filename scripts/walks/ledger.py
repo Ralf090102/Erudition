@@ -547,22 +547,43 @@ def access(tab: int, here: str) -> list[Right]:
         return bool(re.match(r"/accounts/[^/]+/grants\b", line))
 
     return [Right(tab, "apply", _files(re.escape(MANIFEST)), is_a_grant, is_a_grant), Right(tab, "apply", _files(re.escape(IN_FORCE)), whole=is_in_force),
-            closes_what_is_approved(tab, "apply", here)]
+            closes_what_is_approved(tab, here)]
 
 
-def closes_what_is_approved(tab: int, verb: str, here: str) -> Right:
-    """One rule more for each place of the vault, of the owner's and of T3
-    Code's that Claude Code may not open for an account. A sync that brings
-    something writes them too, since a change of access may have come with it.
-    Whether Claude Code may open the account's own repo goes with the access,
-    and is the claim's to judge."""
-    closes = re.compile(rf'/permissions/deny/·: "(Read|Edit)\(/{re.escape(here)}/(my-vault|home/\.claude|home/\.t3|{OWN_REPO})/')
-    own = {f'/permissions/deny/·: "{rule}"' for rule in rules(here, OWN_REPO)}
+def closed_to(account: str, zones: dict[str, list[str]], here: str) -> set[str]:
+    """The rules that close the account's own repo, by what it is given in each zone."""
+    own, may = rules(here, OWN_REPO), zones.get(f"professional/{account}", [])
+    return own if "read" not in may else set() if "write" in may else {rule for rule in own if rule.startswith("Edit(")}
 
-    def is_a_rule(line: str, beside: Lines) -> bool:
-        return bool(closes.match(line))
 
-    return Right(tab, verb, _files(r"home/\.claude-[\w-]+/settings\.json"), lambda line, after: line == "/permissions/deny: []" or line in own, is_a_rule)
+def _closes(here: str) -> Callable[[str, Lines], bool]:
+    """A rule for a place of the vault, of the owner's or of T3 Code's that
+    Claude Code may not open for an account."""
+    closes = re.compile(rf'/permissions/deny/·: "(Read|Edit)\(/{re.escape(here)}/(my-vault|home/\.claude|home/\.t3)/')
+    return lambda line, beside: bool(closes.match(line))
+
+
+def closes_what_is_approved(tab: int, here: str) -> Right:
+    """Whether Claude Code may open the account's own repo goes with the
+    access that is applied, and is the claim's to judge."""
+    is_closed, own = _closes(here), {f'/permissions/deny/·: "{rule}"' for rule in rules(here, OWN_REPO)}
+    return Right(tab, "apply", _files(r"home/\.claude-[\w-]+/settings\.json"), lambda line, after: line == "/permissions/deny: []" or line in own,
+                 lambda line, before: line in own or is_closed(line, before))
+
+
+def synced(tab: int, here: str, account: str, approved: Callable[[], dict[str, list[str]]]) -> Right:
+    """A sync that brings something may have brought a change of access, and
+    writes the rules for what is approved by then. It opens and closes the
+    account's own repo as that says, and never otherwise."""
+    is_closed, own = _closes(here), {f'/permissions/deny/·: "{rule}"': rule for rule in rules(here, OWN_REPO)}
+
+    def goes(line: str, after: Lines) -> bool:
+        return line == "/permissions/deny: []" or line in own and own[line] not in closed_to(account, approved(), here)
+
+    def comes(line: str, before: Lines) -> bool:
+        return own[line] in closed_to(account, approved(), here) if line in own else is_closed(line, before)
+
+    return Right(tab, "sync", _files(re.escape(f"home/.claude-{account}/settings.json")), goes, comes)
 
 
 def turned(tab: int, own_report: str = OWN_REPORT) -> list[Right]:

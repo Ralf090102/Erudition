@@ -1789,8 +1789,7 @@ class Judge:
             for account, zones in approved.items():
                 rel = f"home/.claude-{account}/settings.json"
                 stand = {line.partition('"')[2][:-1] for line in ledger.lines(rel, now.get(rel, "")) if line.startswith("/permissions/deny/")}
-                own, may = ledger.rules(here, ledger.OWN_REPO), zones.get(f"professional/{account}", [])
-                closed = own if "read" not in may else set() if "write" in may else {rule for rule in own if rule.startswith("Edit(")}
+                own, closed = ledger.rules(here, ledger.OWN_REPO), ledger.closed_to(account, zones, here)
                 if missing := sorted((ledger.rules(here, *ledger.CLOSED) | closed) - stand):
                     return f"{rel} doesn't have {missing[0].replace(here, '')}"
                 if (own - closed) & stand:
@@ -1801,7 +1800,7 @@ class Judge:
 
     def _syncs(self, tab: int) -> None:
         self.syncs[tab] = False
-        self.ledger.may(ledger.closes_what_is_approved(tab, "sync", str(self.stage.vault.parent.resolve())))
+        self.ledger.may(ledger.synced(tab, str(self.stage.vault.parent.resolve()), world.ACCOUNT, lambda: self._access(world.APPROVED).get(world.ACCOUNT, {})))
 
     def _unsynced(self) -> str:
         """What the remote doesn't have, as git tells it."""
