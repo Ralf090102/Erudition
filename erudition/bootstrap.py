@@ -530,7 +530,8 @@ REPO_HOOKS = (
 """(event, command, timeout in seconds) of the personal account's hooks in
 every repo. The first two's timeouts are more than the waits and git limits of
 one run add up to (erudition/syncing.py), so Claude Code never kills git
-half-way through a merge; the prompt's hook runs no git."""
+half-way through a merge; the prompt's hook asks git one short question at
+most."""
 
 
 def with_repo_hooks(settings: dict, wanted: bool) -> dict:

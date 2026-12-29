@@ -209,6 +209,7 @@ def _letters(name: str) -> str:
 
 
 _PUSH_TIMEOUT_SECONDS = 20
+_FETCH_TIMEOUT_SECONDS = 10
 MERGE_TIMEOUT_SECONDS = 60.0
 _GRACE_SECONDS = 5.0
 
@@ -444,7 +445,7 @@ def _outcome(push: subprocess.CompletedProcess, commits: int = 0) -> _Pushed:
 def _push(vault_path: Path, may_push: Callable[[Tip], bool] | None) -> _Pushed:
     """A plain `git push`, or, with `may_push`, of the one commit it allows."""
     if may_push is None:
-        return _outcome(run_git(vault_path, "push", "--quiet", timeout=_PUSH_TIMEOUT_SECONDS))
+        return _outcome(_with_the_remote(vault_path, "push", "--quiet", timeout=_PUSH_TIMEOUT_SECONDS))
     checked = tip(vault_path)
     return _push_checked(vault_path, checked) if may_push(checked) else _Pushed()
 
@@ -470,9 +471,8 @@ def sync_at_session_start(vault_path: Path, account: str | None = None) -> list[
 def _fetch_and_merge(vault_path: Path, account: str | None) -> list[str]:
     if in_the_way := _open_conflict(vault_path):
         return [in_the_way]
-    fetch = run_git(vault_path, "fetch", "--quiet")
-    if fetch.returncode != 0:
-        return [f"⚠️ git fetch failed: {_reason(fetch)}"]
+    if warning := fetch_upstream(vault_path):
+        return [warning]
     return merge_unless_open(vault_path, account).lines
 
 
@@ -504,20 +504,39 @@ FETCH_HUNG = "⚠️ git fetch failed: it timed out"
 PUSH_HUNG = "⚠️ git push failed: it timed out"
 
 
+_FETCH_TRIES = 4
+# platform: git's words when a push or another fetch moved the reference between its own look at it and the change.
+_MOVED = ("but expected", "reference already exists")
+
+
+def _with_the_remote(vault_path: Path, *args: str, timeout: float) -> subprocess.CompletedProcess:
+    """`run_git` for a git that starts others to reach the remote. Past its
+    time all of them are ended: one that lives on holds the pipes, and
+    Windows waits for those as long as that one likes."""
+    return run_git(vault_path, *args, timeout=timeout, grace=_GRACE_SECONDS)
+
+
 def fetch_upstream(vault_path: Path) -> str | None:
     """Fetch the branch's remote; a warning when that fails, FETCH_HUNG when
-    it takes too long. A push or another fetch that moves the same reference
-    at this moment makes git give up, so it is asked once more."""
-    try:
-        fetch = run_git(vault_path, "fetch", "--quiet")
-        if fetch.returncode != 0 and "cannot lock ref" in fetch.stderr:
-            time.sleep(_LOCK_RETRY_DELAY_SECONDS)
-            fetch = run_git(vault_path, "fetch", "--quiet")
-    except subprocess.TimeoutExpired:
-        return FETCH_HUNG
-    except OSError as exc:
-        return f"⚠️ git fetch failed: {_not_run(exc, '')}"
-    return f"⚠️ git fetch failed: {_reason(fetch)}" if fetch.returncode != 0 else None
+    it takes too long. git gives up when another one moves the same reference
+    at this moment, so it is asked again. Who moved it had asked the remote
+    too: the second time what it left there is good enough. A lock that a
+    killed git left stays in the way, and is a failure."""
+    moved = 0
+    for tries_left in reversed(range(_FETCH_TRIES)):
+        try:
+            fetch = _with_the_remote(vault_path, "fetch", "--quiet", timeout=_FETCH_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            return FETCH_HUNG
+        except OSError as exc:
+            return f"⚠️ git fetch failed: {_not_run(exc, '')}"
+        moved += any(words in fetch.stderr for words in _MOVED)
+        if fetch.returncode == 0 or moved == 2:
+            return None
+        if "cannot lock ref" not in fetch.stderr or not tries_left:
+            break
+        time.sleep(_LOCK_RETRY_DELAY_SECONDS)
+    return f"⚠️ git fetch failed: {_reason(fetch)}"
 
 
 def _count(vault_path: Path, commits: str) -> int:
@@ -835,8 +854,8 @@ def _push_checked(vault_path: Path, checked: Tip) -> _Pushed:
         return _Pushed(0, f"⚠️ Nothing was pushed: the vault's branch {checked.branch} follows {follows}, "
                           f"but a plain git push would send it {where}")
     try:
-        push = run_git(vault_path, "push", "--quiet", checked.remote, f"{checked.commit}:{checked.ref}",
-                       timeout=_PUSH_TIMEOUT_SECONDS)
+        push = _with_the_remote(vault_path, "push", "--quiet", checked.remote, f"{checked.commit}:{checked.ref}",
+                                timeout=_PUSH_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         return _Pushed(0, PUSH_HUNG)
     except OSError as exc:

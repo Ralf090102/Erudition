@@ -193,12 +193,15 @@ def _tell_hung(vault: Path, step: str, warning: str | None) -> None:
 
 def fetch(vault: Path, back_off: Iterable[str] = ()) -> str | None:
     """Fetch, unless one of the steps in `back_off` hung lately: then its
-    warning again."""
+    warning again. Nothing is kept of it where the vault was, if somebody
+    moved it meanwhile."""
     lately = _hung(read_json(_hung_path(vault))) if back_off else {}
     for step in back_off:
         if step in lately:
             return _HUNG[step]
     warning = git_utils.fetch_upstream(vault)
+    if not vault.is_dir():
+        return warning
     _tell_hung(vault, "fetch", warning)
     if warning is None:
         arrivals.keep(vault, "fetch", None)
