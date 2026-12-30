@@ -7,7 +7,7 @@ from __future__ import annotations
 from playwright.sync_api import Error as PlaywrightError
 from ui_check import *  # noqa: F403
 from ui_checks.shell import ANSWER_503, RED_ALLOWED, add_line, another_version, expected_trouble, loads, settled, without_a_server
-from ui_checks.views import NOTHING, THEIRS, caret, peek_of, typed_in
+from ui_checks.views import NOTHING, THEIRS, caret, peek_of, typed_in, unaware
 
 import erudition
 from erudition.access import load_lock
@@ -1315,10 +1315,11 @@ def check_a_change_made_after_the_look_ends_the_plan(site: Callable[..., Site], 
     box(page, "shared/tools", "read").check()
     look_at_it(page)
     text = manifest_of(s.vault).read_text(encoding="utf-8")
-    ui_world.write(s.vault, "System/machines.toml", text.replace('"log"] }]', f'"log"] }}{WAITING_GRANT}]'))
-    before = access_files(s)
-    page.get_by_role("button", name="Apply", exact=True).click()
-    told(page, "Access changed since you looked. Look again.")
+    with unaware(page):
+        ui_world.write(s.vault, "System/machines.toml", text.replace('"log"] }]', f'"log"] }}{WAITING_GRANT}]'))
+        before = access_files(s)
+        page.get_by_role("button", name="Apply", exact=True).click()
+        told(page, "Access changed since you looked. Look again.")
     expected_trouble(s, "409")
     assert access_files(s) == before and access_part(page, "What changes").count() == 0
     assert box(page, "shared/tools", "read").is_checked()
@@ -1506,9 +1507,10 @@ def check_a_broken_manifest_gives_its_reason_and_no_boxes(site: Callable[..., Si
     shown = squeeze(page.locator(".settings-tab").inner_text())
     assert "System/machines.toml" in shown and "line" in shown and page.get_by_role("checkbox").count() == 0, shown
     seen_at_every_width(page, shots, "broken-manifest")
-    ui_world.write(s.vault, "System/machines.toml", text)
-    page.get_by_role("button", name="Try again").click()
-    box(page, "shared/tools", "read").wait_for()
+    with unaware(page):
+        ui_world.write(s.vault, "System/machines.toml", text)
+        page.get_by_role("button", name="Try again").click()
+        box(page, "shared/tools", "read").wait_for()
 
 
 def check_many_zones_stay_readable(site: Callable[..., Site], shots: Path) -> None:

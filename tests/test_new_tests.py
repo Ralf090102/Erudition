@@ -366,6 +366,13 @@ def test_that_no_copy_began_in_time_is_told(script, repo, monkeypatch):
     assert warnings == ["::warning title=New tests::The time was over: 0 cases didn't run, 2 not in every copy"]
 
 
+def test_without_a_copy_there_is_no_report(script, capsys):
+    """It would call the time over, which it isn't."""
+    with pytest.raises(SystemExit) as ended:
+        script.main(["--copies", "0"])
+    assert ended.value.code == 2 and "--copies: it has to be 1 or more" in capsys.readouterr().err
+
+
 def test_a_copy_that_the_time_ends_blocks_nothing_and_is_told(repo, report):
     repo.write("tests/test_mine.py", f"{WHICH_RUN}\ndef test_slow_in_a_copy():\n    time.sleep(100 * (RUN != 'once'))\n")
     said = report("--minutes", "0.2")
