@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from erudition import access, dailynote, tailscale
-from erudition.dailynote import WORKDIR, read_json, read_text
+from erudition.dailynote import WORKDIR, read_text
 from erudition.manifest import host_key
 from erudition.tailscale import Me, Tailscale, Unavailable
 
@@ -330,23 +330,33 @@ def in_turn(vault: Path, kept: int | None, ports: Sequence[int], leaving: Callab
 def is_anothers(said: Mapping[str, Any], vault: Path) -> bool:
     """Whether a file of the page names another vault that is still there, so
     that `vault` is a copy of that one. The other has a page, whose file names
-    it too: any other folder stands where `vault` itself was before it was
-    moved. A path of a system that isn't this one (Windows and WSL) says
-    nothing here."""
+    it too: anything else stands where `vault` itself was before it was
+    moved, and so does what can't be looked into. A path of a system that
+    isn't this one (Windows and WSL) says nothing here."""
     named = said.get("vault")
     if not isinstance(named, str) or not Path(named).is_absolute() or access.same_folder(Path(named), vault):
         return False
+    address = Path(named) / WORKDIR / ADDRESS
+    if not os.path.exists(address):
+        return False
     try:
-        itself = dailynote.json_to_change(Path(named) / WORKDIR / ADDRESS).get("vault")
+        itself = dailynote.json_to_change(address).get("vault")
     except dailynote.Held:
         return True
+    except OSError:
+        return False
     return isinstance(itself, str) and access.same_folder(Path(itself), Path(named))
 
 
 def is_a_copy(vault: Path) -> bool:
     """Whether the page's files here are those of the vault that this one was
-    copied from: no server has run for this one yet."""
-    return is_anothers(read_json(vault / WORKDIR / ADDRESS), vault)
+    copied from: no server has run for this one yet. Its own file is waited
+    for, since the first start writes this vault's name into it."""
+    try:
+        said = dailynote.json_to_change(vault / WORKDIR / ADDRESS)
+    except dailynote.Held:
+        return False
+    return is_anothers(said, vault)
 
 
 def address_of(vault: Path) -> str | None:

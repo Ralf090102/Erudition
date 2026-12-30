@@ -88,6 +88,46 @@ A second fresh reader, on 2026-12-30 before the pull request, found no way in wh
    stands in the backlog.
 7. Four of the reader's 18 deliberate breaks turned no test red. They do now, as do seven breaks of the new code.
 
+## The third reader
+
+A third fresh reader read the release itself on 2026-12-30, after the cures above were on `main`. "Ship with fixes": two
+faults had come in with the second reader's cures, neither of them in a released version.
+
+1. **A file at the vault's old place kept the page from opening at the new one** (an error of the system in place of the
+   link). Now only a page's file that is there is read, and one that can't be read for a reason of its own (a mount whose
+   server is gone) says nothing.
+2. **An old place that can't be looked into counted as the vault that this one was copied from**, so the logins and the
+   paired machines went. Only a page's file that is there and held by another program counts so now.
+3. **A stray folder that got the old folder's number counted as the vault**, also when it was empty. Some file systems
+   give a number again at once. Its `.erudition/` has to be the vault's own as well now, by its number (see the fourth
+   reader).
+4. A manifest outside the vault (`manifest_path` absolute or with `..`) counted as a sign of the vault wherever that was.
+   It is no sign now.
+5. The README said "whatever was open at the move" where only the MCP servers and the page look. It names both now, and
+   what a page that is started on a stray folder costs the moved vault.
+6. Five of the reader's breaks turned no test red: the config's own manifest path in the server and in the page, a `.git`
+   that is a file, a file at the vault's place, a tool that fails halfway with another folder there, and the number of the
+   disk. Each has a test now. Of 16 breaks of the new code each is caught.
+
+Nine tests were red before the cure.
+
+A fourth reader read that cure on 2026-12-30 (17 breaks, link loops, dead links, long and odd paths): "ship with fixes",
+and no way left in which a vault that was only moved loses its logins. All four findings are fixed:
+
+1. **A copy could keep the first vault's logins and paired machines for good**, when another program held the copy's own
+   `ui-address.json` at the moment of its first start: the start took the file for empty and then wrote the copy's name into
+   it. It waits for the file now.
+2. The page made `.erudition/` in a stray folder itself: by a sync, by a login from a thread's link, and at its
+   server's end by the lock for `ui.json`. With it a stray folder of the same number passed for the vault. None of the
+   three does so now. The report on new tests then found a fourth way, in five of five copies: a sync that runs at the
+   move writes how it ended (played again with a slow sync: 10 of 10 red, and with the cured test 10 of 10 green).
+   Both cures had taken for granted that nothing of ours writes into a stray folder, which no list of writers can
+   promise, so the sign is no longer that a `.erudition/` is there but that it is the vault's own, by its number.
+3. A stray folder whose page's file names no vault, as 0.26.0 writes it, had no test. It has one.
+4. A sentence of the README spoke of "the folder" after several about another one.
+
+Three cases were red before, and each of twelve breaks of this code turns one red.
+
 ## The first run
 
 The first run of the suite had 89 failures and 141 errors, all of one kind: tests whose vault had never been made, and

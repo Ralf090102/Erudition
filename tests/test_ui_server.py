@@ -565,7 +565,7 @@ def test_a_vault_that_was_moved_while_no_server_ran_keeps_its_page(start, vault,
 
 
 @pytest.mark.parametrize("runs", [True, False], ids=["its server runs", "no server"])
-@pytest.mark.parametrize("left", ["", ".obsidian/workspace.json", "01-Projects/Oven.md"], ids=["an empty folder", "obsidian's", "a note"])
+@pytest.mark.parametrize("left", ["", ".obsidian/workspace.json", "01-Projects/Oven.md", None], ids=["an empty folder", "obsidian's", "a note", "a file"])
 def test_a_moved_vault_is_no_copy_of_what_stands_at_its_old_place(start, vault, tmp_path, left, runs):
     """A program that was open made a folder there again. The vault was taken for a copy of it: its logins and paired
     machines were removed, and the server of the old place went on with an empty vault."""
@@ -575,7 +575,10 @@ def test_a_moved_vault_is_no_copy_of_what_stands_at_its_old_place(start, vault, 
         quits(old, vault)
     vault.rename(moved)
     ui_world.write(moved, f".erudition/{door.SWITCH}", json.dumps({**SWITCHED_ON, "on": False}))
-    vault.mkdir()
+    if left is None:
+        vault.write_text("", encoding="utf-8")
+    else:
+        vault.mkdir()
     if left:
         ui_world.write(vault, left, "{}\n")
     new = start(env=beside(moved)).login()

@@ -927,7 +927,7 @@ def test_a_tool_says_that_the_vault_was_moved_and_makes_none(server, vault_path,
     assert "warm" in server.read_note("Oven.md")
 
 
-SIGNS = {"a manifest": "System/machines.toml", "git": ".git/HEAD"}
+SIGNS = {"a manifest": "System/machines.toml", "git": ".git/HEAD", "git that lies elsewhere": ".git"}
 
 
 @pytest.mark.parametrize("left", ["", ".obsidian/workspace.json", "Oven.md"], ids=["an empty folder", "obsidian's", "a note"])
@@ -951,6 +951,17 @@ def test_a_tool_writes_into_no_folder_that_stands_at_a_moved_vaults_place(reload
     vault_path.rename(vault_path.with_name("stray"))
     elsewhere.rename(vault_path)
     assert server.write_note("Beds.md", "3 m").startswith("Written")
+
+
+def test_a_vault_is_known_by_the_manifest_that_the_config_names(reload_server, vault_path):
+    config = vault_path.parent / f"{vault_path.name}-home/.config/erudition/erudition.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text('manifest_path = "machines.toml"\n', encoding="utf-8")
+    (vault_path / "machines.toml").write_text("", encoding="utf-8")
+    server = reload_server()
+    vault_path.rename(vault_path.with_name("elsewhere"))
+    vault_path.mkdir()
+    assert server.write_note("Beds.md", "3 m").startswith("Nothing was read or written")
 
 
 def test_a_vault_that_was_made_anew_or_lost_its_manifest_is_at_its_place(reload_server, vault_path):
@@ -977,15 +988,19 @@ def test_a_vault_with_nothing_to_know_it_by_is_any_folder_at_its_place(server, v
     assert server.write_note("Beds.md", "3 m").startswith("Written")
 
 
-def test_a_tool_whose_vault_goes_meanwhile_says_that_it_wasnt_finished(server, vault_path, monkeypatch):
-    elsewhere, was = vault_path.with_name("elsewhere"), os.replace
+@pytest.mark.parametrize("stands", ["nothing", "another folder"])
+def test_a_tool_whose_vault_goes_meanwhile_says_that_it_wasnt_finished(reload_server, vault_path, monkeypatch, stands):
+    (vault_path / ".git").mkdir()
+    server, elsewhere, was = reload_server(), vault_path.with_name("elsewhere"), os.replace
 
     def goes(*args, **kwargs):
-        if vault_path.is_dir():
+        if not elsewhere.exists():
             vault_path.rename(elsewhere)
+            if stands == "another folder":
+                vault_path.mkdir()
         return was(*args, **kwargs)
 
     monkeypatch.setattr(os, "replace", goes)
     said = server.write_note("Beds.md", "3 m")
     assert said.startswith("This call wasn't finished, and what it wrote is in the vault, wherever that is now: the vault isn't at its place.")
-    assert not vault_path.exists() and not (elsewhere / "Beds.md").exists()
+    assert not (vault_path / "Beds.md").exists() and not (elsewhere / "Beds.md").exists()
