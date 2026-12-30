@@ -569,6 +569,8 @@ def test_the_report_on_new_tests_is_red_when_any_of_its_steps_is():
     steps = _steps(report)
     assert "if" not in report and not any({"if", "continue-on-error"} & step.keys() for step in [report, *steps])
     assert steps[-1]["run"] == 'python scripts/new_tests.py --base "origin/$BASE" --copies 5 --minutes 10'
+    assert steps[-1]["env"] == {"BASE": "${{ github.base_ref }}"}, "beside itself no branch has a new test"
+    assert steps[-2]["run"] == "uv pip install --system -e . --group dev" and not any("shell" in step for step in steps)
     assert sum(step["timeout-minutes"] for step in steps) < report["timeout-minutes"], "a job that is ended says less than a step that is"
     assert steps[0]["with"] == {"ref": "${{ github.event.pull_request.head.sha }}", "fetch-depth": 0}
     on = workflow["on" if "on" in workflow else True]

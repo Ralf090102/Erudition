@@ -1,6 +1,6 @@
 """`scripts/new_tests.py`: a pull request says what its new and changed tests cost, and which fail when the machine is
 busy (v23/06). Each test here has a repo of its own with a `main` and a branch, and runs the script on it as the workflow
-does. What the workflow does around it (a failed install, the last step that always writes) is read from its file."""
+does. What the workflow does around it (a failed install, the base it names) is read from its file."""
 
 from __future__ import annotations
 
@@ -241,6 +241,41 @@ def test_a_test_that_fails_only_under_load_blocks_the_merge(repo, report):
     assert (said.code, "**Failed under load: 1**" in said.seen, "**Failed: " in said.seen) == (1, True, False)
 
 
+def test_a_test_that_fails_anyway_blocks_the_merge(repo, report):
+    repo.write("tests/test_mine.py", "def test_wrong():\n    assert 1 == 2\n")
+    said = report()
+    assert (said.code, "**Failed: 1**" in said.seen, "**Failed under load" in said.seen) == (1, True, False)
+
+
+BROKEN = {
+    "the first run ends": ("tests/conftest.py", "once", "os._exit(3)", "the first run: pytest ended with 3"),
+    "a copy ends": ("tests/conftest.py", "copy-1", "os._exit(9)", "copy 1: pytest ended with 9"),
+    "a copy fails at its end": ("tests/conftest.py", "copy-2", "def pytest_sessionfinish(session):\n        raise OSError('No space left')", "copy 2: pytest ended with "),
+    "a copy can't read the file": ("tests/test_mine.py", "copy-1", "raise OSError('No space left')", "copy 1: pytest ended with "),
+}
+
+
+@pytest.mark.parametrize("file, run, does, told", BROKEN.values(), ids=BROKEN)
+def test_a_run_that_breaks_off_blocks_the_merge(repo, report, file, run, does, told):
+    """As when the memory runs out. It looked like one that the time ended, which blocks nothing."""
+    repo.write("tests/test_mine.py", "def test_sound():\n    pass\n")
+    before = (repo.root / file).read_text(encoding="utf-8") if (repo.root / file).exists() else ""
+    repo.write(file, f"import os\nfrom pathlib import Path\n\nif {run!r} in Path(os.environ['TMPDIR']).parts:\n    {does}\n\n\n{before}")
+    said = report()
+    assert said.code == 1 and "**Runs that broke off: 1**" in said.seen and f"\n- {told}" in said.seen
+    assert " in time" not in said.seen and "The time was over" not in said.seen
+    assert [line.startswith("::warning title=New tests::") for line in said.log.splitlines() if line.startswith("::")] == [True]
+
+
+def test_a_test_whose_group_lets_no_two_run_at_once_runs_in_one_copy(repo, report):
+    """The suite keeps that promise (`--dist=loadgroup`), so five copies at once would find what can't happen there."""
+    repo.write("tests/test_mine.py", ONCE_AT_A_TIME.replace("assert 1 == 2", "assert True").replace("def test_alone", '@pytest.mark.xdist_group("some")\ndef test_alone')
+               .replace("import time\n", "import time\n\nimport pytest\n", 1))
+    said = report()
+    assert said.code == 0 and "3 cases, " in said.seen and "run once, then in 2 copies at once" in said.seen
+    assert "1 case ran in one copy only, since no two tests of a group run at once." in said.seen and "The time was over" not in said.seen
+
+
 def test_new_tests_that_hold_under_load_block_nothing(repo, report):
     repo.write("tests/test_mine.py", "def test_sound():\n    pass\n")
     said = report()
@@ -301,7 +336,15 @@ def test_what_a_run_tells_while_it_is_ended_is_no_test_that_failed(script, repo,
 
     monkeypatch.setattr(script, "kill", its_worker_first)
     text, warnings, blocks = script.report(repo.root, "main", 2, "1", 0.01)
-    assert "**Not run in time: 1**" in text and "**Failed" not in text and not warnings and not blocks
+    assert "**Not run in time: 1**" in text and "**Failed" not in text and not blocks
+    assert warnings == ["::warning title=New tests::The time was over: 1 case didn't run, 0 not in every copy"]
+
+
+def test_a_copy_that_the_time_ends_blocks_nothing_and_is_told(repo, report):
+    repo.write("tests/test_mine.py", "import os\nimport time\n\n\ndef test_slow_in_a_copy():\n    time.sleep(100 * ('copy-' in os.environ['TMPDIR']))\n")
+    said = report("--minutes", "0.2")
+    assert said.code == 0 and "::warning title=New tests::The time was over: " in said.log
+    assert "The time was over before 1 case had run in every copy." in said.seen or "**Not run in time: 1**" in said.seen or "no time left for the copies" in said.seen
 
 
 def test_without_what_every_test_needs_there_is_no_report(repo, report):
