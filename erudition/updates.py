@@ -39,7 +39,7 @@ from typing import Any, NamedTuple
 import erudition
 from erudition import access, dailynote, launch, logline, pins, threadpage, versions
 from erudition.changes import Sources
-from erudition.dailynote import WORKDIR, read_json
+from erudition.dailynote import WORKDIR, json_to_change, read_json
 from erudition.pins import is_version, older
 
 LATEST = "latest.json"
@@ -152,7 +152,15 @@ class Looked:
     def read(cls, vault: Path, sources: Sources) -> Looked:
         path = vault / WORKDIR / LATEST
         sources.file(path)
-        said = read_json(path)
+        return cls._of(read_json(path))
+
+    @classmethod
+    def to_change(cls, vault: Path) -> Looked:
+        """For whoever asks PyPI by it. Raises `Held` when it can't be read."""
+        return cls._of(json_to_change(vault / WORKDIR / LATEST))
+
+    @classmethod
+    def _of(cls, said: dict[str, Any]) -> Looked:
         version = said.get("version")
         return cls(version if isinstance(version, str) and is_version(version) else None, _moment(said.get("looked_at")),
                    _moment(said.get("tried_at")), said.get("failed") is True)
@@ -175,7 +183,7 @@ def _moment(said: object) -> dt.datetime | None:
     return moment if moment and moment.tzinfo else None
 
 
-def looks_are_off(vault: Path, sources: Sources) -> bool:
+def looks_are_off(vault: Path, sources: Sources, read: Callable[[Path], dict[str, Any]] = read_json) -> bool:
     """Whether an account has the look switched off, which is one for all of
     them. An account that left the lock has no say, as far as the lock can be
     read."""
@@ -183,7 +191,8 @@ def looks_are_off(vault: Path, sources: Sources) -> bool:
     sources.file(path)
     lock = sources.lock or access.load_lock(vault)
     gone = (lambda name: name != access.PERSONAL and name not in lock.accounts) if isinstance(lock, access.AccessTable) else lambda name: False
-    return any(threadpage.settings(vault, name)[SETTING] == "off" for name in read_json(path) if not gone(name))
+    kept = read(path)
+    return any(threadpage.settings_in(kept, name)[SETTING] == "off" for name in kept if not gone(name))
 
 
 class DailyLook:
@@ -201,18 +210,16 @@ class DailyLook:
             if time.monotonic() - self.wanted_at < self.every:
                 return
             self.wanted_at = time.monotonic()
-        if this_install().home is not None and self._is_due():
+        if this_install().home is not None and Looked.read(self.vault, Sources()).is_due(_now()) and not looks_are_off(self.vault, Sources()):
             threading.Thread(target=self._look, name="newest version", daemon=True).start()
-
-    def _is_due(self) -> bool:
-        return Looked.read(self.vault, Sources()).is_due(_now()) and not looks_are_off(self.vault, Sources())
 
     def _look(self) -> None:
         with contextlib.suppress(OSError):
             with logline.file_lock(self.vault / WORKDIR / f"{LATEST}.lock"):
-                if not self._is_due():
+                known = Looked.to_change(self.vault)
+                if not known.is_due(_now()) or looks_are_off(self.vault, Sources(), json_to_change):
                     return
-                before = dataclasses.replace(Looked.read(self.vault, Sources()), tried=_now())
+                before = dataclasses.replace(known, tried=_now())
                 before.write(self.vault)
             newest = _newest()
             found = Looked(newest, _now(), before.tried) if newest else dataclasses.replace(before, failed=True)
