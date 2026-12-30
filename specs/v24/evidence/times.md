@@ -1,13 +1,13 @@
 # 06: 0.26.2's own times
 
-As GitHub and PyPI wrote them down, in UTC, on 2026-12-30. No other run of this account went on between the last push and PyPI.
+In UTC, on 2026-12-30, as GitHub and PyPI wrote them down. What the reviewer took, the checks on the Mac and when the macOS run was read come from the session that built this. No other run of this account went on between the last push and PyPI.
 
 ## Beside 0.26.1
 
 | Step | 0.26.1 (#239) | 0.26.2 (#244) | Target |
 |---|---|---|---|
 | The full macOS run before the release pull request | 50 min, 70 with a lost Mac | none | none |
-| The release pull request's checks, from the last push on | 11:22:22 to 12:10:21, 48 min | 15:35:18 to 15:55:15, 19 min 57 s | 20 min |
+| The release pull request's checks, from the last push on | 11:22:18 to 12:10:21, 48 min | 15:35:18 to 15:55:15, 19 min 57 s | 20 min |
 | From green to the merge | 1 min 35 s | 15:56:43, 1 min 28 s | |
 | `Tests` on `main`, which the release waits for | 12:11:59 to 12:31:26, 19 min 27 s | 15:56:46 to 15:57:39, 53 s | under 1 min |
 | `Release`, to the file on PyPI | 12:31:28 to 12:32:57, 1 min 29 s | 15:57:42 to 15:58:54, 1 min 12 s | the same |
@@ -27,14 +27,14 @@ Every target holds. The pull request was opened 10 seconds after its only push, 
 
 ## Every test once in each cell (check 2)
 
-From the lists that the parts of [52782217317](https://github.com/Ralf090102/Erudition/actions/runs/52782217317) handed in, downloaded and compared with `scripts/shard_union.py`: none missing, none twice, and each part of a cell collected the same tests.
+From the lists that the parts of [52782217317](https://github.com/Ralf090102/Erudition/actions/runs/52782217317) handed in, downloaded and compared with `scripts/shard_union.py`: none missing, none twice, and each part of a cell collected the same tests. A test that skips itself on a system counts as run there.
 
-| Cell | Collected | Ran | Parts |
-|---|---|---|---|
-| Linux, 3.11 | 19,458 | 19,458 | 3 |
-| Linux, 3.15 | 19,458 | 19,458 | 3 |
-| Windows, 3.11 | 19,214 | 19,214 | 6 |
-| Windows, 3.15 | 19,214 | 19,214 | 6 |
+| Cell | Collected | Ran | Of these skipped | Parts |
+|---|---|---|---|---|
+| Linux, 3.11 | 19,458 | 19,458 | 234 | 3 |
+| Linux, 3.15 | 19,458 | 19,458 | 240 | 3 |
+| Windows, 3.11 | 19,214 | 19,214 | 574 | 6 |
+| Windows, 3.15 | 19,214 | 19,214 | 574 | 6 |
 
 ## On the Mac before the merge
 
@@ -46,6 +46,10 @@ From the lists that the parts of [52782217317](https://github.com/Ralf090102/Eru
 ## The macOS run after the release (check 4)
 
 `Daily Mac` started by itself on `v0.26.2` at 15:59:14, 20 seconds after the files were on PyPI: [52786435142](https://github.com/Ralf090102/Erudition/actions/runs/52786435142). It is green, at the first try and with no Mac lost: twelve parts, `upgrade` and the summary, until 16:51:54, which is 53 minutes that nobody waited for. A task of the thread's read it at 17:19.
+
+## A pull request of texts alone
+
+This file came in with one, #245. Its first run ([52801065913](https://github.com/Ralf090102/Erudition/actions/runs/52801065913)) took 1 min 14 s, from 17:19:42 to 17:20:56, where 5 minutes were the target.
 
 ## The first five runs of ordinary pull requests (03, check 3)
 
