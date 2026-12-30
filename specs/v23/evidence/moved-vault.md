@@ -152,7 +152,7 @@ A fresh reader of the release read it on 2026-12-30, ran upgrades and downgrades
 with a move in between, and said "ship with fixes": a session that was opened before the update still makes the old folder
 again, which the README now says. Two small finds in Erudition went to the backlog.
 
-Four finds on the way there were all in the tests and their tools, none in Erudition. Each was cured at its cause; no limit
+Five finds on the way there were all in the tests and their tools, none in Erudition. Each was cured at its cause; no limit
 was raised, and nothing that had failed was run again to be green.
 
 1. **`Daily Mac` on `main` at ca2e3d2e was red in one part of twelve:** on a slow Mac the report on new tests had no time
@@ -165,3 +165,7 @@ was raised, and nothing that had failed was run again to be green.
    tests' own process fell into the measured time (#237).
 4. **Six page checks pressed what the page may take away before the press**, once it hears of the change that the check
    just made (#237).
+5. **The release PR's own macOS run was red in one part of twelve** (52730476724): a test shuts a file "for good", but its
+   helper opened it again after half a second. On a slow Mac that ran out between an upgrade's two looks at the file, so
+   the upgrade found a whole version and took it, as it should. Played again with a pause of 0.6 s there: red, and green
+   once the file stays shut until the upgrade has ended. Cured in the release PR itself.
