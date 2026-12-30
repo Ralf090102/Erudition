@@ -43,6 +43,31 @@ class VaultGone(OSError):
         self.strerror = "The vault isn't at its place"
 
 
+class Place:
+    """Where the vault was when a program that stays began."""
+
+    def __init__(self, vault: Path, manifest_path: str) -> None:
+        self.vault = vault
+        self._folder = self._now()
+        self._signs = [sign for sign in (vault / manifest_path, vault / ".git") if os.path.exists(sign)]
+
+    def is_left(self) -> bool:
+        """Whether the vault isn't there any more. A folder that stands there
+        now may be another one: some program knew the old path and made it, or
+        the vault's disk isn't connected and its place is empty. It is told by
+        what it lacks, the manifest or git, so for a vault that had neither
+        any folder will do. The vault's own folder may lose both."""
+        now = self._now()
+        return now is None or now != self._folder and not all(os.path.exists(sign) for sign in self._signs)
+
+    def _now(self) -> tuple[int, int] | None:
+        try:
+            found = os.stat(self.vault)
+        except OSError:
+            return None
+        return (found.st_dev, found.st_ino) if stat.S_ISDIR(found.st_mode) else None
+
+
 @contextlib.contextmanager
 def _while_it_is_there(vault: Path) -> Iterator[None]:
     """What fails since `vault` went raises VaultGone."""

@@ -329,10 +329,18 @@ def in_turn(vault: Path, kept: int | None, ports: Sequence[int], leaving: Callab
 
 def is_anothers(said: Mapping[str, Any], vault: Path) -> bool:
     """Whether a file of the page names another vault that is still there, so
-    that `vault` is a copy of that one. A path of a system that isn't this one
-    (Windows and WSL) says nothing here."""
+    that `vault` is a copy of that one. The other has a page, whose file names
+    it too: any other folder stands where `vault` itself was before it was
+    moved. A path of a system that isn't this one (Windows and WSL) says
+    nothing here."""
     named = said.get("vault")
-    return isinstance(named, str) and Path(named).is_absolute() and os.path.isdir(named) and not access.same_folder(Path(named), vault)
+    if not isinstance(named, str) or not Path(named).is_absolute() or access.same_folder(Path(named), vault):
+        return False
+    try:
+        itself = dailynote.json_to_change(Path(named) / WORKDIR / ADDRESS).get("vault")
+    except dailynote.Held:
+        return True
+    return isinstance(itself, str) and access.same_folder(Path(itself), Path(named))
 
 
 def is_a_copy(vault: Path) -> bool:

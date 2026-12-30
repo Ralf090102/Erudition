@@ -63,6 +63,7 @@ except EruditionConfigError as exc:
 
 VAULT_PATH = _config.vault_path
 REQUESTED_ACCOUNT = _config.scope
+_PLACE = dailynote.Place(VAULT_PATH, _config.manifest_path)
 _LOCKS = access.LockCache(VAULT_PATH)
 
 if REQUESTED_ACCOUNT:
@@ -126,7 +127,7 @@ def _fail_closed(tool: Callable[..., str], personal_only: bool = False) -> Calla
     @functools.wraps(tool)
     def wrapper(*args, **kwargs) -> str:
         _SURFACE.set(tool.__name__)
-        if not os.path.isdir(VAULT_PATH):
+        if _PLACE.is_left():
             return f"Nothing was read or written: {_GONE}"
         try:
             if personal_only and (view := _view()) is not None:
@@ -136,7 +137,7 @@ def _fail_closed(tool: Callable[..., str], personal_only: bool = False) -> Calla
         except _Refused as refusal:
             return str(refusal)
         except OSError:
-            if os.path.isdir(VAULT_PATH):
+            if not _PLACE.is_left():
                 raise
             return f"This call wasn't finished, and what it wrote is in the vault, wherever that is now: {_GONE}"
 

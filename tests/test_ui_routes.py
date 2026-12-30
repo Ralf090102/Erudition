@@ -335,6 +335,20 @@ def test_a_page_says_that_its_vault_was_moved_and_makes_none(visit, vault):
     assert server.home()["rail"]["projects"] and post(server, "/api/capture", {"id": "a", "text": "Buy string"})[1]["state"] == "done"
 
 
+def test_a_page_shows_no_other_folder_in_place_of_its_vault(visit, vault):
+    """One that a program made at the old place showed as an empty vault, and what was typed went there."""
+    server, elsewhere = visit(), vault.with_name("elsewhere")
+    vault.rename(elsewhere)
+    vault.mkdir()
+    for method, path, body in (("GET", "/api/home", None), ("POST", "/api/capture", {"id": "a", "text": "Buy string"})):
+        status, said = server.ask(method, path, body)[:2]
+        assert (status, json.loads(said)["reason"]) == (503, "vault"), (path, said)
+    assert not (vault / "00-Inbox").exists()
+    vault.rename(vault.with_name("stray"))
+    elsewhere.rename(vault)
+    assert server.home()["rail"]["projects"]
+
+
 def test_an_accounts_page_whose_vault_was_moved_ends_as_before(visit, vault):
     """Nobody can tell what the account may see while the approved access isn't there."""
     acme = visit("acme")

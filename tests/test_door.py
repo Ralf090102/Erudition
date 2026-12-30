@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 import ui_world
-from erudition import door, tailscale
+from erudition import dailynote, door, tailscale
 from test_ui_server import _own_doors
 
 SECRET = "s" * 43
@@ -324,6 +324,47 @@ def test_a_vault_that_is_moved_and_put_back_has_its_door_as_before(world):
     moved.rename(world.vault)
     world.host.settle()
     assert world.host.state()["on"] and world.host.state()["address"] == address
+
+
+def _names(vault: Path, named: object) -> Path:
+    (vault / ".erudition").mkdir(parents=True, exist_ok=True)
+    (vault / ".erudition" / door.ADDRESS).write_text(json.dumps({"port": 21600, "vault": named}), encoding="utf-8")
+    return vault
+
+
+def test_only_the_page_of_another_vault_makes_a_vault_a_copy(tmp_path):
+    """Any other folder at the place that the vault names stands where the vault itself was."""
+    first, moved, stray = _names(tmp_path / "first", str(tmp_path / "first")), tmp_path / "moved", tmp_path / "stray"
+    assert door.is_a_copy(_names(moved, str(first))) and not door.is_a_copy(first)
+    (stray / ".erudition").mkdir(parents=True)
+    for named in (str(stray), str(tmp_path / "none"), "C:\\my-vault" if os.name != "nt" else "/mnt/c/my-vault", "first", "", None, 3):
+        assert not door.is_a_copy(_names(moved, named)), named
+    _names(stray, str(tmp_path / "first"))
+    assert not door.is_a_copy(_names(moved, str(stray))), "a folder whose own file names another place is no page's either"
+
+
+def test_a_vault_that_is_reached_by_a_link_is_no_copy_of_itself(tmp_path):
+    vault, link = tmp_path / "vault", tmp_path / "link"
+    vault.mkdir()
+    try:
+        link.symlink_to(vault, target_is_directory=True)
+    except OSError:
+        pytest.skip("this account may not create symlinks")
+    assert not door.is_a_copy(_names(vault, str(link))) and not door.is_a_copy(_names(link, str(vault)))
+
+
+def test_a_copy_stays_one_while_another_program_holds_the_firsts_file(tmp_path, monkeypatch):
+    """Else its server would take over the first vault's page."""
+    first = _names(tmp_path / "first", str(tmp_path / "first"))
+    copy, read = _names(tmp_path / "copy", str(first)), dailynote.json_to_change
+
+    def reads(path: Path, within: float | None = None) -> dict:
+        if path.parent.parent == first:
+            raise dailynote.Held(13, "it can't be read", str(path))
+        return read(path, within)
+
+    monkeypatch.setattr(dailynote, "json_to_change", reads)
+    assert door.is_a_copy(copy)
 
 
 def test_a_file_that_cant_be_written_to_other_machines_turns_nothing_on(world):

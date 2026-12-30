@@ -12,11 +12,14 @@ A vault that isn't at its place is never made again, and whoever wanted to write
   vault goes that way; the rule R10 in `tests/test_code_rules.py` finds a `mkdir(parents=True)` or `makedirs` that isn't
   listed with its reason.
 - The MCP tools answer before anything else that the vault isn't at its place, and what to do.
+- A program that stays (the MCP server, the page's server) remembers the vault's folder from its start. Another folder at
+  that place that has neither the manifest nor git, where the vault had them, isn't the vault.
 - The page says it in place of its content, and never shows a vault that is gone as an empty one.
 - `ui.json` names its vault. The server of a vault's old place ends when the vault is opened at its new one, and its tabs
   come back there.
 - `ui-address.json` names it too, and outlives the server. A copy of a vault gets a server of its own, which first removes
-  what came along with the copy: the first vault's server, logins, door and paired machines. The first one's go on.
+  what came along with the copy: the first vault's server, logins, door and paired machines. The first one's go on. A
+  vault is a copy only of one whose own page names that place; any other folder there stands where the vault was.
 - A work account's page ends while the vault is gone, as in 0.26.0: nobody can tell then what the account may see.
 
 ## The vault moved at every moment
@@ -62,6 +65,28 @@ and all but the README's have a test that was red before:
    stopped the first vault's server.
 
 The line about a refusal that couldn't be logged held the vault's path, which an account could read; it no longer does.
+
+## The second reader
+
+A second fresh reader, on 2026-12-30 before the pull request, found no way in which a note is lost or an account sees more.
+"Ship with fixes":
+
+1. **A moved vault was taken for a copy when any folder stood at its old place**, such as one that a session of an older
+   version made again: its logins, its door and its paired machines were removed, and the server of the old place went on
+   with an empty vault. 0.26.0 doesn't remove them. Cured with a test for an empty folder, Obsidian's and a note, each with
+   the old server running and not: all six were red.
+2. **With a folder at the old place the tools still answered "Written"**, as in 0.26.0. Cured for programs that were open
+   at the move and vaults with a manifest or git; the rest is in the backlog.
+3. **Two kinds of copy begin with the first vault's page**: one whose first vault isn't there at that moment, and one made
+   before the first vault's page had run with this version. A path alone can't tell the first from a move. The README says
+   both.
+4. A linked folder in the vault is made again when its target is gone, as in 0.26.0: backlog.
+5. **Declined:** the inbox can say "Not added" of a line that was added, when the vault goes in the milliseconds between
+   the note and the record of its id. Asked again with the same id, it adds no second one.
+6. **Left open, read and not run:** a vault reached by two mounts with different device numbers counts as a copy of itself.
+   No note is touched, but the page's logins and pairings go. It is rare (one machine, one share, two mounts in use) and
+   stands in the backlog.
+7. Four of the reader's 18 deliberate breaks turned no test red. They do now, as do seven breaks of the new code.
 
 ## The first run
 

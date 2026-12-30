@@ -1335,9 +1335,15 @@ def test_what_hangs_for_good_holds_the_walks_clock_up_only_once(asks, monkeypatc
     now = [0.0]
     with monkeypatch.context() as patched:
         patched.setattr(ground, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=lambda seconds: now.append(now.pop() + seconds)))
-        patched.setattr(asks, "_asks", lambda what: ["what waits for a file"])
+        says = ["what waits for a file"]
+        patched.setattr(asks, "_asks", lambda what: list(says))
         asks.pass_time(5)
-    assert 6 <= now[0] < 6.1 and asks.elapsed == 5
+        assert 6 <= now[0] < 6.1 and asks.elapsed == 5
+        says.clear()
+        asks.pass_time(1)
+        says.append("what waits for a file")
+        asks.pass_time(5)
+    assert 12 <= now[0] < 12.2 and asks.elapsed == 11, "what waits after a hang that ended is waited for again"
 
 
 @forks

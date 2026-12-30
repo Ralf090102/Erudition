@@ -66,7 +66,7 @@ from erudition import syncing, themes
 from erudition import threadgroups, threadpage, updates
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, from_machine
-from erudition.dailynote import WORKDIR, Held, VaultGone, ensure_workdir, json_to_change, read_json, write_atomic
+from erudition.dailynote import WORKDIR, Held, Place, VaultGone, ensure_workdir, json_to_change, read_json, write_atomic
 from erudition.door import ID_DIGITS, hash_of, proof, same, write_private
 from erudition.git_utils import commit_write
 from erudition.manifest import ManifestError, host_key
@@ -1490,6 +1490,7 @@ class Server(_Listener):
         self.busy, self.idle = 0, threading.Condition()
         super().__init__(Handler, self, ports)
         self.config, self.limits, self.started_as = config, limits, started_as
+        self.place = Place(config.vault_path, config.manifest_path)
         self.locks = access.LockCache(config.vault_path)
         self.session = Session(limits, LoginFile(config.vault_path / WORKDIR / LOGINS), background, self.server_port, may_visit=self._may_visit)
         self.revoked: dict[str, str] = {}
@@ -2740,8 +2741,9 @@ class Handler(BaseHTTPRequestHandler):
             self.change = None
 
     def _needs_the_vault(self) -> None:
-        """A vault that was moved would show as an empty one."""
-        if not os.path.isdir(self.server.config.vault_path):
+        """A vault that was moved would show as an empty one, and what is
+        typed would go into a folder at its old place."""
+        if self.server.place.is_left():
             raise Refused(503, _VAULT_GONE, "vault")
 
     def _asked(self, path: str, view: AccountView | None) -> None:
@@ -3016,11 +3018,12 @@ def _print_stats(vault: Path, limits: Limits) -> int:
     return 1 if found is None else 0
 
 
-def _is_of_a_place_left(state: dict[str, Any]) -> bool:
+def _is_of_a_place_left(state: dict[str, Any], vault: Path) -> bool:
     """Whether the server that `state` is of has its vault no more: it was
-    moved. One in WSL names it by a path that says nothing here."""
+    moved, and is `vault` now. One in WSL names it by a path that says nothing
+    here."""
     named = state.get("vault")
-    return isinstance(named, str) and Path(named).is_absolute() and not os.path.isdir(named)
+    return isinstance(named, str) and Path(named).is_absolute() and not access.same_folder(Path(named), vault)
 
 
 def _running(path: Path, limits: Limits, opened_by: str = "") -> dict[str, Any] | None:
@@ -3034,7 +3037,7 @@ def _running(path: Path, limits: Limits, opened_by: str = "") -> dict[str, Any] 
     if state is None:
         return None
     is_taken_over = opened_by == access.PERSONAL != state.get("account")
-    if _is_of_a_place_left(state) or is_taken_over or (state.get("version"), state.get("protocol")) != (erudition.__version__, PROTOCOL):
+    if _is_of_a_place_left(state, path.parent.parent) or is_taken_over or (state.get("version"), state.get("protocol")) != (erudition.__version__, PROTOCOL):
         if _is_held(state["port"]):
             _ask(state, "stop", limits.probe, {})
         return None

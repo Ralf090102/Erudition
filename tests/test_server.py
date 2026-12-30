@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import datetime
 import os
+import shutil
 import subprocess
 import sys
 
@@ -924,6 +925,47 @@ def test_a_tool_says_that_the_vault_was_moved_and_makes_none(server, vault_path,
     assert not vault_path.exists() and [p.name for p in elsewhere.iterdir()] == ["Oven.md"]
     elsewhere.rename(vault_path)
     assert "warm" in server.read_note("Oven.md")
+
+
+SIGNS = {"a manifest": "System/machines.toml", "git": ".git/HEAD"}
+
+
+@pytest.mark.parametrize("left", ["", ".obsidian/workspace.json", "Oven.md"], ids=["an empty folder", "obsidian's", "a note"])
+@pytest.mark.parametrize("sign", SIGNS)
+def test_a_tool_writes_into_no_folder_that_stands_at_a_moved_vaults_place(reload_server, vault_path, left, sign):
+    """A program that knew the old path made one, or a disk isn't connected and the folder that it hangs in is empty."""
+    def write(name: str) -> None:
+        (vault_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (vault_path / name).write_text("", encoding="utf-8")
+
+    write(SIGNS[sign])
+    server, elsewhere = reload_server(), vault_path.with_name("elsewhere")
+    vault_path.rename(elsewhere)
+    vault_path.mkdir()
+    if left:
+        write(left)
+    there = sorted(vault_path.rglob("*"))
+    for tool, args in CALLS.items():
+        assert getattr(server, tool)(*args).startswith("Nothing was read or written: the vault isn't at its place."), tool
+    assert sorted(vault_path.rglob("*")) == there
+    vault_path.rename(vault_path.with_name("stray"))
+    elsewhere.rename(vault_path)
+    assert server.write_note("Beds.md", "3 m").startswith("Written")
+
+
+def test_a_vault_that_was_made_anew_or_lost_its_manifest_is_at_its_place(reload_server, vault_path):
+    """A clone in place of the folder is the vault, and so is the folder itself, whatever a person deletes there."""
+    manifest = vault_path / "System/machines.toml"
+    manifest.parent.mkdir()
+    manifest.write_text("", encoding="utf-8")
+    server = reload_server()
+    shutil.copytree(vault_path, vault_path.with_name("clone"))
+    vault_path.rename(vault_path.with_name("old"))
+    vault_path.with_name("clone").rename(vault_path)
+    assert server.write_note("Beds.md", "3 m").startswith("Written")
+    server = reload_server()
+    manifest.unlink()
+    assert server.write_note("Oven.md", "warm").startswith("Written")
 
 
 def test_a_tool_whose_vault_goes_meanwhile_says_that_it_wasnt_finished(server, vault_path, monkeypatch):

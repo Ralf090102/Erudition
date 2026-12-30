@@ -564,6 +564,30 @@ def test_a_vault_that_was_moved_while_no_server_ran_keeps_its_page(start, vault,
     assert new.port == old.port and new.home()
 
 
+@pytest.mark.parametrize("runs", [True, False], ids=["its server runs", "no server"])
+@pytest.mark.parametrize("left", ["", ".obsidian/workspace.json", "01-Projects/Oven.md"], ids=["an empty folder", "obsidian's", "a note"])
+def test_a_moved_vault_is_no_copy_of_what_stands_at_its_old_place(start, vault, tmp_path, left, runs):
+    """A program that was open made a folder there again. The vault was taken for a copy of it: its logins and paired
+    machines were removed, and the server of the old place went on with an empty vault."""
+    old, moved = start().login(), tmp_path / "elsewhere"
+    ui_world.write(vault, f".erudition/{door.PAIRED}", json.dumps({"desk-pc": "s" * 43}))
+    if not runs:
+        quits(old, vault)
+    vault.rename(moved)
+    ui_world.write(moved, f".erudition/{door.SWITCH}", json.dumps({**SWITCHED_ON, "on": False}))
+    vault.mkdir()
+    if left:
+        ui_world.write(vault, left, "{}\n")
+    new = start(env=beside(moved)).login()
+    if runs:
+        assert old.ends() == 0
+    assert new.port == old.port and state(moved)["pid"] == new.pid
+    machines = json.loads(new.ask("POST", "/api/machines/state", {})[1])
+    assert len(machines["paired"]) == 1 and door.paired_with(moved) == {"desk-pc"}
+    new.key = old.key
+    new.home()
+
+
 @EITHER_WAY
 def test_a_copy_of_a_vault_gets_a_server_of_its_own_beside_the_firsts(start, vault, tmp_path):
     """A copy names the server of the vault that it was made from."""
@@ -599,11 +623,32 @@ def test_a_copy_of_a_vault_begins_without_the_firsts_logins_and_machines(start, 
     machines = json.loads(second.ask("POST", "/api/machines/state", {})[1])
     assert machines["on"] is False and machines["paired"] == []
     assert door.paired_with(copy) == frozenset() and door.paired_with(vault) == {"garden-pc"}
-    assert used_logins(vault)
+    firsts, seconds = ({entry["hash"] for entry in used_logins(place)} for place in (vault, copy))
+    assert firsts and seconds and not firsts & seconds
     quits(second, copy)
     third = start(env=beside(copy)).ready()
     third.key = own
     third.home()
+
+
+def test_a_copy_whose_start_was_stopped_halfway_is_still_known_for_one(vault, tmp_path, monkeypatch):
+    """The file that says whose the others are goes last."""
+    copy, unlink, went = tmp_path / "copy", Path.unlink, []
+    names = (ui.STATE, ui.LOGINS, door.SWITCH, door.PAIRED, door.ADDRESS)
+    for place in (vault, copy):
+        for name in names:
+            ui_world.write(place, f".erudition/{name}", json.dumps({"vault": str(vault)}))
+
+    def goes(path: Path, missing_ok: bool = False) -> None:
+        assert door.is_a_copy(copy), f"stopped after {went}"
+        unlink(path, missing_ok=missing_ok)
+        went.append(path.name)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "unlink", goes)
+        ui._begin_as_a_copy(copy)
+    assert sorted(went) == sorted(names) and list((copy / ".erudition").glob("ui*")) == []
+    assert all((vault / ".erudition" / name).exists() for name in names)
 
 
 def test_the_first_page_of_a_copy_waits_for_no_port_of_the_firsts(start, vault, tmp_path):
