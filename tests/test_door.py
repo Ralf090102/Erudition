@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import datetime as dt
+import errno
 import itertools
 import json
 import os
@@ -341,6 +342,35 @@ def test_only_the_page_of_another_vault_makes_a_vault_a_copy(tmp_path):
         assert not door.is_a_copy(_names(moved, named)), named
     _names(stray, str(tmp_path / "first"))
     assert not door.is_a_copy(_names(moved, str(stray))), "a folder whose own file names another place is no page's either"
+
+
+@pytest.mark.parametrize("stands", ["a file", "a closed folder", "a folder in a closed one", "a folder that fails"])
+def test_a_vault_whose_old_place_cant_be_looked_into_is_no_copy(tmp_path, monkeypatch, request, stands):
+    """A file with the vault's old name kept the page from opening at the new place, and a folder that was another
+    person's cost it the logins and the paired machines. A mount whose server is gone fails in ways of its own."""
+    moved, old = tmp_path / "moved", tmp_path / "home/vault"
+    old.parent.mkdir()
+    _names(moved, str(old))
+    if stands == "a file":
+        old.write_text("", encoding="utf-8")
+    elif stands == "a folder that fails":
+        _names(old, str(old))
+        read = dailynote.bytes_in
+
+        def reads(path: Path, within: float | None = None) -> bytes:
+            if path.is_relative_to(old):
+                raise OSError(errno.EIO, "Input/output error", str(path))
+            return read(path, within)
+
+        monkeypatch.setattr(dailynote, "bytes_in", reads)
+    else:
+        if os.name == "nt" or os.geteuid() == 0:
+            pytest.skip("no folder is closed to this account by its mode")
+        _names(old, str(old))
+        closed = old if stands == "a closed folder" else old.parent
+        closed.chmod(0)
+        request.addfinalizer(lambda: closed.chmod(0o700))
+    assert not door.is_a_copy(moved)
 
 
 def test_a_vault_that_is_reached_by_a_link_is_no_copy_of_itself(tmp_path):

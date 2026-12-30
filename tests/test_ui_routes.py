@@ -349,6 +349,18 @@ def test_a_page_shows_no_other_folder_in_place_of_its_vault(visit, vault):
     assert server.home()["rail"]["projects"]
 
 
+def test_the_page_knows_its_vault_by_the_manifest_that_the_config_names(visit, vault, tmp_path):
+    ui_world.write(tmp_path / "home", ".config/erudition/erudition.toml", 'manifest_path = "machines.toml"\n')
+    (vault / DEFAULT_MANIFEST_PATH).rename(vault / "machines.toml")
+    (vault / ".git").rename(tmp_path / "git")
+    server = visit()
+    assert server.home()["rail"]["projects"]
+    vault.rename(vault.with_name("elsewhere"))
+    vault.mkdir()
+    status, said = server.ask("GET", "/api/home")[:2]
+    assert (status, json.loads(said)["reason"]) == (503, "vault")
+
+
 def test_an_accounts_page_whose_vault_was_moved_ends_as_before(visit, vault):
     """Nobody can tell what the account may see while the approved access isn't there."""
     acme = visit("acme")
