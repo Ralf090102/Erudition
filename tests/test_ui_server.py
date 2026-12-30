@@ -413,7 +413,6 @@ def test_a_server_begins_without_asking_for_its_name(vault, monkeypatch, make):
     make().server_close()
 
 
-
 def test_the_server_listens_on_loopback_only(vault):
     server = ui.Server(ui_world.config(), ui.Limits(), ("true",))
     try:

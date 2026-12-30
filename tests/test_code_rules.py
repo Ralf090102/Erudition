@@ -22,7 +22,8 @@ a folder in the vault: whoever makes one together with those above it makes the
 vault too, so what was written to one that a person had moved lay in a new folder
 at its old place, told as saved (v23). R11 reads `tests/` and `scripts/` too: a
 server of `http.server` asks the network for the name of its address as it begins,
-which took 35 s for each on GitHub's Macs, where nobody answers that (v23).
+and the first of a process waited 35 s for that on GitHub's Macs, where nobody
+answers it (v23).
 
 A failure names the rule, file:line and the fix.
 """
@@ -360,12 +361,21 @@ def r10_no_vault_anew(modules: list[tuple[str, ast.Module]]) -> list[str]:
     return problems
 
 
+ASKS_FOR_ITS_NAME = re.compile(r"(Threading)?HTTPS?Server|WSGIServer")
+
+
 def r11_no_server_asks_for_its_name(modules: list[tuple[str, ast.Module]]) -> list[str]:
+    """A class with a `server_bind` of its own may derive from such a server, but that method may not pass the question on."""
     problems = []
     for name, tree in modules:
         own = {id(base) for made in ast.walk(tree) if isinstance(made, ast.ClassDef) and any(getattr(part, "name", None) == "server_bind" for part in made.body) for base in made.bases}
-        problems += [f"R11 {name}:{node.lineno}: Python's HTTP server asks the network for its name as it begins; use ui_world.LocalServer, or give the class a server_bind of its own"
-                     for node in ast.walk(tree) if re.fullmatch(r"(Threading)?HTTPS?Server", getattr(node, "attr", getattr(node, "id", ""))) and id(node) not in own]
+        for node in ast.walk(tree):
+            is_one = ASKS_FOR_ITS_NAME.fullmatch(getattr(node, "attr", getattr(node, "id", ""))) and id(node) not in own
+            is_renamed = isinstance(node, ast.alias) and node.asname and ASKS_FOR_ITS_NAME.fullmatch(node.name)
+            passes_it_on = isinstance(node, ast.Attribute) and node.attr == "server_bind" and isinstance(node.value, ast.Call) and getattr(node.value.func, "id", None) == "super"
+            if is_one or is_renamed or passes_it_on:
+                problems.append(f"R11 {name}:{node.lineno}: Python's HTTP server asks the network for its name as it begins; use ui_world.LocalServer, "
+                                "or give the class a server_bind that calls socketserver.TCPServer's")
     return problems
 
 
@@ -876,7 +886,10 @@ def test_r10_flags_a_folder_that_is_made_with_those_above_it():
 
 def test_r11_flags_a_server_that_asks_for_its_name():
     for made in ('server = ThreadingHTTPServer(("127.0.0.1", 0), Answers)', 'server = http.server.HTTPServer(("127.0.0.1", 0), Answers)',
-                 "class Model(ThreadingHTTPServer):\n    daemon_threads = True", "class Model(http.server.ThreadingHTTPSServer):\n    pass"):
+                 "class Model(ThreadingHTTPServer):\n    daemon_threads = True", "class Model(http.server.ThreadingHTTPSServer):\n    pass",
+                 "class Model(ThreadingHTTPServer):\n    def server_bind(self):\n        self.socket.setsockopt(1, 2, 3)\n        super().server_bind()",
+                 "class Model(HTTPServer):\n    def server_bind(self):\n        HTTPServer.server_bind(self)", "from http.server import ThreadingHTTPServer as Web",
+                 "server = WSGIServer(('127.0.0.1', 0), Answers)"):
         assert len(r11_no_server_asks_for_its_name(_parsed(f"{made}\n"))) == 1, made
     for made in ("class Quick(ThreadingHTTPServer):\n    def server_bind(self):\n        TCPServer.server_bind(self)", 'server = Quick(("127.0.0.1", 0), Answers)',
                  "from http.server import ThreadingHTTPServer"):
