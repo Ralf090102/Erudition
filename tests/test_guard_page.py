@@ -430,9 +430,10 @@ def test_bash_agrees_no_login_is_read(shell_world, read, folder, where, name, cu
 
 # --- the page on other machines (v22/01) ------------------------------------------------------
 
-DOORS_FILES = ("ui-machines.json", "ui-paired.json")
-"""Who may open this machine's page, and what opens another's: kept from an
-account as the two files of the page's logins are."""
+DOORS_FILES = ("ui-machines.json", "ui-paired.json", "ui-address.json")
+"""Who may open this machine's page, what opens another's, and which vault these
+files are of (a page that finds another one there forgets them all): kept from
+an account as the two files of the page's logins are."""
 
 
 def _of_the_door(commands: list[str]) -> list[str]:
@@ -441,10 +442,10 @@ def _of_the_door(commands: list[str]) -> list[str]:
     return [command.replace("ui-logins.json", file).replace("ui.json", file) for file in DOORS_FILES for command in named]
 
 
-@pytest.mark.parametrize("command", [*_of_the_door(THE_PAGES_FILES), *(f"cat <vault>/.erudition/{name}" for name in ("ui-m*", "ui-[p]aired.json", "UI-Paired.JSON"))])
+@pytest.mark.parametrize("command", [*_of_the_door(THE_PAGES_FILES), *(f"cat <vault>/.erudition/{name}" for name in ("ui-m*", "ui-[p]aired.json", "UI-Paired.JSON", "ui-add*", "UI-Address.json"))])
 def test_opening_the_doors_files_is_refused(world, capsys, command):
     code, err = _run(world, capsys, command)
-    assert code == 2 and "hold the page's logins" in err and "ui-paired.json" in err, err
+    assert code == 2 and "hold the page's logins" in err and "ui-paired.json" in err and "ui-address.json" in err, err
 
 
 @pytest.mark.parametrize("command", [command for command in _of_the_door(RUNS) if "erudition ui" not in command])
