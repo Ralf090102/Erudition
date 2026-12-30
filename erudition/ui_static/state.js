@@ -24,10 +24,10 @@ export const onDraw = (draw, soon, load) => { [drawer, sooner, loader] = [draw, 
 export const draw = () => drawer();
 export const drawSoon = () => sooner();
 export const reload = refresh => loader(refresh);
-/* The tab was hidden and is shown. T3 Code tells a tab for ten seconds that it
-   is visible and has the focus whenever the page got another title or address,
-   or was loaded, though it said `visible` all along and nobody looks at it:
-   only what was hidden before is shown now. */
+/* The tab was hidden and is shown. T3 Code says to a tab that nobody looks at
+   that it is visible, which it said all along, and lends it the focus: for ten
+   seconds when the page got another title or address or was loaded, and while
+   an agent works in it. So only what was hidden before is shown now. */
 const shown = [];
 export const onShown = then => { shown.push(then); };
 let wasVisible = document.visibilityState === "visible";

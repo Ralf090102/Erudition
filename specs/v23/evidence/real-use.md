@@ -51,7 +51,7 @@ In bare starts, the only number that a busy machine leaves comparable, the guard
 |---|---|---|---|---|
 | 20:49, three minutes after its start | 52.1% | 17.2 | | 16.0 |
 | 20:57, twelve minutes after it | 64.5% | 12.1 | | 15.3 |
-| 21:11 to 21:14, all tabs quiet | 3 to 13%, mostly 7 to 10 | 3.1 | 16 | 1.4 |
+| 21:11 to 21:14, all tabs quiet (18 looks of ten seconds, 3 to 13%) | 7.7% | 2.2 | 15.3 | 1.1 |
 
 Quiet tabs meet the plan's 12%. But they don't stay quiet. Between 21:01 and 22:36 all of them woke six times, at 21:01, 21:39, 21:58, 22:03, 22:24 and 22:31, and each time stayed awake for five minutes. Nobody had touched the Mac since 20:58. At each waking every tab pinged and loaded its view again, and pinged once more ten seconds later.
 
@@ -64,7 +64,7 @@ Quiet tabs meet the plan's 12%. But they don't stay quiet. Between 21:01 and 22:
 | a reload | the same |
 | the same title again, another text, a request | nothing |
 
-It was `visible` before and after each of them, and the events are trusted ones. Erudition's title holds how many things wait for the person, so when that number changes, every open page changes its title at one moment, T3 Code gives each the focus for ten seconds, and `live.js` takes both events for a person's. 10's look at a hidden tab (2026-12-29) missed it: it watched a page that wasn't logged in, whose title never changes.
+It was `visible` before and after each of them, and the events are trusted ones. Erudition's title holds how many things wait for the person, so when that number changes, every open page changes its title at one moment, T3 Code gives each the focus for ten seconds, and `live.js` takes both events for a person's. 10's look at a hidden tab (2026-12-29) missed it: it watched a page that wasn't logged in, whose title never changes. It said even then that it had the focus all the time: T3 Code's program, read afterwards, also lends it to a tab for as long as an agent works in it.
 
 **The cure:** a tab counts as shown only when it was hidden before, and a focus makes a quiet page ask once and leaves it quiet. Played in T3 Code on 2026-12-30 with a tab of 0.26.1 and one of the cure side by side, both never shown, no agent at them, on built vaults, with one minute in place of the five. The number of waiting things changed twice:
 
@@ -75,3 +75,5 @@ It was `visible` before and after each of them, and the events are trusted ones.
 | until it was quiet again | 70 seconds | it stayed quiet |
 
 What it doesn't cover: a page that is loaded anew still counts as touched for five minutes, and so does one that a person moves the pointer over in passing.
+
+**What else changes with it:** a tab on Home or the Log counted as visited at each of those events, so lines lost their "new" with nobody there. That ends. In return a Home that stays open in T3 Code counts a visit only when it is opened, loaded or refreshed, and its lines stay "new" for longer. All of this was measured with tabs that were never shown: what T3 Code says to a tab when a person opens its thread isn't known.

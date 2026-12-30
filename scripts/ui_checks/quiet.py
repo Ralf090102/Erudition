@@ -1,8 +1,8 @@
 """The checks of a page that nobody has touched for five minutes (v23/10): how seldom it asks, what makes it ask as before,
 and that it shows no more than one that is used.
 
-Five minutes pass on the page's clock alone; the server's goes on by itself. Headless Chromium hides no tab, so that a tab
-which becomes visible counts as touched stands in no check.
+Five minutes pass on the page's clock alone; the server's goes on by itself. Headless Chromium hides no tab, so a script says
+that one is hidden or shown, and `AS_THE_BROWSERS` hands that to the page as an event of the browser's own.
 
 Run by scripts/ui_check.py, which gives every name used here."""
 
@@ -158,6 +158,9 @@ def asks_once(page: Page) -> None:
 
 
 SAYS_VISIBLE = "document.dispatchEvent(new Event('visibilitychange'))"
+AS_THE_BROWSERS = """() => { const real = document.addEventListener.bind(document);
+  document.addEventListener = (what, then, how) => real(what, what === 'visibilitychange' ? () => then({isTrusted: true, target: document}) : then, how); }"""
+"""Every `visibilitychange` that a script sends reaches the page as a trusted one, as T3 Code's do."""
 
 
 @contextmanager
@@ -168,7 +171,7 @@ def behind_another_window(s: Site) -> Iterator[tuple[Page, CDPSession]]:
     try:
         context = browser.new_context()
         context.clock.install(time=ui_world.NOW)
-        context.add_init_script(f"({ANSWERS_HANDLED})()")
+        context.add_init_script(f"({ANSWERS_HANDLED})(); ({AS_THE_BROWSERS})()")
         page = context.new_page()
         page.goto(s.new_link())
         cdp = context.new_cdp_session(page)
@@ -191,10 +194,18 @@ def check_a_window_that_comes_to_the_front_asks_once_and_a_touch_wakes_it(site: 
         asks_at_once(page)
 
 
+def check_a_quiet_tab_that_was_hidden_wakes_when_it_is_shown(site: Callable[..., Site]) -> None:
+    with behind_another_window(site(shop, page_world)) as (page, _):
+        set_seen(page, False)
+        page.wait_for_timeout(300)
+        assert not asked(page)
+        set_seen(page, True)
+        asks_at_once(page)
+
+
 def check_a_focus_that_a_program_lends_the_page_leaves_it_quiet(site: Callable[..., Site]) -> None:
     """T3 Code does so for ten seconds whenever a page gets another title or address: the page is told that it is visible,
-    which it was, and that it has the focus. Here Chromium lends the focus; that it says "visible" as well, as T3 Code's
-    does, it can't be brought to, so a script says it, which `touched` never takes for a person."""
+    which it was, and that it has the focus. Here Chromium lends the focus, and a script says "visible"."""
     with behind_another_window(site(shop, page_world)) as (page, cdp):
         page.evaluate("() => { window.got = []; for (const what of ['focus', 'blur']) addEventListener(what, event => got.push([what, event.isTrusted])); }")
         page.evaluate(SAYS_VISIBLE)

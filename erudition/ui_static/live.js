@@ -82,17 +82,17 @@ export function askNow() {
 
 /* A page that nobody has touched for five minutes is quiet. It can't tell in
    another way that nobody sees it: T3 Code says of a tab that isn't on the
-   screen that it is visible and has the focus. A quiet page asks at the
-   quarters of the clock's minute, so that all of a machine do it at one moment
-   and share what the server finds. In between it asks once a second whether
-   its login still stands, since another account's session can start in its
-   thread. What a person began here and what isn't finished counts as use, and
-   so does what is shown while the account may see something else by now; what a
-   script did doesn't. A browser says that a resting pointer moved when
-   the page did so below it, and that an element has the focus. That the window
-   has it makes a quiet page ask once and leaves it quiet: T3 Code lends it to
-   every tab whose title changes, and whoever comes back to one moves
-   the pointer, presses or scrolls next. */
+   screen that it is visible. A quiet page asks at the quarters of the clock's
+   minute, so that all of a machine do it at one moment and share what the
+   server finds. In between it asks once a second whether its login still
+   stands, since another account's session can start in its thread. What a
+   person began here and what isn't finished counts as use, and so does what is
+   shown while the account may see something else by now; what a script did
+   doesn't. A browser says that a resting pointer moved when the page did so
+   below it, and that an element has the focus. That the window has it makes a
+   quiet page ask once and leaves it quiet: T3 Code lends it to tabs that nobody
+   sees (state.js), and whoever comes back to one moves the pointer, presses or
+   scrolls next. */
 let touchedAt = performance.now(), askedIn = null, pointerAt = "";
 const isQuiet = () => performance.now() - touchedAt >= QUIET_AFTER_MS;
 const quarter = () => Math.floor(Date.now() / QUIET_EVERY_MS);
