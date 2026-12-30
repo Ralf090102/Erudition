@@ -1244,17 +1244,26 @@ def test_with_its_last_page_closed_it_starts_no_process_and_opens_no_transcript(
     """T3 Code is asked twenty times a second while a page asks, and not once
     after the last one closed: a minute at the real pace is a quarter of a
     second here, and this waits three, once the sync that the login asked for
-    is done. The `t3` stands in for T3 Code's."""
+    is done. No thread gets quiet, else T3 Code would be asked nothing more
+    for that reason, as on a Mac that took five seconds for the twenty visits. The `t3` stands in for T3 Code's."""
     folder = tmp_path / "pages"
     folder.mkdir()
     vault, watched = page_world.build(folder, monkeypatch), tmp_path / "watched.txt"
     monkeypatch.setenv("UI_WATCHED", str(watched))
     monkeypatch.setenv("UI_WORLD_CLOCK", "1")
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join((str(Path(__file__).parent), os.environ.get("PYTHONPATH", ""))))
-    server = in_background(start, vault, t3_every=0.05, split_again=0.2)
+    server = in_background(start, vault, t3_every=0.05, t3_settles=3600, t3_lists=0.05, t3_lists_far=0.05, split_again=0.2)
 
     def did() -> list[str]:
         return watched.read_text(encoding="utf-8", errors="replace").splitlines()
+
+    def asked_about_threads() -> int:
+        return len(list((folder / "bin/t3-shown").iterdir()))
+
+    def is_all_done() -> bool:
+        """What a login begins: the sync, and the count of what each thread's context holds."""
+        sync, threads = server.home()["sync"], json.loads(server.ask("POST", "/api/active", {})[1])["threads"]
+        return sync is not None and sync["state"] != "syncing" and all(row["groups"] for row in threads)
 
     for _ in range(20):
         server.ask("POST", "/api/ping", {"page": "a"})
@@ -1262,6 +1271,7 @@ def test_with_its_last_page_closed_it_starts_no_process_and_opens_no_transcript(
     # platform: Windows' Popen names no program apart from the whole command line
     assert any(re.match(r"subprocess\.Popen .*[\\/]t3(\.cmd)?\b", line) for line in did()), did()[:5]
     assert any(line.startswith("open") for line in did())
+    ui_world.until(is_all_done)
     server.ask("POST", "/api/bye", {"page": "a"})
     before = -1
     for _ in range(10):
@@ -1270,9 +1280,9 @@ def test_with_its_last_page_closed_it_starts_no_process_and_opens_no_transcript(
             break
         before = len(did())
     assert is_up(server, 3) and did()[before:] == []
+    asked = asked_about_threads()
     server.home()
-    time.sleep(0.5)
-    assert len(did()) > before, "a page that asks again is told of its threads again"
+    ui_world.until(lambda: asked_about_threads() > asked)  # a page that asks again is told of its threads again
 
 
 def test_a_page_without_a_login_keeps_nothing_running(start):
