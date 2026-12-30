@@ -518,6 +518,7 @@ def test_a_note_the_account_may_not_read_and_one_that_is_no_project(vault):
 # --- this repo's own --------------------------------------------------------------------
 
 
+@pytest.mark.texts
 def test_this_repos_own_specs():
     here = Path(__file__).resolve().parent.parent
     found = versions(here)

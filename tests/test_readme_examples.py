@@ -14,6 +14,9 @@ import textwrap
 import tomllib
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.texts
 
 ROOT = Path(__file__).resolve().parent.parent
 

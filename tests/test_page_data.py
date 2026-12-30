@@ -1193,6 +1193,7 @@ def examples() -> dict[str, object]:
     }
 
 
+@pytest.mark.texts
 def test_each_example_in_the_shapes_file_comes_from_the_fixtures():
     """`PAGE_FIXTURES=write` writes them in, after the fixtures."""
     text = SHAPES.read_text(encoding="utf-8")
