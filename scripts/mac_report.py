@@ -4,7 +4,7 @@
   mac_report.py --repo <owner>/<name> --run <the number of the run that it is a job of>
 
   red     opens an issue with the names of the failed tests, the version and a link. While one is open, it comments there.
-  green   closes the open issue and names the run, unless that issue tells of a later one.
+  green   closes the open issue and names the run, unless that issue tells of a later run, or of a commit that isn't in this one.
   neither GitHub only lost a Mac, or somebody ended the run: nobody is told, since it says nothing of a test.
 
 The issue is public, so of the run's own text it holds nothing but the names of tests, and only what looks like one. A part
@@ -12,7 +12,8 @@ that failed without naming a test (an install, the upgrade, one that ran out of 
 
 It knows its own issue by the title and by who opened it. A run may be told of twice, by a second attempt or by this job
 alone: what stands there already isn't written again. What can't be read or written ends the job with 1, and
-the next attempt goes on from what stands there."""
+the next attempt goes on from what stands there. Once it knows that the run was red, it tells so without the details that it
+can't read. A red run that ends after a later commit's green one opens an issue too, which the next green run closes."""
 
 import argparse
 import base64
@@ -30,6 +31,7 @@ from typing import Any, NamedTuple
 GH = ["gh"]
 TRIES = (2, 10, None)
 """The pauses after a question to GitHub that got no answer. The last one is asked no more."""
+PATIENCE = 60
 UNREADABLE = (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError, AttributeError, zipfile.BadZipFile)
 
 TITLE, US = "The tests are red on macOS", "github-actions[bot]"
@@ -82,10 +84,13 @@ def gh(path: str, method: str = "GET", fields: dict[str, Any] | None = None) -> 
     more = ["--input", "-"] if fields is not None else ["--silent"] if path.endswith("/logs") else []
     given = json.dumps(fields).encode() if fields is not None else b""
     for pause in TRIES if method == "GET" else (None,):
-        done = subprocess.run([*GH, "api", "--method", method, path, *more], capture_output=True, input=given, timeout=60, check=False)
-        if not done.returncode:
-            return done.stdout
-        said = done.stderr.decode("utf-8", "replace").strip() or f"gh ended with {done.returncode}"
+        try:
+            done = subprocess.run([*GH, "api", "--method", method, path, *more], capture_output=True, input=given, timeout=PATIENCE, check=False)
+            if not done.returncode:
+                return done.stdout
+            said = done.stderr.decode("utf-8", "replace").strip() or f"gh ended with {done.returncode}"
+        except subprocess.TimeoutExpired:
+            said = f"no answer within {PATIENCE} s"
         if "HTTP 404" in said:
             raise NotThere(said)
         if pause:
@@ -107,21 +112,32 @@ class Repo:
         return f"https://github.com/{self.name}/actions/runs/{run}"
 
     def is_lost(self, job: Job) -> bool:
-        """GitHub lost the machine, by the three signs of `CLAUDE.md`."""
+        """GitHub lost the machine, by the three signs of `CLAUDE.md`. What GitHub doesn't tell is no sign."""
         if job.ended != "cancelled" or job.steps and None not in job.steps:
             return False
         try:
             self.ask(f"repos/{self.name}/actions/jobs/{job.number}/logs")
         except NotThere:
             return True
+        except OSError:
+            pass
         return False
 
+    def jobs(self, run: int) -> list[Job]:
+        """GitHub's list can lag behind what has ended, and is asked for again."""
+        for pause in TRIES:
+            listed = [one for one in self.get(f"actions/runs/{run}/jobs?filter=latest&per_page=100")["jobs"] if one["name"].startswith(OURS)]
+            if pause is None or all(one["conclusion"] for one in listed):
+                break
+            time.sleep(pause)
+        return [Job.of(one) for one in listed]
+
     def judged(self, run: int) -> Run:
-        jobs = [Job.of(one) for one in self.get(f"actions/runs/{run}/jobs?filter=latest&per_page=100")["jobs"] if one["name"].startswith(OURS)]
+        jobs = self.jobs(run)
         if not jobs:
             return Run(of_nobody="It tested nothing.")
         [summary] = [job for job in jobs if job.name == SUMMARY]
-        if summary.ended == "cancelled" and not summary.steps:
+        if summary.ended == "cancelled" and not summary.steps and not any(job.ended == "failure" for job in jobs):
             return Run(of_nobody="Somebody ended the run.")
         wrong = [job for job in jobs if job is not summary and job.ended not in ("success", "skipped")]
         lost = [job for job in wrong if self.is_lost(job)]
@@ -135,19 +151,25 @@ class Repo:
             return set()
         name = f"shard-macOS-{part[1]}-{part[2]}"
         listed = self.get(f"actions/runs/{run}/artifacts?name={name}&per_page=100")["artifacts"]
-        own = [one for one in listed if one["name"] == name and one["created_at"] >= job.began_at]
+        own = [one for one in listed if one["created_at"] >= job.began_at]
         if not own:
             return set()
         last = max(own, key=lambda one: one["created_at"])
         with zipfile.ZipFile(io.BytesIO(self.ask(f"repos/{self.name}/actions/artifacts/{last['id']}/zip"))) as archive:
             return failed_tests(archive.read("shard.jsonl").decode("utf-8", "replace")) if "shard.jsonl" in archive.namelist() else set()
 
+    def head_of(self, run: int) -> str:
+        return str(self.get(f"actions/runs/{run}")["head_sha"])
+
     def version(self, commit: str) -> str:
-        said = base64.b64decode(self.get(f"contents/erudition/__init__.py?ref={commit}")["content"]).decode("utf-8")
-        found = VERSION.search(said)
-        if not found:
-            raise ValueError("no version in erudition/__init__.py")
-        return f"version {found[1]} at {commit[:8]}"
+        try:
+            found = VERSION.search(base64.b64decode(self.get(f"contents/erudition/__init__.py?ref={commit}")["content"]).decode("utf-8"))
+        except UNREADABLE:
+            found = None
+        return f"version {found[1]} at {commit[:8]}" if found else commit[:8]
+
+    def is_in(self, commit: str, later: str) -> bool:
+        return self.get(f"compare/{commit}...{later}?per_page=1")["status"] in ("identical", "ahead")
 
     def open_issue(self) -> dict[str, Any] | None:
         listed = self.get("issues?state=open&creator=github-actions%5Bbot%5D&per_page=100")
@@ -191,13 +213,18 @@ def shown(test: str) -> str | None:
 
 
 def body_of(repo: Repo, run: int, judged: Run, version: str) -> str:
-    failed = {job: repo.failed_in(run, job) for job in judged.red}
+    failed, unread = dict.fromkeys(judged.red, set[str]()), set()
+    for job in judged.red:
+        try:
+            failed[job] = repo.failed_in(run, job)
+        except UNREADABLE:
+            unread.add(job)
     names = [shown(test) for test in set().union(*failed.values())]
     known = sorted({name for name in names if name})
     lines = [f"- `{name}`" for name in known[:NAMED]]
     lines += [f"- and {len(known) - NAMED} more"] if len(known) > NAMED else []
     lines += [f"- and {names.count(None)} whose names don't look like a test's"] if None in names else []
-    without = "; ".join(job.part() for job, tests in failed.items() if not tests)
+    without = "; ".join(job.part() + (", whose log can't be read" if job in unread else "") for job, tests in failed.items() if not tests)
     said = [f"The whole suite ran on macOS and was red: {version}.", repo.link(run)]
     said += ["Failed:", "\n".join(lines)] if lines else []
     said += [f"Failed without the name of a test: {without}."] if without else []
@@ -215,13 +242,16 @@ def tell_red(repo: Repo, run: int, judged: Run, version: str) -> str:
     return f"Red, which issue {issue['number']} tells now."
 
 
-def tell_green(repo: Repo, run: int, version: str) -> str:
+def tell_green(repo: Repo, run: int, commit: str, version: str) -> str:
     issue = repo.open_issue()
     if issue is None:
         return "Green, and no issue is open."
     told, number = repo.told(issue), issue["number"]
-    if any(int(later) > run for text in told for later in re.findall(re.escape(repo.link(0))[:-1] + r"(\d+)", text)):
+    runs = {int(one) for text in told for one in re.findall(re.escape(repo.link(0))[:-1] + r"(\d+)", text)}
+    if any(one > run for one in runs):
         return f"Green, but issue {number} tells of a later run, so it stays open."
+    if not all(repo.is_in(one, commit) for one in {repo.head_of(one) for one in runs}):
+        return f"Green, but issue {number} tells of a commit that isn't in this one, so it stays open."
     body = f"Green again: {version}.\n\n{repo.link(run)}"
     if body not in told:
         repo.write("POST", f"issues/{number}/comments", body=body)
@@ -233,8 +263,9 @@ def tell(repo: Repo, run: int) -> str:
     judged = repo.judged(run)
     if judged.of_nobody:
         return f"{judged.of_nobody} Nobody is told."
-    version = repo.version(repo.get(f"actions/runs/{run}")["head_sha"])
-    return tell_red(repo, run, judged, version) if judged.red else tell_green(repo, run, version)
+    commit = repo.head_of(run)
+    version = repo.version(commit)
+    return tell_red(repo, run, judged, version) if judged.red else tell_green(repo, run, commit, version)
 
 
 def main(argv: list[str], ask: Ask = gh) -> int:

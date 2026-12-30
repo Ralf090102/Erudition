@@ -16,7 +16,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 URL = "https://github.com/o/r/actions/runs"
-HEAD = "ddc7afda" + "0" * 32
+HEAD, LATER = "ddc7afda" + "0" * 32, "e51b0c24" + "0" * 32
+"""Two commits of `main`, the older one first."""
 TITLE = "The tests are red on macOS"
 BOT, A_PERSON = {"login": "github-actions[bot]", "type": "Bot"}, {"login": "someone", "type": "User"}
 
@@ -60,6 +61,11 @@ class GitHub:
         self.script = script
         self.version, self.ends, self.reports = "0.26.2", {}, {}
         self.issues: list[dict] = []
+        self.heads: dict[int, str] = {}
+        """The commit of a run, where it isn't `HEAD`."""
+        self.compared = {(HEAD, HEAD): "identical", (HEAD, LATER): "ahead", (LATER, HEAD): "behind", (LATER, LATER): "identical"}
+        self.lags = 0
+        """How often GitHub still lists the jobs as not ended."""
         self.broken: str | None = None
         self.wrote: list[str] = []
 
@@ -95,16 +101,19 @@ class GitHub:
                 raise self.script.NotThere(what)
             return "log"
         if what.startswith("actions/runs/") and what.endswith("/jobs?filter=latest&per_page=100"):
-            return {"jobs": [{"id": at, "name": name, "conclusion": end, "started_at": "2026-12-30T06:30:00Z", "steps": [{"conclusion": one} for one in steps]}
+            self.lags -= 1
+            return {"jobs": [{"id": at, "name": name, "conclusion": None if self.lags >= 0 else end, "started_at": "2026-12-30T06:30:00Z", "steps": [{"conclusion": one} for one in steps]}
                              for at, (name, (end, steps, _)) in enumerate(jobs)]}
         if what.startswith("actions/runs/") and "/artifacts?" in what:
             return {"artifacts": [{"id": at, "name": name, "created_at": when} for at, (name, when, _) in enumerate(self.files())]}
         if what.startswith("actions/runs/"):
-            return {"head_sha": HEAD}
-        if what == f"contents/erudition/__init__.py?ref={HEAD}":
+            return {"head_sha": self.heads.get(int(what.split("/")[2]), HEAD)}
+        if what.startswith("compare/"):
+            return {"status": self.compared[tuple(what.removeprefix("compare/").removesuffix("?per_page=1").split("..."))]}
+        if what in (f"contents/erudition/__init__.py?ref={HEAD}", f"contents/erudition/__init__.py?ref={LATER}"):
             return {"content": base64.encodebytes(f'"""Erudition."""\n\n__version__ = "{self.version}"\n'.encode()).decode()}
         if what == "issues?state=open&creator=github-actions%5Bbot%5D&per_page=100":
-            return [{key: issue[key] for key in ("number", "title", "body", "user")} for issue in self.issues if issue["state"] == "open"]
+            return [{key: issue[key] for key in ("number", "title", "body", "user", "pull_request") if key in issue} for issue in self.issues if issue["state"] == "open"]
         number, page = int(what.split("/")[1]), int(what.rsplit("=", 1)[1])
         assert what == f"issues/{number}/comments?per_page=100&page={page}"
         return self.issue(number)["comments"][100 * (page - 1):100 * page]
@@ -134,7 +143,8 @@ class GitHub:
 
 
 @pytest.fixture
-def github(script) -> GitHub:
+def github(script, monkeypatch) -> GitHub:
+    monkeypatch.setattr(script, "TRIES", (0, 0, None))
     return GitHub(script)
 
 
@@ -197,6 +207,14 @@ def test_what_says_nothing_of_a_test_is_told_nobody(tell, github, ends, said):
     assert (tell(), github.issues, github.wrote) == (f"{said} Nobody is told.", [], [])
 
 
+@pytest.mark.parametrize("summary", [NEVER_BEGAN, LOST_EARLY, RED], ids=["never began", "lost", "red"])
+def test_a_red_part_is_told_however_the_summary_ended(tell, github, summary):
+    """No machine took it, or GitHub lost that one."""
+    github.ended(first=RED, summary=summary).handed_in(0, BROKEN)
+    assert tell() == "Red, which issue 1 tells now."
+    assert github.issues[0]["body"].endswith(f"Failed:\n\n- `{BROKEN}`")
+
+
 def test_a_run_that_had_nothing_to_test_is_told_nobody(tell, github):
     """Run 52653981754: the job `mac` is skipped as a whole."""
     github.ends = {"anything new": GREEN, "mac": NOT_ASKED}
@@ -218,7 +236,8 @@ def test_a_lost_mac_beside_a_red_part_is_only_counted(tell, github):
     ({"second": (*LOST[:2], True)}, "test (macos-26-intel, 3.11, 2), ended before it was done"),
     ({"second": (*HELD_UP[:2], False)}, "test (macos-26-intel, 3.11, 2), ended before it was done"),
     ({"second": ("failure", *LOST[1:])}, "test (macos-26-intel, 3.11, 2)"),
-], ids=["the upgrade", "one held up", "two", "the summary alone", "lost but for its log", "lost but for its steps", "lost but for its conclusion"])
+    ({"summary": HELD_UP}, "Tests summary, ended before it was done"),
+], ids=["the upgrade", "one held up", "two", "the summary alone", "lost but for its log", "lost but for its steps", "lost but for its conclusion", "the summary held up"])
 def test_what_failed_without_the_name_of_a_test_is_named_by_its_part(tell, github, ends, parts):
     """`CLAUDE.md` calls a Mac lost by three signs, and two of them are too few."""
     github.ended(**ends)
@@ -234,6 +253,7 @@ def test_what_failed_without_the_name_of_a_test_is_named_by_its_part(tell, githu
     ("tests/test_a.py::test_b[`x` <img src=y>]", "tests/test_a.py::test_b"),
     ("tests/test_a.py::test_b[a\nb]", "tests/test_a.py::test_b"),
     ("tests/test_a.py::test_b[" + "x" * 200 + "]", "tests/test_a.py::test_b"),
+    ("tests/test_a.py::test_b[\u0430]", "tests/test_a.py::test_b"),
 ])
 def test_a_tests_name_is_shown_with_its_case_when_that_is_plain(tell, github, name, shown):
     github.ended(first=RED).handed_in(0, name)
@@ -242,10 +262,10 @@ def test_a_tests_name_is_shown_with_its_case_when_that_is_plain(tell, github, na
 
 
 def test_a_name_that_doesnt_look_like_a_tests_is_left_out_and_counted(tell, github):
-    github.ended(first=RED).handed_in(0, BROKEN, "@someone look here", "tests/../../etc/passwd", "gw0")
+    github.ended(first=RED).handed_in(0, BROKEN, "@someone look here", "tests/../../etc/passwd", "gw0", "tests/test_\u0430.py::test_b")
     tell()
     body = github.issues[0]["body"]
-    assert body.endswith(f"Failed:\n\n- `{BROKEN}`\n- and 3 whose names don't look like a test's")
+    assert body.endswith(f"Failed:\n\n- `{BROKEN}`\n- and 4 whose names don't look like a test's")
     assert "someone" not in body and "etc" not in body
 
 
@@ -304,6 +324,27 @@ def test_a_green_run_from_before_the_red_one_leaves_the_issue_open(tell, github)
     assert tell(101) == "Green, so issue 1 is closed.", "a later attempt of the red run itself"
 
 
+def test_only_a_green_run_with_the_red_commit_in_it_closes_the_issue(tell, github):
+    """Somebody runs the version before by hand, to see whether the fault is new."""
+    github.heads = {100: LATER, 102: LATER}
+    github.ended(first=RED).handed_in(0, BROKEN)
+    tell(100)
+    github.ended()
+    assert tell(101) == "Green, but issue 1 tells of a commit that isn't in this one, so it stays open."
+    assert github.issues[0]["state"] == "open" and github.issues[0]["comments"] == []
+    assert tell(102) == "Green, so issue 1 is closed."
+
+
+def test_each_red_commit_that_an_issue_tells_of_has_to_be_in_the_green_one(tell, github):
+    """The version before is red as well, and is told last."""
+    github.heads = {100: LATER, 103: LATER}
+    github.ended(first=RED).handed_in(0, BROKEN)
+    tell(100)
+    tell(101)
+    github.ended()
+    assert tell(102).endswith("so it stays open.") and tell(103) == "Green, so issue 1 is closed."
+
+
 def test_an_issue_that_somebody_closed_while_the_fault_stands_is_followed_by_another(tell, github):
     github.ended(first=RED).handed_in(0, BROKEN)
     tell(100)
@@ -311,13 +352,14 @@ def test_an_issue_that_somebody_closed_while_the_fault_stands_is_followed_by_ano
     assert tell(101) == "Red, which issue 2 tells now."
 
 
-def test_an_issue_of_the_same_name_that_a_person_opened_is_left_alone(tell, github):
+def test_what_another_opened_by_the_same_name_is_left_alone(tell, github):
     github.issues.append({"number": 1, "state": "open", "title": TITLE, "body": "", "user": A_PERSON, "comments": []})
     github.issues.append({"number": 2, "state": "open", "title": "Another of the bot's", "body": "", "user": BOT, "comments": []})
+    github.issues.append({"number": 3, "state": "open", "title": TITLE, "body": "", "user": BOT, "comments": [], "pull_request": {}})
     github.ended()
     assert tell(100) == "Green, and no issue is open."
     github.ended(first=RED).handed_in(0, BROKEN)
-    assert tell(101) == "Red, which issue 3 tells now."
+    assert tell(101) == "Red, which issue 4 tells now."
 
 
 def test_what_a_person_writes_below_it_counts_for_nothing(tell, github):
@@ -331,8 +373,7 @@ def test_what_a_person_writes_below_it_counts_for_nothing(tell, github):
     assert tell(102) == "Green, so issue 1 is closed."
 
 
-@pytest.mark.parametrize("broken", ["GET repos/o/r/actions/runs/100/jobs", "GET repos/o/r/actions/runs/100/artifacts", "GET repos/o/r/actions/artifacts", "GET repos/o/r/contents",
-                                    "GET repos/o/r/actions/jobs/3/logs", "GET repos/o/r/issues", "POST"])
+@pytest.mark.parametrize("broken", ["GET repos/o/r/actions/runs/100/jobs", "GET repos/o/r/issues", "POST"])
 def test_an_answer_that_cant_be_read_makes_the_job_red_and_tells_nobody(tell, github, broken):
     github.ended(first=RED, second=LOST).handed_in(0, BROKEN)
     github.broken = broken
@@ -340,10 +381,55 @@ def test_an_answer_that_cant_be_read_makes_the_job_red_and_tells_nobody(tell, gi
     assert github.issues == []
 
 
+@pytest.mark.parametrize("broken, told", [
+    ("actions/runs/100/artifacts", "Failed without the name of a test: test (macos-26-intel, 3.11, 1), whose log can't be read."),
+    ("actions/artifacts", "Failed without the name of a test: test (macos-26-intel, 3.11, 1), whose log can't be read."),
+    ("contents", f"Failed:\n\n- `{BROKEN}`"),
+], ids=["the list of logs", "a log", "the version"])
+def test_a_red_run_is_told_also_when_one_part_of_it_cant_be_read(tell, github, broken, told):
+    github.ended(first=RED).handed_in(0, BROKEN)
+    github.broken = broken
+    assert tell() == "Red, which issue 1 tells now."
+    version = "ddc7afda" if broken == "contents" else "version 0.26.2 at ddc7afda"
+    assert github.issues[0]["body"] == f"The whole suite ran on macOS and was red: {version}.\n\n{URL}/100\n\n{told}"
+
+
+def test_what_isnt_known_for_a_lost_mac_is_told(tell, github):
+    """GitHub doesn't say whether that job has a log."""
+    github.ended(second=LOST)
+    github.broken = "actions/jobs/3/logs"
+    assert tell() == "Red, which issue 1 tells now."
+    assert github.issues[0]["body"].endswith("Failed without the name of a test: test (macos-26-intel, 3.11, 2), ended before it was done.")
+
+
 @pytest.mark.parametrize("ends", [{"first": (None, [None], False)}, {"summary": (None, [None], False)}])
 def test_a_run_that_isnt_over_is_no_answer(tell, github, ends):
     github.ended(**ends)
     assert "hasn't ended" in tell(code=1) and github.wrote == []
+
+
+def test_the_jobs_are_asked_for_again_until_github_lists_them_as_ended(tell, github):
+    github.ended(first=RED).handed_in(0, BROKEN)
+    github.lags = 2
+    assert tell() == "Red, which issue 1 tells now."
+    github.lags = 3
+    assert "hasn't ended" in tell(code=1)
+
+
+def test_a_question_that_hangs_is_asked_again_and_a_write_isnt(script, monkeypatch):
+    """`subprocess.run` is replaced: it says what it does once its time is over."""
+    asked = []
+
+    def hangs(command, *, timeout, **_):
+        asked.append(command[3])
+        raise script.subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(script.subprocess, "run", hangs)
+    monkeypatch.setattr(script, "TRIES", (0, 0, None))
+    for method in ("GET", "POST"):
+        with pytest.raises(OSError, match="no answer within 60 s"):
+            script.gh("repos/o/r", method)
+    assert asked == ["GET", "GET", "GET", "POST"]
 
 
 def test_gh_is_asked_again_and_a_missing_page_and_a_write_only_once(script, tmp_path, monkeypatch):
