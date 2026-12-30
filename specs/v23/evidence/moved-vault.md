@@ -142,11 +142,15 @@ README's sentence on it, and in `specs/`.
 | Check | Result |
 |---|---|
 | the pull requests' own checks | #234 to #238: all green. The report on new tests played their cases in five copies at once; in #235 it found the sync that wrote into a stray folder (above) |
-| `Daily Mac` | [52717671769](https://github.com/Ralf090102/Erudition/actions/runs/52717671769): green, all 12 parts and `upgrade`, on a commit with the files of that merge. GitHub lost the Mac of one part (3.11, 6): `cancelled` after 35 minutes, its step without a result, no log. It alone was started again and passed in 16 minutes |
+| `Daily Mac` | [52717671769](https://github.com/Ralf090102/Erudition/actions/runs/52717671769): green, all 12 parts and `upgrade`, on a commit with the files of that merge. GitHub lost the Mac of one part (3.11, 6): `cancelled` after 35 minutes, its step without a result, no log. GitHub's own note on it names the job's limit of 30 minutes; a job that is ended for that on a Mac that still answers has its step marked and a log. It alone was started again and passed in 16 minutes |
 | `Tests` and `Speed` | [52720526649](https://github.com/Ralf090102/Erudition/actions/runs/52720526649) and [52720526684](https://github.com/Ralf090102/Erudition/actions/runs/52720526684): green |
 | `pytest -m speed -n 0` on the Mac | 385 pass, none misses |
 | every page check on the Mac | 629 of 629 on the merge of #237, and the six whose made-up server #238 changed once more |
 | `pytest -m wheels tests/test_versions.py` | 12 pass, one skipped: 0.26.0 as it is on PyPI upgrades to this build beside an account that it set up, and back |
+
+A fresh reader of the release read it on 2026-12-30, ran upgrades and downgrades between 0.25.0, 0.26.0 and 0.26.1, also
+with a move in between, and said "ship with fixes": a session that was opened before the update still makes the old folder
+again, which the README now says. Two small finds in Erudition went to the backlog.
 
 Four finds on the way there were all in the tests and their tools, none in Erudition. Each was cured at its cause; no limit
 was raised, and nothing that had failed was run again to be green.
