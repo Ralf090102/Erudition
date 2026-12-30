@@ -71,6 +71,12 @@ def test_decide_reads_mains_runs_and_its_own_run_id():
     assert decide.rstrip().endswith('--pulls "$RUNNER_TEMP/pulls.json" --runs "$RUNNER_TEMP/runs.json" --run-id "$RUN_ID"')
 
 
+def test_a_commit_is_judged_by_mains_rules():
+    """With its own copy of them, a commit that never came to main could let itself through at a dispatch."""
+    [checkout] = [step for step in _steps(_yaml(_read("release"))["jobs"]["decide"]) if step.get("uses", "").startswith("actions/checkout@")]
+    assert (checkout["with"]["ref"], str(checkout["with"]["fetch-depth"])) == ("main", "0")
+
+
 def test_each_release_run_names_its_commit_in_its_title():
     """A workflow_run's head_sha is main's tip at its start, so the title is how a later run finds this one."""
     text = WORKFLOW.read_text(encoding="utf-8")
@@ -230,13 +236,13 @@ READ = {"contents": "read"}
 READ_RUNS = {"contents": "read", "actions": "read"}
 MAIN_ONLY = {"ref": "main", "persist-credentials": False}
 RIGHTS = {
-    "daily-mac": dict.fromkeys(["look", "mac"], READ_RUNS),
+    "daily-mac": {**dict.fromkeys(["look", "mac"], READ_RUNS), "report": {**READ_RUNS, "issues": "write"}},
     "dependencies": {"judge": {"contents": "read", "pull-requests": "read", "checks": "read"},
                      "act": {"contents": "write", "pull-requests": "write"}},
     "mutation": {"mutmut": READ},
     "new-tests": {"report": READ},
     "release": {"decide": {"contents": "read", "pull-requests": "read", "actions": "read"}, "build": READ,
-                "publish": {"id-token": "write"}, "tag": {"contents": "write"}},
+                "publish": {"id-token": "write"}, "tag": {"contents": "write"}, "macs": {"actions": "write"}},
     "speed": {"look": READ_RUNS, "measure": READ, "speed": READ},
     "stalls": {"look": READ_RUNS, "stalled": READ, "stalls": READ},
     "tests": {**dict.fromkeys(["look", "tests-summary"], READ_RUNS),
@@ -453,7 +459,7 @@ ON_MACS = [*_shards("macos-26-intel", "3.11", "3.15", of=6), "upgrade (macos-26-
 PUSH = [*ALWAYS, *_shards("windows-latest", "3.11", "3.15", of=6)]
 JOBS = {"an ordinary PR": [*ALWAYS, *_shards("windows-latest", "3.11", of=10), "release-check"],
         "a PR of texts": [*REPORT, "texts", "release-check"],
-        "a release PR": [*PUSH, *ON_MACS, "release-check"],
+        "a release PR": [*PUSH, "upgrade (macos-26-intel)", "release-check"],
         "a push to main": PUSH,
         "a push of a version that nobody tested": [*PUSH, "upgrade (macos-26-intel)"],
         "an ordinary PR's merge": [*REPORT, *_shards("windows-latest", "3.15", of=6)],
@@ -656,6 +662,46 @@ def test_speed_reports_on_every_pull_request_and_is_green_only_when_each_system_
     assert hands_in and {one["if"] for one in hands_in} == {"needs.look.outputs.is-measured == 'true'"}, "a green run that measured nothing says nothing"
     assert hands_in[1]["run"] == f'python3 scripts/what_to_test.py hand-in --cells="{" ".join(sorted(ASKS.MEASURED))}"'
     assert hands_in[2]["with"] == {"name": "measured", "path": "tested.json", "overwrite": True}
+
+
+def test_a_part_that_failed_or_ran_out_of_time_on_a_mac_hands_in_what_ran():
+    """The report on the Macs names the failed tests by it. `cancelled()` is also true of a job that is past its limit."""
+    test = _yaml(_read("tests"))["jobs"]["test"]
+    first, pause, second = (_step(test, name) for name in ("Hand in what ran", "Wait for the network", "Hand in what ran, second try"))
+    assert [step["if"] for step in (first, pause, second)] == [
+        "${{ !cancelled() || runner.os == 'macOS' }}", "${{ !cancelled() && steps.handed-in.outcome == 'failure' }}", "${{ !cancelled() && steps.handed-in.outcome == 'failure' }}"]
+    assert first["with"] == second["with"] and first["with"]["overwrite"] is True, "a second attempt of the run hands in under the same name"
+    assert first["with"]["name"] == "shard-${{ runner.os }}-${{ matrix.python-version }}-${{ matrix.shard }}"
+
+
+TAG = "refs/tags/v1.0.0"
+
+
+@pytest.mark.parametrize("result, ref, tells", [
+    ("success", "refs/heads/main", True), ("failure", "refs/heads/main", True), ("cancelled", "refs/heads/main", True), ("failure", TAG, True),
+    ("skipped", "refs/heads/main", False), ("failure", "refs/heads/try/a-thing", False), ("failure", "refs/heads/v24/a-thing", False), ("failure", "refs/tags/trial", False)])
+def test_the_daily_run_reports_of_main_and_of_releases_when_it_tested(result, ref, tells):
+    report = _yaml(_read("daily-mac"))["jobs"]["report"]
+    assert bool(_filled(report["if"], {"needs.mac.result": result, "github.ref": ref})) is tells and "!cancelled()" in report["if"]
+
+
+def test_the_report_holds_mains_copy_and_runs_nothing_else():
+    report = _yaml(_read("daily-mac"))["jobs"]["report"]
+    checkout, tells = _steps(report)
+    assert (checkout["with"], report["needs"]) == (MAIN_ONLY, ["mac"])
+    assert tells["run"] == 'python3 scripts/mac_report.py --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID"'
+    assert tells["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert report["concurrency"] == {"group": "mac-report", "cancel-in-progress": False}, "two at once would open two issues"
+
+
+@pytest.mark.parametrize("action, tag, begins", [("publish", "success", True), ("publish", "failure", False), ("publish", "skipped", False), ("none", "skipped", False), ("", "skipped", False)])
+def test_a_release_starts_the_macs_on_its_tag_once_that_is_made(action, tag, begins):
+    macs = _yaml(_read("release"))["jobs"]["macs"]
+    assert macs["needs"] == ["decide", "tag"]
+    assert bool(_filled(macs["if"], {"needs.decide.outputs.action": action, "needs.tag.result": tag})) is begins and "!cancelled()" in macs["if"]
+    [start] = _steps(macs)
+    assert start["run"] == 'gh workflow run daily-mac.yml --repo "$REPO" --ref "v$VERSION"'
+    assert start["env"] == {"GH_TOKEN": "${{ github.token }}", "REPO": "${{ github.repository }}", "VERSION": "${{ needs.decide.outputs.version }}"}
 
 
 def test_release_waits_for_tests_alone():

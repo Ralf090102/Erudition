@@ -192,13 +192,12 @@ def cells_of(given: argparse.Namespace) -> tuple[str, ...]:
     """The cells that have to be tested on this occasion."""
     if given.only_macos:
         return ON_MACS
-    if is_release(given):
-        return ON_MAIN + ON_MACS
-    return ON_A_PULL_REQUEST if given.event == "pull_request" else ON_MAIN
+    return ON_A_PULL_REQUEST if given.event == "pull_request" and not is_release(given) else ON_MAIN
 
 
 def everything(given: argparse.Namespace, why: str = "") -> Answer:
-    """`upgrade` runs on macOS too before a version goes out: a fault there is one that the next version can't cure."""
+    """`upgrade` runs on macOS too before a version goes out: a fault there is one that the next version can't cure. The whole
+    suite runs there after it (`Daily Mac`)."""
     if given.only_macos:
         return Answer(EVERYTHING, why, cells_of(given), ("macOS",))
     return Answer(EVERYTHING, why, cells_of(given), ("Windows", "Linux", *(["macOS"] if is_release(given) or may_change_the_version(given) else [])))
