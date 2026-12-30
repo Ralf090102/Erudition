@@ -20,7 +20,7 @@ import threading
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -218,8 +218,7 @@ class Codes:
                 asked.end_headers()
                 asked.wfile.write(json.dumps(said or {}).encode())
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Asked)
-        self.server.daemon_threads = True
+        self.server = ui_world.LocalServer(("127.0.0.1", 0), Asked)
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, args=(0.05,), name="old-pc", daemon=True).start()
 

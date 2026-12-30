@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import socket
+import socketserver
 import ssl
 import sys
 import threading
@@ -533,8 +534,19 @@ class _Certificates:
             return self.contexts[name]
 
 
-class _Relay(ThreadingHTTPServer):
+class LocalServer(ThreadingHTTPServer):
+    """A made-up server at 127.0.0.1. Python's own asks the network for the
+    name of that address as it begins, and on GitHub's Macs it takes 35 s
+    until nobody answered."""
+
     daemon_threads = True
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+class _Relay(LocalServer):
     request_queue_size = 128
 
     def __init__(self, tailnet: Tailnet):
