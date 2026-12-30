@@ -133,3 +133,31 @@ Three cases were red before, and each of twelve breaks of this code turns one re
 The first run of the suite had 89 failures and 141 errors, all of one kind: tests whose vault had never been made, and
 which Erudition had made for them until now. Those tests make it themselves now. One fault of the cure showed with them:
 the page's "Machines" said "VaultGone" where it now says that the vault isn't at its place.
+
+## The release, 0.26.1
+
+What the release rules ask for, on `main` at fc2bfa2c, the merge of #238. The release differs from it in its version, the
+README's sentence on it, and in `specs/`.
+
+| Check | Result |
+|---|---|
+| the pull requests' own checks | #234 to #238: all green. The report on new tests played their cases in five copies at once; in #235 it found the sync that wrote into a stray folder (above) |
+| `Daily Mac` | [52717671769](https://github.com/Ralf090102/Erudition/actions/runs/52717671769): green, all 12 parts and `upgrade`, on a commit with the files of that merge. GitHub lost the Mac of one part (3.11, 6): `cancelled` after 35 minutes, its step without a result, no log. It alone was started again and passed in 16 minutes |
+| `Tests` and `Speed` | [52720526649](https://github.com/Ralf090102/Erudition/actions/runs/52720526649) and [52720526684](https://github.com/Ralf090102/Erudition/actions/runs/52720526684): green |
+| `pytest -m speed -n 0` on the Mac | 385 pass, none misses |
+| every page check on the Mac | 629 of 629 on the merge of #237, and the six whose made-up server #238 changed once more |
+| `pytest -m wheels tests/test_versions.py` | 12 pass, one skipped: 0.26.0 as it is on PyPI upgrades to this build beside an account that it set up, and back |
+
+Four finds on the way there were all in the tests and their tools, none in Erudition. Each was cured at its cause; no limit
+was raised, and nothing that had failed was run again to be green.
+
+1. **`Daily Mac` on `main` at ca2e3d2e was red in one part of twelve:** on a slow Mac the report on new tests had no time
+   left for its copies and gave no warning (#237).
+2. **`Daily Mac` on the files of f02cf267 was red in one part:** a test that had taken 51 to 60 s of its 60 in every run
+   looked at. 35 of them were Python's HTTP server looking up its own name, which nobody answers on GitHub's Macs. The
+   made-up servers of the tests no longer ask, and R11 holds them to it (#238). Erudition's own never asked; a test holds
+   it to that now.
+3. **Two speed tests of the guard missed their limit here** while the guard was the same: a garbage collection in the
+   tests' own process fell into the measured time (#237).
+4. **Six page checks pressed what the page may take away before the press**, once it hears of the change that the check
+   just made (#237).
