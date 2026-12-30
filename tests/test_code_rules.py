@@ -20,7 +20,10 @@ one reader: five modules read the manifest's `erudition_version`, and one that
 still did would go by the floor alone (v21/08). R10 lets only `dailynote.py` make
 a folder in the vault: whoever makes one together with those above it makes the
 vault too, so what was written to one that a person had moved lay in a new folder
-at its old place, told as saved (v23).
+at its old place, told as saved (v23). R11 reads `tests/` and `scripts/` too: a
+server of `http.server` asks the network for the name of its address as it begins,
+and the first of a process waited 35 s for that on GitHub's Macs, where nobody
+answers it (v23).
 
 A failure names the rule, file:line and the fix.
 """
@@ -358,6 +361,24 @@ def r10_no_vault_anew(modules: list[tuple[str, ast.Module]]) -> list[str]:
     return problems
 
 
+ASKS_FOR_ITS_NAME = re.compile(r"(Threading)?HTTPS?Server|WSGIServer")
+
+
+def r11_no_server_asks_for_its_name(modules: list[tuple[str, ast.Module]]) -> list[str]:
+    """A class with a `server_bind` of its own may derive from such a server, but that method may not pass the question on."""
+    problems = []
+    for name, tree in modules:
+        own = {id(base) for made in ast.walk(tree) if isinstance(made, ast.ClassDef) and any(getattr(part, "name", None) == "server_bind" for part in made.body) for base in made.bases}
+        for node in ast.walk(tree):
+            is_one = ASKS_FOR_ITS_NAME.fullmatch(getattr(node, "attr", getattr(node, "id", ""))) and id(node) not in own
+            is_renamed = isinstance(node, ast.alias) and node.asname and ASKS_FOR_ITS_NAME.fullmatch(node.name)
+            passes_it_on = isinstance(node, ast.Attribute) and node.attr == "server_bind" and isinstance(node.value, ast.Call) and getattr(node.value.func, "id", None) == "super"
+            if is_one or is_renamed or passes_it_on:
+                problems.append(f"R11 {name}:{node.lineno}: Python's HTTP server asks the network for its name as it begins; use ui_world.LocalServer, "
+                                "or give the class a server_bind that calls socketserver.TCPServer's")
+    return problems
+
+
 def _sources(package: Path = PACKAGE) -> list[tuple[str, str]]:
     """Every module with its path in the package, such as `launcher/windows.py`."""
     return [(p.relative_to(package).as_posix(), p.read_text(encoding="utf-8")) for p in sorted(package.rglob("*.py"))]
@@ -414,6 +435,12 @@ def test_r9_the_wanted_version_is_read_in_one_place():
 
 def test_r10_a_vault_that_was_moved_isnt_made_anew():
     problems = r10_no_vault_anew(_modules())
+    assert not problems, _report(problems)
+
+
+def test_r11_no_server_asks_for_its_name_as_it_begins():
+    modules = [(f"{folder}/{name}", tree) for folder in ("erudition", "tests", "scripts") for name, tree in _modules(PACKAGE.parent / folder)]
+    problems = r11_no_server_asks_for_its_name(modules)
     assert not problems, _report(problems)
 
 
@@ -855,3 +882,15 @@ def test_r10_flags_a_folder_that_is_made_with_those_above_it():
         assert r10_no_vault_anew(_parsed(source, "memory_sync.py")) == []
     for made in ("folder.mkdir(exist_ok=True)", "folder.mkdir(0o700)", "folder.mkdir(0o700, False, True)", "os.mkdir(folder, 0o700)"):
         assert r10_no_vault_anew(_parsed(f"def f():\n    {made}\n")) == [], made
+
+
+def test_r11_flags_a_server_that_asks_for_its_name():
+    for made in ('server = ThreadingHTTPServer(("127.0.0.1", 0), Answers)', 'server = http.server.HTTPServer(("127.0.0.1", 0), Answers)',
+                 "class Model(ThreadingHTTPServer):\n    daemon_threads = True", "class Model(http.server.ThreadingHTTPSServer):\n    pass",
+                 "class Model(ThreadingHTTPServer):\n    def server_bind(self):\n        self.socket.setsockopt(1, 2, 3)\n        super().server_bind()",
+                 "class Model(HTTPServer):\n    def server_bind(self):\n        HTTPServer.server_bind(self)", "from http.server import ThreadingHTTPServer as Web",
+                 "server = WSGIServer(('127.0.0.1', 0), Answers)"):
+        assert len(r11_no_server_asks_for_its_name(_parsed(f"{made}\n"))) == 1, made
+    for made in ("class Quick(ThreadingHTTPServer):\n    def server_bind(self):\n        TCPServer.server_bind(self)", 'server = Quick(("127.0.0.1", 0), Answers)',
+                 "from http.server import ThreadingHTTPServer"):
+        assert r11_no_server_asks_for_its_name(_parsed(f"{made}\n")) == [], made
