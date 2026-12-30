@@ -40,6 +40,11 @@ jobs:
   mac:
     needs: [look]
     if: ${{ !cancelled() && needs.look.outputs.covered != 'true' }}
+    # What Tests' own `look` and summary ask for. A called workflow can't have more than its caller gives, and GitHub
+    # refuses the whole file when it wants more.
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/tests.yml
     with:
       only-macos: true

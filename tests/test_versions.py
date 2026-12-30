@@ -3533,6 +3533,7 @@ def test_a_program_that_went_away_beside_its_second_name_is_there_again(unmoved,
     assert unmoved.says() == f"erudition {OLD}" and os.listdir(unmoved.bin) == [unmoved.program.name]
 
 
+@pytest.mark.texts
 def test_each_text_that_names_a_repair_names_the_one_that_works():
     """The launchers and the guard's hook hold it as a text: they can't ask a
     version that is damaged. Any other `--force` install is of one version."""

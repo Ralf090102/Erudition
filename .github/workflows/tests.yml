@@ -23,16 +23,19 @@ concurrency:
   group: tests-${{ inputs.only-macos && 'mac-' || '' }}${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# No job may have a job-level `if` that is false on pull_request: a skipped job leaves a check run
-# that isn't success, and the merge gate needs every check run green. OS-specific work goes in steps.
-
-# Which cells run (every cell runs the whole suite, split into shards):
-#   ordinary PR    Windows 3.11 in 10 shards; Ubuntu 3.11 and 3.15 in 3 shards each.
-#   push to main   Windows and Ubuntu, both Pythons; Windows in 6 shards. No macOS: the daily run has it.
-#   release PR     push to main's cells plus macOS, both Pythons in 6 shards each, with the
-#                  smoke test in each Python's first shard.
-#   daily run      macOS alone, as on a release PR, once a day when `main` changed (daily-mac.yml).
-# On the first three, `locked` runs the suite once more, from uv.lock's versions.
+# What is left to test is asked first: `look` runs scripts/what_to_test.py, and every job goes by its answer.
+#   texts        only the repo's own texts changed: the tests that read them (`-m texts`), `lint` and `release-check`.
+#   nothing      a push to main, whose very files a green run of the merged pull request tested. Release follows at once.
+#   the rest     the same, but that run lacked a cell (Windows with 3.15, which an ordinary PR leaves out): that one runs.
+#   everything   all jobs, with these cells, each of which runs the whole suite, split into shards:
+#     ordinary PR    Windows 3.11 in 10 shards; Ubuntu 3.11 and 3.15 in 3 shards each.
+#     push to main   Windows and Ubuntu, both Pythons; Windows in 6 shards. No macOS: the daily run has it.
+#     release PR     push to main's cells plus macOS, both Pythons in 6 shards each, with the
+#                    smoke test in each Python's first shard.
+#     daily run      macOS alone, as on a release PR, once a day when `main` changed (daily-mac.yml).
+# A name that `main` requires has to come on every PR, or the merge waits for ever: GitHub names a skipped matrix job
+# without its values, and takes a skipped check for a passed one. So a job that is required reports always and leaves its
+# steps out when nothing is asked of it, and only what nothing requires is skipped.
 # macOS runs on Intel: GitHub is short of arm64 Macs and cancels a job no machine picks up in ~15
 # minutes (12-2026: 7 of 40 of ours; github.com/orgs/community/discussions/211885). Intel runs the
 # suite at half the speed or less: a shard took 12 to 19 minutes on 2026-12-22, and one on a slower
@@ -46,16 +49,41 @@ concurrency:
 # `cancelled`, the step it was in has no result (one that a test held up ends as `cancelled`), or it has
 # no steps, and GitHub has no log of it. GitHub drops its Intel images in late 2027.
 # Sizing: the longest test takes ~100 s on Windows, so a Windows shard can't finish much faster than
-# 10 shards gives; the account runs at most 20 jobs at once, which caps the other counts.
-# Refresh `.test_durations` from a main run's shard logs when shards drift apart; a stale file
+# 10 shards gives; the account runs at most 20 jobs at once, which caps the other counts. The counts are in the script.
+# Refresh `.test_durations` from the shard logs of a run that ran everything when shards drift apart; a stale file
 # costs balance, never coverage.
-# platform: a matrix can't read `env`, so the event conditions are repeated where they're needed.
-env:
-  WINDOWS_SHARDS: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 10 || 6 }}
-  LINUX_SHARDS: 3
-  MACOS_SHARDS: 6
 
 jobs:
+  look:
+    # Its token can read runs, since a push to main asks for the one that its pull request had.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      asked: ${{ steps.look.outputs.asked }}
+      cells: ${{ steps.look.outputs.cells }}
+      tests: ${{ steps.look.outputs.tests }}
+      shards: ${{ steps.look.outputs.shards }}
+      upgrades: ${{ steps.look.outputs.upgrades }}
+      relied-on: ${{ steps.look.outputs.relied-on }}
+    steps:
+      # With the merge's parents, which say what changed and which branch was merged.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: What is left to test
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+          BEFORE: ${{ github.event.before }}
+          ONLY_MACOS: ${{ inputs.only-macos }}
+        run: >-
+          python3 scripts/what_to_test.py tests --repo="$GITHUB_REPOSITORY" --event="$GITHUB_EVENT_NAME"
+          --head-ref="$HEAD_REF" --before="$BEFORE" --only-macos="$ONLY_MACOS"
+
   release-check:
     # A PR leaves __version__ alone or is a new release on release/<version>
     # (scripts/release_check.py pr), and the package builds and imports from its
@@ -77,39 +105,19 @@ jobs:
       - run: python scripts/release_check.py wheel
 
   test:
+    needs: [look]
+    if: ${{ needs.look.outputs.cells != '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 30 || 20 }}
     strategy:
       fail-fast: false
-      # Every cell runs in shards (pytest-split, least_duration on .test_durations: medians from
-      # Windows runners); Windows in WINDOWS_SHARDS, Ubuntu in LINUX_SHARDS, macOS in MACOS_SHARDS. `Tests summary`
-      # proves each cell's shards ran every test it collected, once.
-      matrix:
-        # macOS jobs wait longest for a runner, so macOS runs on release PRs and once a day only.
-        os: ${{ fromJSON(inputs.only-macos && '["macos-26-intel"]' || startsWith(github.head_ref, 'release/') && '["windows-latest", "macos-26-intel", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
-        python-version: ["3.11", "3.15"]
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-        exclude:
-          # An ordinary PR runs Windows on the oldest Python only, in 10 shards; elsewhere Windows takes 6.
-          - os: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'windows-latest' || 'none' }}
-            python-version: "3.15"
-          - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}", shard: 7}
-          - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}", shard: 8}
-          - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}", shard: 9}
-          - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}", shard: 10}
-          - {os: macos-26-intel, shard: 7}
-          - {os: macos-26-intel, shard: 8}
-          - {os: macos-26-intel, shard: 9}
-          - {os: macos-26-intel, shard: 10}
-          - {os: ubuntu-latest, shard: 4}
-          - {os: ubuntu-latest, shard: 5}
-          - {os: ubuntu-latest, shard: 6}
-          - {os: ubuntu-latest, shard: 7}
-          - {os: ubuntu-latest, shard: 8}
-          - {os: ubuntu-latest, shard: 9}
-          - {os: ubuntu-latest, shard: 10}
+      # One entry a shard: its system, its Python and its number (pytest-split, least_duration on .test_durations: medians
+      # from Windows runners). `Tests summary` proves each cell's shards ran every test it collected, once.
+      matrix: ${{ fromJSON(needs.look.outputs.tests) }}
     env:
-      SHARDS: ${{ matrix.os == 'windows-latest' && (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') && 10 || 6) || matrix.os == 'ubuntu-latest' && 3 || 6 }}
+      SHARDS: ${{ fromJSON(needs.look.outputs.shards)[matrix.os] }}
+      # The cell that tests an update of uv.lock: it installs what that names, and the others the newest that pyproject.toml allows.
+      IS_LOCKED: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -118,7 +126,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-          cache-dependency-glob: pyproject.toml
+          cache-dependency-glob: ${{ env.IS_LOCKED == 'true' && 'uv.lock' || 'pyproject.toml' }}
       - name: A cryptography with a wheel (macOS)
         if: runner.os == 'macOS'
         run: uv pip install --system 'cryptography<49'
@@ -127,7 +135,18 @@ jobs:
       # Tried for some four minutes (uv's 3 retries gave up after 52 s): on 2026-12-25 a Mac couldn't reach
       # PyPI for that long, and the job was red before a test had run. The other jobs do the same.
       - run: uv pip install --system -e . --group dev
+        if: env.IS_LOCKED != 'true'
         env:
+          UV_HTTP_RETRIES: "7"
+      - name: Install what uv.lock names, and show it
+        if: env.IS_LOCKED == 'true'
+        run: |
+          uv sync --locked
+          uv pip list
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
           UV_HTTP_RETRIES: "7"
       - name: Temp files on D (Windows; v12/01 measured 58% faster than C)
         if: runner.os == 'Windows'
@@ -178,94 +197,12 @@ jobs:
             collected.txt
             shard.jsonl
 
-  tests-summary:
-    # Every test, smoke, locked, upgrade and walks job passed, and in each cell (OS and Python version) the shards together
-    # ran exactly the tests that cell collected: none missing, none twice (scripts/shard_union.py).
-    # `locked`, `upgrade` and `walks` count by their result alone: no shards to add up. In a daily run `smoke`, `locked`
-    # and `walks` have to be skipped, and nowhere else may anything be.
-    # Not on a cancelled run, so a superseded PR run doesn't leave it red.
-    name: Tests summary
-    needs: [test, smoke, locked, upgrade, walks]
-    if: ${{ !cancelled() }}
+  texts:
+    # The tests that read the repo's own texts, when nothing else changed.
+    needs: [look]
+    if: ${{ needs.look.outputs.asked == 'texts' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      # The cells this event runs, as `<runner.os>-<python>`; must match the test matrix above.
-      CELLS: >-
-        ${{ inputs.only-macos && 'macOS-3.11 macOS-3.15'
-        || startsWith(github.head_ref, 'release/') && 'Windows-3.11 Windows-3.15 Linux-3.11 Linux-3.15 macOS-3.11 macOS-3.15'
-        || github.event_name == 'pull_request' && 'Windows-3.11 Linux-3.11 Linux-3.15'
-        || 'Windows-3.11 Windows-3.15 Linux-3.11 Linux-3.15' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Every test, smoke, locked, upgrade and walks job passed
-        env:
-          RESULTS: test=${{ needs.test.result }} smoke=${{ needs.smoke.result }} locked=${{ needs.locked.result }} upgrade=${{ needs.upgrade.result }} walks=${{ needs.walks.result }}
-          WANTED: >-
-            ${{ inputs.only-macos && 'test=success smoke=skipped locked=skipped upgrade=success walks=skipped'
-            || 'test=success smoke=success locked=success upgrade=success walks=success' }}
-        run: test "$RESULTS" = "$WANTED" || { echo "wanted $WANTED"; echo "found  $RESULTS"; exit 1; }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: shard-*
-          path: shards
-      - name: Every cell's shards ran every collected test once
-        run: |
-          # Exactly the expected cells uploaded, so a cell dropped from the matrix is caught too.
-          found=$(find shards -mindepth 1 -maxdepth 1 -type d -name 'shard-*' | sed -n 's|^shards/shard-\(.*\)-[0-9]*$|\1|p' | sort -u | xargs)
-          read -ra cells <<< "$CELLS"
-          wanted=$(printf '%s\n' "${cells[@]}" | sort -u | xargs)
-          test "$found" = "$wanted" || { echo "cells: wanted '$wanted', uploaded '$found'"; exit 1; }
-          for cell in $wanted; do
-            case "$cell" in Windows-*) shards=$WINDOWS_SHARDS ;; Linux-*) shards=$LINUX_SHARDS ;; *) shards=$MACOS_SHARDS ;; esac
-            echo "$cell, $shards shards"
-            reports=()
-            for shard in $(seq "$shards"); do
-              for file in collected.txt shard.jsonl; do
-                test -f "shards/shard-$cell-$shard/$file" || { echo "missing: $cell shard $shard's $file (the shard didn't run or upload)"; exit 1; }
-              done
-              # Same test IDs in every shard's collection (the summary line carries a timing).
-              diff <(grep :: "shards/shard-$cell-1/collected.txt") <(grep :: "shards/shard-$cell-$shard/collected.txt")
-              reports+=("shards/shard-$cell-$shard/shard.jsonl")
-            done
-            python3 scripts/shard_union.py "shards/shard-$cell-1/collected.txt" "${reports[@]}"
-          done
-
-  locked:
-    # The suite on exactly uv.lock's versions, with the oldest Python. Every other job installs from
-    # pyproject.toml's ranges, so this is the one that tests an update of uv.lock.
-    if: ${{ !inputs.only-macos }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      UV_PYTHON: "3.11"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-      - run: uv sync --locked
-        env:
-          UV_HTTP_RETRIES: "7"
-      - name: What uv.lock installed
-        run: uv pip list
-      - name: pytest
-        run: uv run --no-sync pytest --numprocesses=auto --dist=loadgroup --max-worker-restart=0 --timeout=300 --durations=25
-
-  smoke:
-    # The installed `erudition` end to end (tests/test_smoke.py): MCP over
-    # stdio, lint, the Stop hook's commit + push, doctor. On macOS it is a step of the test job.
-    if: ${{ !inputs.only-macos }}
-    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -278,8 +215,118 @@ jobs:
       - run: uv pip install --system -e . --group dev
         env:
           UV_HTTP_RETRIES: "7"
+      - run: pytest -m texts --numprocesses=auto --dist=loadgroup --max-worker-restart=0 --timeout=300 --durations=10
+
+  tests-summary:
+    # What had to run did, and nothing else: each job ended as `look` asked, what it left out was tested by the run that it
+    # names, on these very files (scripts/what_to_test.py prove), and in each cell (OS and Python version) the shards
+    # together ran exactly the tests that cell collected: none missing, none twice (scripts/shard_union.py).
+    # `texts`, `smoke`, `upgrade` and `walks` count by their result alone: no shards to add up.
+    # Not on a cancelled run, so a superseded PR run doesn't leave it red.
+    name: Tests summary
+    needs: [look, test, texts, smoke, upgrade, walks]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    env:
+      # The cells that were asked for, as `<runner.os>-<python>/<its shards>`.
+      CELLS: ${{ needs.look.outputs.cells }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: What ran is what had to
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+          BEFORE: ${{ github.event.before }}
+          ONLY_MACOS: ${{ inputs.only-macos }}
+          ASKED: ${{ needs.look.outputs.asked }}
+          UPGRADES: ${{ needs.look.outputs.upgrades }}
+          RELIED_ON: ${{ needs.look.outputs.relied-on }}
+          RESULTS: look=${{ needs.look.result }} test=${{ needs.test.result }} texts=${{ needs.texts.result }} smoke=${{ needs.smoke.result }} upgrade=${{ needs.upgrade.result }} walks=${{ needs.walks.result }}
+        run: >-
+          python3 scripts/what_to_test.py prove --repo="$GITHUB_REPOSITORY" --event="$GITHUB_EVENT_NAME"
+          --head-ref="$HEAD_REF" --before="$BEFORE" --only-macos="$ONLY_MACOS" --asked="$ASKED" --cells="$CELLS"
+          --upgrades="$UPGRADES" --relied-on="$RELIED_ON" --results="$RESULTS"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: shard-*
+          path: shards
+      - name: Every cell's shards ran every collected test once
+        run: |
+          # Exactly the cells that were asked for uploaded, so one that was dropped on the way is caught, and one too many.
+          mkdir -p shards
+          found=$(find shards -mindepth 1 -maxdepth 1 -type d -name 'shard-*' | sed -n 's|^shards/shard-\(.*\)-[0-9]*$|\1|p' | sort -u | xargs)
+          read -ra cells <<< "$CELLS"
+          wanted=$(printf '%s\n' "${cells[@]%/*}" | sort -u | xargs)
+          test "$found" = "$wanted" || { echo "cells: wanted '$wanted', uploaded '$found'"; exit 1; }
+          for asked in "${cells[@]}"; do
+            cell=${asked%/*} shards=${asked#*/}
+            echo "$cell, $shards shards"
+            reports=()
+            for shard in $(seq "$shards"); do
+              for file in collected.txt shard.jsonl; do
+                test -f "shards/shard-$cell-$shard/$file" || { echo "missing: $cell shard $shard's $file (the shard didn't run or upload)"; exit 1; }
+              done
+              # Same test IDs in every shard's collection (the summary line carries a timing).
+              diff <(grep :: "shards/shard-$cell-1/collected.txt") <(grep :: "shards/shard-$cell-$shard/collected.txt")
+              reports+=("shards/shard-$cell-$shard/shard.jsonl")
+            done
+            python3 scripts/shard_union.py "shards/shard-$cell-1/collected.txt" "${reports[@]}"
+          done
+      # For the push that the merge makes: git's tree of what was tested here, and in which cells. Without it that push
+      # tests everything again, so a failure to hand it in costs time and is no reason to be red.
+      - name: What this run tested
+        if: ${{ needs.look.outputs.asked == 'everything' && !inputs.only-macos }}
+        run: python3 scripts/what_to_test.py hand-in --cells="$CELLS"
+      - name: Hand that in
+        if: ${{ needs.look.outputs.asked == 'everything' && !inputs.only-macos }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested
+          path: tested.json
+          overwrite: true
+
+  smoke:
+    # The installed `erudition` end to end (tests/test_smoke.py): MCP over
+    # stdio, lint, the Stop hook's commit + push, doctor. On macOS it is a step of the test job.
+    needs: [look]
+    if: ${{ !inputs.only-macos }}
+    # One with nothing to do reports from Ubuntu, which is there sooner.
+    runs-on: ${{ needs.look.outputs.asked == 'everything' && matrix.os || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    env:
+      IS_ASKED: ${{ needs.look.outputs.asked == 'everything' }}
+    steps:
+      - name: Nothing is asked of it
+        if: env.IS_ASKED != 'true'
+        run: echo "This run has nothing to test here. The job 'look' says why."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.IS_ASKED == 'true'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: env.IS_ASKED == 'true'
+        with:
+          python-version: "3.15"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: env.IS_ASKED == 'true'
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - run: uv pip install --system -e . --group dev
+        if: env.IS_ASKED == 'true'
+        env:
+          UV_HTTP_RETRIES: "7"
       - name: Temp files on D (Windows; v12/01 measured 58% faster than C)
-        if: runner.os == 'Windows'
+        if: env.IS_ASKED == 'true' && runner.os == 'Windows'
         shell: bash
         run: |
           mkdir -p /d/t
@@ -287,6 +334,7 @@ jobs:
           # backslashes (D:\t\pt became the relative D:tpt, inside the checkout); use forward slashes.
           printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
       - run: pytest -m smoke --timeout=300
+        if: env.IS_ASKED == 'true'
 
   upgrade:
     # Three releases built from this repo, each upgraded to the next by the version in use
@@ -297,12 +345,14 @@ jobs:
     # more time: its machine is the slowest. The date and the retries below reach the tests' own installs
     # through `among_releases`; while the date didn't, cryptography was compiled for each install that goes past uv's
     # cache, and on 2026-12-28 one of them took more than its five minutes.
+    needs: [look]
+    if: ${{ needs.look.outputs.upgrades != '[]' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.only-macos && '["macos-26-intel"]' || startsWith(github.head_ref, 'release/') && '["windows-latest", "macos-26-intel", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
+        os: ${{ fromJSON(needs.look.outputs.upgrades) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -342,7 +392,8 @@ jobs:
     # Playwright isn't in the dev group: only this job, the UI check and the walker need it.
     # The walks take 5 to 6 minutes and have a limit of their own: Ubuntu's mirror took 4 minutes for the browser's
     # fonts on 2026-12-28, where it takes seconds, and a limit for both cut off walks that all held.
-    if: ${{ !inputs.only-macos }}
+    needs: [look]
+    if: ${{ needs.look.outputs.asked == 'everything' && !inputs.only-macos }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -367,40 +418,61 @@ jobs:
         timeout-minutes: 10
 
   lint:
+    needs: [look]
     if: ${{ !inputs.only-macos }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      IS_ASKED: ${{ needs.look.outputs.asked == 'everything' || needs.look.outputs.asked == 'texts' }}
     steps:
+      - name: Nothing is asked of it
+        if: env.IS_ASKED != 'true'
+        run: echo "This run has nothing to test here. The job 'look' says why."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.IS_ASKED == 'true'
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: env.IS_ASKED == 'true'
         with:
           python-version: "3.13"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: env.IS_ASKED == 'true'
         with:
           enable-cache: true
           cache-dependency-glob: pyproject.toml
       - run: uv pip install --system -e . --group dev
+        if: env.IS_ASKED == 'true'
         env:
           UV_HTTP_RETRIES: "7"
       - run: ruff check erudition tests
+        if: env.IS_ASKED == 'true'
       - run: mypy erudition
+        if: env.IS_ASKED == 'true'
 
   bootstrap-smoke:
     # A real install, then bootstrap and doctor against tests/fixtures/vault
     # with a throwaway home folder and a fake `claude` CLI. Stays on pip on
     # purpose: it proves a plain `pip install .`.
+    needs: [look]
     if: ${{ !inputs.only-macos }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       ERUDITION_HOST: ci
+      IS_ASKED: ${{ needs.look.outputs.asked == 'everything' }}
     steps:
+      - name: Nothing is asked of it
+        if: env.IS_ASKED != 'true'
+        run: echo "This run has nothing to test here. The job 'look' says why."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.IS_ASKED == 'true'
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: env.IS_ASKED == 'true'
         with:
           python-version: "3.13"
       - run: pip install .
+        if: env.IS_ASKED == 'true'
       - name: Fake claude CLI
+        if: env.IS_ASKED == 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/home"
           cat > "$RUNNER_TEMP/bin/claude" <<'PY'
@@ -436,20 +508,27 @@ jobs:
           chmod +x "$RUNNER_TEMP/bin/claude"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: erudition bootstrap --yes --home "$RUNNER_TEMP/home" --vault tests/fixtures/vault
+        if: env.IS_ASKED == 'true'
       - name: Doctor finds the vault through the user config bootstrap wrote
+        if: env.IS_ASKED == 'true'
         run: erudition doctor --home "$RUNNER_TEMP/home"
       - name: A second bootstrap changes nothing
+        if: env.IS_ASKED == 'true'
         run: erudition bootstrap --yes --home "$RUNNER_TEMP/home" --vault tests/fixtures/vault | tee out.txt && grep -q "Nothing to change" out.txt
       - name: Scope bootstrap refuses before access is approved
+        if: env.IS_ASKED == 'true'
         run: |
           mkdir -p tests/fixtures/vault/01-Projects/CiScope
           if erudition bootstrap --yes --home "$RUNNER_TEMP/home" --vault tests/fixtures/vault --scope ci-scope > out.txt; then exit 1; fi
           cat out.txt && grep -q "access.lock is missing" out.txt
       - name: Scope bootstrap builds the scope's config folder once approved
+        if: env.IS_ASKED == 'true'
         run: |
           erudition access approve --yes --vault tests/fixtures/vault
           erudition bootstrap --yes --home "$RUNNER_TEMP/home" --vault tests/fixtures/vault --scope ci-scope
       - name: Doctor --scope passes on it
+        if: env.IS_ASKED == 'true'
         run: erudition doctor --home "$RUNNER_TEMP/home" --vault tests/fixtures/vault --scope ci-scope
       - name: A second scope bootstrap changes nothing
+        if: env.IS_ASKED == 'true'
         run: erudition bootstrap --yes --home "$RUNNER_TEMP/home" --vault tests/fixtures/vault --scope ci-scope | tee out.txt && grep -q "Nothing to change" out.txt

@@ -1101,6 +1101,8 @@ pytest
 - A merged update releases nothing, and starts no run on `main`: the next merge's run covers it.
 - GitHub turns the daily run off after 60 days without activity in the repository. `gh workflow enable dependencies.yml` turns it on again.
 
+**What runs.** A change to `erudition/`, `tests/` or anything else that isn't a text runs the whole suite, once: `main` doesn't test again the files that the merged pull request had tested, and runs only what that left out (Windows with the newest Python). A pull request that changes only texts (`specs/**/*.md` and the `.md` files at the root) runs the tests that read them, `pytest -m texts`. The job `look` of each run says what it runs and why.
+
 **macOS.** A pull request runs on Windows and Linux. The Daily Mac workflow runs the whole suite on macOS once a day when `main` changed, and by hand with `gh workflow run daily-mac.yml`; a release PR runs on all three.
 
 ## Releasing

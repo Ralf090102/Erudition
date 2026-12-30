@@ -364,3 +364,14 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 | 15 | [real-use](v23/tickets/15-real-use/prd.md) | begun: the numbers from before the update are taken for both accounts on both machines ([evidence](v23/evidence/real-use.md)). Next: the install, its checks on the same day, and the week after | 14 | 15 |
 | 16 | [daily-mac](v23/tickets/16-daily-mac/prd.md) | done (#222), its first runs on `main` to come: the first full run on a branch took 60 minutes from start to end (18:41 to 19:40 UTC; a shard 14 to 20) and ran the 12 shards, `upgrade` and the summary, all else skipped. One shard was red, by the walk's path that is 17's fifth known test; it is cured here, and a second full run was green. Red when it should be, by name, in four cut-down runs: a test that fails on macOS alone, a shard left out, `upgrade` skipped (`found … upgrade=skipped`), `walks` run (`found … walks=success`; one job of that run lost its Mac and was started again by the three signs). The names of the jobs of an ordinary pull request, a release and a push are the same text as before | 06 | 7 |
 | 17 | [stalls](v23/tickets/17-stalls/prd.md) | done (#223): a plugin that nothing loads by itself holds one place in ten up where one part waits for another, by a seed that plays it again. At the commit before their cures each of v22's four known tests falls within 100 seeds, and in 0.25.0 none but the walk's path that #222 cured; under load alone none fell in 20 runs. Of six seeds played again ten times, five fell each time, one 5 times. Ten seeds over the whole suite, played twice, made 18 tests fall; in none was anything lost or an account told too much: 14 are cured, four fell by the plugin's own two faults ([all of them](v23/evidence/stalls.md)). With every cure in, a third play fell nowhere: 30 of 30 shards. `Stalls` took 23 minutes on a branch, 20 a shard, and a planted test turned it red with its seed, its pause and the command | 05, 16 | 8 |
+
+## v24: a small change ships in minutes (Erudition 0.26.2; agreed by the user 2026-12-30; sequential)
+
+| # | Ticket | Status | Depends on | Wave |
+|---|---|---|---|---|
+| 01 | [once](v24/tickets/01-once/prd.md) | ready | – | 1 |
+| 02 | [texts](v24/tickets/02-texts/prd.md) | ready | 01 | 2 |
+| 03 | [shorter](v24/tickets/03-shorter/prd.md) | ready | 01 | 3 |
+| 04 | [mac-after](v24/tickets/04-mac-after/prd.md) | ready | 01 | 4 |
+| 05 | [small-fixes](v24/tickets/05-small-fixes/prd.md) | ready | – | 5 |
+| 06 | [release-26-2](v24/tickets/06-release-26-2/prd.md) | ready | 01–05 | 6 |

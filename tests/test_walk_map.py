@@ -91,5 +91,6 @@ def test_nothing_that_is_left_out_hides_a_control(whole: Map) -> None:
             assert whole.find(one.k.replace("*", "x"), place) is not None, f"{one.k} is on the map and left out"
 
 
+@pytest.mark.texts
 def test_the_map_to_read_is_as_the_data() -> None:
     assert mapping.RENDERED.read_text(encoding="utf-8") == render(Map.load()), "run `python scripts/walks/mapping.py`"
