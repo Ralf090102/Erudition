@@ -22,12 +22,16 @@ LOADS.update({"note": "/api/note", "objectives": "/api/objectives", "memories": 
 @contextlib.contextmanager
 def unaware(page: Page) -> Iterator[None]:
     """The page hears of no change meanwhile: each of its questions is
-    answered with the tags it named."""
+    answered with the tags it named, and the one on its way before was
+    answered. For a press on what a change just made takes away: two seconds
+    later at most the page takes it away itself."""
     def the_same(route: Route) -> None:
         route.fulfill(json={"tags": route.request.post_data_json["have"]})
 
     page.route("**/api/changes", the_same)
     try:
+        with page.expect_response("**/api/changes"):
+            pass
         yield
     finally:
         page.unroute("**/api/changes", the_same)
@@ -353,9 +357,10 @@ def check_typed_text_outlives_its_memory(site: Callable[..., Site]) -> None:
     memory(page, "Garden tools").locator("summary").click()
     page.get_by_role("button", name="Edit").click()
     page.locator("textarea").fill("In my words")
-    tools.unlink()
-    page.get_by_role("button", name="Save").click()
-    page.get_by_text("This is gone. Your text is still here to copy.").wait_for()
+    with unaware(page):
+        tools.unlink()
+        page.get_by_role("button", name="Save").click()
+        page.get_by_text("This is gone. Your text is still here to copy.").wait_for()
     assert page.locator("textarea").input_value() == "In my words" and memory(page, "Garden tools").count() == 0
     s.trouble[:] = [text for text in s.trouble if "404" not in text]
 
@@ -2014,7 +2019,7 @@ def check_an_undo_that_is_refused_says_so_where_it_was_pressed(site: Callable[..
 
 def check_what_goes_wrong_is_said_once_where_it_was_pressed(site: Callable[..., Site]) -> None:
     """In a group, among the unopened ones and in the list; as a toast when
-    what was pressed went meanwhile."""
+    what was pressed went meanwhile and the page hadn't heard of it."""
     s, page = tidying(site)
     busy = "Another program is writing to the vault. Try again."
     memory(page, "Garden tools").locator("summary").click()
@@ -2039,12 +2044,13 @@ def check_what_goes_wrong_is_said_once_where_it_was_pressed(site: Callable[..., 
         place = candidate(page, words)
         if button == "Delete":
             place.get_by_role("button", name="Delete").click()
-        if name == "frost_in_april.md":
-            ui_world.write(folder, name, "---\nname: frost_in_april\n---\n\nNo frost this year.\n")
-        else:
-            (folder / name).unlink()
-        place.get_by_role("button", name=button, exact=True).click()
-        place.wait_for(state="detached")
+        with unaware(page):
+            if name == "frost_in_april.md":
+                ui_world.write(folder, name, "---\nname: frost_in_april\n---\n\nNo frost this year.\n")
+            else:
+                (folder / name).unlink()
+            place.get_by_role("button", name=button, exact=True).click()
+            place.wait_for(state="detached")
         said_once(page, "Not kept:" if button == "Keep" else "Not deleted: it changed meanwhile." if name == "frost_in_april.md" else "Not deleted:")
         page.locator(".toast").wait_for(state="detached", timeout=9_000)
     s.trouble[:] = [text for text in s.trouble if "503" not in text and "404" not in text]

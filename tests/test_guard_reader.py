@@ -6,6 +6,7 @@ account's own repo; none is run."""
 from __future__ import annotations
 
 import ctypes
+import gc
 import itertools
 import os
 import re
@@ -15,6 +16,8 @@ import sys
 import threading
 import time
 import types
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
@@ -414,7 +417,9 @@ def _stop_what_is_left() -> None:
 
 
 def _takes(judge) -> float:
-    """The processor time of one judgement, up to its answer."""
+    """The processor time of one judgement, up to its answer. It begins with nothing to clear away, as in the hook's own
+    process: what fifteen judgements before it had left took one of them a second."""
+    gc.collect()
     begun = time.process_time()
     judge()
     spent = time.process_time() - begun
@@ -422,9 +427,21 @@ def _takes(judge) -> float:
     return spent
 
 
+@contextmanager
+def _what_there_was_set_aside() -> Iterator[None]:
+    """So that clearing away before each judgement takes no time: it passes over what the tests themselves have loaded."""
+    gc.collect()
+    gc.freeze()
+    try:
+        yield
+    finally:
+        gc.unfreeze()
+
+
 @pytest.fixture(scope="module")
 def a_second():
-    return max(1.0, A_SECOND * a_pass())
+    with _what_there_was_set_aside():
+        yield max(1.0, A_SECOND * a_pass())
 
 
 @pytest.mark.speed

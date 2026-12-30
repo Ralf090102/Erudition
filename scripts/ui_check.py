@@ -654,7 +654,7 @@ def working(site: Callable[..., Site], at: str = "") -> tuple[Site, Page]:
 
 def reword(page: Page, words: str, text: str) -> None:
     page.get_by_role("button", name=f"Change: {words}").click()
-    page.get_by_role("button", name="Reword").click()
+    page.get_by_role("button", name="Reword", exact=True).click()
     page.keyboard.press("ControlOrMeta+a")
     page.keyboard.type(text)
 
