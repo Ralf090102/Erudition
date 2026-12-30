@@ -342,6 +342,18 @@ def test_only_the_page_of_another_vault_makes_a_vault_a_copy(tmp_path):
         assert not door.is_a_copy(_names(moved, named)), named
     _names(stray, str(tmp_path / "first"))
     assert not door.is_a_copy(_names(moved, str(stray))), "a folder whose own file names another place is no page's either"
+    for left in ({"port": 21600}, {"port": 21600, "vault": 3}):
+        (stray / ".erudition" / door.ADDRESS).write_text(json.dumps(left), encoding="utf-8")
+        assert not door.is_a_copy(moved), f"a page of 0.26.0 left no name there: {left}"
+
+
+@pytest.mark.parametrize("reads", [1, float("inf")], ids=["for a moment", "for good"])
+def test_a_copy_whose_own_file_is_held(tmp_path, held, reads):
+    """Its start writes the copy's own name into that file, so a copy that isn't seen as one now would keep the first
+    vault's logins and paired machines for good. A file that stays held fails no start."""
+    copy = _names(tmp_path / "copy", str(_names(tmp_path / "first", str(tmp_path / "first"))))
+    held.add(door.ADDRESS, reads)
+    assert door.is_a_copy(copy) is (reads == 1)
 
 
 @pytest.mark.parametrize("stands", ["a file", "a closed folder", "a folder in a closed one", "a folder that fails"])

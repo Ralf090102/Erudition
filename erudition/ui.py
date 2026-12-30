@@ -792,10 +792,11 @@ class SplitWarmer:
 class Syncer:
     """Syncs the vault beside the server, one run at a time. What is asked
     for within `sync_join` seconds, or while a run is going on, is one run. One
-    that another program's sync kept waiting for too long is asked for again."""
+    that another program's sync kept waiting for too long is asked for again.
+    None runs while the vault isn't at its place: how it ended would be written there."""
 
-    def __init__(self, config: EruditionConfig, limits: Limits):
-        self.config, self.limits = config, limits
+    def __init__(self, config: EruditionConfig, limits: Limits, place: Place):
+        self.config, self.limits, self.place = config, limits, place
         self.lock = threading.Lock()
         self.at_once = threading.Event()
         self.asked = False
@@ -818,9 +819,9 @@ class Syncer:
             with self.lock:
                 self.asked, approved, self.approved = False, self.approved, None
                 self.at_once.clear()
-            result = syncing.sync(self.config, push_access=approved)
+            result = None if self.place.is_left() else syncing.sync(self.config, push_access=approved)
             with self.lock:
-                if result.lines == [syncing.BUSY]:
+                if result is not None and result.lines == [syncing.BUSY]:
                     self.asked, self.approved = True, self.approved or approved
                 if not self.asked:
                     self.worker = None
@@ -1501,7 +1502,7 @@ class Server(_Listener):
         tab that closes asks once more, and that is no refusal."""
         self.doctor = Doctor(config, limits, doctor_command)
         self.newest = updates.DailyLook(config.vault_path, limits.version_look)
-        self.syncer = Syncer(config, limits)
+        self.syncer = Syncer(config, limits, self.place)
         self.threads = threadpage.Threads(config)
         self.t3 = T3Watch(self.threads, limits)
         self.warmer = SplitWarmer(self.threads.split, limits)
@@ -2653,7 +2654,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(403, _LOGGED_OUT, "login")
         key, login = given
         self.server.syncer.ask()
-        if login.thread:
+        if login.thread and not self.server.place.is_left():
             with contextlib.suppress(OSError):
                 threadpage.mark_opened(self.server.config.vault_path, login.thread)
         kept = self.server.session.kept(hash_of(key), self.port)
@@ -3132,7 +3133,11 @@ def _write_state(path: Path, server: Server, account: str) -> None:
 
 
 def _remove_state(path: Path, lock: Path, control: str) -> None:
-    """Remove this server's `ui.json`, never a successor's."""
+    """Remove this server's `ui.json`, never a successor's. Where there is
+    none nothing is made, also no folder for the lock: the vault may have been
+    moved, and another folder may stand there."""
+    if not path.exists():
+        return
     with contextlib.suppress(OSError), logline.file_lock(lock):
         if read_json(path).get("control") == control:
             path.unlink()

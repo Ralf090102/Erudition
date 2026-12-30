@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from erudition import access, dailynote, tailscale
-from erudition.dailynote import WORKDIR, read_json, read_text
+from erudition.dailynote import WORKDIR, read_text
 from erudition.manifest import host_key
 from erudition.tailscale import Me, Tailscale, Unavailable
 
@@ -350,8 +350,13 @@ def is_anothers(said: Mapping[str, Any], vault: Path) -> bool:
 
 def is_a_copy(vault: Path) -> bool:
     """Whether the page's files here are those of the vault that this one was
-    copied from: no server has run for this one yet."""
-    return is_anothers(read_json(vault / WORKDIR / ADDRESS), vault)
+    copied from: no server has run for this one yet. Its own file is waited
+    for, since the first start writes this vault's name into it."""
+    try:
+        said = dailynote.json_to_change(vault / WORKDIR / ADDRESS)
+    except dailynote.Held:
+        return False
+    return is_anothers(said, vault)
 
 
 def address_of(vault: Path) -> str | None:
