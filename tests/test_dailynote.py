@@ -325,3 +325,78 @@ def test_a_vault_reached_through_a_link_gets_a_new_notes_folders_and_is_never_ma
     with pytest.raises(dailynote.VaultGone):
         dailynote.write_atomic(link, link / "03-Resources/Oven.md", "new\n")
     assert not vault.exists()
+
+
+class TestPlace:
+    """What isn't seen from the tools and the page: how a folder is told from the one that was there."""
+
+    @pytest.fixture
+    def vault(self, tmp_path):
+        vault = tmp_path / "vault"
+        (vault / ".erudition").mkdir(parents=True)
+        (vault / ".git").mkdir()
+        return vault
+
+    def numbered(self, monkeypatch, vault: Path, disk: int, number: int) -> None:
+        asked = os.stat
+
+        def told(path, *args, **kwargs):
+            found = asked(path, *args, **kwargs)
+            return os.stat_result((found.st_mode, number, disk, *found[3:10])) if path == vault else found
+
+        monkeypatch.setattr(os, "stat", told)
+
+    @pytest.mark.parametrize("stands", [".erudition", ""], ids=["one that a hook wrote into", "an empty one"])
+    @pytest.mark.parametrize("number", [(1, 2), (2, 2), (1, 3)], ids=["the same number", "another disk", "another number"])
+    def test_another_folder_is_known_by_its_number_or_by_what_it_lacks(self, vault, monkeypatch, number, stands):
+        """Some file systems give the number of a folder that went to the next one that is made. The number on another
+        disk is another one, however alike: a disk's topmost folder often has the same. What was under way at the move
+        writes into it, as every hook does that starts later, so a `.erudition/` there says nothing by its name."""
+        self.numbered(monkeypatch, vault, 1, 2)
+        place = dailynote.Place(vault, "System/machines.toml")
+        vault.rename(vault.with_name("elsewhere"))
+        (vault / stands).mkdir(parents=True)
+        self.numbered(monkeypatch, vault, *number)
+        assert place.is_left()
+
+    @pytest.mark.parametrize("number, stands", [((1, 2), ""), ((1, 3), ".erudition")], ids=["the same number, empty", "another number"])
+    def test_another_folder_is_known_too_when_the_vault_had_no_folder_of_ours_yet(self, vault, monkeypatch, number, stands):
+        (vault / ".erudition").rmdir()
+        self.numbered(monkeypatch, vault, 1, 2)
+        place = dailynote.Place(vault, "System/machines.toml")
+        vault.rename(vault.with_name("elsewhere"))
+        (vault / stands).mkdir(parents=True)
+        self.numbered(monkeypatch, vault, *number)
+        assert place.is_left()
+
+    @pytest.mark.parametrize("has", ["git", "neither"])
+    def test_a_file_at_its_place_is_no_vault(self, vault, has):
+        if has == "neither":
+            (vault / ".git").rmdir()
+        place = dailynote.Place(vault, "System/machines.toml")
+        vault.rename(vault.with_name("elsewhere"))
+        vault.write_text("", encoding="utf-8")
+        assert place.is_left()
+
+    @pytest.mark.parametrize("lies", ["absolute", "beside"])
+    def test_a_manifest_outside_the_vault_is_no_sign_of_it(self, vault, lies):
+        """It is there wherever the vault is."""
+        manifest = vault.with_name("machines.toml")
+        manifest.write_text("", encoding="utf-8")
+        place = dailynote.Place(vault, str(manifest) if lies == "absolute" else "../machines.toml")
+        vault.rename(vault.with_name("elsewhere"))
+        vault.mkdir()
+        assert place.is_left()
+
+    @pytest.mark.parametrize("made", ["before", "later"])
+    def test_its_own_folder_may_lose_its_manifest_and_git(self, vault, made):
+        """`.erudition/` is often made by the first tool that needs it, after its server began."""
+        if made == "later":
+            (vault / ".erudition").rmdir()
+        (vault / "System").mkdir()
+        (vault / "System/machines.toml").write_text("", encoding="utf-8")
+        place = dailynote.Place(vault, "System/machines.toml")
+        (vault / ".erudition").mkdir(exist_ok=True)
+        (vault / "System/machines.toml").unlink()
+        (vault / ".git").rmdir()
+        assert not place.is_left()

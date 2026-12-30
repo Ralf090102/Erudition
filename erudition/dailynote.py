@@ -48,26 +48,35 @@ class Place:
 
     def __init__(self, vault: Path, manifest_path: str) -> None:
         self.vault = vault
-        self._folder = self._now()
-        self._signs = [sign for sign in (vault / manifest_path, vault / ".git") if os.path.exists(sign)]
+        self._folder, self._workdir = _number_of(vault), _number_of(vault / WORKDIR)
+        within = os.path.normpath(vault)
+        signs = (vault / manifest_path, vault / ".git")
+        self._signs = [sign for sign in signs if Path(os.path.normpath(sign)).is_relative_to(within) and os.path.exists(sign)]
 
     def is_left(self) -> bool:
         """Whether the vault isn't there any more. A folder that stands there
         now may be another one: some program knew the old path and made it, or
         the vault's disk isn't connected and its place is empty. That one has
         neither the manifest nor git, so for a vault that had none of them any
-        folder will do. The vault's own folder may lose both."""
-        now = self._now()
-        if now is None or now == self._folder or not self._signs:
+        folder will do. The vault's own folder may lose both. It is known by
+        its number and that of its `.erudition/`, since some file systems give
+        a number to the next folder that is made."""
+        now = _number_of(self.vault)
+        if now is None or not self._signs:
             return now is None
-        return not any(os.path.exists(sign) for sign in self._signs)
+        if any(os.path.exists(sign) for sign in self._signs):
+            return False
+        workdir = _number_of(self.vault / WORKDIR)
+        return now != self._folder or workdir is None or self._workdir not in (None, workdir)
 
-    def _now(self) -> tuple[int, int] | None:
-        try:
-            found = os.stat(self.vault)
-        except OSError:
-            return None
-        return (found.st_dev, found.st_ino) if stat.S_ISDIR(found.st_mode) else None
+
+def _number_of(folder: Path) -> tuple[int, int] | None:
+    """The disk's and the folder's own; None where no folder is."""
+    try:
+        found = os.stat(folder)
+    except OSError:
+        return None
+    return (found.st_dev, found.st_ino) if stat.S_ISDIR(found.st_mode) else None
 
 
 @contextlib.contextmanager
