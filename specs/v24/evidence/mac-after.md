@@ -2,7 +2,7 @@
 
 ## Check 1: what the report says of a run
 
-`tests/test_mac_report.py`, 47 tests. How jobs end was written down from real ones, whose numbers stand beside them: three lost Macs of 2026-12-28 to 30, one that never began, a job that a test held up until its limit, a red one of 2026-12-30, a run that somebody ended, one that skipped everything, and one with a lost Mac beside a red part. Each of the script's 29 rules was taken out of a copy, one at a time: each turns a test red.
+`tests/test_mac_report.py`, 56 tests. How jobs end was written down from real ones, whose numbers stand beside them: three lost Macs of 2026-12-28 to 30, one that never began, a job that a test held up until its limit, a red one of 2026-12-30, a run that somebody ended, one that skipped everything, and one with a lost Mac beside a red part. Each of the script's 44 rules was taken out of a copy, one at a time: each turns a test red. Played against seven real runs with every write refused, it says of each what it should.
 
 ## Check 2: on GitHub
 
@@ -27,3 +27,13 @@ The issue holds names of tests and of a part, the version, the commit and links,
 ## Checks 5 and 6
 
 5 comes with the release (`times.md`). 6 is the user's: whether GitHub's mail about #241 arrived.
+
+## What the reviewer of #243 found
+
+- **A green run of an older version closed the issue of a newer one.** It closes it now only when each red commit that the issue tells of is in the green one, asked of GitHub's comparison of the two.
+- **A red part was told to nobody when no machine took the summary job.** It is told.
+- **One detail that couldn't be read kept a red run from being told.** A question that hangs is asked again, and so is a list of jobs that lags behind. A part whose log can't be read is named with these words, and without the version the commit is named.
+- **Two lost Macs can't be started again one by one while the run goes on.** Tried on the cancelled run [52769835980](https://github.com/Ralf090102/Erudition/actions/runs/52769835980) of a throwaway branch, which was ended again at once each time: `gh run rerun --failed` took all its jobs that were cancelled as well as those that failed and kept the green ones, and a second `gh run rerun --job` right after a first was refused ("cannot be rerun"). `CLAUDE.md` says so.
+- **A red run that ends after a later commit's green one opens an issue that stays open until the next green run.** Left so, and the script says it: the issue is true of that commit, and the thread that released it reads it.
+- **A release by hand was judged by the commit's own copy of the rules.** The job holds `main`'s copy now. With it, 0.26.1's merge is judged as before.
+- **Five rules had no test.** Each has one now, but the comparison of a log's name, which GitHub had made already: it is gone.
