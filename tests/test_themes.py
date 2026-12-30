@@ -146,6 +146,7 @@ def test_no_folder_gives_the_built_ins(tmp_path):
 ROOT = __import__("pathlib").Path(__file__).resolve().parent.parent
 
 
+@pytest.mark.texts
 def test_design_md_holds_the_default_theme():
     """The design record is what `themes.py` derives for the built-in
     default. (`style.css` keeps 0.17's first-paint colours until v17/04
@@ -287,6 +288,7 @@ def _design_tokens() -> dict[str, str]:
     return found
 
 
+@pytest.mark.texts
 def test_every_token_in_tokens_css_is_in_design_md():
     import re
 

@@ -187,10 +187,10 @@ def step_host(run: Run, vault: Path, manifest: Manifest) -> Manifest:
     (re)loaded manifest.
     """
     key, section = manifest.current_host()
-    needed = fragment_keys(vault, manifest) - BUILTIN_PLACEHOLDERS
+    needed = _asked_for(vault, manifest)
     if section is None:
         fields = sorted(({f for values in manifest.hosts.values() for f in values} | needed) - BUILTIN_PLACEHOLDERS)
-        if not manifest.hosts and not fields:
+        if not writes_a_section(vault, manifest):
             run.same("host", f"{DEFAULT_MANIFEST_PATH} lists no hosts")
             return manifest
         problem, action = f"{key} is not in {DEFAULT_MANIFEST_PATH}", f"add [hosts.{key}] to {DEFAULT_MANIFEST_PATH}"
@@ -229,8 +229,7 @@ def step_host(run: Run, vault: Path, manifest: Manifest) -> Manifest:
     if section is None:
         if text and not text.endswith("\n"):
             text += "\n"
-        name = key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else _toml_string(key)
-        new = text + "\n" + "\n".join([f"[hosts.{name}]", *lines]) + "\n"
+        new = text + "\n" + "\n".join([section_line(key), *lines]) + "\n"
     else:
         inserted = _insert_into_section(text, key, lines)
         if inserted is None:
@@ -245,6 +244,22 @@ def step_host(run: Run, vault: Path, manifest: Manifest) -> Manifest:
         return manifest
     run.done("host", action.replace("add", "added", 1))
     return Vault(vault).manifest
+
+
+def _asked_for(vault: Path, manifest: Manifest) -> set[str]:
+    """What the settings fragment needs of a machine and bootstrap can't fill in itself."""
+    return fragment_keys(vault, manifest) - BUILTIN_PLACEHOLDERS
+
+
+def writes_a_section(vault: Path, manifest: Manifest) -> bool:
+    """Whether this run writes the section of a machine that has none. With no
+    machine in the file and nothing to ask for, the vault may want none."""
+    return bool(manifest.hosts or _asked_for(vault, manifest))
+
+
+def section_line(key: str) -> str:
+    """The line that begins this machine's section."""
+    return f"[hosts.{key if re.fullmatch(r'[A-Za-z0-9_-]+', key) else _toml_string(key)}]"
 
 
 def _ask_field(run: Run, manifest: Manifest, key: str, field: str, required: bool) -> str | None:

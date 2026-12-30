@@ -7,12 +7,14 @@ run-name: Release ${{ github.event.workflow_run.head_sha || inputs.sha }}
 #   decide   reads the commit's facts (version, tag, PyPI, merged PR) via scripts/release_check.py
 #            and outputs publish, none or error. An error fails the run; an ordinary merge never
 #            publishes or tags, and a dispatch publishes only a release merge (a release/* PR's
-#            merge, or a commit that changes __version__).
+#            merge, or a commit that changes __version__) whose own Tests run on main was green.
 #   build    builds and smoke-installs the wheel at the decided commit.
 #   publish  uploads with Trusted Publishing (OIDC) in the `pypi` environment; files already on
 #            PyPI are skipped, so a rerun finishes a partial upload and never publishes twice.
 #   tag      creates the lightweight tag v<version> on that commit through the API; an existing
 #            tag at the same commit passes.
+#   macs     starts the whole suite on macOS on that tag (daily-mac.yml), which no release waits for. Red with
+#            the version out means that this run didn't begin: rerun this job alone.
 #
 # Recovery: rerun the run, or dispatch Release with the merge commit's full SHA (from main: the
 # `pypi` environment refuses any other ref). The trigger names the `Tests` workflow, so renaming
@@ -45,9 +47,10 @@ jobs:
       version: ${{ steps.decide.outputs.version }}
       reason: ${{ steps.decide.outputs.reason }}
     steps:
+      # main's rules judge the commit: a commit's own copy could let itself through
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || inputs.sha }}
+          ref: main
           fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -64,7 +67,7 @@ jobs:
           else
             echo '[]' > "$RUNNER_TEMP/pulls.json"
           fi
-          # read only after an untagged release merge; a failed fetch leaves an empty file, which decide names
+          # read on a dispatch, and after an untagged release merge; a failed fetch leaves an empty file, which decide names
           gh api "repos/$REPO/actions/runs?branch=main&per_page=100" > "$RUNNER_TEMP/runs.json" || : > "$RUNNER_TEMP/runs.json"
       - name: Decide
         id: decide
@@ -152,3 +155,20 @@ jobs:
             echo "v$VERSION points at $existing, not $SHA"
             exit 1
           fi
+
+  macs:
+    # On the tag, so what the run checks out and what it is known by later is the released commit, also when `main` has moved on.
+    # A run that a workflow's own token asks for does begin, when it is asked for this way.
+    needs: [decide, tag]
+    if: ${{ !cancelled() && needs.decide.outputs.action == 'publish' && needs.tag.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the Daily Mac run on the released commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.decide.outputs.version }}
+        run: gh workflow run daily-mac.yml --repo "$REPO" --ref "v$VERSION"

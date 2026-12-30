@@ -10,9 +10,11 @@
 `wheel` builds the package and imports it from a fresh venv (needs `pip install build`).
 `decide` gathers the facts about a commit on main and says whether the Release run publishes, does
 nothing, or fails; `--pulls` is the JSON of `gh api repos/<repo>/commits/<sha>/pulls`. A dispatch
-publishes only a release merge: a commit whose merged PR is `release/*`, or that changes `__version__`.
-`--runs` is the JSON of `gh api repos/<repo>/actions/runs?branch=main`, read only when an ordinary merge
-sits on an untagged release merge; without it that release merge counts as over, so the result is red.
+publishes only a release merge: a commit whose merged PR is `release/*`, or that changes `__version__`,
+and only one whose own Tests run on main was green.
+`--runs` is the JSON of `gh api repos/<repo>/actions/runs?branch=main`, read on a dispatch, which publishes
+nothing without it, and when an ordinary merge sits on an untagged release merge; without it that release
+merge counts as over, so the result is red.
 The helpers (`read_version`, `pypi_has`, `remote_tag_commit`) are importable by path."""
 
 import argparse
@@ -182,6 +184,7 @@ class Facts(NamedTuple):
     released_from: str | None = None  # the main commit that last changed __version__, when it is an earlier one
     inside_pr: tuple[int, str] | None = None  # (number, merge sha) of a merged PR holding this commit, not merged at it
     release_pending: bool = False  # released_from may still publish (see release_pending)
+    untested: str | None = None  # why a dispatch may not take this commit for one that Tests passed on main
 
 
 class Decision(NamedTuple):
@@ -205,6 +208,8 @@ def decide(facts: Facts) -> Decision:
             action, reason = "error", f"release PR #{facts.pr_number} merged but {v} already exists at {facts.tag_sha}; open a new release PR"
         else:
             action, reason = "none", f"no new version ({v} at {facts.tag_sha})"
+    elif release and facts.trigger == "dispatch" and facts.untested:
+        action, reason = "error", f"dispatch sha {sha[:7]} publishes nothing: {facts.untested}"
     elif release:
         action, reason = "publish", f"releasing {x}"
     elif inside is not None:
@@ -294,17 +299,38 @@ RELEASE_RUN_GRACE = dt.timedelta(minutes=10)
 TESTS_WORKFLOW, RELEASE_WORKFLOW = ".github/workflows/tests.yml", ".github/workflows/release.yml"
 
 
+def tests_on_main(runs_text: str, sha: str) -> list[dict]:
+    """The runs of Tests that a push of `sha` to main began, newest first. `runs_text` is the JSON of
+    `actions/runs?branch=main`, which GitHub cuts off after the newest hundred runs."""
+    if not runs_text.strip():
+        raise Unreachable("unreadable runs response (empty: the actions/runs fetch failed, see its step)")
+    try:
+        return [r for r in json.loads(runs_text)["workflow_runs"] if r["path"] == TESTS_WORKFLOW and r["event"] == "push" and r["head_sha"] == sha]
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise Unreachable(f"unreadable runs response ({error})") from error
+
+
+def why_untested(runs_text: str, sha: str) -> str | None:
+    """Why `sha` can't be taken for a commit that Tests passed on main; None when it can."""
+    try:
+        tests = tests_on_main(runs_text, sha)
+        if not tests:
+            return "no Tests run of it is among the newest runs on main that GitHub lists"
+        if tests[0]["status"] != "completed":
+            return "its Tests run on main hasn't ended"
+        return None if tests[0]["conclusion"] == "success" else f"its Tests run on main ended as {tests[0]['conclusion']}"
+    except (Unreachable, KeyError) as error:
+        return f"the list of runs can't be read ({error})"
+
+
 def release_pending(runs_text: str, release_sha: str, own_run_id: int, now: str) -> bool:
     """Whether the release merge `release_sha` may still publish: its push Tests run is unfinished, or
     passed within RELEASE_RUN_GRACE of `now` (GitHub creates the Release run after it), or a Release run
     of its own is unfinished. A `workflow_run` run's head_sha is main's tip at its start, so a Release
-    run names its commit in its title (`Release <sha>`). `runs_text` is the JSON of
-    `actions/runs?branch=main`, newest first; a merge older than the listing is over."""
-    if not runs_text.strip():
-        raise Unreachable("unreadable runs response (empty: the actions/runs fetch failed, see its step)")
+    run names its commit in its title (`Release <sha>`). A merge older than the listing is over."""
+    tests = tests_on_main(runs_text, release_sha)
     try:
         runs = json.loads(runs_text)["workflow_runs"]
-        tests = [r for r in runs if r["path"] == TESTS_WORKFLOW and r["event"] == "push" and r["head_sha"] == release_sha]
         if tests and tests[0]["status"] != "completed":
             return True
         if tests and tests[0]["conclusion"] == "success":
@@ -334,8 +360,9 @@ def gather_facts(trigger: str, sha: str, root: Path, opener, pulls_text: str | N
     reads_runs = (trigger == "workflow_run" and tag_sha is None and made is not None and runs_text is not None
                   and not (pr[0] if pr else "").startswith("release/"))
     pending = reads_runs and release_pending(runs_text or "", made or "", own_run_id, now)
+    untested = why_untested(runs_text or "", sha) if trigger == "dispatch" else None
     return Facts(sha, version, tag_sha, on_pypi, pr[0] if pr else None, pr[1] if pr else None, trigger, changed,
-                 made, containing_pr(pulls_text or "[]", sha), pending)
+                 made, containing_pr(pulls_text or "[]", sha), pending, untested)
 
 
 def write_outputs(decision: Decision) -> None:

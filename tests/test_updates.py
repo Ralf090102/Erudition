@@ -680,6 +680,25 @@ def test_two_servers_that_look_at_the_same_moment_ask_once(machine, tab, pypi):
     assert len(pypi.asked) == 1 and latest(machine)["version"] == LATER
 
 
+@pytest.mark.parametrize("name", ["latest.json", "ui-settings.json"])
+@pytest.mark.parametrize("reads", [2, float("inf")])
+def test_what_another_program_holds_is_never_taken_for_a_look_that_is_due(machine, tab, pypi, held, name, reads):
+    """Windows holds a file for the moment in which another takes its place.
+    While this server waited, another one looked, or an account switched the
+    look off."""
+    machine.pins(NOW)
+    with logline.file_lock(machine.vault / ".erudition/latest.json.lock"):
+        asks(tab(version_look=0), times=1)
+        until(lambda: any(thread.name == "newest version" for thread in threading.enumerate()))
+        if name == "latest.json":
+            machine.looked(LATER, hours_ago=0)
+        else:
+            threadpage.save_settings(machine.vault, "personal", {"new_versions": "off"})
+        held.add(name, reads)
+    until(lambda: not any(thread.name == "newest version" for thread in threading.enumerate()))
+    assert pypi.asked == []
+
+
 @pytest.mark.parametrize("looked, tried, asked", [(23, 23, False), (25, 25, True), (72, 0.5, False), (72, 1.5, True), (-3, -3, True), (None, 0.5, False)])
 def test_a_look_is_due_a_day_after_the_last_and_an_hour_after_one_that_failed(machine, tab, pypi, looked, tried, asked):
     """Hours ago; a time ahead is from before the clock was set back."""

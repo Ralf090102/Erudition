@@ -1162,6 +1162,7 @@ def check_a_thread_that_stopped_to_ask_shows_the_question_first(site: Callable[.
     s, page = filled_in(site, before=lambda s: answers(s.context, "/api/thread", waiting))
     page.locator(".question .asked").get_by_text("Plan the beds is waiting on your answer.").wait_for()
     asked["link"] = None
+    poll(page)
     page.get_by_text("Answer it in T3 Code.").wait_for(timeout=8_000)
     assert page.locator(".question a").count() == 0
 

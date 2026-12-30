@@ -309,6 +309,13 @@ def facts(rc, **over):
         (dict(trigger="dispatch", changes_version=True), "publish", "releasing 0.9.0"),
         (dict(trigger="dispatch", changes_version=True, on_pypi=True), "publish", "releasing 0.9.0"),
         (dict(trigger="dispatch", pr_head="release/0.9.0", pr_number=12), "publish", "releasing 0.9.0"),
+        # ... unless a dispatch names one whose own run on main wasn't green
+        (
+            dict(trigger="dispatch", changes_version=True, untested="its Tests run on main ended as failure"),
+            "error",
+            "dispatch sha aaaaaaa publishes nothing: its Tests run on main ended as failure",
+        ),
+        (dict(trigger="dispatch", tag_sha=SHA, on_pypi=True, untested="its Tests run on main ended as failure"), "none", "v0.9.0 already released at this commit"),
         # a dispatch inside a merged PR (a rebase merge's earlier commit), even one that changes the version
         (
             dict(trigger="dispatch", changes_version=True, inside_pr=(9, OTHER)),
@@ -438,7 +445,7 @@ def test_pr_for_unreadable_json_is_unreachable(rc):
 
 
 def gather(rc, repo, trigger="workflow_run", pulls=None, stub=None, sha=None):
-    return rc.gather_facts(trigger, sha or git(repo.path, "rev-parse", "HEAD"), repo.path, stub or Stub(404), pulls)
+    return rc.gather_facts(trigger, sha or git(repo.path, "rev-parse", "HEAD"), repo.path, stub or Stub(404), pulls, runs_json())
 
 
 def test_gather_no_tag_workflow_run_with_a_release_pr(rc, repo):
@@ -582,9 +589,35 @@ def test_decide_command_dispatch_on_main_publishes(rc, repo, capsys, tmp_path, m
     repo.start("0.9.0")
     git(repo.path, "push", "-q", "origin", "main")
     git(repo.path, "fetch", "-q", "origin")
-    code, _, outputs, _ = run_decide(rc, repo, "dispatch", repo.base, None, Stub(404), capsys, tmp_path, monkeypatch)
+    code, _, outputs, _ = run_decide(rc, repo, "dispatch", repo.base, None, Stub(404), capsys, tmp_path, monkeypatch, runs_json(run("Tests", repo.base)))
     assert code == 0
     assert outputs["action"] == "publish"
+
+
+def test_a_dispatch_publishes_only_a_commit_whose_own_run_on_main_was_green(rc, repo, capsys, tmp_path, monkeypatch):
+    """The message after a failed release advises a dispatch, and that release can have failed for its tests."""
+    repo.start("0.9.0")
+    _pushed(repo)
+    sha = repo.base
+
+    def said(runs_text: str | None) -> tuple[int, str]:
+        code, lines, outputs, _ = run_decide(rc, repo, "dispatch", sha, "[]", Stub(404), capsys, tmp_path, monkeypatch, runs_text)
+        (tmp_path / "out.txt").unlink()
+        return code, outputs["action"], lines[-1].removeprefix(f"release-check: dispatch sha {sha[:7]} publishes nothing: ")
+
+    green, red = run("Tests", sha), run("Tests", sha, conclusion="failure")
+    unread = "the list of runs can't be read (unreadable runs response (empty: the actions/runs fetch failed, see its step))"
+    unknown = "no Tests run of it is among the newest runs on main that GitHub lists"
+    assert said(runs_json(green)) == (0, "publish", "release-check: publish: releasing 0.9.0")
+    assert said(runs_json(red)) == (1, "error", "its Tests run on main ended as failure")
+    assert said(runs_json(run("Tests", sha, conclusion="cancelled"))) == (1, "error", "its Tests run on main ended as cancelled")
+    assert said(runs_json(run("Tests", sha, "in_progress"))) == (1, "error", "its Tests run on main hasn't ended")
+    assert said(runs_json(red, run("Tests", sha, run_id=0))) == (1, "error", "its Tests run on main ended as failure"), "the newest counts"
+    for other in (run("Tests", OTHER), run("Tests", sha, event="pull_request"), run("Speed", sha, path=".github/workflows/speed.yml")):
+        assert said(runs_json(other)) == (1, "error", unknown)
+    assert said("") == said(None) == (1, "error", unread)
+    code, action, why = said("<html>")
+    assert (code, action) == (1, "error") and why.startswith("the list of runs can't be read (")
 
 
 def test_decide_command_workflow_run_with_no_pulls_file_is_an_unpublished_error(rc, repo, capsys, tmp_path, monkeypatch):
@@ -654,7 +687,7 @@ def test_decide_command_dispatch_on_a_commit_that_changes_the_version_publishes(
     release = git(repo.path, "rev-parse", "HEAD")
     repo.touch("later.txt")
     _pushed(repo)
-    code, lines, outputs, _ = run_decide(rc, repo, "dispatch", release, "[]", Stub(404), capsys, tmp_path, monkeypatch)
+    code, lines, outputs, _ = run_decide(rc, repo, "dispatch", release, "[]", Stub(404), capsys, tmp_path, monkeypatch, runs_json(run("Tests", release)))
     assert (code, outputs["action"], lines[-1]) == (0, "publish", "release-check: publish: releasing 0.9.0")
 
 
@@ -663,7 +696,7 @@ def test_decide_command_dispatch_on_a_release_pr_merge_publishes(rc, repo, capsy
     merge = repo.touch("merge.txt")  # a release merge whose own diff leaves __version__ alone
     _pushed(repo)
     pulls = json.dumps([pull(merge_sha=merge)])
-    code, _, outputs, _ = run_decide(rc, repo, "dispatch", merge, pulls, Stub(404), capsys, tmp_path, monkeypatch)
+    code, _, outputs, _ = run_decide(rc, repo, "dispatch", merge, pulls, Stub(404), capsys, tmp_path, monkeypatch, runs_json(run("Tests", merge)))
     assert (code, outputs["action"]) == (0, "publish")
 
 

@@ -1,5 +1,5 @@
 {
-  "name": ["R4", "any, as what was being changed is gone", ""],
+  "name": "A draft is settled elsewhere while its text is edited over a waiting version: nothing is left to save, and the bar doesn't ask for it",
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},
@@ -9,7 +9,5 @@
     {"do": "press", "tab": 0, "k": "save draft d5", "how": "click", "then": 2.0},
     {"do": "outside", "what": "a draft is settled", "n": 0, "about": "d5", "then": 9.0},
     {"do": "go", "tab": 0, "at": "#/project/01-Projects/Menu/Menu.md"}
-  ],
-  "expected": "the page is there again once the person is done with the text",
-  "seen": "“This page reloads once your text is saved.” stays for good: the draft is gone, its text can only be copied or dropped, and nothing says so"
+  ]
 }

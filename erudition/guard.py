@@ -304,16 +304,16 @@ _SETS_VARIABLES = {"unset", "export", "declare", "typeset", "readonly", "local"}
 _TO_A_FOLDER = lazily(r"-[A-Za-z0]*C.*|--chdir.*", re.DOTALL)
 _IS_PERSONAL = ("can't touch {}: the access files are the personal account's. To name one, give its full path outside "
                 "the vault; to write text about it, use a file tool")
-_HOLD_LOGINS = ("can't open the vault's .erudition as a whole, nor its ui.json, ui-logins.json, ui-machines.json and ui-paired.json: "
-                "they hold the page's logins and who may open it from another machine. `erudition ui --link` opens this account's page; "
+_HOLD_LOGINS = ("can't open the vault's .erudition as a whole, nor its ui.json, ui-logins.json, ui-machines.json, ui-paired.json and ui-address.json: "
+                "they hold the page's logins, who may open it from another machine, and which vault they are of. `erudition ui --link` opens this account's page; "
                 "to write text about them, use a file tool")
 _AS_A_WHOLE = ("can't read the vault as a whole from the shell: name one file or folder in it, or use the vault's "
                "own tools (search_notes, read_note)")
 _LEFT_OUT = ". To leave the vault out, put `-not -path '*/{}/*'` before the other tests"
 _FROM_ABOVE = ("can't read the vault as a whole from a folder above it: name the folder you mean, or use the vault's own tools "
                "(search_notes, read_note)")
-_PAGE_FILES = ("ui.json", "ui-logins.json", "ui-machines.json", "ui-paired.json")
-_PAGE_FILE = lazily(r"\bui(?:-(?:logins|machines|paired))?\.json", re.IGNORECASE)
+_PAGE_FILES = ("ui.json", "ui-logins.json", "ui-machines.json", "ui-paired.json", "ui-address.json")
+_PAGE_FILE = lazily(r"\bui(?:-(?:logins|machines|paired|address))?\.json", re.IGNORECASE)
 _OF_THE_VAULT: dict[tuple[str, ...], str] = {
     (".erudition",): _HOLD_LOGINS, **{(".erudition", file): _HOLD_LOGINS for file in _PAGE_FILES},
     **{("system", file): _IS_PERSONAL.format(file) for file in _ACCESS_FILES}}

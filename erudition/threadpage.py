@@ -1510,10 +1510,10 @@ def valid_setting(name: str, value: object) -> bool:
 
 
 def settings(vault: Path, account: str) -> dict[str, Setting]:
-    return _settings_in(dailynote.read_json(vault / dailynote.WORKDIR / SETTINGS), account)
+    return settings_in(dailynote.read_json(vault / dailynote.WORKDIR / SETTINGS), account)
 
 
-def _settings_in(data: dict[str, Any], account: str) -> dict[str, Setting]:
+def settings_in(data: dict[str, Any], account: str) -> dict[str, Setting]:
     kept = data.get(account)
     kept = kept if isinstance(kept, dict) else {}
     return {name: kept[name] if name in kept and valid_setting(name, kept[name]) else default for name, default in DEFAULTS.items()}
@@ -1522,9 +1522,9 @@ def _settings_in(data: dict[str, Any], account: str) -> dict[str, Setting]:
 def save_settings(vault: Path, account: str, changed: dict[str, Setting]) -> dict[str, Setting]:
     def change(data: dict[str, Any]) -> dict[str, Any]:
         opened = _open_groups(data, account)
-        return {**data, account: {**_settings_in(data, account), **changed, **({OPEN_GROUPS: opened} if opened else {})}}
+        return {**data, account: {**settings_in(data, account), **changed, **({OPEN_GROUPS: opened} if opened else {})}}
 
-    return _settings_in(_change(vault, SETTINGS, change), account)
+    return settings_in(_change(vault, SETTINGS, change), account)
 
 
 def open_groups(vault: Path, account: str) -> list[str]:

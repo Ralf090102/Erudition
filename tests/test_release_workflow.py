@@ -10,8 +10,13 @@ rule is a function from a file's text to what breaks it, and is shown to catch a
 import importlib.util
 import itertools
 import json
+import os
 import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -64,6 +69,12 @@ def test_decide_reads_mains_runs_and_its_own_run_id():
             '|| : > "$RUNNER_TEMP/runs.json"') in lines
     assert "RUN_ID: ${{ github.run_id }}" in decide
     assert decide.rstrip().endswith('--pulls "$RUNNER_TEMP/pulls.json" --runs "$RUNNER_TEMP/runs.json" --run-id "$RUN_ID"')
+
+
+def test_a_commit_is_judged_by_mains_rules():
+    """With its own copy of them, a commit that never came to main could let itself through at a dispatch."""
+    [checkout] = [step for step in _steps(_yaml(_read("release"))["jobs"]["decide"]) if step.get("uses", "").startswith("actions/checkout@")]
+    assert (checkout["with"]["ref"], str(checkout["with"]["fetch-depth"])) == ("main", "0")
 
 
 def test_each_release_run_names_its_commit_in_its_title():
@@ -189,10 +200,12 @@ def _filled(value: object, facts: dict[str, object]) -> object:
 
 
 def _cells(job: dict, facts: dict[str, object]) -> list[dict[str, object]]:
-    matrix = {axis: _filled(values, facts) for axis, values in job.get("strategy", {}).get("matrix", {}).items() if axis != "exclude"}
-    left_out = [{axis: _filled(value, facts) for axis, value in one.items()} for one in job.get("strategy", {}).get("matrix", {}).get("exclude", [])]
-    cells = [dict(zip(matrix, cell, strict=True)) for cell in itertools.product(*matrix.values())]
-    return [cell for cell in cells if not any(one.items() <= cell.items() for one in left_out)]
+    whole = _filled(job.get("strategy", {}).get("matrix", {}), facts)
+    if "include" in whole:
+        assert whole.keys() == {"include"}
+        return whole["include"]
+    matrix = {axis: _filled(values, facts) for axis, values in whole.items()}
+    return [dict(zip(matrix, cell, strict=True)) for cell in itertools.product(*matrix.values())]
 
 
 def runs(name: str, facts: dict[str, object]) -> list[str]:
@@ -220,18 +233,20 @@ def _steps(job: dict) -> list[dict]:
 
 
 READ = {"contents": "read"}
+READ_RUNS = {"contents": "read", "actions": "read"}
 MAIN_ONLY = {"ref": "main", "persist-credentials": False}
 RIGHTS = {
-    "daily-mac": {"look": {"contents": "read", "actions": "read"}, "mac": READ},
+    "daily-mac": {**dict.fromkeys(["look", "mac"], READ_RUNS), "report": {**READ_RUNS, "issues": "write"}},
     "dependencies": {"judge": {"contents": "read", "pull-requests": "read", "checks": "read"},
                      "act": {"contents": "write", "pull-requests": "write"}},
     "mutation": {"mutmut": READ},
     "new-tests": {"report": READ},
     "release": {"decide": {"contents": "read", "pull-requests": "read", "actions": "read"}, "build": READ,
-                "publish": {"id-token": "write"}, "tag": {"contents": "write"}},
-    "speed": dict.fromkeys(["measure", "speed"], READ),
-    "stalls": {"look": {"contents": "read", "actions": "read"}, "stalled": READ, "stalls": READ},
-    "tests": dict.fromkeys(["release-check", "test", "tests-summary", "smoke", "lint", "bootstrap-smoke", "locked", "upgrade", "walks"], READ),
+                "publish": {"id-token": "write"}, "tag": {"contents": "write"}, "macs": {"actions": "write"}},
+    "speed": {"look": READ_RUNS, "measure": READ, "speed": READ},
+    "stalls": {"look": READ_RUNS, "stalled": READ, "stalls": READ},
+    "tests": {**dict.fromkeys(["look", "tests-summary"], READ_RUNS),
+              **dict.fromkeys(["release-check", "test", "texts", "smoke", "lint", "bootstrap-smoke", "upgrade", "walks"], READ)},
 }
 
 
@@ -398,13 +413,38 @@ def test_the_packages_without_a_publisher_are_ones_this_repo_asks_for():
 NOT_DAILY = "${{ !inputs.only-macos }}"
 
 
-def _event(name: str, head_ref: str = "", only_macos: bool | None = None) -> dict[str, object]:
+def _script(name: str):
+    spec = importlib.util.spec_from_file_location(name, GITHUB.parent / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+ASKS = _script("what_to_test")
+
+
+def _event(name: str, *answer: object, head_ref: str = "", only_macos: bool | None = None) -> dict[str, object]:
+    """What GitHub knows of a run, and what its job `look` hands on: `answer`, or everything."""
+    given = SimpleNamespace(event=name, head_ref=head_ref, only_macos=bool(only_macos), before="0" * 40)
+    said = ASKS.Answer(*answer) if answer else ASKS.everything(given)
     return {"github.event_name": name, "github.head_ref": head_ref, "github.sha": "a" * 40, "github.event.pull_request.number": 7 if head_ref else None,
-            "inputs.only-macos": only_macos}
+            "inputs.only-macos": only_macos, **{f"needs.look.outputs.{one}": value for one, value in ASKS.for_the_jobs(said, given).items()}}
 
 
-EVENTS = {"an ordinary PR": _event("pull_request", "fix/a-thing"), "a release PR": _event("pull_request", "release/1.0.0"), "a push to main": _event("push"),
-          "the daily Mac run": _event("schedule", only_macos=True), "the daily Mac run, by hand": _event("workflow_dispatch", only_macos=True)}
+FOUR = ("Windows-3.11", "Windows-3.15", "Linux-3.11", "Linux-3.15")
+EVENTS = {
+    "an ordinary PR": _event("pull_request", head_ref="fix/a-thing"),
+    "a PR of texts": _event("pull_request", "texts", "", head_ref="fix/a-text"),
+    "a release PR": _event("pull_request", head_ref="release/1.0.0"),
+    "a push to main": _event("push", "everything", "", FOUR, ("Windows", "Linux")),
+    "a push of a version that nobody tested": _event("push", "everything", "", FOUR, ("Windows", "Linux", "macOS")),
+    "an ordinary PR's merge": _event("push", "the rest", "", ("Windows-3.15",)),
+    "a release PR's merge": _event("push", "nothing", ""),
+    "a merge of texts": _event("push", "texts", ""),
+    "the daily Mac run": _event("schedule", only_macos=True),
+    "the daily Mac run, by hand": _event("workflow_dispatch", only_macos=True),
+}
 
 
 def _shards(os: str, *pythons: str, of: int) -> list[str]:
@@ -412,13 +452,20 @@ def _shards(os: str, *pythons: str, of: int) -> list[str]:
 
 
 LINUX, BOTH = _shards("ubuntu-latest", "3.11", "3.15", of=3), ("windows-latest", "ubuntu-latest")
-ALWAYS = [*LINUX, *(f"{job} ({os})" for job in ("smoke", "upgrade") for os in BOTH), *(f"walks ({what}, {part})" for what in ("teeth", "saved") for part in (1, 2)),
-          "locked", "lint", "bootstrap-smoke", "Tests summary"]
+REPORT = ["look", *(f"smoke ({os})" for os in BOTH), "lint", "bootstrap-smoke", "Tests summary"]
+"""What reports also when nothing is asked of it: all that `main` requires, but for the PR's own `release-check`."""
+ALWAYS = [*REPORT, *LINUX, *(f"upgrade ({os})" for os in BOTH), *(f"walks ({what}, {part})" for what in ("teeth", "saved") for part in (1, 2))]
 ON_MACS = [*_shards("macos-26-intel", "3.11", "3.15", of=6), "upgrade (macos-26-intel)"]
+PUSH = [*ALWAYS, *_shards("windows-latest", "3.11", "3.15", of=6)]
 JOBS = {"an ordinary PR": [*ALWAYS, *_shards("windows-latest", "3.11", of=10), "release-check"],
-        "a release PR": [*ALWAYS, *_shards("windows-latest", "3.11", "3.15", of=6), *ON_MACS, "release-check"],
-        "a push to main": [*ALWAYS, *_shards("windows-latest", "3.11", "3.15", of=6)],
-        "the daily Mac run": [*ON_MACS, "Tests summary"], "the daily Mac run, by hand": [*ON_MACS, "Tests summary"]}
+        "a PR of texts": [*REPORT, "texts", "release-check"],
+        "a release PR": [*PUSH, "upgrade (macos-26-intel)", "release-check"],
+        "a push to main": PUSH,
+        "a push of a version that nobody tested": [*PUSH, "upgrade (macos-26-intel)"],
+        "an ordinary PR's merge": [*REPORT, *_shards("windows-latest", "3.15", of=6)],
+        "a release PR's merge": REPORT,
+        "a merge of texts": [*REPORT, "texts"],
+        "the daily Mac run": ["look", *ON_MACS, "Tests summary"], "the daily Mac run, by hand": ["look", *ON_MACS, "Tests summary"]}
 
 
 @pytest.mark.parametrize("event", EVENTS)
@@ -432,42 +479,114 @@ SYSTEMS = {"windows-latest": "Windows", "ubuntu-latest": "Linux", "macos-26-inte
 
 @pytest.mark.parametrize("event", EVENTS)
 def test_the_summary_wants_what_the_event_runs(event):
-    """Its list of cells, how many shards each has, and which jobs may be left out: only the daily run's. A cell's own
-    job and the summary count the shards each for itself."""
+    """Its list of cells, how many shards each has, and how the jobs before it end."""
     facts, workflow = EVENTS[event], _yaml(_read("tests"))
     test, summary = workflow["jobs"]["test"], workflow["jobs"]["tests-summary"]
     shards = {}
     for cell in _cells(test, facts):
         said = _filled(test["env"]["SHARDS"], {**facts, **{f"matrix.{axis}": value for axis, value in cell.items()}})
-        shards.setdefault((SYSTEMS[cell["os"]], cell["python-version"], said), []).append(cell["shard"])
-    assert all(ran == list(range(1, of + 1)) for (_, _, of), ran in shards.items())
-    assert {of for (_, _, of) in shards} <= {_filled(workflow["env"][f"{system.upper()}_SHARDS"], facts) for system in ("Windows", "Linux", "macOS")}
-    assert sorted(_filled(summary["env"]["CELLS"], facts).split()) == sorted(f"{system}-{python}" for system, python, _ in shards)
+        shards.setdefault(f"{SYSTEMS[cell['os']]}-{cell['python-version']}/{said}", []).append(cell["shard"])
+    assert all(ran == list(range(1, int(cell.split("/")[1]) + 1)) for cell, ran in shards.items())
+    assert sorted(_filled(summary["env"]["CELLS"], facts).split()) == sorted(shards)
     ended = {f"needs.{job}.result": "success" if any(name.split(" (")[0] == job for name in JOBS[event]) else "skipped" for job in summary["needs"]}
-    passed = _step(summary, "Every test, smoke, locked, upgrade and walks job passed")
-    given = {name: _filled(value, {**facts, **ended}) for name, value in passed["env"].items()}
-    assert given["RESULTS"] == given["WANTED"]
-    assert passed["run"].startswith('test "$RESULTS" = "$WANTED" || {') and passed["run"].endswith("exit 1; }")
-    for job in summary["needs"]:
-        for other in {"success", "skipped", "failure", "cancelled"} - {ended[f"needs.{job}.result"]}:
-            assert _filled(passed["env"]["RESULTS"], {**facts, **ended, f"needs.{job}.result": other}) != given["WANTED"], (job, other)
+    results = _filled(_step(summary, "What ran is what had to")["env"]["RESULTS"], {**facts, **ended})
+    assert results == (ASKS.ENDS_ON_MACS if facts["inputs.only-macos"] else ASKS.ENDS[facts["needs.look.outputs.asked"]])
+
+
+def _given(run: str) -> dict[str, str]:
+    """The options that a step gives a script, with the variable that each comes from."""
+    return dict(re.findall(r'--([\w-]+)="\$(\w+)"', run))
+
+
+def test_the_summary_proves_what_look_said_of_this_very_run():
+    jobs = _yaml(_read("tests"))["jobs"]
+    [checkout, asked], proved = _steps(jobs["look"]), _step(jobs["tests-summary"], "What ran is what had to")
+    assert checkout["with"] == _steps(jobs["tests-summary"])[0]["with"] == {"fetch-depth": 2}, "without its parents a merge doesn't say what changed"
+    assert asked["run"].startswith("python3 scripts/what_to_test.py tests ") and proved["run"].startswith("python3 scripts/what_to_test.py prove ")
+    occasion = {"repo": "GITHUB_REPOSITORY", "event": "GITHUB_EVENT_NAME", "head-ref": "HEAD_REF", "before": "BEFORE", "only-macos": "ONLY_MACOS"}
+    told = {"GH_TOKEN": "${{ github.token }}", "HEAD_REF": "${{ github.head_ref }}", "BEFORE": "${{ github.event.before }}", "ONLY_MACOS": "${{ inputs.only-macos }}"}
+    assert (_given(asked["run"]), asked["env"]) == (occasion, told)
+    said = {"asked": "ASKED", "upgrades": "UPGRADES", "relied-on": "RELIED_ON"}
+    assert _given(proved["run"]) == {**occasion, **said, "cells": "CELLS", "results": "RESULTS"}
+    results = " ".join(f"{job}=${{{{ needs.{job}.result }}}}" for job in jobs["tests-summary"]["needs"])
+    assert proved["env"] == {**told, "RESULTS": results, **{name: f"${{{{ needs.look.outputs.{one} }}}}" for one, name in said.items()}}
+    assert jobs["look"]["outputs"] == {one: f"${{{{ steps.look.outputs.{one} }}}}" for one in ASKS.for_the_jobs(ASKS.Answer("", ""), SimpleNamespace(event="push", only_macos=False, head_ref=""))}
+
+
+@pytest.mark.parametrize("name", ["smoke", "lint", "bootstrap-smoke"])
+def test_a_required_job_with_nothing_to_do_reports_and_does_nothing(name):
+    """A required check that never comes holds a merge up for good, and GitHub takes one that was skipped for a passed one."""
+    job = _yaml(_read("tests"))["jobs"][name]
+    says_so, *works = _steps(job)
+    assert (job["if"], job["needs"], says_so["if"]) == (NOT_DAILY, ["look"], "env.IS_ASKED != 'true'")
+    assert works and all(step["if"].startswith("env.IS_ASKED == 'true'") and "||" not in step["if"] for step in works)
+    asked = {event: _filled(job["env"]["IS_ASKED"], facts) for event, facts in EVENTS.items() if not facts["inputs.only-macos"]}
+    whole = {event for event in asked if EVENTS[event]["needs.look.outputs.asked"] == "everything"}
+    assert {event for event, is_asked in asked.items() if is_asked} == (whole | {"a PR of texts", "a merge of texts"} if name == "lint" else whole)
+    for event, facts in EVENTS.items():
+        machine = _filled(job["runs-on"], {**facts, "matrix.os": "windows-latest"})
+        assert machine == ("windows-latest" if name == "smoke" and event in whole | {"the daily Mac run", "the daily Mac run, by hand"} else "ubuntu-latest")
+
+
+def test_the_texts_job_runs_the_tests_that_carry_the_marker():
+    texts = _yaml(_read("tests"))["jobs"]["texts"]
+    assert _steps(texts)[-1]["run"].startswith("pytest -m texts ") and not any("if" in step or "continue-on-error" in step for step in _steps(texts))
+
+
+COLLECTED = "tests/test_a.py::test_one\ntests/test_a.py::test_two\n\n2 tests collected in 0.1s\n"
+
+
+def _log(*tests: str) -> str:
+    return "".join(json.dumps({"$report_type": "TestReport", "nodeid": f"tests/test_a.py::{test}", "when": "setup"}) + "\n" for test in tests)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the step runs on Ubuntu")
+@pytest.mark.parametrize("cells, ran, why", [
+    ("", {}, None),
+    ("Linux-3.11/2", {"Linux-3.11-1": ["test_one"], "Linux-3.11-2": ["test_two"]}, None),
+    ("Linux-3.11/2 Windows-3.15/1", {"Linux-3.11-1": ["test_one"], "Linux-3.11-2": ["test_two"], "Windows-3.15-1": ["test_one", "test_two"]}, None),
+    ("Linux-3.11/2 Windows-3.15/1", {"Linux-3.11-1": ["test_one"], "Linux-3.11-2": ["test_two"]}, "cells: wanted 'Linux-3.11 Windows-3.15', uploaded 'Linux-3.11'"),
+    ("", {"Linux-3.11-1": ["test_one", "test_two"]}, "cells: wanted '', uploaded 'Linux-3.11'"),
+    ("Linux-3.11/2", {"Linux-3.11-1": ["test_one", "test_two"]}, "missing: Linux-3.11 shard 2's collected.txt"),
+    ("Linux-3.11/2", {"Linux-3.11-1": ["test_one"], "Linux-3.11-2": ["test_one"]}, "missing: tests/test_a.py::test_two"),
+], ids=["nothing asked", "one cell", "two cells", "a cell that didn't run", "one that nobody asked for", "a shard that didn't run", "a test that didn't"])
+def test_the_summary_counts_the_cells_and_their_shards(tmp_path, cells, ran, why):
+    """The step's own text, run by bash as GitHub does."""
+    shutil.copytree(GITHUB.parent / "scripts", tmp_path / "scripts", ignore=shutil.ignore_patterns("__pycache__", "walks", "ui_checks"))
+    for shard, tests in ran.items():
+        (tmp_path / "shards" / f"shard-{shard}").mkdir(parents=True)
+        (tmp_path / "shards" / f"shard-{shard}" / "collected.txt").write_text(COLLECTED, encoding="utf-8")
+        (tmp_path / "shards" / f"shard-{shard}" / "shard.jsonl").write_text(_log(*tests), encoding="utf-8")
+    (tmp_path / "step.sh").write_text(_step(_yaml(_read("tests"))["jobs"]["tests-summary"], "Every cell's shards ran every collected test once")["run"], encoding="utf-8")
+    done = subprocess.run(["bash", "-e", "step.sh"], cwd=tmp_path, env={**os.environ, "CELLS": cells}, capture_output=True, text=True, encoding="utf-8",
+                          stdin=subprocess.DEVNULL, timeout=60, check=False)
+    assert (done.returncode, why or "") == (1 if why else 0, why or "") and (not why or why in done.stdout), done.stdout + done.stderr
 
 
 def test_the_summary_is_red_when_what_it_checks_is():
     """It runs also after a job that failed (GitHub takes a required check that was skipped for a passed one), and Tests
-    carries on after one error alone: the first try to hand in what ran, which has a second."""
+    carries on after two errors alone: the first try to hand in what ran, which has a second, and handing in what the run
+    tested, without which the push that follows tests it again."""
     jobs = _yaml(_read("tests"))["jobs"]
     summary = jobs["tests-summary"]
     assert summary["if"] == "${{ !cancelled() }}"
-    assert not [step for step in summary["steps"] if "if" in step]
-    assert [(name, one.get("id")) for name, job in jobs.items() for one in (job, *job["steps"]) if "continue-on-error" in one] == [("test", "handed-in")]
+    *_, proves, _, counts, notes, hands_in = _steps(summary)
+    assert (proves["name"], counts["name"]) == ("What ran is what had to", "Every cell's shards ran every collected test once")
+    assert [step for step in summary["steps"] if "if" in step] == [notes, hands_in]
+    for step in (notes, hands_in):
+        assert {event for event, facts in EVENTS.items() if _filled(step["if"], facts)} == {
+            "an ordinary PR", "a release PR", "a push to main", "a push of a version that nobody tested"}
+    assert notes["run"] == 'python3 scripts/what_to_test.py hand-in --cells="$CELLS"'
+    assert hands_in["with"] == {"name": "tested", "path": "tested.json", "overwrite": True}, "a second attempt hands it in again"
+    assert [(name, one.get("id") or one["name"]) for name, job in jobs.items() for one in (job, *job["steps"]) if "continue-on-error" in one] == [
+        ("test", "handed-in"), ("tests-summary", "Hand that in")]
 
 
 def test_the_daily_run_neither_waits_for_a_pushs_run_nor_ends_one():
     group = _yaml(_read("tests"))["concurrency"]
     groups = {event: _filled(group["group"], facts) for event, facts in EVENTS.items()}
     assert groups["a push to main"] == f"tests-{'a' * 40}" != groups["the daily Mac run"]
-    assert [event for event, facts in EVENTS.items() if _filled(group["cancel-in-progress"], facts)] == ["an ordinary PR", "a release PR"]
+    assert [event for event, facts in EVENTS.items() if _filled(group["cancel-in-progress"], facts)] == ["an ordinary PR", "a PR of texts", "a release PR"]
 
 
 def test_the_daily_run_starts_by_the_clock_and_by_hand_and_calls_tests_for_the_macs_alone():
@@ -506,32 +625,29 @@ def test_the_run_with_stalls_starts_by_the_clock_and_by_hand_and_is_full_once_it
     assert _steps(stalled)[-1]["run"].startswith('pytest -p stalls --stalls="$SEED" ')
 
 
-def test_the_job_from_the_lock_runs_on_the_oldest_python_and_the_summary_needs_it():
-    jobs = _yaml(_read("tests"))["jobs"]
-    locked, summary = jobs["locked"], jobs["tests-summary"]
-    [python] = [step["with"]["python-version"] for step in _steps(locked) if "setup-python" in step.get("uses", "")]
-    project = (GITHUB.parent / "pyproject.toml").read_text(encoding="utf-8")
-    assert f'requires-python = ">={python}"' in project
-    assert locked["env"] == {"UV_PYTHON": python}
-    runs = [step["run"] for step in _steps(locked) if "run" in step]
-    assert runs[0] == "uv sync --locked"
-    assert runs[-1].startswith("uv run --no-sync pytest ")
-    assert summary["needs"] == ["test", "smoke", "locked", "upgrade", "walks"]
-    passed = _step(summary, "Every test, smoke, locked, upgrade and walks job passed")
-    assert passed["env"]["RESULTS"] == " ".join(f"{job}=${{{{ needs.{job}.result }}}}" for job in summary["needs"])
+def test_linux_with_the_oldest_python_installs_what_the_lock_names():
+    """An update of `uv.lock` is tested by that cell alone: every other one installs the newest that `pyproject.toml` allows."""
+    test = _yaml(_read("tests"))["jobs"]["test"]
+    cells = {(cell["os"], cell["python-version"]) for facts in EVENTS.values() for cell in _cells(test, facts)}
+    locked = {cell for cell in cells if _filled(test["env"]["IS_LOCKED"], {"matrix.os": cell[0], "matrix.python-version": cell[1]})}
+    oldest = re.search(r'requires-python = ">=([\d.]+)"', (GITHUB.parent / "pyproject.toml").read_text(encoding="utf-8"))[1]
+    assert locked == {("ubuntu-latest", oldest)} and len(cells) == 6
+    of_the_lock = _step(test, "Install what uv.lock names, and show it")
+    [newest] = [step for step in _steps(test) if step.get("run") == "uv pip install --system -e . --group dev"]
+    assert (of_the_lock["if"], newest["if"]) == ("env.IS_LOCKED == 'true'", "env.IS_LOCKED != 'true'")
+    assert of_the_lock["env"]["UV_PYTHON"] == "${{ matrix.python-version }}"
+    first, shows, *activates = of_the_lock["run"].splitlines()
+    assert (first, shows) == ("uv sync --locked", "uv pip list") and [line.split(" >> ")[1] for line in activates] == ['"$GITHUB_PATH"', '"$GITHUB_ENV"']
 
 
 def test_the_names_that_main_requires_are_jobs_of_tests_speed_and_the_report_on_new_tests():
-    spec = importlib.util.spec_from_file_location("dependency_check", GITHUB.parent / "scripts" / "dependency_check.py")
-    check = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(check)
-    workflow, speed, new_tests = (_yaml(_read(name)) for name in ("tests", "speed", "new-tests"))
-    assert (workflow["name"], _yaml(_read("release"))["name"]) == ("Tests", "Release")
-    jobs = {job.get("name", name): job for name, job in {**workflow["jobs"], **speed["jobs"], **new_tests["jobs"]}.items()}
-    assert {"Speed", "New tests"} <= set(check.REQUIRED_CHECKS)
-    for name in check.REQUIRED_CHECKS:
-        job, _, cell = name.partition(" (")
-        assert name in jobs or cell.removesuffix(")") in jobs[job]["strategy"]["matrix"]["os"]
+    assert (_yaml(_read("tests"))["name"], _yaml(_read("release"))["name"]) == ("Tests", "Release")
+    required = set(_script("dependency_check").REQUIRED_CHECKS)
+    assert required == {"lint", "bootstrap-smoke", "smoke (ubuntu-latest)", "smoke (windows-latest)", "release-check", "Tests summary", "Speed", "New tests"}
+    for event in ("an ordinary PR", "a PR of texts", "a release PR"):
+        for is_measured in ("true", "false"):
+            facts = {**EVENTS[event], "needs.look.outputs.is-measured": is_measured}
+            assert required <= {name for workflow in ("tests", "speed", "new-tests") for name in runs(workflow, facts)}, event
 
 
 def test_speed_reports_on_every_pull_request_and_is_green_only_when_each_system_is():
@@ -540,9 +656,52 @@ def test_speed_reports_on_every_pull_request_and_is_green_only_when_each_system_
     on = "on" if "on" in speed else True
     assert speed[on] == {event: given for event, given in tests[on].items() if event != "workflow_call"}
     measure, summed_up = speed["jobs"]["measure"], speed["jobs"]["speed"]
-    assert (summed_up["name"], summed_up["needs"], summed_up["if"], "if" in measure) == ("Speed", ["measure"], "${{ !cancelled() }}", False)
-    [step] = _steps(summed_up)
-    assert (step["env"], step["run"]) == ({"RESULT": "${{ needs.measure.result }}"}, 'test "$RESULT" = "success"')
+    assert (summed_up["name"], summed_up["needs"], summed_up["if"], "if" in measure) == ("Speed", ["look", "measure"], "${{ !cancelled() }}", False)
+    step, *hands_in = _steps(summed_up)
+    assert (step["env"], step["run"], "if" in step) == ({"RESULT": "${{ needs.measure.result }}"}, 'test "$RESULT" = "success"', False)
+    assert hands_in and {one["if"] for one in hands_in} == {"needs.look.outputs.is-measured == 'true'"}, "a green run that measured nothing says nothing"
+    assert hands_in[1]["run"] == f'python3 scripts/what_to_test.py hand-in --cells="{" ".join(sorted(ASKS.MEASURED))}"'
+    assert hands_in[2]["with"] == {"name": "measured", "path": "tested.json", "overwrite": True}
+
+
+def test_a_part_that_failed_or_ran_out_of_time_on_a_mac_hands_in_what_ran():
+    """The report on the Macs names the failed tests by it. `cancelled()` is also true of a job that is past its limit."""
+    test = _yaml(_read("tests"))["jobs"]["test"]
+    first, pause, second = (_step(test, name) for name in ("Hand in what ran", "Wait for the network", "Hand in what ran, second try"))
+    assert [step["if"] for step in (first, pause, second)] == [
+        "${{ !cancelled() || runner.os == 'macOS' }}", "${{ !cancelled() && steps.handed-in.outcome == 'failure' }}", "${{ !cancelled() && steps.handed-in.outcome == 'failure' }}"]
+    assert first["with"] == second["with"] and first["with"]["overwrite"] is True, "a second attempt of the run hands in under the same name"
+    assert first["with"]["name"] == "shard-${{ runner.os }}-${{ matrix.python-version }}-${{ matrix.shard }}"
+
+
+TAG = "refs/tags/v1.0.0"
+
+
+@pytest.mark.parametrize("result, ref, tells", [
+    ("success", "refs/heads/main", True), ("failure", "refs/heads/main", True), ("cancelled", "refs/heads/main", True), ("failure", TAG, True),
+    ("skipped", "refs/heads/main", False), ("failure", "refs/heads/try/a-thing", False), ("failure", "refs/heads/v24/a-thing", False), ("failure", "refs/tags/trial", False)])
+def test_the_daily_run_reports_of_main_and_of_releases_when_it_tested(result, ref, tells):
+    report = _yaml(_read("daily-mac"))["jobs"]["report"]
+    assert bool(_filled(report["if"], {"needs.mac.result": result, "github.ref": ref})) is tells and "!cancelled()" in report["if"]
+
+
+def test_the_report_holds_mains_copy_and_runs_nothing_else():
+    report = _yaml(_read("daily-mac"))["jobs"]["report"]
+    checkout, tells = _steps(report)
+    assert (checkout["with"], report["needs"]) == (MAIN_ONLY, ["mac"])
+    assert tells["run"] == 'python3 scripts/mac_report.py --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID"'
+    assert tells["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert report["concurrency"] == {"group": "mac-report", "cancel-in-progress": False}, "two at once would open two issues"
+
+
+@pytest.mark.parametrize("action, tag, begins", [("publish", "success", True), ("publish", "failure", False), ("publish", "skipped", False), ("none", "skipped", False), ("", "skipped", False)])
+def test_a_release_starts_the_macs_on_its_tag_once_that_is_made(action, tag, begins):
+    macs = _yaml(_read("release"))["jobs"]["macs"]
+    assert macs["needs"] == ["decide", "tag"]
+    assert bool(_filled(macs["if"], {"needs.decide.outputs.action": action, "needs.tag.result": tag})) is begins and "!cancelled()" in macs["if"]
+    [start] = _steps(macs)
+    assert start["run"] == 'gh workflow run daily-mac.yml --repo "$REPO" --ref "v$VERSION"'
+    assert start["env"] == {"GH_TOKEN": "${{ github.token }}", "REPO": "${{ github.repository }}", "VERSION": "${{ needs.decide.outputs.version }}"}
 
 
 def test_release_waits_for_tests_alone():
@@ -550,12 +709,17 @@ def test_release_waits_for_tests_alone():
     assert release["on" if "on" in release else True]["workflow_run"] == {"workflows": ["Tests"], "types": ["completed"], "branches": ["main"]}
 
 
-def test_speed_is_measured_on_main_and_for_a_release_one_test_at_a_time():
-    measure = _yaml(_read("speed"))["jobs"]["measure"]
-    is_measured = "github.event_name == 'push' || startsWith(github.head_ref, 'release/')"
-    assert measure["env"] == {"IS_MEASURED": f"${{{{ {is_measured} }}}}"}
-    assert measure["strategy"]["matrix"] == {
-        "os": f"""${{{{ fromJSON(({is_measured}) && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}}}"""}
+def test_speed_is_measured_where_look_says_so_one_test_at_a_time():
+    jobs = _yaml(_read("speed"))["jobs"]
+    [checkout, asked], measure = _steps(jobs["look"]), jobs["measure"]
+    assert checkout["with"] == {"fetch-depth": 2} and asked["run"].startswith("python3 scripts/what_to_test.py speed ")
+    assert _given(asked["run"]) == {"repo": "GITHUB_REPOSITORY", "event": "GITHUB_EVENT_NAME", "head-ref": "HEAD_REF", "before": "BEFORE"}
+    assert jobs["look"]["outputs"] == {"is-measured": "${{ steps.look.outputs.is-measured }}"}
+    assert (measure["needs"], measure["env"]) == (["look"], {"IS_MEASURED": "${{ needs.look.outputs.is-measured }}"})
+    assert [_cells(measure, {"needs.look.outputs.is-measured": said}) for said in ("true", "false")] == [
+        [{"os": "ubuntu-latest"}, {"os": "windows-latest"}], [{"os": "ubuntu-latest"}]]
+    pythons = {_filled(_steps(measure)[2]["with"]["python-version"], {"matrix.os": os}): SYSTEMS[os] for os in BOTH}
+    assert {f"{system}-{python}" for python, system in pythons.items()} == set(ASKS.MEASURED)
     says_so, *measures = _steps(measure)
     assert says_so["if"] == "env.IS_MEASURED != 'true'"
     assert all(step["if"].startswith("env.IS_MEASURED == 'true'") for step in measures)
@@ -584,4 +748,4 @@ def test_the_walks_job_plays_the_saved_paths_with_the_playwright_that_the_walker
     assert pin in runs[0].split()
     assert runs[-1].split(" --walkers")[0] == "python scripts/walks/run.py --${{ matrix.what }} --part ${{ matrix.part }}/2"
     assert walks["strategy"] == {"fail-fast": False, "matrix": {"what": ["teeth", "saved"], "part": [1, 2]}}
-    assert not any("if" in step or "continue-on-error" in step for step in _steps(walks)) and walks["if"] == NOT_DAILY
+    assert not any("if" in step or "continue-on-error" in step for step in _steps(walks))

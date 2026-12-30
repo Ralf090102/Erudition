@@ -2068,6 +2068,36 @@ def test_a_file_that_another_program_keeps_shut_is_not_called_damaged(machine, c
 
 
 @pytest.mark.timeout(300)
+@pytest.mark.parametrize(("name", "is_damaged"), [("erudition/cli.py", False), ("depone/__init__.py", False), ("depone/__init__.py", True)])
+def test_a_file_that_can_be_read_after_all_is_judged(machine, capsys, monkeypatch, name, is_damaged):
+    """Another program lets go of it between an upgrade's first look at the
+    version and its next."""
+    machine.install(NEW, **needing_depone(NEW, imports=False))
+    machine.install(OLD)
+    folder, look, held = machine.versions.folder(NEW), versions.damage, contextlib.ExitStack()
+    [file] = folder.glob(f"**/site-packages/{name}")
+    if is_damaged:
+        damage(folder, name)
+
+    def looks(*args: object) -> str | None:
+        why = look(*args)
+        held.close()
+        return why
+
+    def step(at: str) -> None:
+        if at == "fetched":
+            held.enter_context(kept_shut(file))
+            monkeypatch.setattr(versions, "HELD_SECONDS", 0.1)
+            monkeypatch.setattr(versions, "damage", looks)
+
+    was = folder.stat().st_ino
+    code, out = machine.upgrade(capsys, step=step)
+
+    assert (code, machine.says()) == (0, f"erudition {NEW}") and not [line for line in out if "can't be read" in line], out
+    assert (folder.stat().st_ino != was) is is_damaged, "a damaged one is made anew"
+
+
+@pytest.mark.timeout(300)
 def test_going_back_to_a_damaged_version_says_that_it_is(machine, capsys):
     """The way back stays open: it can still be better than what is in use."""
     moved_on(machine, capsys, OLD, NEW)
@@ -3533,6 +3563,7 @@ def test_a_program_that_went_away_beside_its_second_name_is_there_again(unmoved,
     assert unmoved.says() == f"erudition {OLD}" and os.listdir(unmoved.bin) == [unmoved.program.name]
 
 
+@pytest.mark.texts
 def test_each_text_that_names_a_repair_names_the_one_that_works():
     """The launchers and the guard's hook hold it as a text: they can't ask a
     version that is damaged. Any other `--force` install is of one version."""

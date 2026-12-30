@@ -1,7 +1,8 @@
 name: Speed
 
 # How fast Erudition is, one test at a time on a machine that does nothing else (the tests marked `speed`). Tests runs the
-# others and doesn't wait for this. A push to main and a release PR are measured; any other PR only says so.
+# others and doesn't wait for this. A release PR and a push to main are measured; any other PR only says so, and so does a push
+# whose very files its release PR measured, or that changes only the repo's own texts (scripts/what_to_test.py speed).
 on:
   push:
     branches: [main]
@@ -21,20 +22,44 @@ concurrency:
 # skipped check isn't success to the merge gate, and GitHub takes it for one. So an ordinary PR gets one cell whose steps
 # are left out, and the sum.
 jobs:
+  look:
+    # Its token can read runs, since a push to main asks for the one that its pull request had.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      is-measured: ${{ steps.look.outputs.is-measured }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Is it measured here
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: >-
+          python3 scripts/what_to_test.py speed --repo="$GITHUB_REPOSITORY" --event="$GITHUB_EVENT_NAME"
+          --head-ref="$HEAD_REF" --before="$BEFORE"
+
   measure:
     name: measure (${{ matrix.os }})
+    needs: [look]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name == 'push' || startsWith(github.head_ref, 'release/')) && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON(needs.look.outputs.is-measured == 'true' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
     env:
-      IS_MEASURED: ${{ github.event_name == 'push' || startsWith(github.head_ref, 'release/') }}
+      IS_MEASURED: ${{ needs.look.outputs.is-measured }}
     steps:
-      - name: Speed is measured on main and before a release
+      - name: Nothing is measured here
         if: env.IS_MEASURED != 'true'
-        run: echo "Not on this pull request. main's next run of Speed measures what it changes." | tee -a "$GITHUB_STEP_SUMMARY"
+        run: echo "The job 'look' says why."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.IS_MEASURED == 'true'
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -62,9 +87,10 @@ jobs:
         run: python scripts/speed_run.py -q --numprocesses=0 --timeout=300 --durations=25
 
   speed:
-    # Red when any system missed: the check that main requires.
+    # Red when any system missed: the check that main requires. What was measured is handed in for the push that the merge
+    # makes: git's tree of it. Without that main measures again, so a failure to hand it in is no reason to be red.
     name: Speed
-    needs: [measure]
+    needs: [look, measure]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -73,3 +99,16 @@ jobs:
         env:
           RESULT: ${{ needs.measure.result }}
         run: test "$RESULT" = "success"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.look.outputs.is-measured == 'true'
+      - name: What was measured
+        if: needs.look.outputs.is-measured == 'true'
+        run: python3 scripts/what_to_test.py hand-in --cells="Linux-3.15 Windows-3.11"
+      - name: Hand that in
+        if: needs.look.outputs.is-measured == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: measured
+          path: tested.json
+          overwrite: true

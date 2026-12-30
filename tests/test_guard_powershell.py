@@ -242,6 +242,7 @@ LOGINS = [
     "Set-Location -ErrorAction Stop <vault>/.erudition; Get-Content ui-logins.json",
     f"cmd /c 'type \"<vault>/.erudition/{PAGE}\" | findstr \"key\"'",
 ]
+LOGINS += [command.replace(PAGE, "ui-address.json").replace("ui-logins.json", "ui-address.json") for command in LOGINS if ".json" in command]
 
 ANOTHER_PAGE = [
     "$env:CLAUDE_CONFIG_DIR = ''; erudition ui --link",
