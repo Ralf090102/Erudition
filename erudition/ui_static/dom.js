@@ -84,6 +84,7 @@ export function field(edit, name, label, props = {}) {
 }
 export function editForm(edit, {save, word = "Save", back, told = edit.told}, ...kids) {
   const {key} = edit;
+  edit.isGone = told === GONE;
   const drop = () => { edits.delete(key); S.focus = back; draw(); };
   const ask = asking => { edit.asking = asking; S.focus = asking ? `keep ${key}` : `${Object.keys(edit.now)[0]} ${key}`; draw(); };
   const onkeydown = event => {

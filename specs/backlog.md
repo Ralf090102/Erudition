@@ -65,7 +65,6 @@ Each has its path in `scripts/walks/paths/open/`, and why it waits stands in v22
 - **`R2-16`**: what a server refuses while the page is about to load itself anew is seen by nobody (a draft, day or night).
 - **`R2-21`**: Undo of a move puts an objective last when the one after it is in the note twice. What it should do is to be decided.
 - **`R2-22`**: day or night chosen in the rail within 150 ms before the page loads itself anew is forgotten.
-- **`R4-30`**: "This page reloads once your text is saved" stays for good over a draft that was handled elsewhere.
 - **`R4-31`**: "How it got here" misses "declared: always" of a project whose note was held as it was opened.
 - **`R4-32`**: Settings and a search don't say that they are old while the approved access can't be read.
 - **`R4-33`, `R4-35`**: a thread, a note or a project without a tag whose first answer failed isn't asked for again by itself.

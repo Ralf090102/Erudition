@@ -28,8 +28,9 @@ export const say = text => { if (!S.out) $("said").textContent = text; };
 
 /* --- open edits: every text being typed, by what it changes. `from` is what
    it started with, `now` what stands in the fields, `sent` what was saved
-   last, and `isUnheard` whether a save was never answered and none was heard
-   since. An edit goes only when it is saved or given up. --- */
+   last, `isUnheard` whether a save was never answered and none was heard
+   since, and `isGone` whether the view that showed it last said that nothing
+   takes it any more. An edit goes only when it is saved or given up. --- */
 
 export const edits = new Map();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -65,6 +66,13 @@ export const isWaiting = () => holders.some(({waits}) => waits?.());
 /* What waits goes out as the page closes (app.js), as long as its server is there. */
 export const wouldLose = () => !S.out && holders.some(({typed, waits, asks}) => typed?.() || (S.gone || !navigator.onLine) && (waits?.() || asks?.()));
 addEventListener("beforeunload", event => { if (wouldLose()) event.preventDefault(); });
+/* Whether all that is typed here is for what is gone: it can be copied or
+   dropped, and there is nothing to save. */
+export function isOnlyForGone() {
+  const [own, ...others] = holders, typed = [...edits.values()].filter(isChanged);
+  return own.typed() && typed.every(({isGone}) => isGone) && !others.some(({typed, waits, types}) => typed?.() || waits?.() || types?.());
+}
+export const isForGone = name => [...edits.values()].some(({isGone, key}) => isGone && name.endsWith(` ${key}`));
 /* Whether anything that a person began here isn't finished yet. */
 export const isUnfinished = () => edits.size > 0 || holders.some(holder => ["typed", "waits", "asks", "runs", "types"].some(what => holder[what]?.()));
 

@@ -1,7 +1,7 @@
 /* The page: logs the tab in, follows the address, and draws the view it
    names. What is opened, typed, focused and scrolled to survives a redraw. */
 
-import {S, $, address, holds, routeOf, onDraw, wouldLose} from "./state.js";
+import {S, $, address, holds, isForGone, routeOf, onDraw, wouldLose} from "./state.js";
 import {dayOf} from "./format.js";
 import {h, fit} from "./dom.js";
 import {bye, count, isOutdated, keep, kept, linkToken, loggedOut, logIn, onReturn, parting, ping, recall, sayOnly, startOver} from "./server.js";
@@ -337,10 +337,10 @@ onDraw(draw, drawSoon, load);
 let leftAt = -Infinity, typedIn = null;
 const nameOf = field => field.dataset.k ?? field.id;
 addEventListener("input", event => { typedIn = nameOf(event.target); }, true);
-addEventListener("change", () => { [leftAt, typedIn] = [performance.now(), null]; }, true);
+addEventListener("change", event => { [leftAt, typedIn] = [isForGone(nameOf(event.target)) ? leftAt : performance.now(), null]; }, true);
 function isTyping() {
   const at = document.activeElement;
-  return at !== $("q") && !!at?.matches(TEXT) && nameOf(at) === typedIn && !!at.value || performance.now() - leftAt < SAVED_MS || !!document.querySelector("[aria-invalid=true]");
+  return at !== $("q") && !!at?.matches(TEXT) && nameOf(at) === typedIn && !!at.value && !isForGone(typedIn) || performance.now() - leftAt < SAVED_MS || !!document.querySelector("[aria-invalid=true]");
 }
 holds({types: isTyping});
 /* A message with a button offers to undo what isn't sent yet, or was just done. */

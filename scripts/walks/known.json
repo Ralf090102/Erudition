@@ -15,7 +15,6 @@
     "open/R4-14.json",
     "open/R4-17.json",
     "open/R4-28.json",
-    "open/R4-30.json",
     "open/R4-31.json",
     "open/R4-32.json",
     "open/R4-33.json",
@@ -29,7 +28,6 @@
     "server/open/R4-25.json"
   ],
   "passes_over": {
-    "approval-asked-for-again-of-a-server-that-began-anew.json": ["open/R4-30.json"],
     "approval-refused-as-the-vault-is-written-and-the-tab-goes.json": ["open/R2-6.json"],
     "day-ends-after-many-comparisons.json": ["open/R2-9.json"],
     "discard-of-a-project-without-a-note-as-its-page-loads-itself-anew.json": ["open/R2-16.json"],

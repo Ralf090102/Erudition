@@ -171,6 +171,7 @@ async function deliver(action, leaving) {
   } else {
     [...said.approved, ...said.discarded, ...said.gone].forEach(id => D.done.add(id));
     putBack(action, [...said.changed, ...said.failed.map(({id}) => id), ...said.gone]);
+    said.gone.map(editOf).filter(Boolean).forEach(edit => { edit.isGone = true; });
     said.changed.forEach(id => {
       D.told.set(id, "This draft changed. Read it again.");
       if (editOf(id)) editOf(id).changed = true;

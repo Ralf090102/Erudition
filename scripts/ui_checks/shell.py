@@ -706,6 +706,43 @@ def check_another_version_waits_while_a_draft_is_being_saved(site: Callable[...,
     without_a_server(s)
 
 
+def check_another_version_asks_only_for_a_text_that_can_be_saved(site: Callable[..., Site]) -> None:
+    """The draft was settled elsewhere, so nothing takes its text any more: the
+    bar doesn't ask for it, here or in another view, and the page keeps it."""
+    for settled_after in (False, True):
+        s = reviewing(site)
+        page = s.page
+        draft(s, "Labelled").get_by_role("button", name="Edit").click()
+        page.get_by_label("What happened").press_sequentially("In my words: ")
+        typed, reloads = page.get_by_label("What happened").input_value(), loads(page)
+        with another_version(s, page):
+            pass
+        bar(page, UPDATED).wait_for()
+        if settled_after:
+            page.get_by_role("button", name="Save and approve").click()
+            go(page, "#/search")
+        pending.resolve_pending(s.vault, load_interface(s.vault, load_manifest(s.vault)), ["d2"], today=ui_world.NOW.date())
+        if settled_after:
+            page.clock.fast_forward(UNDO_MS + 100)
+            toast(page, "Already handled elsewhere: “Labelled the photos”.")
+        else:
+            page.locator("#needs").get_by_role("button", name="Cancel").focus()
+            page.get_by_text("This is gone. Your text is still here to copy.").wait_for()
+        page.locator("#gone").wait_for(state="hidden", timeout=9_000)
+
+        page.locator("#capture-text").fill("Buy string")
+        bar(page, UPDATED).wait_for()
+        page.locator("#capture-text").fill("")
+        page.locator("#gone").wait_for(state="hidden", timeout=9_000)
+        page.wait_for_timeout(1_500)
+        assert not reloads and not page.locator("#gone").is_visible(), reloads
+        go(page, "#/")
+        assert page.get_by_label("What happened").input_value() == typed
+        page.locator("#needs").get_by_role("button", name="Close").click()
+        reloads_once(page, reloads)
+        without_a_server(s)
+
+
 def check_another_version_waits_for_no_list_that_is_only_looked_at(site: Callable[..., Site]) -> None:
     """Its server can take long over them, and the next page asks again."""
     s = site(shop, page_world)
