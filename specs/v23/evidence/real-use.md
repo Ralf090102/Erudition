@@ -25,3 +25,43 @@ Taken on 2026-12-30 between 11:25 and 11:29 (UTC+8) with `scripts/hook_speed.py 
 The owner's sessions in the vault itself are too few to compare (rule 4 of the ticket wants 100 starts); in code repos they were 62 and 47.
 
 **The page's server** (`--server`): on the Mac 42.4% of a core over 30 seconds, with 17.4 questions and 12.1 documents built a second; since its start 33.9 hours before, 49.3%, with 16.6 questions and 10.1 documents. On the PC no server ran.
+
+## The day of the install
+
+**The Mac, 2026-12-30.** 0.26.1 was installed by the page's button in the evening. The PC follows on 2026-12-31.
+
+- `erudition --version` says 0.26.1. Doctor fails nothing for either account: 13 checks are fine for the owner, 11 for the work account, whose one warning (the vault's own hooks) was there before.
+- A new session of the work account started and ran its commands. `python3 -c "import erudition.access_plan"` was refused.
+
+The two frequent hooks (`--run`, medians of 25), the work account's at 20:48 and the owner's at 20:58 (UTC+8), when a test run went on beside it:
+
+| | Work account | The owner's |
+|---|---|---|
+| a bare start of Python | 11 ms | 18 ms |
+| `git-guard` | 29 ms, 2.6 starts (4.7 before) | 48 ms, 2.6 (5.0 before) |
+| `prompt` | 58 ms, 5.3 starts (11.0 before) | 92 ms, 5.1 (11.3 before) |
+
+In bare starts, the only number that a busy machine leaves comparable, the guard takes 52 to 55% of what it took and `prompt` 45 to 48%.
+
+**A quiet page that another account takes over** shows nothing of it within 2 s: played on a built vault with a server of its own (`scripts/ui_check.py --only quiet_tab_shows_nothing_more,quiet_tab_ends_with`), in nine views, and for a login that ends and an account that leaves the list. Both checks pass.
+
+**The page's server**, whose tabs are beside the user's threads (about 31, reckoned from one ping a tab every two seconds; T3 Code lets a hidden tab's clock tick only that often):
+
+| | Share of a core | Questions a second | Pings | Documents built |
+|---|---|---|---|---|
+| 20:49, three minutes after its start | 52.1% | 17.2 | | 16.0 |
+| 20:57, twelve minutes after it | 64.5% | 12.1 | | 15.3 |
+| 21:11 to 21:14, all tabs quiet | 3 to 13%, mostly 7 to 10 | 3.1 | 16 | 1.4 |
+
+Quiet tabs meet the plan's 12%. But they don't stay quiet. Between 21:01 and 22:36 all of them woke six times, at 21:01, 21:39, 21:58, 22:03, 22:24 and 22:31, and each time stayed awake for five minutes. Nobody had touched the Mac since 20:58. At each waking every tab pinged and loaded its view again, and pinged once more ten seconds later.
+
+**The cause, played with a page of its own in T3 Code** (never shown, no agent at it, one change every 25 seconds, two rounds):
+
+| What the page did | What it got |
+|---|---|
+| another title | `visibilitychange` and `focus` at once, `visibilitychange` and `blur` ten seconds later |
+| another address (`history.replaceState`) | the same |
+| a reload | the same |
+| the same title again, another text, a request | nothing |
+
+It was `visible` before and after each of them, and the events are trusted ones. Erudition's title holds how many things wait for the person, so when that number changes, every open page changes its title at one moment, T3 Code gives each the focus for ten seconds, and `live.js` takes both events for a person's. 10's look at a hidden tab (2026-12-29) missed it: it watched a page that wasn't logged in, whose title never changes.
