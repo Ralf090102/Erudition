@@ -1046,6 +1046,17 @@ def test_a_use_is_written_once_a_day(paired):
     assert paired.book.pairings[0].used == dt.date(2026, 3, 10)
 
 
+@pytest.mark.parametrize("zone, used_at", [("EST-08", "2026-03-09T23:00:00+00:00"), ("EST08", "2026-03-11T00:00:00+00:00")], ids=["07:00 far in the east", "16:00 far in the west"])
+def test_the_days_of_a_pairing_are_those_of_this_machine(paired, in_zone, zone, used_at):
+    """It is the 10th there, while UTC has the 9th still, or the 11th already."""
+    in_zone(zone)
+    [pairing] = paired.host.pairings()
+    paired.now = dt.datetime.fromisoformat(used_at).timestamp()
+    paired.host.used(pairing.id)
+    paired.now += 1800
+    assert paired.host.state()["paired"][0]["used"] == dt.datetime.fromtimestamp(paired.now).date().isoformat() == "2026-03-10"
+
+
 # --- the visitor --------------------------------------------------------------------------
 
 
