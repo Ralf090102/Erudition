@@ -1,9 +1,12 @@
 name: Daily Mac
 
-# The whole suite on macOS, each day that `main` changed: Tests runs there for a release PR alone, so a fault on macOS
-# would show at the release. It calls tests.yml, whose jobs are named `mac / …` here: a run by hand on a branch puts none
-# of the names that `main` requires on its commit. Release takes no notice of it, since it asks for a run of `Tests`.
-# How to read it stands in CLAUDE.md.
+# The whole suite on macOS, which no pull request and no release waits for: Tests runs there for a release PR's `upgrade`
+# alone. Release starts it on the tag of each version, and the clock each day that `main` changed. It calls tests.yml,
+# whose jobs are named `mac / …` here: a run by hand on a branch puts none of the names that `main` requires on its
+# commit. Release takes no notice of it, since it asks for a run of `Tests`.
+#
+# Its last job tells of a red run in an issue of this repo, and closes that when a later run is green. How to read a red
+# one stands in CLAUDE.md.
 #
 # GitHub starts this repo's scheduled runs hours late (`Dependencies`, set to 05:23 UTC, began between 11:46 and 14:30 on
 # the days before 2026-12-29), and five Mac jobs asked for between 15:21 and 16:07 UTC on 2026-12-28 never got a machine.
@@ -48,3 +51,28 @@ jobs:
     uses: ./.github/workflows/tests.yml
     with:
       only-macos: true
+
+  report:
+    # The one job here whose token can write, and it holds main's copy of the script: nothing of the commit that was tested
+    # runs in it. Told are the runs on `main` and on a release's tag. A run that somebody ended has no report, and one whose
+    # only trouble is that GitHub lost a Mac tells nobody (scripts/mac_report.py).
+    needs: [mac]
+    if: ${{ !cancelled() && needs.mac.result != 'skipped' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    concurrency:
+      group: mac-report
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Tell of a red run, and close the issue after a green one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/mac_report.py --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID"

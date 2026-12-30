@@ -391,10 +391,10 @@ def test_texts_on_top_of_code_that_no_run_on_main_tested_run_everything(push, te
 
 # A release, and the version.
 
-def test_a_release_pull_request_runs_both_pythons_everywhere_and_the_upgrade_on_macs(look, repo):
+def test_a_release_pull_request_runs_both_pythons_and_of_macos_the_upgrade_alone(look, repo):
     repo.change({"erudition/__init__.py": '__version__ = "1.1.0"\n'})
     given, _ = look("tests", "--event", "pull_request", "--head-ref", "release/1.1.0")
-    assert (given["asked"], cells(given)) == ("everything", [*FOUR, "macOS-3.11", "macOS-3.15"])
+    assert (given["asked"], cells(given)) == ("everything", FOUR)
     assert json.loads(given["upgrades"]) == ["windows-latest", "ubuntu-latest", "macos-26-intel"]
     assert json.loads(given["shards"])["windows-latest"] == 6
 
@@ -474,7 +474,7 @@ WHOLE_PULL = {"asked": "everything", "results": RAN_ALL, "cells": "Windows-3.11/
 
 @pytest.mark.parametrize("said", [
     WHOLE_PUSH, WHOLE_PULL,
-    {**WHOLE_PULL, "head_ref": "release/1.1.0", "cells": f"{WHOLE_PUSH['cells']} macOS-3.11/6 macOS-3.15/6", "upgrades": ON_THREE},
+    {**WHOLE_PULL, "head_ref": "release/1.1.0", "cells": WHOLE_PUSH["cells"], "upgrades": ON_THREE},
     {"asked": "everything", "results": RAN_ON_MACS, "cells": "macOS-3.11/6 macOS-3.15/6", "upgrades": '["macos-26-intel"]', "event": "schedule", "only_macos": "true"},
     {"asked": "nothing", "results": RAN_NOTHING, "relied_on": "3"},
     {"asked": "the rest", "results": RAN_THE_REST, "cells": "Windows-3.15/6", "relied_on": "4"},
@@ -495,12 +495,12 @@ def test_what_ran_is_what_had_to(prove, repo, github, merge, said):
     ({"erudition/__init__.py": "1"}, {"asked": "the rest", "results": RAN_THE_REST, "cells": "Windows-3.15/6", "relied_on": "4"}, "a push that changes the version"),
     ({"erudition/__init__.py": "1"}, WHOLE_PUSH, "everything is Windows-3.11 Windows-3.15 Linux-3.11 Linux-3.15 with upgrades on Windows, Linux, macOS"),
     ({}, {**WHOLE_PUSH, "cells": WHOLE_PULL["cells"]}, "everything is Windows-3.11 Windows-3.15 Linux-3.11 Linux-3.15 with upgrades on Windows, Linux, and"),
-    ({}, {**WHOLE_PULL, "head_ref": "release/1.1.0"}, "everything is Windows-3.11 Windows-3.15 Linux-3.11 Linux-3.15 macOS-3.11 macOS-3.15"),
+    ({}, {**WHOLE_PULL, "head_ref": "release/1.1.0"}, "everything is Windows-3.11 Windows-3.15 Linux-3.11 Linux-3.15 with upgrades on Windows, Linux, macOS"),
     ({}, {"asked": "texts", "results": RAN_TEXTS}, "more than texts changed"),
     ({}, {"asked": "nothing", "results": RAN_ON_MACS, "only_macos": "true", "relied_on": "3"}, "a run on macOS alone was asked for nothing"),
     ({}, {"asked": "", "results": "look=failure test=skipped texts=skipped smoke=skipped upgrade=skipped walks=skipped"}, "`look` said '', which is no answer"),
 ], ids=["another tree", "a cell that nobody tested", "no file", "no answer for the run", "a pull request", "a cell tested twice", "the rest of a release", "a release without the upgrade on Macs",
-        "a push without a cell", "a release without the Macs", "code taken for texts", "the Macs left out", "no answer"])
+        "a push without a cell", "a release tested as an ordinary pull request", "code taken for texts", "the Macs left out", "no answer"])
 def test_a_run_that_left_out_what_it_had_to_test_is_red_and_says_why(prove, repo, github, change, said, why):
     repo.change({"erudition/a.py": "a = 2\n", **change})
     github.took(3, "tested", repo.tree, FOUR)

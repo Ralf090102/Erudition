@@ -13,6 +13,8 @@ run-name: Release ${{ github.event.workflow_run.head_sha || inputs.sha }}
 #            PyPI are skipped, so a rerun finishes a partial upload and never publishes twice.
 #   tag      creates the lightweight tag v<version> on that commit through the API; an existing
 #            tag at the same commit passes.
+#   macs     starts the whole suite on macOS on that tag (daily-mac.yml), which no release waits for. Red with
+#            the version out means that this run didn't begin: rerun this job alone.
 #
 # Recovery: rerun the run, or dispatch Release with the merge commit's full SHA (from main: the
 # `pypi` environment refuses any other ref). The trigger names the `Tests` workflow, so renaming
@@ -152,3 +154,20 @@ jobs:
             echo "v$VERSION points at $existing, not $SHA"
             exit 1
           fi
+
+  macs:
+    # On the tag, so what the run checks out and what it is known by later is the released commit, also when `main` has moved on.
+    # A run that a workflow's own token asks for does begin, when it is asked for this way.
+    needs: [decide, tag]
+    if: ${{ !cancelled() && needs.decide.outputs.action == 'publish' && needs.tag.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the Daily Mac run on the released commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.decide.outputs.version }}
+        run: gh workflow run daily-mac.yml --repo "$REPO" --ref "v$VERSION"

@@ -30,9 +30,10 @@ concurrency:
 #   everything   all jobs, with these cells, each of which runs the whole suite, split into shards:
 #     ordinary PR    Windows 3.11 in 10 shards; Ubuntu 3.11 and 3.15 in 3 shards each.
 #     push to main   Windows and Ubuntu, both Pythons; Windows in 6 shards. No macOS: the daily run has it.
-#     release PR     push to main's cells plus macOS, both Pythons in 6 shards each, with the
-#                    smoke test in each Python's first shard.
-#     daily run      macOS alone, as on a release PR, once a day when `main` changed (daily-mac.yml).
+#     release PR     push to main's cells, and `upgrade` on macOS too: a fault there is one that the next version can't
+#                    cure. The whole suite on macOS begins once the release is out, and nothing waits for it.
+#     daily run      macOS alone, both Pythons in 6 shards each, with the smoke test in each Python's first shard:
+#                    after each release, and once a day when `main` changed (daily-mac.yml).
 # A name that `main` requires has to come on every PR, or the merge waits for ever: GitHub names a skipped matrix job
 # without its values, and takes a skipped check for a passed one. So a job that is required reports always and leaves its
 # steps out when nothing is asked of it, and only what nothing requires is skipped.
@@ -174,21 +175,25 @@ jobs:
         run: pytest -m smoke --timeout=300
       # What ran is handed in twice if need be: on 2026-12-25 a Mac whose 3,795 tests had passed couldn't
       # reach GitHub for the half minute the action tries. No test runs again, and a second failure is red.
+      # Also by a part that failed, and by a Mac that ran out of time (GitHub cancels that job): the report on the Macs
+      # names the failed tests by it (scripts/mac_report.py). `Tests summary` goes by how the part ended.
       - name: Hand in what ran
         id: handed-in
+        if: ${{ !cancelled() || runner.os == 'macOS' }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shard-${{ runner.os }}-${{ matrix.python-version }}-${{ matrix.shard }}
+          overwrite: true
           path: |
             collected.txt
             shard.jsonl
       - name: Wait for the network
-        if: steps.handed-in.outcome == 'failure'
+        if: ${{ !cancelled() && steps.handed-in.outcome == 'failure' }}
         shell: bash
         run: sleep 90
       - name: Hand in what ran, second try
-        if: steps.handed-in.outcome == 'failure'
+        if: ${{ !cancelled() && steps.handed-in.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shard-${{ runner.os }}-${{ matrix.python-version }}-${{ matrix.shard }}
