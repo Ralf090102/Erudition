@@ -541,7 +541,7 @@ uv = "https://docs.astral.sh/uv/"
 pdf = "claude plugin install pdf"
 ```
 
-The host key is the machine's hostname up to its first dot, lowercased; set `ERUDITION_HOST` to override it. A vault-relative path other than `System/machines.toml` goes in `manifest_path` in the config file.
+The host key is the machine's hostname up to its first dot, lowercased; set `ERUDITION_HOST` to override it. A section may be empty: its header line alone lists the machine, and while the file lists none, `doctor` names the line to add. A vault-relative path other than `System/machines.toml` goes in `manifest_path` in the config file.
 
 ## Bootstrap and doctor
 
@@ -1135,6 +1135,7 @@ Every Release step is safe to repeat: files already on PyPI are skipped, and an 
 - **Rolling a machine back.** `erudition upgrade --back`, or for any other version `erudition upgrade --to <x> --older`; see [Upgrading](#upgrading). While the vault pins a newer version than `--to` installed, doctor's version check fails; lower the pin to clear it.
 - **An upgrade that was killed.** Run `erudition upgrade` again: it finishes or undoes what was begun, and starts the page's server again if that run had stopped it.
 - **`erudition` isn't there, doesn't start, or says that it is damaged or that no version can run; or every command of a work account is refused because Erudition couldn't check it.** Close every session and run `uv tool install --force --no-cache erudition-mcp`, then `erudition upgrade`, which makes the version in use anew, whatever of it was damaged. `--no-cache` is needed where uv makes hard links, as on Windows: a file that was damaged in place is damaged in uv's cache too, and an install from there brings it back, also with `--reinstall`. `uv cache clean` empties that cache, for every program that uses it.
+- **`uv tool upgrade --reinstall erudition-mcp` fails, and uv names `exclude-newer-package` and a date in 1970.** uv's receipt says so where `erudition upgrade` replaced an install from source: uv had to take the wheel that was checked, and no other build of that version. Run `uv tool install --force --no-cache erudition-mcp`, which writes a new receipt, then `erudition upgrade`.
 - **uv's cache is damaged.** `erudition upgrade` notices it: a new version that isn't what was released, or fails a check, is made once more without the cache. That downloads the dependencies again, so it needs the network.
 - **An `erudition-mcp.prev` beside the uv tools folder** (`uv tool dir`, one level up) is left from an upgrade by 0.21 or older that was killed. If `erudition-mcp` is missing in the tools folder, or has no `uv-receipt.toml`, delete what is there and rename `erudition-mcp.prev` to `erudition-mcp` in its place.
 

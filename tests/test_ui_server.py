@@ -21,6 +21,7 @@ import shutil
 import signal
 import socket
 import ssl
+import stat
 import struct
 import subprocess
 import sys
@@ -28,6 +29,7 @@ import threading
 import time
 import uuid
 import weakref
+from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
@@ -809,6 +811,55 @@ def test_a_kept_port_that_is_taken_gives_the_next_free_one_from_then_on(start, v
     warned = [line for line in "".join([*moved.said, said]).splitlines() if str(last) in line]
     assert warned == [f"erudition ui: port {last} is taken by another program; the page is at {first + 1} from now on."]
     assert start().login().port == first + 1
+
+
+@contextlib.contextmanager
+def held_for_good(path: Path) -> Iterator[None]:
+    """`path` can be read and not replaced: on Windows since another program
+    has it open, on macOS since its flag says so."""
+    if sys.platform == "win32":
+        with path.open("rb"):
+            yield
+        return
+    os.chflags(path, stat.UF_IMMUTABLE)
+    try:
+        yield
+    finally:
+        os.chflags(path, 0)
+
+
+@pytest.mark.skipif(sys.platform == "linux", reason="only root can hold a file against its replacement there")
+def test_a_page_whose_file_cant_be_replaced_opens_without_its_vaults_name(start, vault):
+    """As 0.26.0 left the file: with the port alone. The next start that can
+    write there puts the name in."""
+    path, port = vault / ".erudition/ui-address.json", OWN_PORTS[0] + 10
+    ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": port}))
+    with held_for_good(path):
+        server = start().login()
+        server.home()
+        quits(server, vault)
+        said = server.process.stdout.read() if server.process.stdout else ""
+        assert server.port == port and not [line for line in "".join([*server.said, said]).splitlines() if "⚠️" in line or "address" in line], server.said
+        assert json.loads(path.read_text(encoding="utf-8")) == {"port": port}
+    quits(start().login(), vault)
+    assert json.loads(path.read_text(encoding="utf-8")) == {"port": port, "vault": str(vault)}
+
+
+@pytest.mark.parametrize(("said", "port"), [
+    ({"port": ui.PORTS[5]}, ui.PORTS[6]), ({}, ui.PORTS[5]), ({"port": ui.PORTS[5], "vault": "/another/place"}, ui.PORTS[5])])
+def test_an_address_that_cant_be_kept_is_told(tmp_path, monkeypatch, said, port):
+    """Its tabs wouldn't find the next server, or the file goes on naming
+    another vault. The replacement fails here as Windows has it fail."""
+    ui_world.write(tmp_path, ".erudition/ui-address.json", json.dumps(said))
+    address = ui.Address(tmp_path)
+
+    def held(source: object, target: object) -> None:
+        raise PermissionError(13, "Access is denied", str(target))
+
+    monkeypatch.setattr(os, "replace", held)
+    monkeypatch.setattr("erudition.dailynote._REPLACE_RETRY_SECONDS", 0.02)
+    with pytest.raises(PermissionError):
+        address.keep(port)
 
 
 @pytest.mark.parametrize("host", ["0.0.0.0", "::"])

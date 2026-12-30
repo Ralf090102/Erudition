@@ -195,9 +195,9 @@ class Tab(Page):
 
     def told(self) -> None:
         """Wait until T3 Code was asked about every thread and for every list
-        that is due. The tab goes on asking as one does that is looked at: for
-        a page that asked for nothing in `t3_every` seconds no other round
-        begins, and a slow machine needs more than one."""
+        that is due. The tab goes on asking as one does that is looked at: once
+        no page asked for anything in `t3_every` seconds, T3 Code is asked for
+        no other list, and a slow machine needs longer than that for all."""
         every = self.server.t3.limits.t3_every / 5
         self.home()
         asked = time.perf_counter()

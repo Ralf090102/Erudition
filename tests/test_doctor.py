@@ -5,6 +5,7 @@
 import fnmatch
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -363,6 +364,34 @@ def test_unknown_host_fails(healthy, capsys, monkeypatch):
 
     assert code == 1
     assert _line(out, "host") == "❌ host: newbox has no [hosts.newbox] section → erudition bootstrap"
+
+
+@pytest.mark.parametrize("name", ["newbox", "new box"])
+def test_a_manifest_that_lists_no_machine_gets_its_section_by_hand(setup, capsys, monkeypatch, name):  # noqa: F811
+    """`bootstrap` has nothing to ask there and leaves the file as it is, so what
+    doctor says is done here as it says."""
+    monkeypatch.setenv("ERUDITION_HOST", name)
+    manifest = setup["vault"] / "System/machines.toml"
+    manifest.write_text("[notes]\n", encoding="utf-8")
+    assert bootstrap.run(["--vault", str(setup["vault"]), "--home", str(setup["home"])]) == 0
+    assert "lists no hosts" in capsys.readouterr().out
+
+    said = _line(_doctor(setup, capsys)[1], "host")
+
+    section = re.fullmatch(r'❌ host: System/machines\.toml lists no machine → add the line (\[hosts\..+\]) to it \(README, "Machine manifest"\)', said)
+    assert section, said
+    manifest.write_text(f"[notes]\n\n{section[1]}\n", encoding="utf-8")
+    assert _line(_doctor(setup, capsys)[1], "host") == f"✅ host: {name} is in System/machines.toml"
+
+
+def test_a_manifest_that_lists_no_machine_is_bootstraps_when_the_settings_need_a_value(healthy, capsys):
+    """There it asks for the value and writes the section."""
+    manifest = healthy["vault"] / "System/machines.toml"
+    text = manifest.read_text(encoding="utf-8")
+    manifest.write_text("".join(part for part in re.split(r"(?m)^(?=\[)", text) if not part.startswith("[hosts")), encoding="utf-8")
+    assert "[hosts" not in manifest.read_text(encoding="utf-8")
+
+    assert _line(_doctor(healthy, capsys)[1], "host").endswith(" → erudition bootstrap")
 
 
 def test_missing_mcp_entry_fails(healthy, capsys):
