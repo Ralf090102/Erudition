@@ -10,13 +10,13 @@ $ erudition upgrade
 ❌ upgrade: install failed (cause: Because there is no version of erudition-mcp==0.18.3 and you require erudition-mcp==0.18.3, we can conclude that your requirements are unsatisfiable.); restored 0.18.0
 ```
 
-uv's cached index was stale (PyPI listed the files). After `uv cache clean erudition-mcp` the retry installed 0.18.3; `erudition bootstrap` and `erudition bootstrap --scope tuncarp` brought the merge guard, the scoped hooks and the work `CLAUDE.md` up to the merged templates.
+uv's cached index was stale (PyPI listed the files). After `uv cache clean erudition-mcp` the retry installed 0.18.3; `erudition bootstrap` and `erudition bootstrap --scope work` brought the merge guard, the scoped hooks and the work `CLAUDE.md` up to the merged templates.
 
 ```
 $ erudition --version
 erudition 0.18.3
 $ erudition doctor            → every line ✅, version 0.18.3, exit 0
-$ erudition doctor --scope tuncarp → ✅ except ⚠️ vault hooks (by design: the vault's own hooks skip a work session by CLAUDE_CONFIG_DIR) and ⚠️ identity (personal git email in one work repo, personal gh login: the user's call), exit 0
+$ erudition doctor --scope work → ✅ except ⚠️ vault hooks (by design: the vault's own hooks skip a work session by CLAUDE_CONFIG_DIR) and ⚠️ identity (personal git email in one work repo, personal gh login: the user's call), exit 0
 ```
 
 ## 2. Mac, work account: the walk (installed 0.18.3, `erudition ui --link`)
