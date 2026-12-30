@@ -369,9 +369,9 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [once](v24/tickets/01-once/prd.md) | ready | – | 1 |
-| 02 | [texts](v24/tickets/02-texts/prd.md) | ready | 01 | 2 |
-| 03 | [shorter](v24/tickets/03-shorter/prd.md) | ready | 01 | 3 |
-| 04 | [mac-after](v24/tickets/04-mac-after/prd.md) | ready | 01 | 4 |
+| 01 | [once](v24/tickets/01-once/prd.md) | done (#240): the first merge ran Windows 3.15 alone on `main`, 13:25 where 0.26.1's took 19:27, and with the pull request's run every one of the 19,051 tests (19,295 on Linux) ran in each cell. 43 of the script's 44 rules turn a test red when they are taken out, and the 44th changes no answer. The reviewer found no way in which something untested is released ([evidence](v24/evidence/once.md)) | – | 1 |
+| 02 | [texts](v24/tickets/02-texts/prd.md) | done (#240): a pull request with one line of a text could be merged after 1 min 23 s; with a line of code beside it everything runs. With all 634 texts emptied exactly the 11 marked tests fail ([evidence](v24/evidence/once.md)) | 01 | 2 |
+| 03 | [shorter](v24/tickets/03-shorter/prd.md) | done (#240): Linux 3.11 installs what `uv.lock` names (49 packages compared by a script), and a lock file that doesn't fit turns its parts red. The first three runs took 11 to 13 minutes, where the four pull requests before took 16 to 24 ([evidence](v24/evidence/once.md)) | 01 | 3 |
+| 04 | [mac-after](v24/tickets/04-mac-after/prd.md) | done, its first run after a release comes with 06: on a throwaway branch a red macOS run opened the issue, one with a part that was held up commented on it, and a green one closed it; nothing but names of tests, the version and links stands there ([evidence](v24/evidence/mac-after.md)) | 01 | 4 |
 | 05 | [small-fixes](v24/tickets/05-small-fixes/prd.md) | ready | – | 5 |
 | 06 | [release-26-2](v24/tickets/06-release-26-2/prd.md) | ready | 01–05 | 6 |
