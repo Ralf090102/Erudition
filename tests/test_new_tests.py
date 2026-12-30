@@ -222,7 +222,7 @@ def test_a_test_that_fails_beside_another_copy_is_named_apart_from_one_that_alwa
     repo.write("tests/test_mine.py", ONCE_AT_A_TIME)
     repo.write("erudition/a.py", "A = 1\nB = 2\n")
     said = report()
-    assert said.code == 0
+    assert said.code == 1
     first, rest = said.seen.split("\n", 1)
     assert "3 functions, 3 cases" in first and "run once, then in 2 copies at once" in first
     assert "Tests +18 lines, Erudition +1." in rest
@@ -232,6 +232,19 @@ def test_a_test_that_fails_beside_another_copy_is_named_apart_from_one_that_alwa
     assert "test_alone" not in failed and "test_sound" not in failed + under_load
     warnings = [line for line in said.log.splitlines() if line.startswith("::warning ")]
     assert len(warnings) == 2 and "test_wrong" in warnings[0] and "test_alone" in warnings[1]
+
+
+def test_a_test_that_fails_only_under_load_blocks_the_merge(repo, report):
+    """`Tests` is green for it. Of a version's pull requests one had such a test, was merged unread, and its cause was Erudition's."""
+    repo.write("tests/test_mine.py", ONCE_AT_A_TIME.replace("assert 1 == 2", "assert True"))
+    said = report()
+    assert (said.code, "**Failed under load: 1**" in said.seen, "**Failed: " in said.seen) == (1, True, False)
+
+
+def test_new_tests_that_hold_under_load_block_nothing(repo, report):
+    repo.write("tests/test_mine.py", "def test_sound():\n    pass\n")
+    said = report()
+    assert (said.code, "1 case, " in said.seen, "::warning " in said.log) == (0, True, False)
 
 
 def test_no_new_test_is_one_line(repo, report):
@@ -287,8 +300,8 @@ def test_what_a_run_tells_while_it_is_ended_is_no_test_that_failed(script, repo,
         kill(run)
 
     monkeypatch.setattr(script, "kill", its_worker_first)
-    text, warnings = script.report(repo.root, "main", 2, "1", 0.01)
-    assert "**Not run in time: 1**" in text and "**Failed" not in text and not warnings
+    text, warnings, blocks = script.report(repo.root, "main", 2, "1", 0.01)
+    assert "**Not run in time: 1**" in text and "**Failed" not in text and not warnings and not blocks
 
 
 def test_without_what_every_test_needs_there_is_no_report(repo, report):
@@ -297,16 +310,17 @@ def test_without_what_every_test_needs_there_is_no_report(repo, report):
     repo.write("tests/test_mine.py", "def test_mine():\n    pass\n")
     said = report()
     why = "The report couldn't be made: pytest: ModuleNotFoundError: No module named 'nothing_of_this_name'"
-    assert said.code == 0 and said.seen == why.replace("made:", "made**:").replace("The", "**The") + "\n"
+    assert said.code == 1 and said.seen == why.replace("made:", "made**:").replace("The", "**The") + "\n"
     assert f"::warning title=New tests::{why}" in said.log
 
 
 @pytest.mark.parametrize("fault", ["no base", "a file that can't be imported", "a test file that doesn't parse"])
-def test_a_fault_is_told_and_blocks_nothing(repo, report, fault):
+def test_new_tests_that_nobody_could_look_at_block_the_merge(repo, report, fault):
+    """What can't be judged counts as a no, else a fault of the script opens the gate without a word."""
     repo.write("tests/test_mine.py", {"no base": "def test_mine():\n    pass\n", "a file that can't be imported": "import nothing_of_this_name\n\n\ndef test_mine():\n    pass\n",
                                       "a test file that doesn't parse": "def test_mine(:\n"}[fault])
     said = report(base="gone") if fault == "no base" else report()
-    assert said.code == 0 and "::warning " in said.log
+    assert said.code == 1 and "::warning " in said.log
     if fault == "no base":
         assert said.seen.startswith("**The report couldn't be made**: git merge-base: ")
     else:

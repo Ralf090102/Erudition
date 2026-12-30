@@ -18,7 +18,8 @@ import pytest
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "dependency_check.py"
 GIT_ENV_ARGS = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
 REGISTRY = '{ registry = "https://pypi.org/simple" }'
-REQUIRED = ["lint", "bootstrap-smoke", "smoke (ubuntu-latest)", "smoke (windows-latest)", "release-check", "Tests summary", "Speed"]
+REQUIRED = ["lint", "bootstrap-smoke", "smoke (ubuntu-latest)", "smoke (windows-latest)", "release-check", "Tests summary", "Speed",
+            "New tests"]
 
 
 def git(cwd: Path, *args: str) -> str:

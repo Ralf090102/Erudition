@@ -521,14 +521,14 @@ def test_the_job_from_the_lock_runs_on_the_oldest_python_and_the_summary_needs_i
     assert passed["env"]["RESULTS"] == " ".join(f"{job}=${{{{ needs.{job}.result }}}}" for job in summary["needs"])
 
 
-def test_the_names_that_main_requires_are_jobs_of_tests_and_speed():
+def test_the_names_that_main_requires_are_jobs_of_tests_speed_and_the_report_on_new_tests():
     spec = importlib.util.spec_from_file_location("dependency_check", GITHUB.parent / "scripts" / "dependency_check.py")
     check = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(check)
-    workflow, speed = _yaml(_read("tests")), _yaml(_read("speed"))
+    workflow, speed, new_tests = (_yaml(_read(name)) for name in ("tests", "speed", "new-tests"))
     assert (workflow["name"], _yaml(_read("release"))["name"]) == ("Tests", "Release")
-    jobs = {job.get("name", name): job for name, job in {**workflow["jobs"], **speed["jobs"]}.items()}
-    assert "Speed" in check.REQUIRED_CHECKS
+    jobs = {job.get("name", name): job for name, job in {**workflow["jobs"], **speed["jobs"], **new_tests["jobs"]}.items()}
+    assert {"Speed", "New tests"} <= set(check.REQUIRED_CHECKS)
     for name in check.REQUIRED_CHECKS:
         job, _, cell = name.partition(" (")
         assert name in jobs or cell.removesuffix(")") in jobs[job]["strategy"]["matrix"]["os"]
@@ -562,15 +562,17 @@ def test_speed_is_measured_on_main_and_for_a_release_one_test_at_a_time():
     assert measures[-1]["run"].startswith("python scripts/speed_run.py -q --numprocesses=0 ")
 
 
-def test_the_report_on_new_tests_is_green_whatever_happens_and_says_when_it_could_not_be_made():
+def test_the_report_on_new_tests_is_red_when_any_of_its_steps_is():
+    """It is a required check of `main` since 2026-12-30: no step's failure may pass for a report without a finding, and none is left out."""
     workflow = _yaml(_read("new-tests"))
     [report] = workflow["jobs"].values()
-    *tries, last = _steps(report)
-    assert all(step["continue-on-error"] is True and step["id"] for step in tries)
-    assert last["if"] == "${{ !cancelled() && steps.report.outcome != 'success' }}" and "continue-on-error" not in last
-    assert {f"${{{{ steps.{step['id']}.outcome }}}}" for step in tries} == set(last["env"].values())
-    assert sum(step["timeout-minutes"] for step in tries) < report["timeout-minutes"], "a job that is ended is red, and its last step never runs"
-    assert tries[0]["with"] == {"ref": "${{ github.event.pull_request.head.sha }}", "fetch-depth": 0}
+    steps = _steps(report)
+    assert "if" not in report and not any({"if", "continue-on-error"} & step.keys() for step in [report, *steps])
+    assert steps[-1]["run"] == 'python scripts/new_tests.py --base "origin/$BASE" --copies 5 --minutes 10'
+    assert sum(step["timeout-minutes"] for step in steps) < report["timeout-minutes"], "a job that is ended says less than a step that is"
+    assert steps[0]["with"] == {"ref": "${{ github.event.pull_request.head.sha }}", "fetch-depth": 0}
+    on = workflow["on" if "on" in workflow else True]
+    assert on == {"pull_request": {"branches": ["main"]}}, "with a filter of paths the check would never come, and the merge wait for it"
 
 
 def test_the_walks_job_plays_the_saved_paths_with_the_playwright_that_the_walker_names():

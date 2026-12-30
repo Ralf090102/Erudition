@@ -8,8 +8,9 @@ New or changed is a test function whose source isn't the same where the branch l
 its class, and the tables of the same file that they name count as part of it. They run once, for their times and for
 what fails anyway, and then in several copies at once.
 
-It reports and never judges: the exit code is always 0, and a fault of its own is a warning. So the first line says how
-many cases ran and how often. The report goes to GitHub's summary of the job, and to the log as plain text."""
+It ends with 1 when one of them failed, alone or beside the copies, and when it couldn't look: at a file of tests, or at
+all. What the time didn't reach blocks nothing, so the first line says how many cases ran and how often. The report goes
+to GitHub's summary of the job, and to the log as plain text."""
 
 from __future__ import annotations
 
@@ -276,6 +277,9 @@ class Results(NamedTuple):
     not_here: list[str]
     slowest: list[tuple[str, float]]
 
+    def blocks(self) -> bool:
+        return bool(self.failed or self.under_load or self.unread)
+
     def text(self) -> str:
         """In Markdown."""
         tests, erudition = self.changed.lines
@@ -335,14 +339,15 @@ def results(root: Path, found: Changed, copies: int, workers: str, until: float,
         sorted(ran.items(), key=lambda one: -one[1])[:MOST_SLOW])
 
 
-def report(root: Path, base: str, copies: int, workers: str, minutes: float) -> tuple[str, list[str]]:
+def report(root: Path, base: str, copies: int, workers: str, minutes: float) -> tuple[str, list[str], bool]:
+    """Its text, its warnings, and whether it blocks."""
     until = time.monotonic() + minutes * 60
     found = changed(root, base)
     if not found.tests and not found.unread:
-        return "No new or changed tests.\n", []
+        return "No new or changed tests.\n", [], False
     with tempfile.TemporaryDirectory(prefix="erudition-new-tests-", ignore_cleanup_errors=True) as folder:
         told = results(root, found, copies, workers, until, Path(folder))
-    return told.text(), told.warnings()
+    return told.text(), told.warnings(), told.blocks()
 
 
 def main(argv: list[str]) -> int:
@@ -353,10 +358,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--minutes", type=float, default=10)
     args = parser.parse_args(argv)
     try:
-        text, warnings = report(Path.cwd(), args.base, args.copies, args.workers, args.minutes)
+        text, warnings, blocks = report(Path.cwd(), args.base, args.copies, args.workers, args.minutes)
     except Exception as error:  # noqa: BLE001
         why = str(error) if isinstance(error, Fault) else f"{type(error).__name__}: {error}"
         text, warnings = f"**The report couldn't be made**: {code(why)}\n", [warning("New tests", f"The report couldn't be made: {why}")]
+        blocks = True
     if place := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(place, "a", encoding="utf-8", newline="\n") as file:
             file.write(text)
@@ -364,7 +370,7 @@ def main(argv: list[str]) -> int:
         print(*warnings, sep="\n", flush=True)
     words = html.unescape(re.sub(r"</?code>", "", text))
     print(*(for_the_log(line) for line in words.splitlines()), sep="\n")
-    return 0
+    return int(blocks)
 
 
 if __name__ == "__main__":
