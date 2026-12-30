@@ -372,15 +372,16 @@ def test_a_manifest_that_lists_no_machine_gets_its_section_by_hand(setup, capsys
     doctor says is done here as it says."""
     monkeypatch.setenv("ERUDITION_HOST", name)
     manifest = setup["vault"] / "System/machines.toml"
-    manifest.write_text("[notes]\n", encoding="utf-8")
+    text = f'erudition_version = "{erudition.__version__}"\n\n[notes]\n'
+    manifest.write_text(text, encoding="utf-8")
     assert bootstrap.run(["--vault", str(setup["vault"]), "--home", str(setup["home"])]) == 0
     assert "lists no hosts" in capsys.readouterr().out
 
     said = _line(_doctor(setup, capsys)[1], "host")
 
-    section = re.fullmatch(r'❌ host: System/machines\.toml lists no machine → add the line (\[hosts\..+\]) to it \(README, "Machine manifest"\)', said)
-    assert section, said
-    manifest.write_text(f"[notes]\n\n{section[1]}\n", encoding="utf-8")
+    section = re.fullmatch(r'❌ host: System/machines\.toml lists no machine → add the line (\[hosts\..+\]) at its end \(README, "Machine manifest"\)', said)
+    assert section, "above what the file begins with, the pin would become that machine's: " + said
+    manifest.write_text(f"{text}{section[1]}\n", encoding="utf-8")
     assert _line(_doctor(setup, capsys)[1], "host") == f"✅ host: {name} is in System/machines.toml"
 
 

@@ -337,17 +337,18 @@ onDraw(draw, drawSoon, load);
 let leftAt = -Infinity, typedIn = null;
 const nameOf = field => field.dataset.k ?? field.id;
 addEventListener("input", event => { typedIn = nameOf(event.target); }, true);
-addEventListener("change", event => { [leftAt, typedIn] = [isForGone(nameOf(event.target)) ? leftAt : performance.now(), null]; }, true);
+addEventListener("change", () => { [leftAt, typedIn] = [performance.now(), null]; }, true);
+const isJustLeft = () => performance.now() - leftAt < SAVED_MS;
 function isTyping() {
   const at = document.activeElement;
-  return at !== $("q") && !!at?.matches(TEXT) && nameOf(at) === typedIn && !!at.value && !isForGone(typedIn) || performance.now() - leftAt < SAVED_MS || !!document.querySelector("[aria-invalid=true]");
+  return at !== $("q") && !!at?.matches(TEXT) && nameOf(at) === typedIn && !!at.value && !isForGone(typedIn) || !!document.querySelector("[aria-invalid=true]");
 }
-holds({types: isTyping});
+holds({types: isTyping, settles: isJustLeft});
 /* A message with a button offers to undo what isn't sent yet, or was just done. */
 onReturn(() => {
   readAgain();
   live.askNow();
-}, () => wouldLose() || held() > 0 || !!$("toasts").querySelector("button") || isTyping());
+}, () => wouldLose() || held() > 0 || !!$("toasts").querySelector("button") || isTyping() || isJustLeft());
 listen(go);
 history.scrollRestoration = "manual";
 addEventListener("counted", event => count(event.detail));

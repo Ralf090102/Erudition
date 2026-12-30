@@ -26,7 +26,7 @@ function current() {
   if (!kept.has(id())) {
     kept.set(id(), {text: "", doc: null, split: null, asking: false, askedAt: "", error: null, shown: STEP,
       settings: undefined, refused: null, settingsDoc: null, moving: new Map(),
-      tree: {}, projects: new Set()});
+      tree: {}, projects: new Set(), isLost: false});
   }
   return kept.get(id());
 }
@@ -47,7 +47,7 @@ async function loadThread(thread, t, limit = undefined) {
   const project = doc.project;
   if (project && !feed(project.note.path, project.objectives, from)) return;
   const text = JSON.stringify(doc), news = text !== t.text || t.error;
-  [t.doc, t.text, t.error] = [doc, text, null];
+  Object.assign(t, {doc, text, error: null, isLost: false});
   keepSplit(t);
   seen(thread, doc.context?.compactions);
   if (news) drawSoon();
@@ -60,7 +60,7 @@ function follows() {
   const thread = id(), t = thread && current();
   return thread ? [
     {name: `thread:${thread}`, held: () => t.doc, load: limit => loadThread(thread, t, limit), lost: () => {
-      Object.assign(t, {doc: null, text: "", error: "It isn't known here any more"});
+      Object.assign(t, {doc: null, text: "", error: "It isn't known here any more", isLost: true});
       drawSoon();
     }},
     {name: `settings:${thread}`, held: () => t.settingsDoc, load: limit => askSettings(thread, t, limit), lost: () => {
@@ -291,7 +291,7 @@ function view() {
 function typedFor(thread, t, doc) {
   const on = doc?.project?.note.path;
   if (on) t.projects.add(on);
-  return [doc?.context?.compact ? null : unsent(thread), [...t.projects].filter(path => path !== on).map(unsaved)];
+  return [doc?.context?.compact ? null : unsent(thread, !!doc || t.isLost), [...t.projects].filter(path => path !== on).map(unsaved)];
 }
 function projectCard(project) {
   const [, day, words] = /^(\d{4}-\d\d-\d\d)[:,.]?\s+(.*)$/s.exec(project.decision ?? "") ?? [null, null, project.decision];

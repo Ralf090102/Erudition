@@ -541,7 +541,7 @@ uv = "https://docs.astral.sh/uv/"
 pdf = "claude plugin install pdf"
 ```
 
-The host key is the machine's hostname up to its first dot, lowercased; set `ERUDITION_HOST` to override it. A section may be empty: its header line alone lists the machine, and while the file lists none, `doctor` names the line to add. A vault-relative path other than `System/machines.toml` goes in `manifest_path` in the config file.
+The host key is the machine's hostname up to its first dot, lowercased; set `ERUDITION_HOST` to override it. A section may be empty: its header line alone lists the machine. While the file lists none and `bootstrap` has nothing to ask, `doctor` names the line, which goes at the file's end: a key like `erudition_version` below it would become that machine's. A vault-relative path other than `System/machines.toml` goes in `manifest_path` in the config file.
 
 ## Bootstrap and doctor
 
@@ -556,7 +556,7 @@ erudition doctor
 
 Run from another folder, bootstrap takes `--vault <path>`, else the vault this machine is already set up for (`ERUDITION_VAULT_PATH`, then `~/.config/erudition/erudition.toml`), and says so: `vault: <path> (configured)`.
 
-Bootstrap checks the commands under `[checks.commands]` and adds a `[hosts.<this machine>]` section if there isn't one, asking for each value the other hosts define (with another host's value as an example). It can't ask with `--yes`, and has nothing to ask while the file lists no machine and no settings fragment needs a value: then write the section yourself, an empty `[hosts.my-laptop]` with the name that `doctor` gives. On a machine that already has a section, it asks only for the values the settings fragment needs and the section lacks, and writes them in. It points `~/.config/erudition/erudition.toml` at the vault, and adds the [`repo-start` and `repo-stop` hooks](#syncing-from-other-repos) to `~/.claude/settings.json` unless `repo_hooks = false`. When `[bootstrap]` asks for them, it also:
+Bootstrap checks the commands under `[checks.commands]` and adds a `[hosts.<this machine>]` section if there isn't one, asking for each value the other hosts define (with another host's value as an example). It can't ask with `--yes`, and has nothing to ask while the file lists no machine and no settings fragment needs a value: then write the section yourself at the file's end, an empty `[hosts.my-laptop]` with the name that `doctor` gives. On a machine that already has a section, it asks only for the values the settings fragment needs and the section lacks, and writes them in. It points `~/.config/erudition/erudition.toml` at the vault, and adds the [`repo-start` and `repo-stop` hooks](#syncing-from-other-repos) to `~/.claude/settings.json` unless `repo_hooks = false`. When `[bootstrap]` asks for them, it also:
 - registers the MCP server as plain `erudition`, also in place of an entry with a full path: its folder has to be on the `PATH` that Claude Code starts with
 - writes `~/.claude/CLAUDE.md` as an import of the vault's copy
 - links each vault skill folder into `~/.claude/skills/` (a junction on Windows, a symlink elsewhere)

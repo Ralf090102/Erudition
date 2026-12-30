@@ -303,7 +303,7 @@ def check_host(r: Report, vault: Path, manifest: Manifest) -> None:
     key, section = manifest.current_host()
     if section is None and not bootstrap.writes_a_section(vault, manifest):
         r.fail("host", f"{DEFAULT_MANIFEST_PATH} lists no machine",
-               f'add the line {bootstrap.section_line(key)} to it (README, "Machine manifest")')
+               f'add the line {bootstrap.section_line(key)} at its end (README, "Machine manifest")')
     elif section is None:
         r.fail("host", f"{key} has no [hosts.{key}] section", BOOTSTRAP)
     else:
