@@ -49,18 +49,23 @@ class Place:
     def __init__(self, vault: Path, manifest_path: str) -> None:
         self.vault = vault
         self._folder = self._now()
-        self._signs = [sign for sign in (vault / manifest_path, vault / ".git") if os.path.exists(sign)]
+        within = os.path.normpath(vault)
+        signs = (vault / manifest_path, vault / ".git")
+        self._signs = [sign for sign in signs if Path(os.path.normpath(sign)).is_relative_to(within) and os.path.exists(sign)]
 
     def is_left(self) -> bool:
         """Whether the vault isn't there any more. A folder that stands there
         now may be another one: some program knew the old path and made it, or
         the vault's disk isn't connected and its place is empty. That one has
         neither the manifest nor git, so for a vault that had none of them any
-        folder will do. The vault's own folder may lose both."""
+        folder will do. The vault's own folder may lose both. It is known by
+        its number, which some file systems give to the next folder that is
+        made, so it also has to hold what Erudition keeps there."""
         now = self._now()
-        if now is None or now == self._folder or not self._signs:
+        if now is None or not self._signs:
             return now is None
-        return not any(os.path.exists(sign) for sign in self._signs)
+        signs = (*self._signs, self.vault / WORKDIR) if now == self._folder else self._signs
+        return not any(os.path.exists(sign) for sign in signs)
 
     def _now(self) -> tuple[int, int] | None:
         try:
