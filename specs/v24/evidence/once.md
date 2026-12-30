@@ -47,6 +47,7 @@ The reviewer compared the 49 packages that a Linux part with Python 3.11 lists (
 | Run | From start to end | Which job ended last |
 |---|---|---|
 | 52760562843 (#240, its first) | 11:56, red | test (ubuntu-latest, 3.15, 3), then the summary |
+| 52762685329 (#240, its second) | 12:18, green | upgrade (windows-latest), then the summary |
 
 Before: #235 20:57, #236 24:08, #237 17:06, #238 15:51.
 
