@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from erudition import lint, roadmap
-from erudition.dailynote import read_json
+from erudition.dailynote import make_in, read_json
 from erudition.interface import Interface
 from erudition.lint import Note, VaultScan, parse_frontmatter, scan_vault
 from erudition.git_utils import hot_spots
@@ -405,15 +405,16 @@ def _biggest_section(note: Note) -> str | None:
     return max(sizes)[1] if sizes else None
 
 
-def _write(target: Path, text: str) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
+def _write(vault: Path, rel: str, text: str) -> None:
+    target = vault / rel
+    make_in(vault, target.parent)
     tmp = target.with_name(target.name + ".tmp")
     tmp.write_text(text, encoding="utf-8", newline="")  # platform: newline="" stops Windows writing CRLF
     tmp.replace(target)
 
 
 def _write_view(render, rel: str, vault: Path, interface: Interface, manifest: Manifest, host: str, model) -> None:
-    _write(Path(vault) / rel, render(vault, interface, manifest, dt.datetime.now(), host, model))
+    _write(Path(vault), rel, render(vault, interface, manifest, dt.datetime.now(), host, model))
 
 
 def write_current(vault: Path, interface: Interface, manifest: Manifest, host: str, model: VaultModel | None = None) -> None:
@@ -524,8 +525,7 @@ def _hot_spots(vault: Path, projects: list[Entry], today: dt.date, fn) -> list[t
     "–" for the rest of the day."""
     if not projects:
         return []
-    cache_path = Path(vault) / HOTSPOTS_FILE
-    cache = read_json(cache_path)
+    cache = read_json(Path(vault) / HOTSPOTS_FILE)
     repos = dict(cache.get("repos", {})) if cache.get("date") == today.isoformat() else {}
     missing = sorted({str(p.repo_path) for p in projects} - set(repos))
 
@@ -542,7 +542,7 @@ def _hot_spots(vault: Path, projects: list[Entry], today: dt.date, fn) -> list[t
             repos.update(zip(missing, pool.map(lookup, missing), strict=True))
         try:
             ok = {key: files for key, files in repos.items() if files is not None}
-            _write(cache_path, json.dumps({"date": today.isoformat(), "repos": ok}))
+            _write(Path(vault), HOTSPOTS_FILE, json.dumps({"date": today.isoformat(), "repos": ok}))
         except OSError:
             pass
     return [(p.name, repos[str(p.repo_path)]) for p in projects]

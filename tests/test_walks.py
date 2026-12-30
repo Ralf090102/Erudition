@@ -1327,6 +1327,26 @@ def test_the_clock_stands_still_while_the_server_does_what_it_had_waited_for(ask
 
 
 @forks
+def test_what_hangs_for_good_holds_the_walks_clock_up_only_once(asks, monkeypatch) -> None:
+    """It still shows, as the walk's time goes on. With this limit in each slice, five seconds of a walk took a minute."""
+    from walks import ground
+
+    asks.anew()
+    now = [0.0]
+    with monkeypatch.context() as patched:
+        patched.setattr(ground, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=lambda seconds: now.append(now.pop() + seconds)))
+        says = ["what waits for a file"]
+        patched.setattr(asks, "_asks", lambda what: list(says))
+        asks.pass_time(5)
+        assert 6 <= now[0] < 6.1 and asks.elapsed == 5
+        says.clear()
+        asks.pass_time(1)
+        says.append("what waits for a file")
+        asks.pass_time(5)
+    assert 12 <= now[0] < 12.2 and asks.elapsed == 11, "what waits after a hang that ended is waited for again"
+
+
+@forks
 def test_files_written_at_the_same_moment_dont_sweep_each_other_away(tmp_path) -> None:
     """A walk dates each file by its own clock just before the rename. Months
     lie between that and the disk's, by which a write tells what a killed one

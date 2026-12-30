@@ -33,8 +33,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
-from erudition import dailynote, tailscale
-from erudition.dailynote import WORKDIR, read_text
+from erudition import access, dailynote, tailscale
+from erudition.dailynote import WORKDIR, read_json, read_text
 from erudition.manifest import host_key
 from erudition.tailscale import Me, Tailscale, Unavailable
 
@@ -44,6 +44,8 @@ whatever the files say: what a release needs that has to close them at once."""
 
 SWITCH = "ui-machines.json"
 PAIRED = "ui-paired.json"
+ADDRESS = "ui-address.json"
+"""The port that the vault's page keeps, and the vault that it is the page of."""
 ID_DIGITS = 16
 """How much of its key's hash a login or a pairing is named by."""
 UNUSED_DAYS = 30
@@ -325,11 +327,33 @@ def in_turn(vault: Path, kept: int | None, ports: Sequence[int], leaving: Callab
     yield from (*ports[at + 1:], *ports[:at])
 
 
+def is_anothers(said: Mapping[str, Any], vault: Path) -> bool:
+    """Whether a file of the page names another vault that is still there, so
+    that `vault` is a copy of that one. The other has a page, whose file names
+    it too: any other folder stands where `vault` itself was before it was
+    moved. A path of a system that isn't this one (Windows and WSL) says
+    nothing here."""
+    named = said.get("vault")
+    if not isinstance(named, str) or not Path(named).is_absolute() or access.same_folder(Path(named), vault):
+        return False
+    try:
+        itself = dailynote.json_to_change(Path(named) / WORKDIR / ADDRESS).get("vault")
+    except dailynote.Held:
+        return True
+    return isinstance(itself, str) and access.same_folder(Path(itself), Path(named))
+
+
+def is_a_copy(vault: Path) -> bool:
+    """Whether the page's files here are those of the vault that this one was
+    copied from: no server has run for this one yet."""
+    return is_anothers(read_json(vault / WORKDIR / ADDRESS), vault)
+
+
 def address_of(vault: Path) -> str | None:
     """Where the vault's page on this machine is open to its owner's others,
     None while it isn't."""
     origin = Book(vault / WORKDIR / SWITCH).now().origin if RELEASED else None
-    return str(origin) if origin else None
+    return str(origin) if origin and not is_a_copy(vault) else None
 
 
 class Cannot(Exception):

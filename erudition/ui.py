@@ -66,7 +66,7 @@ from erudition import syncing, themes
 from erudition import threadgroups, threadpage, updates
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, from_machine
-from erudition.dailynote import WORKDIR, Held, ensure_workdir, json_to_change, read_json, write_atomic
+from erudition.dailynote import WORKDIR, Held, Place, VaultGone, ensure_workdir, json_to_change, read_json, write_atomic
 from erudition.door import ID_DIGITS, hash_of, proof, same, write_private
 from erudition.git_utils import commit_write
 from erudition.manifest import ManifestError, host_key
@@ -77,7 +77,6 @@ LOOPBACK = "127.0.0.1"
 STATE = "ui.json"
 LOCK = "ui.lock"
 LOGINS = "ui-logins.json"
-ADDRESS = "ui-address.json"
 PORTS = range(21600, 21700)
 """Where a vault's page has its port: below every system's range for
 outgoing connections, so no browser or program is given one by chance."""
@@ -117,6 +116,7 @@ _PAGE = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Erudition</
 _LOGGED_OUT = "This tab isn't logged in. Run `erudition ui` again."
 _BUSY = "another program is writing to the vault; try again"
 _VAULT_BUSY = "Another program is writing to the vault. Try again."
+_VAULT_GONE = "The vault isn't at its place: it was moved or renamed, or its disk isn't connected. Put it back and try again."
 _UNREAD = "a note can't be read or written now"
 _NO_ACCESS = "This account no longer has access."
 _OPENED = "Erudition is open in your browser."
@@ -865,14 +865,15 @@ def _age(stamp: str) -> float:
 
 class Address:
     """The port a vault's page keeps, in `ui-address.json`, so that a tab
-    finds the server that comes back."""
+    finds the server that comes back, and beside it the vault's folder."""
 
     def __init__(self, vault: Path):
-        self.vault, self.path = vault, vault / WORKDIR / ADDRESS
+        self.vault, self.path = vault, vault / WORKDIR / door.ADDRESS
         try:
-            port, self.is_known = json_to_change(self.path).get("port"), True
+            said, self.is_known = json_to_change(self.path), True
         except Held:
-            port, self.is_known = None, False
+            said, self.is_known = {}, False
+        port, self.named = said.get("port"), said.get("vault")
         self.kept = port if type(port) is int and port in PORTS else None
 
     def ports(self, leaving: Callable[[], bool] = lambda: False) -> Iterator[int]:
@@ -883,13 +884,25 @@ class Address:
     def keep(self, port: int) -> None:
         """Keep the port the server got, unless none of the range was free or
         another one may be kept, in a file that couldn't be read."""
-        if port not in PORTS or port == self.kept or not self.is_known:
+        before, here = self.kept, os.path.abspath(self.vault)
+        if port in PORTS:
+            self.kept = port
+        if not self.is_known or (self.kept, here) == (before, self.named):
             return
-        write_atomic(self.vault, self.path, json.dumps({"port": port}) + "\n")
-        if self.kept:
-            print(f"erudition ui: port {self.kept} is taken by another program; the page is at {port} from now on.",
+        write_atomic(self.vault, self.path, json.dumps({"port": self.kept, "vault": here}) + "\n")
+        self.named = here
+        if before and self.kept != before:
+            print(f"erudition ui: port {before} is taken by another program; the page is at {self.kept} from now on.",
                   file=sys.stderr, flush=True)
-        self.kept = port
+
+
+def _begin_as_a_copy(vault: Path) -> None:
+    """Remove what a copy has of the page of the vault that it was made from:
+    its server, the keys to it, and the machines that may open it or that it
+    may open. The file that says whose they are goes last, so that whoever
+    was stopped halfway begins again. The caller holds the start's lock."""
+    for name in (STATE, LOGINS, door.SWITCH, door.PAIRED, door.ADDRESS):
+        (vault / WORKDIR / name).unlink(missing_ok=True)
 
 
 def _take_the_first_refusal(knocking: socket.socket) -> None:
@@ -1477,6 +1490,7 @@ class Server(_Listener):
         self.busy, self.idle = 0, threading.Condition()
         super().__init__(Handler, self, ports)
         self.config, self.limits, self.started_as = config, limits, started_as
+        self.place = Place(config.vault_path, config.manifest_path)
         self.locks = access.LockCache(config.vault_path)
         self.session = Session(limits, LoginFile(config.vault_path / WORKDIR / LOGINS), background, self.server_port, may_visit=self._may_visit)
         self.revoked: dict[str, str] = {}
@@ -2591,6 +2605,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         except Held:
             self._json({"error": _VAULT_BUSY}, 503)
+        except VaultGone:
+            self._json({"error": _VAULT_GONE, "reason": "vault"}, 503)
         except Exception as exc:  # noqa: BLE001
             self._json({"error": self._unexpected(exc)}, 500)
 
@@ -2607,6 +2623,7 @@ class Handler(BaseHTTPRequestHandler):
         if name in self.server.static:
             return self._send(200, *self.server.static[name])
         view = self._viewer() if path.startswith("/api/") else None
+        self._needs_the_vault()
         if path == "/api/image":
             return self._image(view)
         if path == "/api/context-settings":
@@ -2723,8 +2740,16 @@ class Handler(BaseHTTPRequestHandler):
             self.server.session.answers.over(self.change, sent)
             self.change = None
 
+    def _needs_the_vault(self) -> None:
+        """A vault that was moved would show as an empty one, and what is
+        typed would go into a folder at its old place."""
+        if self.server.place.is_left():
+            raise Refused(503, _VAULT_GONE, "vault")
+
     def _asked(self, path: str, view: AccountView | None) -> None:
         session = self.server.session
+        if path not in _ASKS_FOR_NOTHING:
+            self._needs_the_vault()
         if path.startswith(accesspage.PREFIX):
             return self._access(path)
         if path.startswith("/api/machines/"):
@@ -2751,6 +2776,8 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(400, "sign_out is true or false.")
         if sign_out and self.headers.get(KEY_HEADER) is None:
             raise Refused(403, "Only the key signs out.")
+        if sign_out:
+            self._needs_the_vault()
         assert self.login is not None
         if path == "/api/bye":
             session.closed(page)
@@ -2962,11 +2989,18 @@ def _written_state(path: Path) -> dict[str, Any] | None:
     return state if type(port) is int and 0 < port < 2**16 and isinstance(state.get("control"), str) else None
 
 
+def _own_state(path: Path) -> dict[str, Any] | None:
+    """As `_written_state`; None for that of the vault that this one is a copy
+    of, whose server goes on."""
+    state = _written_state(path)
+    return None if state is None or door.is_anothers(state, path.parent.parent) else state
+
+
 def stop_running(vault: Path, within: float) -> dict[str, Any] | None:
     """Tell the vault's running server to stop, whatever its version, and wait
     at most `within` seconds for its process to end. What its `ui.json` said;
     None when no server answered."""
-    state = _written_state(vault / WORKDIR / STATE)
+    state = _own_state(vault / WORKDIR / STATE)
     if state is None or _ask(state, "stop", Limits().probe, {}) is None:
         return None
     until = time.monotonic() + within
@@ -2978,22 +3012,32 @@ def stop_running(vault: Path, within: float) -> dict[str, Any] | None:
 def _print_stats(vault: Path, limits: Limits) -> int:
     """What the vault's running server did since it started, as JSON. It
     starts no server and stops none, whatever its version."""
-    state = _written_state(vault / WORKDIR / STATE)
+    state = _own_state(vault / WORKDIR / STATE)
     found = _ask(state, "stats", limits.probe, {}) if state else None
     print("⚠️ No page server answers for this vault." if found is None else json.dumps(found))
     return 1 if found is None else 0
+
+
+def _is_of_a_place_left(state: dict[str, Any], vault: Path) -> bool:
+    """Whether the server that `state` is of has its vault no more: it was
+    moved, and is `vault` now. One in WSL names it by a path that says nothing
+    here."""
+    named = state.get("vault")
+    return isinstance(named, str) and Path(named).is_absolute() and not access.same_folder(Path(named), vault)
 
 
 def _running(path: Path, limits: Limits, opened_by: str = "") -> dict[str, Any] | None:
     """What `ui.json` says of a server this version can talk to, which may
     have ended. One of another version or protocol is told to stop, and so is
     one that a work session started when the page is `opened_by` the owner:
-    access is changed on the owner's own server only."""
-    state = _written_state(path)
+    access is changed on the owner's own server only. A vault that was moved
+    names the server of its old place, which is told to stop too, and a copy
+    the server of the vault that it was made from, which goes on."""
+    state = _own_state(path)
     if state is None:
         return None
     is_taken_over = opened_by == access.PERSONAL != state.get("account")
-    if is_taken_over or (state.get("version"), state.get("protocol")) != (erudition.__version__, PROTOCOL):
+    if _is_of_a_place_left(state, path.parent.parent) or is_taken_over or (state.get("version"), state.get("protocol")) != (erudition.__version__, PROTOCOL):
         if _is_held(state["port"]):
             _ask(state, "stop", limits.probe, {})
         return None
@@ -3083,7 +3127,8 @@ def thread_is_open(vault: Path, account: str, thread: str) -> bool:
 
 def _write_state(path: Path, server: Server, account: str) -> None:
     write_private(path, json.dumps({"pid": os.getpid(), "began": updates.process_began(os.getpid()), "port": server.server_port,
-                                     "control": server.session.control, "version": erudition.__version__, "protocol": PROTOCOL, "account": account}))
+                                     "control": server.session.control, "version": erudition.__version__, "protocol": PROTOCOL, "account": account,
+                                     "vault": os.path.abspath(server.config.vault_path)}))
 
 
 def _remove_state(path: Path, lock: Path, control: str) -> None:
@@ -3125,6 +3170,8 @@ def serve(
     folder = ensure_workdir(config.vault_path / WORKDIR)
     path, lock = folder / STATE, folder / LOCK
     with logline.file_lock(lock, limits.port_wait + limits.link_wait):
+        if door.is_a_copy(config.vault_path):
+            _begin_as_a_copy(config.vault_path)
         may_answer_yet = _leaving(read_json(path), limits)
         link = _running_link(path, limits, account)
         while link is None and _holds_its_port(path, limits, account) and may_answer_yet():

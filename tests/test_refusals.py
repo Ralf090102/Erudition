@@ -42,6 +42,13 @@ def test_a_write_failure_never_raises(tmp_path, capsys):
     assert "refusal not logged" in capsys.readouterr().err
 
 
+def test_a_vault_that_is_gone_is_told_without_its_path(tmp_path, capsys):
+    """The line may reach another account."""
+    _record(tmp_path / "gone-vault", 1)
+    said = capsys.readouterr().err
+    assert "isn't at its place" in said and "gone-vault" not in said and not (tmp_path / "gone-vault").exists()
+
+
 def test_unreadable_lines_are_skipped(tmp_path):
     _record(tmp_path, 1)
     with (tmp_path / refusals.LOG_PATH).open("a", encoding="utf-8") as f:

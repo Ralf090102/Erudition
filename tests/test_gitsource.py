@@ -105,6 +105,7 @@ def test_git_lines_skips_what_it_must(tmp_path):
 
 
 def test_one_line_per_day(tmp_path):
+    (tmp_path / "vault").mkdir()
     root = tmp_path / "Code"
     widget = make_repo(root / "Widget")
     commit(widget, "Day one", when="2026-12-03T12:00:00+00:00")
@@ -148,6 +149,7 @@ def lines(report):
 @pytest.fixture
 def widget(tmp_path):
     root = tmp_path / "Code"
+    (tmp_path / "vault").mkdir()
     repo = make_repo(root / "Widget")
     commit(repo, "Base", when="2026-12-04T10:00:00+00:00")
     return root, repo, AutomationSpec(enabled=True, projects={"Widget": "Widget"}), tmp_path / "vault"
@@ -268,6 +270,7 @@ def test_a_squash_of_a_pr_made_elsewhere_counts(widget):
 
 
 def test_two_folders_of_one_project_share_one_line(tmp_path):
+    (tmp_path / "vault").mkdir()
     root = tmp_path / "Code"
     one, two = make_repo(root / "One"), make_repo(root / "Two")
     commit(one, "In one", when="2026-12-05T10:00:00+00:00")
@@ -353,6 +356,7 @@ def test_a_rerun_with_nothing_new_writes_nothing(widget):
 # --- v9 bug sweep (PR #86) ------------------------------------------------------------
 
 def test_latest_names_the_newest_commit_whatever_the_folder_order(tmp_path):
+    (tmp_path / "vault").mkdir()
     root = tmp_path / "Code"
     one, two = make_repo(root / "One"), make_repo(root / "Two")
     commit(one, "Later in one", when="2026-12-05T11:00:00+00:00")

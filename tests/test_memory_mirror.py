@@ -159,6 +159,21 @@ def test_a_configured_folder_gets_the_vaults_memories_not_the_repos(world):
     assert (target / "feedback_style.md").read_text() == "Short commits.\n"
 
 
+def test_a_memory_folder_that_goes_during_the_copying_deletes_no_copy(world, monkeypatch):
+    """With the vault that is moved just then. It looked like a folder that a person had emptied."""
+    world.stop(world.vault)
+    copies = sorted(world.claude(world.vault).rglob("*.md"))
+    was, moves = memory_sync.json_to_change, []
+
+    def goes(path: Path) -> dict:
+        moves or moves.append((world.vault / "Memory").rename(world.tmp / "moved"))
+        return was(path)
+
+    monkeypatch.setattr(memory_sync, "json_to_change", goes)
+    assert "missing" in world.stop(world.vault)
+    assert moves and copies and sorted(world.claude(world.vault).rglob("*.md")) == copies
+
+
 def test_a_missing_memory_folder_is_still_reported_in_the_vault(world):
     shutil.rmtree(world.vault / "Memory")
     assert "sync refused" in world.stop(world.vault)

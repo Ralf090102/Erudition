@@ -236,6 +236,8 @@ class Ground(Machine):
         self.elapsed = self.jumped = 0.0
         self.later = []
         self.patience = PATIENCE
+        self.hangs = False
+        """Whether what had waited for a file still wasn't done when the clock had stood still for it as long as it may."""
         self.net = tailnet.Net(root, lambda: self.elapsed + self.jumped)
         super().__init__(root, world.pages_of(first_port), self.net.environment(world.HERE) if has_tailscale else None)
 
@@ -249,7 +251,7 @@ class Ground(Machine):
         self.elapsed = self.jumped = 0.0
         self.later.clear()
         self._tell_time()
-        self.patience = PATIENCE
+        self.patience, self.hangs = PATIENCE, False
         self.start()
 
     def close(self) -> None:
@@ -279,10 +281,12 @@ class Ground(Machine):
     def _waits_for_what_was_held_up(self) -> None:
         """Once nothing is held any more, until the server did what had waited
         for it: of two that did, one waits for the other's lock, by the walk's
-        clock. No tab waits for what a page sent as it went."""
-        until = time.monotonic() + 6
-        while not self.later and "what waits for a file" in self.working() and time.monotonic() < until:
+        clock. No tab waits for what a page sent as it went. What hangs for
+        good is waited for once, and not in each slice."""
+        until = time.monotonic() + (0 if self.hangs else 6)
+        while (waits := not self.later and "what waits for a file" in self.working()) and time.monotonic() < until:
             time.sleep(0.003)
+        self.hangs = waits
 
     def _waits_for_the_switch(self) -> bool:
         """Until the server did all that it can do for the switch by now.

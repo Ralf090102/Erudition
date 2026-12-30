@@ -1117,9 +1117,10 @@ def _keep(provider: Provider, record: Record, account: str, split: Split, cache_
 
 def _keep_json(target: Path, data: dict[str, Any]) -> None:
     """The file is replaced whole, so a reader in another process sees the
-    old one or the new one; a full disk costs the cache, never the answer."""
+    old one or the new one; a full disk costs the cache, never the answer.
+    Only the cache's own folder is made: the vault it lies in may be gone."""
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
+        target.parent.mkdir(exist_ok=True)
         _replace_json(target, data)
     except OSError:
         return

@@ -355,7 +355,7 @@ Every part goes through `access.AccountView`, and the canary sweep (`tests/test_
 
 ```
 $ uv run erudition ui --link          # this branch, as the work account
-⚠️ erudition ui stopped. The full error is in `erudition access show tuncarp`, from the personal account.
+⚠️ erudition ui stopped. The full error is in `erudition access show work`, from the personal account.
 ```
 
 Rechecked on 2026-12-20 from `v17/08-project-data-b`: the same refusal. The real-vault bar stays unmeasured until the smoke run (14), after `erudition doctor` from the personal account.

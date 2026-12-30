@@ -371,6 +371,21 @@ def test_no_step_writes_over_a_save_made_since_it_read(setup, capsys, monkeypatc
     assert saved and all(one in path.read_text(encoding="utf-8") for one in saved)
 
 
+def test_a_vault_at_its_new_place_is_the_only_one_that_the_machine_names(setup, capsys):
+    """What an agent and the page tell a person to do whose vault isn't at its place."""
+    for scope in ((), ("--scope", "tundra")):
+        assert _run(setup, capsys, *scope)[0] == 0
+    old, setup["vault"] = setup["vault"], setup["vault"].with_name("elsewhere")
+    old.rename(setup["vault"])
+    for scope in ((), ("--scope", "tundra")):
+        assert _run(setup, capsys, *scope)[0] == 0
+    says = [f"{place}{end}" for place in (old, old.as_posix()) for end in ("/", "\\", '"', "\n")]
+    files = [path for path in setup["home"].rglob("*") if path.is_file() and ".bak-" not in path.name]
+    assert files and [path for path in files if any(one in path.read_text(encoding="utf-8", errors="replace") for one in says)] == []
+    assert [path for path in setup["home"].rglob("*") if path.is_symlink() and not path.exists()] == [] and not old.exists()
+    assert str(setup["vault"]) in " ".join(_calls(setup)[-2]["args"]).replace("/", os.sep)
+
+
 def test_stale_vault_skill_link_removed_others_kept(setup, capsys):
     _run(setup, capsys, "--scope", "tundra")
     skills = setup["config"] / "skills"

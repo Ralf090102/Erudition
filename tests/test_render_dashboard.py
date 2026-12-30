@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from erudition import git_utils, hooks, lint, render
+from erudition.dailynote import VaultGone
 from erudition.interface import load_interface
 from erudition.manifest import load_manifest
 from erudition.render import render_dashboard
@@ -305,6 +306,20 @@ def test_hot_spot_cache_is_kept_for_the_day(vault, tmp_path):
     cache["date"] = _day(1)
     (vault / render.HOTSPOTS_FILE).write_text(json.dumps(cache), encoding="utf-8")
     assert "`a.py` (2)" in _render(vault, counting)
+
+
+@pytest.mark.parametrize("write", [render.write_current, render.write_dashboard])
+def test_a_view_never_makes_a_vault_that_was_moved(vault, tmp_path, write):
+    """It went after its notes were read, as it can at the end of a session."""
+    (tmp_path / "code" / "Plain").mkdir()
+    _write(vault, "01-Projects/Plain/Plain.md", _project(repo="Plain"))
+    manifest = load_manifest(vault)
+    interface = load_interface(vault, manifest)
+    model = render.build_model(vault, interface, manifest)
+    vault.rename(tmp_path / "elsewhere")
+    with pytest.raises(VaultGone):
+        write(vault, interface, manifest, "box", model)
+    assert not vault.exists()
 
 
 # --- staleness and the hooks ---------------------------------------------------------------

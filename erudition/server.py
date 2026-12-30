@@ -63,6 +63,7 @@ except EruditionConfigError as exc:
 
 VAULT_PATH = _config.vault_path
 REQUESTED_ACCOUNT = _config.scope
+_PLACE = dailynote.Place(VAULT_PATH, _config.manifest_path)
 _LOCKS = access.LockCache(VAULT_PATH)
 
 if REQUESTED_ACCOUNT:
@@ -80,6 +81,13 @@ _SLOW_SEARCH_THRESHOLD_SECONDS = 0.3
 _MAX_DIFF_LINES = 50
 
 _SURFACE: contextvars.ContextVar[str] = contextvars.ContextVar("surface", default="mcp")
+
+
+_GONE = (
+    "the vault isn't at its place. It was moved or renamed, or its disk isn't connected. Tell the person: it has to be put back, "
+    "or its new place set with `erudition bootstrap --vault <its new place>`, for a work account with `--scope <account>` as well, "
+    "and then a new session started."
+)
 
 
 class _Refused(Exception):
@@ -112,11 +120,15 @@ def _view() -> AccountView | None:
 def _fail_closed(tool: Callable[..., str], personal_only: bool = False) -> Callable[..., str]:
     """Run the tool with its name as the refusal surface, and turn a refusal
     raised inside it into its result. A `personal_only` tool (the memory
-    tools) refuses every other account."""
+    tools) refuses every other account. A vault that isn't at its place is
+    said and never made again; its path isn't, since nobody can tell then
+    which account asks."""
 
     @functools.wraps(tool)
     def wrapper(*args, **kwargs) -> str:
         _SURFACE.set(tool.__name__)
+        if _PLACE.is_left():
+            return f"Nothing was read or written: {_GONE}"
         try:
             if personal_only and (view := _view()) is not None:
                 _record(view.account, "memory", "memory tools are personal-only")
@@ -124,6 +136,10 @@ def _fail_closed(tool: Callable[..., str], personal_only: bool = False) -> Calla
             return tool(*args, **kwargs)
         except _Refused as refusal:
             return str(refusal)
+        except OSError:
+            if not _PLACE.is_left():
+                raise
+            return f"This call wasn't finished, and what it wrote is in the vault, wherever that is now: {_GONE}"
 
     return wrapper
 

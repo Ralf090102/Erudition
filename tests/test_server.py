@@ -2,9 +2,11 @@
 throwaway temp vault via the `server` / `reload_server` fixtures.
 """
 
+import asyncio
 import contextlib
 import datetime
 import os
+import shutil
 import subprocess
 import sys
 
@@ -885,3 +887,105 @@ def test_the_memory_index_keeps_its_line_endings(server, vault_path):
     assert "indexed in" in result, result
     raw = index.read_bytes()
     assert b"New fact" in raw and b"\r" not in raw, raw
+
+
+# ---------------------------------------------------------------------------
+# A vault that isn't at its place
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def vault_path(tmp_path):
+    """A folder of its own, so that a test can move it."""
+    vault = tmp_path / "my-vault"
+    vault.mkdir()
+    return vault
+
+
+CALLS = {
+    "read_note": ("Oven.md",), "list_notes": (), "search_notes": ("oven",), "rebuild_search_index": (),
+    "write_note": ("Beds.md", "3 m"), "append_to_note": ("Oven.md", "hot"), "str_replace_in_note": ("Oven.md", "warm", "hot"),
+    "append_log_line": ("Oven", "greased the tins"), "list_pending": (), "resolve_pending": ("x", "approve"), "recent_log": (),
+    "scope_info": (), "list_memory_types": (), "save_memory": ("user", "Bread", "likes rye", "Rye."), "sync_memory": (),
+}
+
+
+def test_every_tool_has_a_call_here(server):
+    assert set(CALLS) == {tool.name for tool in asyncio.run(server.mcp.list_tools())}
+
+
+@pytest.mark.parametrize("tool", CALLS)
+def test_a_tool_says_that_the_vault_was_moved_and_makes_none(server, vault_path, tool):
+    """0.26.0 made the folder again and said "Written". Back at its place, the vault is used as before."""
+    (vault_path / "Oven.md").write_text("warm\n", encoding="utf-8")
+    elsewhere = vault_path.with_name("elsewhere")
+    vault_path.rename(elsewhere)
+    said = getattr(server, tool)(*CALLS[tool])
+    assert said.startswith("Nothing was read or written: the vault isn't at its place.") and str(vault_path) not in said
+    assert not vault_path.exists() and [p.name for p in elsewhere.iterdir()] == ["Oven.md"]
+    elsewhere.rename(vault_path)
+    assert "warm" in server.read_note("Oven.md")
+
+
+SIGNS = {"a manifest": "System/machines.toml", "git": ".git/HEAD"}
+
+
+@pytest.mark.parametrize("left", ["", ".obsidian/workspace.json", "Oven.md"], ids=["an empty folder", "obsidian's", "a note"])
+@pytest.mark.parametrize("sign", SIGNS)
+def test_a_tool_writes_into_no_folder_that_stands_at_a_moved_vaults_place(reload_server, vault_path, left, sign):
+    """A program that knew the old path made one, or a disk isn't connected and the folder that it hangs in is empty."""
+    def write(name: str) -> None:
+        (vault_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (vault_path / name).write_text("", encoding="utf-8")
+
+    write(SIGNS[sign])
+    server, elsewhere = reload_server(), vault_path.with_name("elsewhere")
+    vault_path.rename(elsewhere)
+    vault_path.mkdir()
+    if left:
+        write(left)
+    there = sorted(vault_path.rglob("*"))
+    for tool, args in CALLS.items():
+        assert getattr(server, tool)(*args).startswith("Nothing was read or written: the vault isn't at its place."), tool
+    assert sorted(vault_path.rglob("*")) == there
+    vault_path.rename(vault_path.with_name("stray"))
+    elsewhere.rename(vault_path)
+    assert server.write_note("Beds.md", "3 m").startswith("Written")
+
+
+def test_a_vault_that_was_made_anew_or_lost_its_manifest_is_at_its_place(reload_server, vault_path):
+    """A copy in place of the folder is the vault, one from a backup without git too, and so is the folder itself,
+    whatever a person deletes there."""
+    manifest = vault_path / "System/machines.toml"
+    manifest.parent.mkdir()
+    manifest.write_text("", encoding="utf-8")
+    (vault_path / ".git").mkdir()
+    server = reload_server()
+    shutil.copytree(vault_path, vault_path.with_name("clone"), ignore=shutil.ignore_patterns(".git"))
+    vault_path.rename(vault_path.with_name("old"))
+    vault_path.with_name("clone").rename(vault_path)
+    assert server.write_note("Beds.md", "3 m").startswith("Written")
+    server = reload_server()
+    manifest.unlink()
+    assert server.write_note("Oven.md", "warm").startswith("Written")
+
+
+def test_a_vault_with_nothing_to_know_it_by_is_any_folder_at_its_place(server, vault_path):
+    """It has neither a manifest nor git: a person may have put another one there."""
+    vault_path.rename(vault_path.with_name("old"))
+    vault_path.mkdir()
+    assert server.write_note("Beds.md", "3 m").startswith("Written")
+
+
+def test_a_tool_whose_vault_goes_meanwhile_says_that_it_wasnt_finished(server, vault_path, monkeypatch):
+    elsewhere, was = vault_path.with_name("elsewhere"), os.replace
+
+    def goes(*args, **kwargs):
+        if vault_path.is_dir():
+            vault_path.rename(elsewhere)
+        return was(*args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", goes)
+    said = server.write_note("Beds.md", "3 m")
+    assert said.startswith("This call wasn't finished, and what it wrote is in the vault, wherever that is now: the vault isn't at its place.")
+    assert not vault_path.exists() and not (elsewhere / "Beds.md").exists()

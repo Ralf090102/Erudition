@@ -67,6 +67,11 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _missing(memory_dir: Path) -> MirrorReport:
+    refusal = f"sync refused: {memory_dir} missing"
+    return MirrorReport(False, refusal, notice=refusal)
+
+
 def mirror(memory_dir: Path, target: Path, memory_folder: str, vault: Path | None = None) -> MirrorReport:
     """Bring `target` up to date with the markdown files under `memory_dir`
     (`memory_folder` of `vault`, by default its parent folder).
@@ -76,8 +81,7 @@ def mirror(memory_dir: Path, target: Path, memory_folder: str, vault: Path | Non
     intentional cleanup. Does nothing when target is memory_dir.
     """
     if not memory_dir.is_dir():
-        refusal = f"sync refused: {memory_dir} missing"
-        return MirrorReport(False, refusal, notice=refusal)
+        return _missing(memory_dir)
     if target.resolve() == memory_dir.resolve():
         return MirrorReport(True, f"{target} is the vault's own {memory_folder}, nothing to sync.")
     vault = vault or memory_dir.parent
@@ -118,6 +122,8 @@ class _Mirror:
 
     def run(self) -> MirrorReport:
         sources = {p.relative_to(self.source).as_posix(): p.read_bytes() for p in sorted(self.source.rglob("*.md"))}
+        if not self.source.is_dir():
+            return _missing(self.source)
         index = sources.pop(INDEX, None)
         self.planned.files = {rel: [digest(data)] for rel, data in sources.items()}
         lines = _index_lines(index)

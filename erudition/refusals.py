@@ -51,7 +51,8 @@ def record(
             if target.stat().st_size > CAP_BYTES:
                 _keep_newest_half(Path(vault), target)
     except Exception as exc:  # noqa: BLE001
-        print(f"refusal not logged: {exc}", file=sys.stderr)
+        why = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+        print(f"refusal not logged: {why}", file=sys.stderr)
 
 
 def _keep_newest_half(vault: Path, target: Path) -> None:

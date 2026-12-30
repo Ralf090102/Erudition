@@ -136,9 +136,9 @@ What exists (code read):
 The count, through the work account's own tool (`list_notes("")` from the vault tools, which lists only what the account may read), by zone as `scope_info()` names them:
 
 ```
-scope_info(): Account: tuncarp · Zones: professional/tuncarp (read, write, log); shared/reference (read); shared/erudition (read, write, log);
+scope_info(): Account: work · Zones: professional/work (read, write, log); shared/reference (read); shared/erudition (read, write, log);
               shared/lyra (read, write, log); shared/libra (read, write, log); shared/skills (read, write) · Deny entries: 0
-list_notes(""): 131 notes — professional/tuncarp 54, shared/erudition 8, shared/lyra 1, shared/libra 1, shared/skills 60, shared/reference 7
+list_notes(""): 131 notes — professional/work 54, shared/erudition 8, shared/lyra 1, shared/libra 1, shared/skills 60, shared/reference 7
 ```
 
 The time. Reading the real vault from a script would mean reading the vault folder outside the vault tools, which this account does not do. So the time was measured on synthetic vaults with the same reader code: notes of about 4.8 KB, each with 15 wikilinks, 3 markdown links and 2 web links. 130 of the notes were readable through a stub view. The project note has 60 links. The graph is the project's outgoing links and backlinks, capped at 40 first-step nodes, then the same for each node (the dots).
@@ -233,7 +233,7 @@ The page refuses to start as this account here:
 
 ```
 $ erudition ui --link
-⚠️ erudition ui stopped. The full error is in `erudition access show tuncarp`, from the personal account.
+⚠️ erudition ui stopped. The full error is in `erudition access show work`, from the personal account.
 ```
 
 So the story was read with the page's own reader (`sessions.PROVIDERS["claude"].open(...).read()`, then `sessions.story(record, vault, None)`) over this machine's real work transcripts longer than an hour. Only counts were printed. With no view, nothing an account view would hide is dropped, so the page shows at most these numbers:

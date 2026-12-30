@@ -2987,6 +2987,33 @@ def check_another_refusal_loads_each_document_once_more(site: Callable[..., Site
     expected_trouble(s, "500", "503")
 
 
+def check_a_vault_that_was_moved_is_said_and_never_shown_as_empty(site: Callable[..., Site], shots: Path) -> None:
+    """A person moves the vault's folder while its page is open. The page
+    keeps what it had, gives a typed line back, says after a reload why it
+    shows nothing, and goes on by itself once the folder is back."""
+    s = site(shop, page_world)
+    page, away, gone = s.page, s.vault.with_name("elsewhere"), "The vault isn't at its place: it was moved or renamed"
+    settled(page)
+    s.vault.rename(away)
+    page.get_by_text(f"Not up to date: {gone}").first.wait_for(timeout=3 * WITHIN)
+    assert page.locator("#today li").count() > 0
+    add_line(page, "Greased the tins")
+    page.get_by_text(f"Not added to the inbox: {gone}").first.wait_for(timeout=12_000)
+    assert capture_field(page).input_value() == "Greased the tins"
+    page.screenshot(path=shots / "vault-gone.png")
+    capture_field(page).fill("")
+    page.reload()
+    page.get_by_text(gone).first.wait_for(timeout=3 * WITHIN)
+    page.wait_for_timeout(WITHIN)
+    page.screenshot(path=shots / "vault-gone-anew.png")
+    assert not s.vault.exists()
+    away.rename(s.vault)
+    log_line(s, "Fed the oven")
+    page.locator("#today li", has_text="Fed the oven").wait_for(timeout=5 * WITHIN)
+    assert page.get_by_text(gone).count() == 0
+    expected_trouble(s, "503")
+
+
 def check_an_address_that_names_nothing_asks_for_nothing(site: Callable[..., Site]) -> None:
     """A project's address without a project. The sidebar beside it goes on
     following the vault."""

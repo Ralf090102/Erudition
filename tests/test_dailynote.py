@@ -242,3 +242,86 @@ def test_workdir_ignores_itself(tmp_path):
 def test_state_save_creates_ignored_workdir(tmp_path):
     state.save(tmp_path, {"last_run": None, "sessions": {}})
     assert (tmp_path / ".erudition" / ".gitignore").exists()
+
+
+# --- a vault that isn't at its place -------------------------------------------------------
+
+
+def _moved(vault):
+    """The vault's new place, as when a person moves it while Erudition is at work."""
+    elsewhere = vault.with_name("elsewhere")
+    vault.rename(elsewhere)
+    return elsewhere
+
+
+@pytest.fixture
+def vault(tmp_path):
+    vault = tmp_path / "my-vault"
+    (vault / "01-Projects").mkdir(parents=True)
+    dailynote.write_atomic(vault, vault / "01-Projects/Oven.md", "old\n")
+    return vault
+
+
+@pytest.mark.parametrize("name", ["Oven.md", "01-Projects/Oven.md", "02-Areas/Garden/Beds.md"])
+def test_a_vault_that_was_moved_is_never_made_again(vault, name):
+    elsewhere = _moved(vault)
+    with pytest.raises(dailynote.VaultGone, match="isn't at its place"):
+        dailynote.write_atomic(vault, vault / name, "new\n")
+    assert not vault.exists()
+    assert (elsewhere / "01-Projects/Oven.md").read_text(encoding="utf-8") == "old\n"
+
+
+@pytest.mark.parametrize("below", ["", "locks", "a/b"])
+def test_a_folder_below_the_vaults_own_never_makes_the_vault(vault, below):
+    folder = vault / ".erudition" / below
+    assert dailynote.ensure_workdir(folder).is_dir() and (vault / ".erudition/.gitignore").read_text(encoding="utf-8").endswith("*\n")
+    _moved(vault)
+    with pytest.raises(dailynote.VaultGone):
+        dailynote.ensure_workdir(folder)
+    assert not vault.exists()
+
+
+MOMENTS = ["the folder of its own files", "the note's folder", "the temp file", "the rename"]
+
+
+@pytest.mark.parametrize("moment", MOMENTS)
+def test_a_vault_that_goes_during_a_write_is_never_made_again(vault, monkeypatch, moment):
+    """Whatever the write had begun went with the vault."""
+    module, name = {"the folder of its own files": (dailynote, "ensure_workdir"), "the note's folder": (os, "mkdir"),
+                    "the temp file": (dailynote, "_opened_anew"), "the rename": (os, "replace")}[moment]
+    was, moves = getattr(module, name), []
+
+    def goes(*args, **kwargs):
+        if not moves:
+            moves.append(_moved(vault))
+        return was(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, goes)
+    with pytest.raises(dailynote.VaultGone):
+        dailynote.write_atomic(vault, vault / "02-Areas/Beds.md", "new\n")
+    assert moves and not vault.exists()
+
+
+def test_a_new_note_gets_its_folders(vault):
+    dailynote.write_atomic(vault, vault / "02-Areas/Garden/Beds.md", "new\n", newline="")
+    assert (vault / "02-Areas/Garden/Beds.md").read_bytes() == b"new\n"
+
+
+def test_a_file_outside_the_vault_gets_its_folders(vault):
+    outside = vault.with_name("home") / ".claude/skills/tidy/SKILL.md"
+    dailynote.write_bytes_atomic(vault, outside, b"tidy")
+    assert outside.read_bytes() == b"tidy"
+
+
+def test_a_vault_reached_through_a_link_gets_a_new_notes_folders_and_is_never_made_again(vault):
+    link = vault.with_name("link")
+    try:
+        link.symlink_to(vault, target_is_directory=True)
+    except OSError:
+        pytest.skip("this account may not create symlinks")
+    dailynote.write_atomic(link, link / "02-Areas/Beds.md", "new\n", newline="")
+    assert (vault / "02-Areas/Beds.md").read_bytes() == b"new\n"
+    _moved(vault)
+    with pytest.raises(dailynote.VaultGone):
+        dailynote.write_atomic(link, link / "03-Resources/Oven.md", "new\n")
+    assert not vault.exists()
