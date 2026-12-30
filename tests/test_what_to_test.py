@@ -1,9 +1,10 @@
 """What a run has left to test (`scripts/what_to_test.py`). Each test has a repo of its own, whose HEAD is what GitHub checks out: its merge of a
 pull request with `main`, or the push. GitHub's answers are written down here with the fields that the script reads; `ask` stands in for the program
-`gh`, so nothing here shows that GitHub answers so (`specs/v24/evidence/` does)."""
+`gh`, so nothing here shows that GitHub answers so (`specs/v24/evidence/once.md` does)."""
 
 from __future__ import annotations
 
+import datetime as dt
 import importlib.util
 import io
 import json
@@ -96,8 +97,13 @@ class GitHub:
     def runs(self, workflow: str, sha: str, *runs: dict) -> None:
         self.answers[f"repos/o/r/actions/workflows/{workflow}/runs?head_sha={sha}&per_page=100"] = {"workflow_runs": list(runs)}
 
+    def took(self, number: int, name: str, tree: str, cells: list[str], artifact: int = 9, **its) -> None:
+        """A run that another one relies on."""
+        self.answers[f"repos/o/r/actions/runs/{number}"] = run(number, "b" * 40, **its)
+        self.file(number, name, tree, cells, artifact)
+
     def file(self, run: int, name: str, tree: str, cells: list[str], number: int = 9) -> None:
-        self.answers[f"repos/o/r/actions/runs/{run}/artifacts?name={name}&per_page=100"] = {"artifacts": [{"id": number, "name": name, "expired": False}]}
+        self.answers[f"repos/o/r/actions/runs/{run}/artifacts?name={name}&per_page=100"] = {"artifacts": [{"id": number, "name": name, "expired": False, "created_at": "2026-12-30T13:00:00Z"}]}
         self.answers[f"repos/o/r/actions/artifacts/{number}/zip"] = packed(json.dumps({"tree": tree, "cells": cells}))
 
 
@@ -108,9 +114,10 @@ def packed(text: str, name: str = "tested.json") -> bytes:
 
 
 def run(number: int, sha: str, workflow: str = "tests.yml", event: str = "pull_request", status: str = "completed", conclusion: str | None = "success",
-        source: str = "o/r") -> dict:
+        source: str = "o/r", hours_ago: float = 1) -> dict:
+    began = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=hours_ago)
     return {"id": number, "run_number": number, "path": f".github/workflows/{workflow}", "event": event, "head_sha": sha, "status": status,
-            "conclusion": conclusion, "head_repository": {"full_name": source}, "html_url": f"{URL}/{number}"}
+            "conclusion": conclusion, "created_at": began.strftime("%Y-%m-%dT%H:%M:%SZ"), "head_repository": {"full_name": source}, "html_url": f"{URL}/{number}"}
 
 
 @pytest.fixture
@@ -239,7 +246,7 @@ def test_the_cells_that_the_run_lacked_are_left(push, repo, github, merge):
 
 
 FILE = json.dumps({"tree": "a" * 40, "cells": FOUR})
-LISTED = {"id": 9, "name": "tested", "expired": False}
+LISTED = {"id": 9, "name": "tested", "expired": False, "created_at": "2026-12-30T13:00:00Z"}
 NO_RUN = "No run of the merged branch's last commit is known"
 NOT_GREEN = f"The merged branch's last run isn't green ({URL}/3)"
 UNREAD = "GitHub's answer couldn't be read ("
@@ -294,10 +301,25 @@ def test_a_file_that_cant_be_relied_on_leaves_everything(push, github, merge, li
 
 
 def test_the_file_of_a_second_attempt_counts(push, repo, github, merge):
-    """GitHub lists both when the first wasn't written over."""
-    github.file(3, "tested", repo.tree, FOUR, number=10)
-    github.answers["repos/o/r/actions/runs/3/artifacts?name=tested&per_page=100"] = {"artifacts": [LISTED, {**LISTED, "id": 10}]}
+    """GitHub lists both when the first wasn't written over, and gives the later one no greater number."""
+    github.file(3, "tested", repo.tree, FOUR, number=8)
+    github.answers["repos/o/r/actions/runs/3/artifacts?name=tested&per_page=100"] = {"artifacts": [LISTED, {**LISTED, "id": 8, "created_at": "2026-12-30T14:00:00Z"}]}
     assert push(run(3, merge))[0]["asked"] == "nothing"
+
+
+@pytest.mark.parametrize("hours_ago, asked", [(47, "nothing"), (49, "everything")])
+def test_a_run_of_days_ago_isnt_relied_on(push, repo, github, merge, hours_ago, asked):
+    """It installed the packages of that day."""
+    github.file(3, "tested", repo.tree, FOUR)
+    given, said = push(run(3, merge, hours_ago=hours_ago))
+    assert given["asked"] == asked and ("is from days ago, and packages may be newer now" in said) == (asked == "everything")
+
+
+def test_a_run_that_tested_none_of_the_cells_asked_for_leaves_everything(push, repo, github, merge):
+    """`the rest` would leave out the upgrades and the walks."""
+    github.file(3, "tested", repo.tree, ["macOS-3.11"])
+    given, _ = push(run(3, merge))
+    assert (given["asked"], cells(given), given["relied-on"]) == ("everything", FOUR, "")
 
 
 def test_a_branch_merged_after_main_had_moved_is_tested_in_full(push, repo, github):
@@ -315,6 +337,19 @@ def test_a_branch_merged_after_main_had_moved_is_tested_in_full(push, repo, gith
     github.file(3, "tested", tested, FOUR)
     given, said = push(run(3, repo.name_of("HEAD^2")))
     assert given["asked"] == "everything" and "since `main` had moved" in said
+
+
+def test_two_branches_merged_in_one_commit_are_tested_in_full(push, repo, github):
+    """git can do it, GitHub's button doesn't: the second parent's run knows nothing of the third."""
+    for name in ("one", "two"):
+        git(repo.folder, "switch", "-q", "-c", name, "main")
+        repo.write(f"erudition/{name}.py", "a = 1\n")
+        repo.commit(name)
+    git(repo.folder, "switch", "-q", "main")
+    git(repo.folder, "merge", "-q", "--no-ff", "-m", "merge", "one", "two")
+    github.file(3, "tested", repo.tree, FOUR)
+    given, said = push(run(3, repo.name_of("HEAD^2")))
+    assert given["asked"] == "everything" and said.startswith("What is checked out is no merge ")
 
 
 @pytest.mark.parametrize("text", ["README.md", "erudition/a.py"])
@@ -337,17 +372,17 @@ def texts(repo, github):
     return lambda *runs, workflow="tests.yml": github.runs(workflow, before, *(run(4, before, workflow=workflow, **{"event": "push", **one}) for one in runs))
 
 
-@pytest.mark.parametrize("before", [{}, {"status": "in_progress", "conclusion": None}], ids=["green", "going on"])
-def test_a_merge_of_texts_alone_runs_the_tests_that_read_them_on_main_too(push, texts, before):
-    texts(before)
+def test_a_merge_of_texts_alone_runs_the_tests_that_read_them_on_main_too(push, texts):
+    texts({})
     given, said = push()
     assert (given["asked"], given["cells"], given["upgrades"], given["relied-on"]) == ("texts", "", "[]", "")
     assert said == "Only texts changed, so the tests that read them run.\n"
 
 
-@pytest.mark.parametrize("before", [[], [{"conclusion": "failure"}], [{"conclusion": "cancelled"}], [{"event": "pull_request"}]],
-                         ids=["none, as after a workflow's own merge", "red", "ended", "only its pull request's"])
+@pytest.mark.parametrize("before", [[], [{"conclusion": "failure"}], [{"conclusion": "cancelled"}], [{"event": "pull_request"}], [{"status": "in_progress", "conclusion": None}]],
+                         ids=["none, as after a workflow's own merge", "red", "ended", "only its pull request's", "going on"])
 def test_texts_on_top_of_code_that_no_run_on_main_tested_run_everything(push, texts, before):
+    """Were one that goes on taken for green, the next texts after these would rely on these, however that one ended."""
     texts(*before)
     given, said = push()
     assert (given["asked"], cells(given)) == ("everything", FOUR)
@@ -445,8 +480,8 @@ WHOLE_PULL = {"asked": "everything", "results": RAN_ALL, "cells": "Windows-3.11/
     {"asked": "the rest", "results": RAN_THE_REST, "cells": "Windows-3.15/6", "relied_on": "4"},
 ], ids=["a push", "a pull request", "a release", "the Macs", "nothing", "the rest"])
 def test_what_ran_is_what_had_to(prove, repo, github, merge, said):
-    github.file(3, "tested", repo.tree, FOUR)
-    github.file(4, "tested", repo.tree, OF_A_PR, number=10)
+    github.took(3, "tested", repo.tree, FOUR)
+    github.took(4, "tested", repo.tree, OF_A_PR, artifact=10)
     assert prove(**said) == (0, f"what ran is what had to ({said['asked']})\n")
 
 
@@ -454,6 +489,7 @@ def test_what_ran_is_what_had_to(prove, repo, github, merge, said):
     ({}, {"asked": "nothing", "results": RAN_NOTHING, "relied_on": "5"}, "run 5 tested the tree " + "a" * 40),
     ({}, {"asked": "nothing", "results": RAN_NOTHING, "relied_on": "4"}, "nobody tested Windows-3.15"),
     ({}, {"asked": "nothing", "results": RAN_NOTHING, "relied_on": "6"}, "GitHub's answer couldn't be read"),
+    ({}, {"asked": "nothing", "results": RAN_NOTHING, "relied_on": "7"}, "GitHub's answer couldn't be read"),
     ({}, {"asked": "nothing", "results": RAN_NOTHING, "relied_on": "3", "event": "pull_request"}, "only a push may leave out"),
     ({}, {"asked": "the rest", "results": RAN_THE_REST, "cells": "Windows-3.11/6 Windows-3.15/6", "relied_on": "4"}, "Windows-3.11 ran, though run 4 had tested it"),
     ({"erudition/__init__.py": "1"}, {"asked": "the rest", "results": RAN_THE_REST, "cells": "Windows-3.15/6", "relied_on": "4"}, "a push that changes the version"),
@@ -463,22 +499,34 @@ def test_what_ran_is_what_had_to(prove, repo, github, merge, said):
     ({}, {"asked": "texts", "results": RAN_TEXTS}, "more than texts changed"),
     ({}, {"asked": "nothing", "results": RAN_ON_MACS, "only_macos": "true", "relied_on": "3"}, "a run on macOS alone was asked for nothing"),
     ({}, {"asked": "", "results": "look=failure test=skipped texts=skipped smoke=skipped upgrade=skipped walks=skipped"}, "`look` said '', which is no answer"),
-], ids=["another tree", "a cell that nobody tested", "no file", "a pull request", "a cell tested twice", "the rest of a release", "a release without the upgrade on Macs",
+], ids=["another tree", "a cell that nobody tested", "no file", "no answer for the run", "a pull request", "a cell tested twice", "the rest of a release", "a release without the upgrade on Macs",
         "a push without a cell", "a release without the Macs", "code taken for texts", "the Macs left out", "no answer"])
 def test_a_run_that_left_out_what_it_had_to_test_is_red_and_says_why(prove, repo, github, change, said, why):
     repo.change({"erudition/a.py": "a = 2\n", **change})
-    github.file(3, "tested", repo.tree, FOUR)
-    github.file(4, "tested", repo.tree, OF_A_PR, number=10)
-    github.file(5, "tested", "a" * 40, FOUR, number=11)
+    github.took(3, "tested", repo.tree, FOUR)
+    github.took(4, "tested", repo.tree, OF_A_PR, artifact=10)
+    github.took(5, "tested", "a" * 40, FOUR, artifact=11)
+    github.took(6, "tested", repo.tree, FOUR, artifact=12)
     github.answers["repos/o/r/actions/runs/6/artifacts?name=tested&per_page=100"] = OSError("no answer")
+    github.took(7, "tested", repo.tree, FOUR, artifact=13)
+    github.answers["repos/o/r/actions/runs/7"] = {"message": "Not Found"}
     code, told = prove(**said)
     assert code == 1 and [line for line in told.splitlines() if line.startswith(why)], told
+
+
+@pytest.mark.parametrize("its", [{"conclusion": "failure"}, {"conclusion": "cancelled"}, {"status": "in_progress", "conclusion": None}, {"event": "push"},
+                                 {"workflow": "speed.yml"}, {"source": "someone/r"}], ids=lambda its: str(next(reversed(its.values()))))
+def test_what_was_taken_over_from_a_run_that_doesnt_count_is_red(prove, repo, github, merge, its):
+    """`lint` and the wheel's build, which the file doesn't name, hold only when the whole run was green."""
+    github.took(3, "tested", repo.tree, FOUR, **its)
+    code, told = prove("nothing", RAN_NOTHING, relied_on="3")
+    assert code == 1 and "run 3 is no green one of a pull request in this repo" in told
 
 
 @pytest.mark.parametrize("asked, results", {"everything": RAN_ALL, "the rest": RAN_THE_REST, "nothing": RAN_NOTHING, "texts": RAN_TEXTS}.items())
 def test_a_job_that_ended_otherwise_than_asked_makes_the_run_red(prove, repo, github, asked, results):
     repo.change({"README.md": "b\n"} if asked == "texts" else {"erudition/a.py": "a = 2\n"})
-    github.file(4, "tested", repo.tree, OF_A_PR if asked == "the rest" else FOUR)
+    github.took(4, "tested", repo.tree, OF_A_PR if asked == "the rest" else FOUR)
     said = {**WHOLE_PUSH, "asked": asked, "relied_on": "4"} if asked == "everything" else {
         "asked": asked, "relied_on": "4", "cells": "Windows-3.15/6" if asked == "the rest" else ""}
     assert prove(**{**said, "results": results})[0] == 0

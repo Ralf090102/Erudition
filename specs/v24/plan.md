@@ -73,6 +73,7 @@ A fresh critic read the plan on 2026-12-30: fifteen findings, all taken. What wo
 
 ## Amendments
 
-- 2026-12-30, 01 and 02: a merge of texts alone runs only the tests that read them when `main`'s own run on what was there before it was green or is going on. Else everything runs: a merge that the Dependencies workflow makes starts no run on `main`, so the next one has to test it, and a red `main` isn't covered up by a text.
+- 2026-12-30, 01 and 02: a merge of texts alone runs only the tests that read them when `main`'s own run on what was there before it was green. Else everything runs: a merge that the Dependencies workflow makes starts no run on `main`, so the next one has to test it, and a red `main` isn't covered up by a text. A run that still goes on doesn't count either: it may end red after these texts were green on top of it (the reviewer of #240).
 - 2026-12-30, 01: which cells an occasion has, and in how many parts, stands in `scripts/what_to_test.py` and no longer in the workflow's expressions, since "the rest" can be any of the four.
+- 2026-12-30, 01: a run of the merged branch is relied on for two days. Most jobs install the newest packages, so the same files a month later aren't the same test (the reviewer of #240).
 - 2026-12-30, 01: the first run of its pull request was red with a fault of Erudition's on Windows: the daily look at PyPI took a file that was held for a moment for an empty one and asked a second time. It is cured in that pull request, as `CLAUDE.md` wants.

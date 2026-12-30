@@ -23,12 +23,13 @@ Which files a run tested is told by git's tree, never by a branch or a date. `ha
 ran into `tested.json`, which the last job of a run hands in. On a push the newest run of the merged branch's last commit
 is asked for its file. `speed` does the same for the run of Speed, which hands in its file only when it measured.
 
-`prove` is asked by the last job of Tests, since `nothing` lets a release go out: it reads the named run's file itself and
-compares the tree with its own checkout. Exit 1 when what ran isn't what had to.
+`prove` is asked by the last job of Tests, since `nothing` lets a release go out: it looks itself whether the named run was
+green, reads its file and compares the tree with its own checkout. Exit 1 when what ran isn't what had to.
 
 `tests` and `speed` write their answer to GITHUB_OUTPUT, and why to the log and GitHub's summary of the job."""
 
 import argparse
+import datetime as dt
 import io
 import json
 import os
@@ -54,6 +55,8 @@ PLAIN_FILE = {"000000", "100644"}
 """The modes git gives a plain file, and one that isn't there."""
 VERSION_FILE = "erudition/__init__.py"
 TESTED = "tested.json"
+RELIED_ON_FOR = dt.timedelta(days=2)
+"""The same files aren't the same test for ever: most jobs install the newest packages that there are."""
 TREE = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 UNREADABLE = (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError, AttributeError, zipfile.BadZipFile)
 
@@ -131,11 +134,24 @@ def are_texts(changed: list[Change]) -> bool:
 
 def newest_run(repo: str, workflow: str, event: str, sha: str, ask: Ask) -> dict[str, Any] | None:
     """The last one that this repo's own copy of a workflow began for a commit."""
-    path = f".github/workflows/{workflow}"
     try:
         runs = json.loads(ask(f"repos/{repo}/actions/workflows/{workflow}/runs?head_sha={sha}&per_page=100"))["workflow_runs"]
-        own = [run for run in runs if (run["path"], run["event"], run["head_sha"], run["head_repository"]["full_name"]) == (path, event, sha, repo)]
-        return max(own, key=lambda run: run["run_number"], default=None)
+        return max((run for run in runs if run["head_sha"] == sha and is_own(run, repo, workflow, event)), key=lambda run: run["run_number"], default=None)
+    except UNREADABLE as error:
+        raise unread(error) from error
+
+
+def is_own(run: dict[str, Any], repo: str, workflow: str, event: str) -> bool:
+    return (run["path"], run["event"], run["head_repository"]["full_name"]) == (f".github/workflows/{workflow}", event, repo)
+
+
+def is_green(run: dict[str, Any]) -> bool:
+    return (run["status"], run["conclusion"]) == ("completed", "success")
+
+
+def is_of_days_ago(run: dict[str, Any]) -> bool:
+    try:
+        return dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")) > RELIED_ON_FOR
     except UNREADABLE as error:
         raise unread(error) from error
 
@@ -147,10 +163,11 @@ def unread(error: Exception) -> Unsure:
 def handed_in(repo: str, run: str, name: str, ask: Ask) -> Tested:
     try:
         listed = json.loads(ask(f"repos/{repo}/actions/runs/{run}/artifacts?name={name}&per_page=100"))["artifacts"]
-        kept = [one["id"] for one in listed if one["name"] == name and not one["expired"]]
+        kept = [one for one in listed if one["name"] == name and not one["expired"]]
         if not kept:
             raise Unsure(f"run {run} handed in no `{name}`, or GitHub keeps it no longer")
-        with zipfile.ZipFile(io.BytesIO(ask(f"repos/{repo}/actions/artifacts/{max(kept)}/zip"))) as archive:
+        last = max(kept, key=lambda one: one["created_at"])
+        with zipfile.ZipFile(io.BytesIO(ask(f"repos/{repo}/actions/artifacts/{last['id']}/zip"))) as archive:
             given = json.loads(archive.read(TESTED))
         tree, cells = given["tree"], tuple(given["cells"])
         if not TREE.fullmatch(tree) or not cells or not {*cells} <= {*ON_MAIN, *ON_MACS}:
@@ -214,8 +231,10 @@ def look_at_a_push(given: argparse.Namespace, ask: Ask, workflow: str, name: str
     run = newest_run(given.repo, workflow, "pull_request", branch, ask)
     if run is None:
         raise Unsure("no run of the merged branch's last commit is known")
-    if (run["status"], run["conclusion"]) != ("completed", "success"):
+    if not is_green(run):
         raise Unsure(f"the merged branch's last run isn't green ({run['html_url']})")
+    if is_of_days_ago(run):
+        raise Unsure(f"the merged branch's last run is from days ago, and packages may be newer now ({run['html_url']})")
     tested = handed_in(given.repo, run["id"], name, ask)
     if tested.tree != own_tree():
         raise Unsure(f"the merged branch's last run had other files, since `main` had moved ({run['html_url']})")
@@ -228,10 +247,11 @@ def look_at_a_push(given: argparse.Namespace, ask: Ask, workflow: str, name: str
 
 
 def look_at_what_was_there(repo: str, workflow: str, before: str, ask: Ask) -> None:
-    """Texts are tested alone only on top of code that was tested on `main`, or is just being. A merge that a workflow made
-    with its own token starts no run there, so the next one has to test it."""
+    """Texts are tested alone only on top of code that a run on `main` tested and was green. A merge that a workflow made
+    with its own token starts no run there, so the next one has to test it. And a run that still goes on may end red, after
+    these texts were green on top of it and the next ones relied on that."""
     run = newest_run(repo, workflow, "push", before, ask)
-    if run is None or run["status"] == "completed" and run["conclusion"] != "success":
+    if run is None or not is_green(run):
         raise Unsure("only texts changed, but no green run on `main` tested what was there before them")
 
 
@@ -297,8 +317,15 @@ def prove(given: argparse.Namespace, ask: Ask) -> list[str]:
 def prove_what_was_taken_over(given: argparse.Namespace, ran: tuple[str, ...], ask: Ask) -> list[str]:
     if given.event != "push":
         return [f"only a push may leave out what another run tested, and this is a {given.event}"]
+    try:
+        run = json.loads(ask(f"repos/{given.repo}/actions/runs/{given.relied_on}"))
+        counts = is_own(run, given.repo, "tests.yml", "pull_request") and is_green(run)
+    except UNREADABLE as error:
+        raise unread(error) from error
     tested, own = handed_in(given.repo, given.relied_on, "tested", ask), own_tree()
     problems = []
+    if not counts:
+        problems.append(f"run {given.relied_on} is no green one of a pull request in this repo")
     if tested.tree != own:
         problems.append(f"run {given.relied_on} tested the tree {tested.tree}, and this one is {own}")
     if missing := [cell for cell in ON_MAIN if cell not in (*tested.cells, *ran)]:
