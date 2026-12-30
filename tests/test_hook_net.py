@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager, suppress
 from functools import partial
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import NamedTuple
 
@@ -30,6 +30,7 @@ import own_temp
 import repo_world
 import test_guard_reads
 import test_versions
+import ui_world
 from erudition import bootstrap, launcher, pins, threads, versions
 from test_versions import among_releases, built, pypi, real, shelf, world  # noqa: F401  (fixtures)
 
@@ -512,11 +513,9 @@ def test_what_the_net_costs(tmp_path, monkeypatch, capsys):
     assert with_net - fastest <= (40 if WINDOWS else 5)
 
 
-class Model(ThreadingHTTPServer):
+class Model(ui_world.LocalServer):
     """A stand-in for the model on this machine: it asks for one command and
     then says that it is done."""
-
-    daemon_threads = True
 
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), Answers)
