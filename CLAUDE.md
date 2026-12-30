@@ -96,6 +96,10 @@ Originally "Mnemos", renamed to "Erudition" on 2026-08-01 after a name check fou
 
 ## Dependencies and workflows
 
+- The same files are never tested twice: the job `look` of `Tests` and of `Speed` asks `scripts/what_to_test.py` what is left. A pull request runs everything, or `texts`; a push to `main` also runs `nothing` or `the rest`, when the merged pull request's last run was green for these very files. That is told by git's tree, in the file that a run's last job hands in (`tested`, `measured`), and whatever can't be read runs everything. `Tests summary` proves the answer again, since `nothing` lets a release go out.
+- The script holds the cells and into how many parts each is split. A new job of `Tests` goes by `look`'s answer, joins `ENDS` there when the summary needs it, and `EVENTS` and `JOBS` in `tests/test_release_workflow.py`. One that `main` requires is never skipped by an `if`: it reports always and leaves its steps out.
+- Texts are `specs/**/*.md` and the `.md` files at the root. A test that reads one of them carries the marker `texts`, else a change to that text alone doesn't run it (`pytest -m texts`).
+- The parts on Linux with Python 3.11 install what `uv.lock` names, so they are what tests an update of it; every other job takes the newest that `pyproject.toml` allows.
 - `scripts/dependency_check.py` holds the rules for Dependabot's PRs, and `.github/workflows/dependencies.yml` runs it daily from `main`. What it can't read or look up counts as a no. A new or renamed required check also changes its `REQUIRED_CHECKS`.
 - A workflow job whose token can write holds `main`'s copy only (`ref: main`), and no `${{ }}` stands inside a `run:` except a matrix value or `env.SHARDS`. `tests/test_release_workflow.py` lists each job's rights; a new job is added there.
 - Actions are pinned to a full commit with the version in a comment. A dev package whose releases name no publisher on PyPI goes into the `no-publisher` group in `.github/dependabot.yml`.

@@ -72,3 +72,6 @@ Choosing tests by touched file (D4); fewer tests; a rerun of a test that failed;
 A fresh critic read the plan on 2026-12-30: fifteen findings, all taken. What would have gone wrong: the macOS run would have tested `main`'s newest commit and vouched for the released one (01 and 04 now go by the commit itself); `Speed` would have taken over a run that measured nothing; `Daily Mac` would no longer have started, for want of a right; a file moved out of `erudition/` would have passed for a text; and a red part would have handed in no names for the issue. Cut: the job `locked`, a watcher of which test reads which text, a workflow that starts lost Macs again, and the list of tests close to their limit, which the user had approved and which would have caught none of that day's faults (03, "Dropped").
 
 ## Amendments
+
+- 2026-12-30, 01 and 02: a merge of texts alone runs only the tests that read them when `main`'s own run on what was there before it was green or is going on. Else everything runs: a merge that the Dependencies workflow makes starts no run on `main`, so the next one has to test it, and a red `main` isn't covered up by a text.
+- 2026-12-30, 01: which cells an occasion has, and in how many parts, stands in `scripts/what_to_test.py` and no longer in the workflow's expressions, since "the rest" can be any of the four.
