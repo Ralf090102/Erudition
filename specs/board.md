@@ -372,6 +372,6 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 | 01 | [once](v24/tickets/01-once/prd.md) | ready | – | 1 |
 | 02 | [texts](v24/tickets/02-texts/prd.md) | ready | 01 | 2 |
 | 03 | [shorter](v24/tickets/03-shorter/prd.md) | ready | 01 | 3 |
-| 04 | [mac-after](v24/tickets/04-mac-after/prd.md) | ready | 01, 03 | 4 |
+| 04 | [mac-after](v24/tickets/04-mac-after/prd.md) | ready | 01 | 4 |
 | 05 | [small-fixes](v24/tickets/05-small-fixes/prd.md) | ready | – | 5 |
 | 06 | [release-26-2](v24/tickets/06-release-26-2/prd.md) | ready | 01–05 | 6 |

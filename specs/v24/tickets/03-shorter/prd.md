@@ -1,21 +1,23 @@
 # 03 shorter
 
-The longest job no longer decides how long everybody waits, and what comes close to its limit is named before it fails.
+The job that decided how long everybody waits goes, since another one already runs the same tests.
 
 ## Behaviour
 
-1. **`locked` runs in three parts,** as the other Linux jobs do, and `Tests summary` proves that they had every collected test once. It took 17.4 of the 18.9 minutes of an ordinary pull request (medians of 17).
-2. **Close to a limit:** `Tests summary` lists each test that took more than half of its own time limit, with its time and the machine.
-3. **Waits inside a test count too:** the tests' helpers that wait (`until`, today four of them) become one, which writes down how long each wait took of what it had. A wait over half of its limit is listed.
-4. The list is a warning and never red. The macOS run after a release (04) has it too, and there it goes into the issue only when the run is red.
+1. **The three parts of the suite on Linux with Python 3.11 install what `uv.lock` names,** and the job `locked`, which ran the whole suite there a second time in one piece, goes. It took 17.4 of the 18.9 minutes of an ordinary pull request (medians of 17).
+2. A pull request that updates `uv.lock` is tested by those parts. They show what was installed, as `locked` did.
+3. **The price:** no job runs Linux on 3.11 with the newest packages that `pyproject.toml` allows. Windows on 3.11 and Linux on 3.15 still do.
+4. `Tests summary`, `dependency_check.py` and the comments no longer name `locked`.
 
-**What this would have caught of 2026-12-30's three red runs:** one, the walk that took 51 to 60 s of its 60. The file that opened again after half a second and the page that asked only once had no limit that anything could see.
+## Dropped
+
+A list of tests that come close to their limit, which the user had approved on 2026-12-30 as an idea of the coordinator's. It would have named none of that day's three red runs: the walk that took 51 to 60 s has a limit of 300 as a test, and its 60 were those of a program it waits for. The coordinator had said it would have caught one.
 
 ## Files
 
-**May touch:** `.github/workflows/tests.yml`, `scripts/shard_union.py` and its test, `tests/ui_world.py`, `tests/update_world.py`, `tests/test_catchup.py`, `tests/test_threadgroups.py`, `tests/conftest.py`, `tests/test_release_workflow.py`, `tests/test_code_rules.py`, `CLAUDE.md`, `specs/`.
+**May touch:** `.github/workflows/tests.yml`, `tests/test_release_workflow.py`, `scripts/dependency_check.py`, `tests/test_dependency_check.py`, `CLAUDE.md`, `README.md`, `specs/`.
 **Must not touch:** `erudition/`, any limit of a test.
 
 ## Depends on
 
-01.
+01, in the same pull request.

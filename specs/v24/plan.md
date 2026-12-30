@@ -1,6 +1,7 @@
 ---
 version: v24
-status: planning
+status: building
+signed_off: 2026-12-30
 build: sequential
 ---
 
@@ -8,7 +9,7 @@ build: sequential
 
 ## Goal
 
-From the opening of a small fix's pull request to PyPI it takes at most 25 minutes, and a change to texts alone is through in 5. Nothing is tested twice for the same files, and no test is dropped.
+From the last push of a small fix to PyPI it takes about 25 minutes, 30 at most, and a change to texts alone is through in 5. Nothing is tested twice for the same files, and no test is dropped.
 
 **Proof from outside:** 0.26.2 itself. It carries five small visible fixes, goes out on the new way, and GitHub's own times are written down beside those of 0.26.1.
 
@@ -20,6 +21,8 @@ From the opening of a small fix's pull request to PyPI it takes at most 25 minut
 | Release run | under 2 min | the same |
 | A pull request of texts alone | 14 to 27 min | 5 min |
 
+The times are for an account with no other run going on. A play of the release pull request with the job times of 2026-12-30 gave 20 to 21 minutes as the middle value and 22 to 24 in nine of ten; with eight of the twenty places taken, 28.
+
 ## Where it comes from
 
 The user, 2026-12-30: "The goal of 0.26.2 is to finally streamline shipping, no more waiting on hours just to ship small changes, no more running the whole test pipeline on things that wasn't touched". The code of 0.26.1 was on `main` at 06:05 UTC that day and on PyPI at 12:33. Nothing in `erudition/` changed in between. The time went to macOS runs of the same files, three of them red for what the tests did, and to one sentence of the README that started all 46 checks again.
@@ -30,14 +33,14 @@ The user, 2026-12-30: "The goal of 0.26.2 is to finally streamline shipping, no 
 |---|---|
 | 01 once | A run asks first what is left to test: nothing, texts, the cells no run had, or everything |
 | 02 texts | The tests that read the repo's own texts are known, and a change to texts alone runs only them |
-| 03 shorter | `locked` in three parts; a test or a wait that came close to its limit is named |
-| 04 mac-after | The full macOS run follows a release, starts a lost Mac again by itself, and a red one is told |
+| 03 shorter | The Linux parts on 3.11 take `uv.lock`'s versions, and the job that ran the suite there a second time goes |
+| 04 mac-after | The full macOS run follows a release by itself, and a red one is told |
 | 05 small-fixes | Five faults that a person can meet |
 | 06 release-26-2 | 0.26.2 on the new way, with its times |
 
 ## Order
 
-01 to 06, one at a time: 01 to 04 all change `tests.yml`. 01 and 02 are one pull request, 03 and 04 one each. 05 goes into the release pull request itself (D2), which is 06.
+01 to 06, one at a time: 01 to 04 all change `tests.yml`. 01, 02 and 03 are one pull request and 04 is one. 05 goes into the release pull request itself (D2), which is 06.
 
 ## Decisions
 
@@ -48,8 +51,9 @@ The user, 2026-12-30: "The goal of 0.26.2 is to finally streamline shipping, no 
 | D3 | `upgrade` on macOS stays in the release pull request | it is the one fault that can't be cured by the next release in the ordinary way, since the upgrade is that way. It took 14 minutes and runs beside the others | leaving all of macOS for later |
 | D4 | A change to Python code runs the whole suite, once | the hooks, the guard, the page and the sync share much code; choosing tests by the file that was touched misses what breaks elsewhere, and the user would find it after the install | tests chosen by touched file |
 | D5 | What was tested is known by the files' own hash (git's tree), never by a branch's name or a date. An answer that can't be read runs everything | a run too many costs minutes, one too few hides a fault | trusting that `main` hadn't moved |
-| D6 | A required check always runs, and leaves its steps out when there is nothing to do | GitHub names a skipped matrix job without its values, so a required `smoke (ubuntu-latest)` would never come and the pull request would hang (01's first check proves it); `Speed` does it this way already | `if` at the job |
-| D7 | The workflow starts a part again whose Mac GitHub lost, once, by `CLAUDE.md`'s three signs | about 1 of 20 Mac jobs is lost and a run has 13, so nearly every second run would call the user for nothing | telling the user of each; a rerun of anything else |
+| D6 | A required check always runs, and leaves its steps out when there is nothing to do | GitHub names a skipped matrix job without its values (seen: `mac / smoke`), so a required `smoke (ubuntu-latest)` would never come and the pull request would hang; `Speed` does it this way already | `if` at the job |
+| D7 | A run whose Mac GitHub lost tells nobody; the thread that released starts that part again, by `CLAUDE.md`'s signs | about 1 of 20 Mac jobs is lost and a run has 13, so nearly every second run would call the user for nothing | a workflow that does it: another token that can write, for what the thread does while it looks |
+| D8 | `Tests summary` proves for itself what `look` took over | that one answer decides whether a version is published | trusting `look` |
 
 ## Non-goals
 
@@ -62,5 +66,9 @@ Choosing tests by touched file (D4); fewer tests; a rerun of a test that failed;
 1. **The guard refuses one more command** (05, fix 4): a work account's write to `.erudition/ui-address.json`, as it does for the page's other files today. It changes what an account may do, so it took a yes of its own.
 2. **Merging v24's pull requests and releasing 0.26.2** with `erudition pin 0.26.2`, without asking, once the checks and a fresh reviewer are green, as in v23.
 3. **Reports on GitHub:** a red macOS run opens an issue in the public repo with the names of the tests that failed and a link to the run, nothing else. One issue at a time; it closes itself when the next run is green.
+
+## The critic's round
+
+A fresh critic read the plan on 2026-12-30: fifteen findings, all taken. What would have gone wrong: the macOS run would have tested `main`'s newest commit and vouched for the released one (01 and 04 now go by the commit itself); `Speed` would have taken over a run that measured nothing; `Daily Mac` would no longer have started, for want of a right; a file moved out of `erudition/` would have passed for a text; and a red part would have handed in no names for the issue. Cut: the job `locked`, a watcher of which test reads which text, a workflow that starts lost Macs again, and the list of tests close to their limit, which the user had approved and which would have caught none of that day's faults (03, "Dropped").
 
 ## Amendments

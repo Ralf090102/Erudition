@@ -4,21 +4,18 @@ A change to texts alone runs the tests that read them, and is through in 5 minut
 
 ## Behaviour
 
-1. **Texts** are `specs/**` and the `.md` files at the repo's root. `CLAUDE.md` is one. Files that go into the package, workflows, scripts and tests are none.
-2. **The tests that read them** carry the marker `texts`. `conftest.py` watches which files a test opens: one that opens a text of this repo without the marker fails and says what to add. So the list can't fall behind.
-3. A pull request of texts alone runs `pytest -m texts` on Linux, `lint`, and `release-check`, which builds the package and so reads the README. All other jobs report green with their steps left out, or don't run where nothing requires them.
-4. Such a merge runs the same on `main`.
-5. A release pull request is never one of texts alone: it changes `erudition/__init__.py`. The answer comes from the whole diff to `main`, so a push of one README sentence to a pull request that changes code runs everything.
-
-## The price
-
-A test that reads a text through a program it starts isn't seen by rule 2. The few that do are found once (eval, check 3) and marked.
+1. **Texts** are `specs/**/*.md` and the `.md` files at the repo's root, `CLAUDE.md` and `README.md` among them. Nothing else is one: `specs/v21/evidence/cage.sb` is read by a test on macOS.
+2. **What changed** is git's list without renames (`--no-renames`), as `dependency_check.py` takes it: a file moved from `erudition/` to `specs/` is a change of both.
+3. **The tests that read them** carry the marker `texts`. They are marked by hand, once, after the check that finds them (eval, 1). One that is forgotten later shows at the next change to code, which runs everything, and so before any release.
+4. A pull request of texts alone runs `pytest -m texts` on Linux, `lint`, and `release-check`, which builds the package and so reads the README. The other required checks report green with their steps left out; what nothing requires doesn't run.
+5. Such a merge runs the same on `main`.
+6. The answer comes from the whole pull request, so a push of one README sentence to one that also changes code runs everything.
 
 ## Files
 
-**May touch:** `tests/conftest.py`, the tests that get the marker, `pyproject.toml`, `scripts/what_to_test.py`, `tests/test_what_to_test.py`, `.github/workflows/tests.yml`, `tests/test_release_workflow.py`, `CLAUDE.md`, `specs/`.
+**May touch:** the tests that get the marker, `pyproject.toml`, `scripts/what_to_test.py`, `tests/test_what_to_test.py`, `.github/workflows/tests.yml`, `tests/test_release_workflow.py`, `CLAUDE.md`, `specs/`.
 **Must not touch:** `erudition/`, `.github/workflows/release.yml`.
 
 ## Depends on
 
-01.
+01, in the same pull request.
