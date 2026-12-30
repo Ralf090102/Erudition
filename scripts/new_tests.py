@@ -362,7 +362,7 @@ def results(root: Path, found: Changed, copies: int, workers: str, until: float,
     asked_for = set(here)
     ran = {case: took for case, took in first.took.items() if case in asked_for}
     once_beside = [case for case in ran if case.partition("[")[0] in grouped]
-    in_fewer = sum(any(case not in one.took for one in (beside[:1] if case in once_beside else beside)) for case in ran)
+    in_fewer = sum(not beside or any(case not in one.took for one in (beside[:1] if case in once_beside else beside)) for case in ran)
     return Results(
         found, len(ran), sum(ran.values()), len(beside), [Case(case, said) for case, said in first.failed.items() if case in asked_for], under_load,
         [case for case in here if case not in ran and case not in first.skipped], in_fewer, len(once_beside) if beside else 0, broke,

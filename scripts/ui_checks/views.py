@@ -2014,7 +2014,8 @@ def check_an_undo_that_is_refused_says_so_where_it_was_pressed(site: Callable[..
 
 def check_what_goes_wrong_is_said_once_where_it_was_pressed(site: Callable[..., Site]) -> None:
     """In a group, among the unopened ones and in the list; as a toast when
-    what was pressed went meanwhile."""
+    what was pressed went meanwhile and the page hadn't heard of it: two
+    seconds later at most it takes the row, or its "Delete?", away itself."""
     s, page = tidying(site)
     busy = "Another program is writing to the vault. Try again."
     memory(page, "Garden tools").locator("summary").click()
@@ -2034,6 +2035,9 @@ def check_what_goes_wrong_is_said_once_where_it_was_pressed(site: Callable[..., 
         said_once(page, f"Not saved: {busy}", place)
         place.get_by_role("button", name="Cancel").click()
     page.unroute_all(behavior="ignoreErrors")
+    page.route("**/api/changes", lambda route: route.fulfill(json={"tags": route.request.post_data_json["have"]}))
+    with page.expect_response("**/api/changes"):
+        pass
     folder = s.vault.parent / "home/.claude/projects/-code-garden/memory"
     for name, words, button in (("frost_in_april.md", "Frost in april", "Delete"), ("fence.md", "Fence posts", "Delete"), ("old_shed.md", "Old shed", "Keep")):
         place = candidate(page, words)

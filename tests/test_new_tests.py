@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
 
 import pytest
@@ -346,6 +347,23 @@ def test_what_a_run_tells_while_it_is_ended_is_no_test_that_failed(script, repo,
     text, warnings, blocks = script.report(repo.root, "main", 2, "1", 0.01)
     assert "**Not run in time: 1**" in text and "**Failed" not in text and not blocks
     assert warnings == ["::warning title=New tests::The time was over: 1 case didn't run, 0 not in every copy"]
+
+
+def test_that_no_copy_began_in_time_is_told(script, repo, monkeypatch):
+    """The first run took all of it, as on a slow machine."""
+    repo.write("tests/test_mine.py", "def test_one():\n    pass\n\n\ndef test_two():\n    pass\n")
+    end = script.end
+
+    def takes_all_of_it(run: subprocess.Popen, until: float, folder: Path) -> object:
+        ran = end(run, until, folder)
+        monkeypatch.setattr(script, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + 600))
+        return ran
+
+    monkeypatch.setattr(script, "end", takes_all_of_it)
+    text, warnings, blocks = script.report(repo.root, "main", 2, "1", 5)
+    assert "2 cases, " in text and "(run once, with no time left for the copies)" in text and not blocks
+    assert "The time was over before 2 cases had run in every copy." in text
+    assert warnings == ["::warning title=New tests::The time was over: 0 cases didn't run, 2 not in every copy"]
 
 
 def test_a_copy_that_the_time_ends_blocks_nothing_and_is_told(repo, report):
