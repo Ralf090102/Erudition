@@ -45,7 +45,7 @@ From the lists that the parts of [52782217317](https://github.com/Ralf090102/Eru
 
 ## The macOS run after the release (check 4)
 
-`Daily Mac` started by itself on `v0.26.2` at 15:59:14, 20 seconds after the files were on PyPI: [52786435142](https://github.com/Ralf090102/Erudition/actions/runs/52786435142).
+`Daily Mac` started by itself on `v0.26.2` at 15:59:14, 20 seconds after the files were on PyPI: [52786435142](https://github.com/Ralf090102/Erudition/actions/runs/52786435142). It is green, at the first try and with no Mac lost: twelve parts, `upgrade` and the summary, until 16:51:54, which is 53 minutes that nobody waited for. A task of the thread's read it at 17:19.
 
 ## The first five runs of ordinary pull requests (03, check 3)
 
