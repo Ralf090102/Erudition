@@ -1391,7 +1391,7 @@ def check_turning_off_the_unused_means_the_servers_that_are_shown(site: Callable
     button = page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k")
     button.focus()
     names.append("diary")
-    log_line(s, "Greased the tins")
+    poll(page)
     switch(page, "diary").wait_for(timeout=2 * WITHIN)
     assert switch(page, "calendar").count() == 0 and not focused(page).startswith("turn off unused"), focused(page)
     asked: list[str] = []

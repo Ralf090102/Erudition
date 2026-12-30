@@ -60,3 +60,16 @@ number in place of a text, 81,000 characters) for both accounts, in 15 worlds: s
 another repo, in the vault, in no repo and in a worktree, a broken manifest, a broken note interface, a note that is no
 UTF-8, a note that is gone and an access lock that is gone. Old and new, each hook a process of its own, gave the same
 output, the same lines on stderr, the same exit codes and the same kept state, 30 of 30.
+
+## On the quiet Mac, 2026-12-30
+
+`scripts/hook_speed.py --run` at 02:03, 0.25.0 and 0.26.0's code in turns, three rounds, medians of 25, load 1.7. Python 3.15.
+
+| Hook | 0.25.0 | New | Share |
+|---|---|---|---|
+| a bare start | 11, 11, 11 ms | 10, 10, 11 ms | |
+| `git-guard` | 50, 52, 53 ms | 26, 27, 27 ms | 51 to 52%, target 63 |
+| `prompt` | 124, 123, 123 ms | 56, 56, 56 ms | 45 to 46%, target 55 |
+
+The speed test's number: 2.58, 2.54 and 2.59 bare starts. The limit of 4 stays.
+What the net around the guard costs: 0.9 ms (medians of 100: 29.9 without, 30.8 with it); of this one only the medians were kept.

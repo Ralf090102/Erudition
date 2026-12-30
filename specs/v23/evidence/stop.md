@@ -71,6 +71,26 @@ one that answers after 1.1 s 8 times each at 5%.
 The target is 75% at most. A run before it, with other work on the machine, gave 72.8, 71.7, 72.7 and 68.8%.
 Starts of the same build beside 0.25.0: 88% and 79% with the remote on the same disk, 39% and 32% with the slow one.
 
+## On the quiet Mac, 2026-12-30
+
+At 02:05 and again at 02:20, nothing else running, load 2.0 to 3.4: the same comparison, 15, 25 and 10 times each in turns.
+
+| Remote | Account | 0.25.0 | This build | Share |
+|---|---|---|---|---|
+| same disk | the owner's | 359 and 352 ms | 281 and 281 ms | 78 and 80%: **over the target of 75** |
+| same disk | a work account | 280 and 281 ms | 198 and 196 ms | 71 and 70% |
+| after 1.1 s | the owner's | 377 ms | 268 ms | 71% |
+| after 1.1 s | a work account | 267 ms | 196 ms | 73% |
+
+The owner's Stop is 71 to 78 ms quicker where 88 to 90 were wanted. The plan's first target for the Mac was 350 ms.
+
+| Start, remote | Account | 0.25.0 | This build | Share |
+|---|---|---|---|---|
+| same disk | the owner's | 292 and 284 ms | 242 and 244 ms | 83 and 86% |
+| same disk | a work account | 232 and 225 ms | 185 and 182 ms | 80 and 81% |
+| after 1.1 s | the owner's | 1420 ms | 234 ms | 16%, target 53 |
+| after 1.1 s | a work account | 1348 ms | 179 ms | 13%, target 53 |
+
 ## A repo that never answers, and Ctrl-C (check 2), and as many at once as there are cores (check 7)
 
 Tests in `tests/test_denyrules.py`, each seen red on a broken variant: `test_a_repo_whose_git_never_answers_costs_its_own_time_and_no_other_answer`
