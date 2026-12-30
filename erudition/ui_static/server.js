@@ -5,7 +5,7 @@
    or reloads has no time to ask, so what it sends goes without the key. So does
    what one that nobody uses sends each second, whose answer holds the proof. */
 
-import {S, $, edits, holds, isWaiting} from "./state.js";
+import {S, $, edits, holds, isOnlyForGone, isWaiting} from "./state.js";
 import {time, unsure} from "./format.js";
 
 const BEAT_MS = 5_000, QUIET_BEATS = 6, HELLO_MS = 10_000, CHANGE_MS = 12_000, SAVED_MS = 500, MISSED = 3;
@@ -84,8 +84,9 @@ function setGone(why, isCalm = !why) {
   S.gone = !!why;
   if (isBack) dispatchEvent(new Event("serverback"));
   $("gone").classList.toggle("calm", isCalm);
-  tell(why || RELOADS[old] || "");
+  tell(why || reloads());
 }
+const reloads = () => old && !isOnlyForGone() ? RELOADS[old] : "";
 const setAway = () => isInstalling() ? setGone(INSTALLING(), true) : setGone(STOPPED());
 export function sayOnly(text) {
   S.out = true;
@@ -206,7 +207,9 @@ export const isOutdated = () => isOther;
 function renew() {
   if (!old) renewing = clearInterval(renewing);
   if (!old) return;
-  if (S.out || S.gone || asking || isUnsaved() || performance.now() - reloaded < HELLO_MS) return;
+  if (S.out || S.gone) return;
+  tell(reloads());
+  if (asking || isUnsaved() || performance.now() - reloaded < HELLO_MS) return;
   reloaded = performance.now();
   location.reload();
 }

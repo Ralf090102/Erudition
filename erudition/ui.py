@@ -884,13 +884,20 @@ class Address:
 
     def keep(self, port: int) -> None:
         """Keep the port the server got, unless none of the range was free or
-        another one may be kept, in a file that couldn't be read."""
+        another one may be kept, in a file that couldn't be read. When only
+        the vault's name is missing and the file is held, the next start
+        writes it: the tabs find this server without it."""
         before, here = self.kept, os.path.abspath(self.vault)
         if port in PORTS:
             self.kept = port
         if not self.is_known or (self.kept, here) == (before, self.named):
             return
-        write_atomic(self.vault, self.path, json.dumps({"port": self.kept, "vault": here}) + "\n")
+        try:
+            write_atomic(self.vault, self.path, json.dumps({"port": self.kept, "vault": here}) + "\n")
+        except PermissionError:
+            if self.kept != before or self.named is not None:
+                raise
+            return
         self.named = here
         if before and self.kept != before:
             print(f"erudition ui: port {before} is taken by another program; the page is at {self.kept} from now on.",

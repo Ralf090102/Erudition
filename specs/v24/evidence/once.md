@@ -47,7 +47,7 @@ Its files were those that the pull request's last run had tested, so `main`'s [`
 
 ## 01, check 5: the daily run
 
-`Daily Mac` was started by hand on that merge ([52769381873](https://github.com/Ralf090102/Erudition/actions/runs/52769381873)). It asked for all 12 parts and `upgrade`; how it ended stands in `times.md`.
+`Daily Mac` was started by hand on that merge ([52769381873](https://github.com/Ralf090102/Erudition/actions/runs/52769381873)). It asked for all 12 parts and `upgrade`, and ended after 59 minutes: ten parts and `upgrade` green, and two whose Macs GitHub lost (by all three signs). They weren't started again, since the run on 0.26.2's tag plays everything anew.
 
 ## 02, check 1: the tests that read texts
 

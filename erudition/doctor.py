@@ -299,9 +299,12 @@ def check_user_config(r: Report, vault: Path) -> None:
         r.ok("user_config", f"{path} points at the vault")
 
 
-def check_host(r: Report, manifest: Manifest) -> None:
+def check_host(r: Report, vault: Path, manifest: Manifest) -> None:
     key, section = manifest.current_host()
-    if section is None:
+    if section is None and not bootstrap.writes_a_section(vault, manifest):
+        r.fail("host", f"{DEFAULT_MANIFEST_PATH} lists no machine",
+               f'add the line {bootstrap.section_line(key)} at its end (README, "Machine manifest")')
+    elif section is None:
         r.fail("host", f"{key} has no [hosts.{key}] section", BOOTSTRAP)
     else:
         r.ok("host", f"{key} is in {DEFAULT_MANIFEST_PATH}")
@@ -1016,7 +1019,7 @@ def check_personal(r: Report, vault: Path, manifest: Manifest) -> None:
     if not r.home_overridden:
         check_launcher(r)
     check_user_config(r, vault)
-    check_host(r, manifest)
+    check_host(r, vault, manifest)
     _if_set(r, "mcp", setup.mcp and setup.mcp_name, check_mcp)
     _if_set(r, "claude_md", setup.claude_md_import, check_claude_md, vault)
     _if_set(r, "skills", setup.skills_dir, check_skills, vault)

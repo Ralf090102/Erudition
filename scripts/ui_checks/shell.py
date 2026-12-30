@@ -706,6 +706,94 @@ def check_another_version_waits_while_a_draft_is_being_saved(site: Callable[...,
     without_a_server(s)
 
 
+def bars_shown(page: Page) -> Callable[[], list[str]]:
+    """What the bar said since then, however short it stood there."""
+    page.evaluate("""() => { const bar = document.getElementById("gone"); window.said = [];
+        new MutationObserver(() => { if (bar.checkVisibility()) window.said.push(bar.innerText); }).observe(bar, {attributes: true, childList: true}); }""")
+    return lambda: page.evaluate("window.said.splice(0)")
+
+
+def check_another_version_asks_only_for_a_text_that_can_be_saved(site: Callable[..., Site]) -> None:
+    """The draft was settled elsewhere, so nothing takes its text any more: the
+    bar doesn't ask for it, here or in another view, nor while somebody types
+    on in it or leaves another field, and the page keeps it."""
+    for settled_after in (False, True):
+        s = reviewing(site)
+        page = s.page
+        draft(s, "Labelled").get_by_role("button", name="Edit").click()
+        page.get_by_label("What happened").press_sequentially("In my words: ")
+        typed, reloads = page.get_by_label("What happened").input_value(), loads(page)
+        with another_version(s, page):
+            pass
+        bar(page, UPDATED).wait_for()
+        if settled_after:
+            page.get_by_role("button", name="Save and approve").click()
+            go(page, "#/search")
+        pending.resolve_pending(s.vault, load_interface(s.vault, load_manifest(s.vault)), ["d2"], today=ui_world.NOW.date())
+        if settled_after:
+            page.clock.fast_forward(UNDO_MS + 100)
+            toast(page, "Already handled elsewhere: “Labelled the photos”.")
+        else:
+            page.locator("#needs").get_by_role("button", name="Cancel").focus()
+            page.get_by_text("This is gone. Your text is still here to copy.").wait_for()
+        page.locator("#gone").wait_for(state="hidden", timeout=9_000)
+        shown = bars_shown(page)
+        if not settled_after:
+            page.get_by_label("What happened").press_sequentially(" and more", delay=100)
+            page.keyboard.press("Tab")
+            typed = page.get_by_label("What happened").input_value()
+            page.wait_for_timeout(1_500)
+            assert not shown(), "it asks for the text that somebody types on in"
+        page.locator("#q").press_sequentially("beds")
+        page.keyboard.press("Tab")
+        page.wait_for_timeout(1_500)
+        assert not shown(), "it asks as another field is left"
+
+        page.locator("#capture-text").fill("Buy string")
+        bar(page, UPDATED).wait_for()
+        page.locator("#capture-text").fill("")
+        page.locator("#gone").wait_for(state="hidden", timeout=9_000)
+        page.wait_for_timeout(1_500)
+        assert not reloads and not page.locator("#gone").is_visible(), reloads
+        go(page, "#/")
+        assert page.get_by_label("What happened").input_value() == typed
+        page.locator("#needs").get_by_role("button", name="Close").click()
+        reloads_once(page, reloads)
+        without_a_server(s)
+
+
+def check_another_version_asks_for_a_text_whose_field_came_back(site: Callable[..., Site]) -> None:
+    """A thread that couldn't be loaded isn't gone, and one that couldn't be
+    compacted for a while can be again."""
+    s = site(shop, page_world)
+    page = s.page
+    keep = page.get_by_role("textbox", name="What the compaction should keep, if anything")
+    keep.fill("the oven measurements")
+    gone = page.get_by_text("This is gone. Your text is still here to copy.")
+    page.route("**/api/thread", lambda route: route.abort())
+    page.evaluate(f"location.hash = '#/thread/{SHOP}'")
+    page.get_by_text("This thread couldn't be loaded.").wait_for(timeout=3_000)
+    assert keep.input_value() == "the oven measurements" and gone.count() == 0
+    page.unroute("**/api/thread")
+    page.get_by_role("button", name="Try again").click()
+    form = page.locator("form.compact")
+    form.wait_for()
+
+    can = [False]
+    answers(page, "/api/thread", lambda said: said["context"].update(compact=can[0] and said["context"]["compact"]))
+    poll(page)
+    gone.wait_for()
+    can[0] = True
+    poll(page)
+    form.wait_for()
+    reloads = waits_as_another_version(s, page)
+    assert keep.input_value() == "the oven measurements"
+    keep.fill("")
+    reloads_once(page, reloads)
+    without_a_server(s)
+    s.trouble[:] = [text for text in s.trouble if "ERR_FAILED" not in text]
+
+
 def check_another_version_waits_for_no_list_that_is_only_looked_at(site: Callable[..., Site]) -> None:
     """Its server can take long over them, and the next page asks again."""
     s = site(shop, page_world)
@@ -3725,7 +3813,9 @@ def check_a_list_read_beside_a_change_loses_neither_of_the_two(site: Callable[..
 
         def the_agent_adds() -> None:
             (s.vault / BAKERY).write_text(note_of(s).replace("- [ ] Third\n", "- [ ] Third\n- [ ] By the agent\n"), encoding="utf-8", newline="\n")
-            with page.expect_response("**/api/thread"):
+            after = list[Request]()
+            page.on("request", after.append)
+            with page.expect_event("requestfinished", lambda request: request in after and request.url.endswith("/api/thread")):
                 reads.clear()
                 page.clock.fast_forward(2_000)
             page.wait_for_timeout(200)

@@ -518,7 +518,7 @@ class Versions:
         try:
             if version in self.damaged:
                 raise Failed("install", self.damaged[version])
-            if why := damage(folder, self.problems.append) or self._unlike(version, data):
+            if why := self._differs(version, data):
                 raise Failed("files", why)
             tried(folder)
         except Failed as failed:
@@ -526,6 +526,18 @@ class Versions:
                 raise Failed(failed.check, f"{failed}; {_close(folder)}") from failed
             return failed
         return True
+
+    def _differs(self, version: str, data: bytes) -> str | None:
+        """Why the version's folder isn't whole as it was packed, else None. A
+        file that nobody could read at first can be free once the folder was
+        compared with the wheel: then it is judged as the others are."""
+        folder, unread = self.folder(version), list[str]()
+        why = damage(folder, unread.append) or self._unlike(version, data)
+        if unread and why is None:
+            unread.clear()
+            why = damage(folder, unread.append)
+        self.problems.extend(unread)
+        return why
 
     def _unlike(self, version: str, data: bytes) -> str | None:
         """Why the version's folder is no install of this wheel, else None. One

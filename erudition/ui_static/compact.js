@@ -34,8 +34,9 @@ const of = id => {
    outlives the view, and the page doesn't reload over it. */
 const keyOf = id => `compact ${id}`;
 export const isWritten = id => edits.has(keyOf(id));
-/* The same text for a thread whose control isn't drawn any more. */
-export const unsent = id => isWritten(id) ? h("section", {class: "card"}, editForm(edits.get(keyOf(id)), {back: "title", told: GONE},
+/* The same text for a thread whose control isn't drawn any more; `known` is
+   false while it isn't known whether there is a thread. */
+export const unsent = (id, known = true) => isWritten(id) ? h("section", {class: "card"}, editForm(edits.get(keyOf(id)), {back: "title", told: known ? GONE : null},
   field(edits.get(keyOf(id)), "text", KEEP))) : null;
 const textOf = id => edits.get(keyOf(id))?.now.text ?? "";
 function write(id, text) {
@@ -49,6 +50,7 @@ export function compactControl(thread, frees) {
   const text = h("input", {type: "text", maxlength: 500, "data-k": `compact text ${thread.thread}`, "aria-label": KEEP,
     placeholder: "What to keep, if anything", oninput: event => write(thread.thread, event.target.value)});
   text.value = textOf(thread.thread);
+  if (isWritten(thread.thread)) edits.get(keyOf(thread.thread)).isGone = false;
   return h("form", {class: "compact", onsubmit: event => { event.preventDefault(); compactNow(thread); }}, text,
     h("button", {"data-k": `compact ${thread.thread}`, "aria-disabled": busy ? "true" : null}, "Compact"),
     frees ? h("span", {class: "frees mono muted"}, `Frees ${tokens(frees)}`) : null,

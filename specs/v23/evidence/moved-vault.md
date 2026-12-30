@@ -169,8 +169,9 @@ was raised, and nothing that had failed was run again to be green.
    the first a test shuts a file "for good", but its helper opened it again after half a second. On a slow Mac that ran
    out between an upgrade's two looks at the file, so the upgrade found a whole version and took it, as it should. Played
    again with a pause of 0.6 s there: red, and green once the file stays shut until the upgrade has ended.
-6. **In the second a test waited in vain for T3 Code's word on its 98 threads.** T3 Code is asked only for a page that
-   wanted something in the last 15 seconds, and the test's page asked once and then only waited. It had taken 8 to 14.5 s
+6. **In the second a test waited in vain for T3 Code's word on its 98 threads and for its lists.** T3 Code is asked about
+   the threads as long as a page is open, and for its lists only while one wanted something in the last 15 seconds. The
+   test waited for both, and its page asked once and then only waited. It had taken 8 to 14.5 s
    on GitHub's Macs before. Played again with answers that take 2 s: red after 60 s, though each answer had come; green
    when the page goes on asking, as a real one does. The canary's sweep waited in the same way and is cured too. Both
    finds are cured in the release PR itself.

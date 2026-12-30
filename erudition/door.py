@@ -628,7 +628,9 @@ class Host:
         return self._me
 
     def _today(self) -> dt.date:
-        return dt.datetime.fromtimestamp(self.clock(), dt.timezone.utc).date()
+        """The day it is here, where the person reads it. After a flight west
+        a pairing can have been used tomorrow, which `Pairing.lives` allows."""
+        return dt.datetime.fromtimestamp(self.clock()).date()
 
     def pairings(self) -> list[Pairing]:
         """The machines that are paired and used, also while it is off."""
@@ -640,7 +642,7 @@ class Host:
 
     def state(self) -> dict[str, Any]:
         """For the person at this machine: the switch as the file has it,
-        what stands against it, and who is paired. The days are UTC's."""
+        what stands against it, and who is paired."""
         switch = self.book.now()
         origin = switch.origin if self._is_on(switch) else None
         paired = [{"id": one.id, "name": one.name, "since": one.paired.isoformat(), "used": one.used.isoformat(),
