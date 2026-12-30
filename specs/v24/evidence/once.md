@@ -54,3 +54,5 @@ Before: #235 20:57, #236 24:08, #237 17:06, #238 15:51.
 ## What the first run found
 
 `test_two_servers_that_look_at_the_same_moment_ask_once` was red on Windows. The fault was Erudition's: the daily look at PyPI read `latest.json` with the reader that takes a held file for an empty one, so a second look asked PyPI again while the first one's answer was just being put in place. It now waits for the file, and asks nobody when it stays held. The test for it holds the file itself and was red four times out of four before.
+
+A throwaway line: how long a change of texts alone takes (v24/02, check 3).
