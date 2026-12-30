@@ -4,7 +4,7 @@
 
 In a real browser with a clock that the check moves (`page.clock`), counting the requests:
 
-1. **Claude-runs.** Untouched, the page asks `/api/changes` about once a second for the first 5 minutes, then 4 times a minute, two tabs within half a second of each other. Moving, pressing, scrolling, a key and the focus each bring it back; an event that a script made doesn't.
+1. **Claude-runs.** Untouched, the page asks `/api/changes` about once a second for the first 5 minutes, then 4 times a minute, two tabs within half a second of each other. Moving, pressing, scrolling and a key each bring it back; the focus makes it ask once (2026-12-30); an event that a script made doesn't.
 2. **Claude-runs.** A note changes while the tab is quiet: the page shows it within 16 s untouched, and within 2 s of a touch.
 3. **Claude-runs.** Each case of rule 4: after 6 minutes the tab still asks once a second, and it gets quiet 5 minutes after the action ended.
 4. **Claude-runs. The one that matters most:** a quiet page of the personal account beside a thread; a session of the work account starts in that thread. Within 2 s the page shows nothing of the owner's, and no later answer brings anything back. The same for a login that was ended, an account that left the lock and a pairing that was removed, for a tab with and without a thread, and in every view. With rule 5 taken out the check fails.

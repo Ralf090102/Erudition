@@ -65,3 +65,13 @@ Quiet tabs meet the plan's 12%. But they don't stay quiet. Between 21:01 and 22:
 | the same title again, another text, a request | nothing |
 
 It was `visible` before and after each of them, and the events are trusted ones. Erudition's title holds how many things wait for the person, so when that number changes, every open page changes its title at one moment, T3 Code gives each the focus for ten seconds, and `live.js` takes both events for a person's. 10's look at a hidden tab (2026-12-29) missed it: it watched a page that wasn't logged in, whose title never changes.
+
+**The cure:** a tab counts as shown only when it was hidden before, and a focus makes a quiet page ask once and leaves it quiet. Played in T3 Code on 2026-12-30 with a tab of 0.26.1 and one of the cure side by side, both never shown, no agent at them, on built vaults, with one minute in place of the five. The number of waiting things changed twice:
+
+| | 0.26.1 | With the cure |
+|---|---|---|
+| quiet, for each 15 seconds | 1 question, 7 pings | the same |
+| the first 15 seconds after the number changed | 13 questions | 2 |
+| until it was quiet again | 70 seconds | it stayed quiet |
+
+What it doesn't cover: a page that is loaded anew still counts as touched for five minutes, and so does one that a person moves the pointer over in passing.

@@ -6,7 +6,7 @@
    follows, and a document it loads by itself goes through `loading` too. What
    else a view shows is told to `beside`, which asks for it again. */
 
-import {S, $, draw, isUnfinished} from "./state.js";
+import {S, $, draw, isUnfinished, onShown} from "./state.js";
 import {h} from "./dom.js";
 import {READ_MS, isOutdated, question, rightsChanged, stands, tagOf} from "./server.js";
 
@@ -89,7 +89,10 @@ export function askNow() {
    thread. What a person began here and what isn't finished counts as use, and
    so does what is shown while the account may see something else by now; what a
    script did doesn't. A browser says that a resting pointer moved when
-   the page did so below it, and that an element has the focus. */
+   the page did so below it, and that an element has the focus. That the window
+   has it makes a quiet page ask once and leaves it quiet: T3 Code lends it to
+   every tab whose title changes, and whoever comes back to one moves
+   the pointer, presses or scrolls next. */
 let touchedAt = performance.now(), askedIn = null, pointerAt = "";
 const isQuiet = () => performance.now() - touchedAt >= QUIET_AFTER_MS;
 const quarter = () => Math.floor(Date.now() / QUIET_EVERY_MS);
@@ -106,9 +109,9 @@ addEventListener("pointermove", event => {
   pointerAt = at;
   touched(event);
 }, {capture: true, passive: true});
-addEventListener("focus", event => { if (event.target === window) touched(event); });
+addEventListener("focus", event => { if (event.isTrusted && event.target === window && isQuiet()) askNow(); });
 addEventListener("pageshow", event => { if (event.persisted) touched(event); });
-document.addEventListener("visibilitychange", event => { if (document.visibilityState === "visible") touched(event); });
+onShown(touched);
 
 function next(wait) {
   clearTimeout(timer);

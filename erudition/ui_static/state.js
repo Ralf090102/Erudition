@@ -24,6 +24,18 @@ export const onDraw = (draw, soon, load) => { [drawer, sooner, loader] = [draw, 
 export const draw = () => drawer();
 export const drawSoon = () => sooner();
 export const reload = refresh => loader(refresh);
+/* The tab was hidden and is shown. T3 Code tells a tab for ten seconds that it
+   is visible and has the focus whenever the page got another title or address,
+   or was loaded, though it said `visible` all along and nobody looks at it:
+   only what was hidden before is shown now. */
+const shown = [];
+export const onShown = then => { shown.push(then); };
+let wasVisible = document.visibilityState === "visible";
+document.addEventListener("visibilitychange", event => {
+  const isShown = document.visibilityState === "visible" && !wasVisible;
+  wasVisible = document.visibilityState === "visible";
+  if (isShown) for (const then of shown) then(event);
+});
 export const say = text => { if (!S.out) $("said").textContent = text; };
 
 /* --- open edits: every text being typed, by what it changes. `from` is what

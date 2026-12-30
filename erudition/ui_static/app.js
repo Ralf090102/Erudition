@@ -1,7 +1,7 @@
 /* The page: logs the tab in, follows the address, and draws the view it
    names. What is opened, typed, focused and scrolled to survives a redraw. */
 
-import {S, $, address, holds, routeOf, onDraw, wouldLose} from "./state.js";
+import {S, $, address, holds, routeOf, onDraw, onShown, wouldLose} from "./state.js";
 import {dayOf} from "./format.js";
 import {h, fit} from "./dom.js";
 import {bye, count, isOutdated, keep, kept, linkToken, loggedOut, logIn, onReturn, parting, ping, recall, sayOnly, startOver} from "./server.js";
@@ -374,5 +374,5 @@ function shownAgain() {
   ping();
   live.askNow();
 }
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") shownAgain(); });
+onShown(shownAgain);
 start();

@@ -147,9 +147,23 @@ def check_each_touch_makes_it_ask_at_once_and_go_on(site: Callable[..., Site]) -
             raise AssertionError(f"{name}: {error}") from None
 
 
-def check_a_window_that_comes_to_the_front_asks_at_once(site: Callable[..., Site]) -> None:
-    """In the browser's other headless mode: in the one of these checks every page has the focus at all times."""
-    s = site(shop, page_world)
+def asks_once(page: Page) -> None:
+    """At once, and then no oftener than any quiet page."""
+    page.wait_for_timeout(250)
+    answered(page)
+    page.wait_for_timeout(50)
+    assert len(asked(page)) == 1, asked(page)
+    between_two_questions(page)
+    assert not passes(page, 5)[ASKS], "it isn't quiet any more"
+
+
+SAYS_VISIBLE = "document.dispatchEvent(new Event('visibilitychange'))"
+
+
+@contextmanager
+def behind_another_window(s: Site) -> Iterator[tuple[Page, CDPSession]]:
+    """A quiet page without the focus. In the browser's other headless mode: in the one of these checks every page has
+    the focus at all times."""
     browser = s.context.browser.browser_type.launch(channel="chromium")  # type: ignore[union-attr]
     try:
         context = browser.new_context()
@@ -157,16 +171,44 @@ def check_a_window_that_comes_to_the_front_asks_at_once(site: Callable[..., Site
         context.add_init_script(f"({ANSWERS_HANDLED})()")
         page = context.new_page()
         page.goto(s.new_link())
-        context.new_cdp_session(page).send("Emulation.setFocusEmulationEnabled", {"enabled": False})
+        cdp = context.new_cdp_session(page)
+        cdp.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
         settled(page)
         left_alone(page)
         context.new_page()
         page.wait_for_timeout(300)
         assert not page.evaluate("document.hasFocus()") and not asked(page)
-        page.bring_to_front()
-        asks_at_once(page)
+        yield page, cdp
     finally:
         browser.close()
+
+
+def check_a_window_that_comes_to_the_front_asks_once_and_a_touch_wakes_it(site: Callable[..., Site]) -> None:
+    with behind_another_window(site(shop, page_world)) as (page, _):
+        page.bring_to_front()
+        asks_once(page)
+        page.mouse.move(210, 200)
+        asks_at_once(page)
+
+
+def check_a_focus_that_a_program_lends_the_page_leaves_it_quiet(site: Callable[..., Site]) -> None:
+    """T3 Code does so for ten seconds whenever a page gets another title or address: the page is told that it is visible,
+    which it was, and that it has the focus. Here Chromium lends the focus; that it says "visible" as well, as T3 Code's
+    does, it can't be brought to, so a script says it, which `touched` never takes for a person."""
+    with behind_another_window(site(shop, page_world)) as (page, cdp):
+        page.evaluate("() => { window.got = []; for (const what of ['focus', 'blur']) addEventListener(what, event => got.push([what, event.isTrusted])); }")
+        page.evaluate(SAYS_VISIBLE)
+        cdp.send("Emulation.setFocusEmulationEnabled", {"enabled": True})
+        page.wait_for_timeout(300)
+        others = {path for _, path in page.evaluate("window.asks")} - {ASKS, PINGS, PROOFS}
+        assert not others, f"it loads its view again: {others}"
+        asks_once(page)
+        between_two_questions(page)
+        page.evaluate(SAYS_VISIBLE)
+        cdp.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
+        page.wait_for_timeout(300)
+        assert page.evaluate("got") == [["focus", True], ["blur", True]]
+        assert not passes(page, 5)[ASKS]
 
 
 def check_what_a_script_or_the_browser_does_by_itself_is_no_touch(site: Callable[..., Site]) -> None:
