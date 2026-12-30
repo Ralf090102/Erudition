@@ -88,4 +88,4 @@ The run after the 40th, [52593261691](https://github.com/Ralf090102/Erudition/ac
 ## Still to come
 
 - The first pull request of Dependabot's: none has come since. The first ordinary one was #222: all checks green.
-- The owner's word on whether the report on new tests blocks from now on (check 4).
+- The owner decided on 2026-12-30 that the report on new tests blocks a merge from now on (check 4). The one test that it named had shown a real fault, and was merged unread. The change comes in a pull request of its own right after 0.26.1.
