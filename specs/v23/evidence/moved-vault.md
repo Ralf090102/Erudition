@@ -133,3 +133,44 @@ Three cases were red before, and each of twelve breaks of this code turns one re
 The first run of the suite had 89 failures and 141 errors, all of one kind: tests whose vault had never been made, and
 which Erudition had made for them until now. Those tests make it themselves now. One fault of the cure showed with them:
 the page's "Machines" said "VaultGone" where it now says that the vault isn't at its place.
+
+## The release, 0.26.1
+
+What the release rules ask for, on `main` at fc2bfa2c, the merge of #238. The release differs from it in its version, two
+sentences of the README, three tests (finds 5 and 6 below), and in `specs/`.
+
+| Check | Result |
+|---|---|
+| the pull requests' own checks | #234 to #238: all green. The report on new tests played their cases in five copies at once; in #235 it found the sync that wrote into a stray folder (above) |
+| `Daily Mac` | [52717671769](https://github.com/Ralf090102/Erudition/actions/runs/52717671769): green, all 12 parts and `upgrade`, on a commit with the files of that merge. GitHub lost the Mac of one part (3.11, 6): `cancelled` after 35 minutes, its step without a result, no log. GitHub's own note on it names the job's limit of 30 minutes; a job that is ended for that on a Mac that still answers has its step marked and a log. It alone was started again and passed in 16 minutes |
+| `Tests` and `Speed` | [52720526649](https://github.com/Ralf090102/Erudition/actions/runs/52720526649) and [52720526684](https://github.com/Ralf090102/Erudition/actions/runs/52720526684): green |
+| `pytest -m speed -n 0` on the Mac | 385 pass, none misses |
+| every page check on the Mac | 629 of 629 on the merge of #237, and the six whose made-up server #238 changed once more |
+| `pytest -m wheels tests/test_versions.py` | 12 pass, one skipped: 0.26.0 as it is on PyPI upgrades to this build beside an account that it set up, and back |
+
+A fresh reader of the release read it on 2026-12-30, ran upgrades and downgrades between 0.25.0, 0.26.0 and 0.26.1, also
+with a move in between, and said "ship with fixes": a session that was opened before the update still makes the old folder
+again, which the README now says. Two small finds in Erudition went to the backlog.
+
+Six finds on the way there were all in the tests and their tools, none in Erudition. Each was cured at its cause; no limit
+was raised, and nothing that had failed was run again to be green.
+
+1. **`Daily Mac` on `main` at ca2e3d2e was red in one part of twelve:** on a slow Mac the report on new tests had no time
+   left for its copies and gave no warning (#237).
+2. **`Daily Mac` on the files of f02cf267 was red in one part:** a test that had taken 51 to 60 s of its 60 in every run
+   looked at. 35 of them were Python's HTTP server looking up its own name, which nobody answers on GitHub's Macs. The
+   made-up servers of the tests no longer ask, and R11 holds them to it (#238). Erudition's own never asked; a test holds
+   it to that now.
+3. **Two speed tests of the guard missed their limit here** while the guard was the same: a garbage collection in the
+   tests' own process fell into the measured time (#237).
+4. **Six page checks pressed what the page may take away before the press**, once it hears of the change that the check
+   just made (#237).
+5. **The release PR's first macOS run was red in two parts of twelve** (52730476724; GitHub lost the Mac of a third). In
+   the first a test shuts a file "for good", but its helper opened it again after half a second. On a slow Mac that ran
+   out between an upgrade's two looks at the file, so the upgrade found a whole version and took it, as it should. Played
+   again with a pause of 0.6 s there: red, and green once the file stays shut until the upgrade has ended.
+6. **In the second a test waited in vain for T3 Code's word on its 98 threads.** T3 Code is asked only for a page that
+   wanted something in the last 15 seconds, and the test's page asked once and then only waited. It had taken 8 to 14.5 s
+   on GitHub's Macs before. Played again with answers that take 2 s: red after 60 s, though each answer had come; green
+   when the page goes on asking, as a real one does. The canary's sweep waited in the same way and is cured too. Both
+   finds are cured in the release PR itself.

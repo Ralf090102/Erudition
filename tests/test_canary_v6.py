@@ -723,13 +723,16 @@ def _whole_lines(text: str) -> str:
 
 
 def told_by_t3(server: ui.Server) -> None:
-    """The server heard what T3 Code says of every thread and of every list."""
+    """The server heard what T3 Code says of every thread and of every list.
+    The page goes on wanting the lists: none is asked for once no page wanted
+    one for `t3_every` seconds."""
     server.t3.asked()
     server.t3.lists.wanted()
     server.t3.refresh()
     end = time.monotonic() + 60
     while server.t3.asking or server.t3.lists.next_at < time.monotonic():
         assert time.monotonic() < end, "T3 Code's stand-in wasn't asked"
+        server.t3.lists.wanted()
         time.sleep(0.01)
 
 
