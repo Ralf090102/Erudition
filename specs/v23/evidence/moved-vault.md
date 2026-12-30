@@ -111,6 +111,19 @@ faults had come in with the second reader's cures, neither of them in a released
 
 Nine tests were red before the cure.
 
+A fourth reader read that cure on 2026-12-30 (17 breaks, link loops, dead links, long and odd paths): "ship with fixes",
+and no way left in which a vault that was only moved loses its logins. All four findings are fixed:
+
+1. **A copy could keep the first vault's logins and paired machines for good**, when another program held the copy's own
+   `ui-address.json` at the moment of its first start: the start took the file for empty and then wrote the copy's name into
+   it. It waits for the file now.
+2. The page made `.erudition/` in a stray folder itself: by a sync, by a login from a thread's link, and at its server's
+   end by the lock for `ui.json`. With it a stray folder of the same number passes for the vault. It makes none now.
+3. A stray folder whose page's file names no vault, as 0.26.0 writes it, had no test. It has one.
+4. A sentence of the README spoke of "the folder" after several about another one.
+
+Two tests were red before, and each of seven breaks of this code turns one red.
+
 ## The first run
 
 The first run of the suite had 89 failures and 141 errors, all of one kind: tests whose vault had never been made, and

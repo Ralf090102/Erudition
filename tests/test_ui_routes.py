@@ -23,6 +23,7 @@ import ui_world
 from erudition import logline, refusals, syncing, themes, threadpage, ui, updates
 from erudition.access import LOCK_PATH, AccountView, load_lock
 from erudition.config import load_config
+from erudition.dailynote import Place
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from page_world import git
 from test_ui_server import Ui, start  # noqa: F401  (fixture)
@@ -361,6 +362,17 @@ def test_the_page_knows_its_vault_by_the_manifest_that_the_config_names(visit, v
     assert (status, json.loads(said)["reason"]) == (503, "vault")
 
 
+def test_a_page_whose_vault_was_moved_leaves_nothing_at_its_old_place(visit, vault):
+    """With a folder of Erudition's own in it, the one that stands there could pass for the vault."""
+    server, state = visit(sync_join=0.01), json.loads((vault / ".erudition/ui.json").read_text(encoding="utf-8"))
+    link = control(vault, "login-link", account="personal", thread="t-1")["link"]
+    vault.rename(vault.with_name("elsewhere"))
+    vault.mkdir()
+    assert server.ask("POST", "/api/login", {"token": link.split("#login=")[1]}, X_Erudition_Key=None)[0] == 200
+    assert ui._ask(state, "stop", 10, {}) == {"stopping": True} and server.ends() == 0
+    assert not list(vault.iterdir())
+
+
 def test_an_accounts_page_whose_vault_was_moved_ends_as_before(visit, vault):
     """Nobody can tell what the account may see while the approved access isn't there."""
     acme = visit("acme")
@@ -505,7 +517,7 @@ def test_a_change_made_as_the_server_ends_still_goes_out(visit, vault):
 def test_a_sync_that_ends_while_its_result_is_read_isnt_told_by_the_one_before_it(monkeypatch, vault, account):
     """The page would show the older result as the latest, and stop asking."""
     config, may_end, read = load_config(in_cwd=False), threading.Event(), syncing.last
-    syncer = ui.Syncer(config, ui.Limits(sync_join=0.01))
+    syncer = ui.Syncer(config, ui.Limits(sync_join=0.01), Place(vault, config.manifest_path))
     view = AccountView(account, load_lock(vault), vault) if account else None
 
     def ends_with(state):
@@ -534,7 +546,7 @@ def test_a_sync_that_starts_while_the_last_result_is_read_is_told(monkeypatch, v
     """Another tab's change starts it. The page asks again soon only while
     it is told that a sync runs."""
     may_end, read = threading.Event(), syncing.last
-    syncer = ui.Syncer(load_config(in_cwd=False), ui.Limits(sync_join=0.01))
+    syncer = ui.Syncer(load_config(in_cwd=False), ui.Limits(sync_join=0.01), Place(vault, DEFAULT_MANIFEST_PATH))
     view = AccountView(account, load_lock(vault), vault) if account else None
 
     def sync(config, *, push_access=None):
@@ -563,7 +575,7 @@ def test_a_sync_kept_waiting_by_another_program_is_asked_for_again(monkeypatch, 
         return answers.pop(0)
 
     monkeypatch.setattr(syncing, "sync", sync)
-    syncer = ui.Syncer(load_config(in_cwd=False), ui.Limits(sync_join=0.01))
+    syncer = ui.Syncer(load_config(in_cwd=False), ui.Limits(sync_join=0.01), Place(vault, DEFAULT_MANIFEST_PATH))
     syncer.ask("the version the user saw", at_once=True)
     syncer.finish(5)
     assert asked == ["the version the user saw"] * 2 and syncer.worker is None
