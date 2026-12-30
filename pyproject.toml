@@ -25,7 +25,7 @@ classifiers = [
 ]
 dependencies = [
     "markdown-it-py>=4.0.0,<5.0.0",
-    "mcp>=1.0.0,<2.0.0",
+    "mcp>=1.0.1,<2.0.0",
 ]
 
 # A dependency group (PEP 735), not an extra: `uv run` installs the `dev`
