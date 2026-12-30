@@ -1832,12 +1832,13 @@ def test_a_folder_that_differs_keeps_its_name_when_there_is_no_other_to_take_it(
     elif change == "one file more":
         (cli.parent / "beside.py").write_text("", encoding="utf-8")
 
-    def shut(name: str) -> None:
-        if name == "fetched" and change == "a file that stays shut":
-            shut_for_a_moment(monkeypatch, cli)
-            monkeypatch.setattr(versions, "HELD_SECONDS", 0.1)
+    with contextlib.ExitStack() as until_its_end:
+        def shut(name: str) -> None:
+            if name == "fetched" and change == "a file that stays shut":
+                until_its_end.enter_context(kept_shut(cli))
+                monkeypatch.setattr(versions, "HELD_SECONDS", 0.1)
 
-    code, out = machine.upgrade(capsys, which=lambda name: uv, step=shut)
+        code, out = machine.upgrade(capsys, which=lambda name: uv, step=shut)
 
     assert (code, machine.names(), machine.says()) == (1, [OLD, NEW], f"erudition {OLD}"), out
     kept_shut_too = f"⚠️ upgrade: {cli} can't be read, so nobody can tell whether it is damaged; another program may have it open"
