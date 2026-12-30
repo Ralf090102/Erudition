@@ -9,7 +9,7 @@ import hashlib
 import hmac
 import http.client
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from zoneinfo import ZoneInfo
 
 import pace
@@ -145,7 +145,7 @@ class StandIn:
             def do_POST(self) -> None:
                 stand_in.answer(self, self.rfile.read(int(self.headers["Content-Length"])))
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        self.server = ui_world.LocalServer(("127.0.0.1", port), Handler)
         threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
 
     def answer(self, handler: BaseHTTPRequestHandler, body: bytes) -> None:

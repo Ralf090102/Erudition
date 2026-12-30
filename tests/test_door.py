@@ -18,7 +18,7 @@ import ssl
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
@@ -1068,8 +1068,7 @@ class Host:
 
         self.heard: list[tuple[str, dict]] = []
         kind = type("Answers", (BaseHTTPRequestHandler,), {"do_POST": answers, "do_GET": answers, "log_message": lambda *_: None})
-        self.server = ThreadingHTTPServer(("127.0.0.1", port), kind)
-        self.server.daemon_threads = True
+        self.server = ui_world.LocalServer(("127.0.0.1", port), kind)
         threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
 
     def closes(self) -> None:

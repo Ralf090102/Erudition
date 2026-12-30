@@ -28,6 +28,7 @@ import threading
 import time
 import uuid
 import weakref
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
@@ -398,6 +399,18 @@ def test_a_request_that_is_refused(start, method, path, body, headers, status):
     if path.startswith("/api/") and method != "PUT":
         assert "error" in json.loads(text)
     server.home()
+
+
+@pytest.mark.parametrize("make", [lambda: ui.Server(ui_world.config(), ui.Limits(), ("true",)),
+                                  lambda: ui_world.LocalServer(("127.0.0.1", 0), BaseHTTPRequestHandler)], ids=["the page's", "the tests' own"])
+def test_a_server_begins_without_asking_for_its_name(vault, monkeypatch, make):
+    """Where nobody answers that, as on GitHub's Macs, Python's own server takes half a minute to begin."""
+    def asked(*_: object) -> None:
+        raise AssertionError("it asked for a name")
+
+    for name in ("getfqdn", "gethostbyaddr", "getnameinfo"):
+        monkeypatch.setattr(socket, name, asked)
+    make().server_close()
 
 
 def test_the_server_listens_on_loopback_only(vault):
