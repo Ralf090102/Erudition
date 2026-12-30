@@ -350,13 +350,24 @@ class TestPlace:
     @pytest.mark.parametrize("number", [(1, 2), (2, 2), (1, 3)], ids=["the same number", "another disk", "another number"])
     def test_another_folder_is_known_by_its_number_or_by_what_it_lacks(self, vault, monkeypatch, number, stands):
         """Some file systems give the number of a folder that went to the next one that is made. The number on another
-        disk is another one, however alike: a disk's topmost folder often has the same."""
+        disk is another one, however alike: a disk's topmost folder often has the same. What was under way at the move
+        writes into it, as every hook does that starts later, so a `.erudition/` there says nothing by its name."""
         self.numbered(monkeypatch, vault, 1, 2)
         place = dailynote.Place(vault, "System/machines.toml")
         vault.rename(vault.with_name("elsewhere"))
         (vault / stands).mkdir(parents=True)
         self.numbered(monkeypatch, vault, *number)
-        assert place.is_left() is (stands == "" or number != (1, 2))
+        assert place.is_left()
+
+    @pytest.mark.parametrize("number, stands", [((1, 2), ""), ((1, 3), ".erudition")], ids=["the same number, empty", "another number"])
+    def test_another_folder_is_known_too_when_the_vault_had_no_folder_of_ours_yet(self, vault, monkeypatch, number, stands):
+        (vault / ".erudition").rmdir()
+        self.numbered(monkeypatch, vault, 1, 2)
+        place = dailynote.Place(vault, "System/machines.toml")
+        vault.rename(vault.with_name("elsewhere"))
+        (vault / stands).mkdir(parents=True)
+        self.numbered(monkeypatch, vault, *number)
+        assert place.is_left()
 
     @pytest.mark.parametrize("has", ["git", "neither"])
     def test_a_file_at_its_place_is_no_vault(self, vault, has):
@@ -377,10 +388,15 @@ class TestPlace:
         vault.mkdir()
         assert place.is_left()
 
-    def test_its_own_folder_may_lose_its_manifest_and_git(self, vault):
+    @pytest.mark.parametrize("made", ["before", "later"])
+    def test_its_own_folder_may_lose_its_manifest_and_git(self, vault, made):
+        """`.erudition/` is often made by the first tool that needs it, after its server began."""
+        if made == "later":
+            (vault / ".erudition").rmdir()
         (vault / "System").mkdir()
         (vault / "System/machines.toml").write_text("", encoding="utf-8")
         place = dailynote.Place(vault, "System/machines.toml")
+        (vault / ".erudition").mkdir(exist_ok=True)
         (vault / "System/machines.toml").unlink()
         (vault / ".git").rmdir()
         assert not place.is_left()

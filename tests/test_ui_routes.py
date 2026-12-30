@@ -363,14 +363,15 @@ def test_the_page_knows_its_vault_by_the_manifest_that_the_config_names(visit, v
 
 
 def test_a_page_whose_vault_was_moved_leaves_nothing_at_its_old_place(visit, vault):
-    """With a folder of Erudition's own in it, the one that stands there could pass for the vault."""
+    """A sync that runs at the move still writes how it ended; none begins later."""
     server, state = visit(sync_join=0.01), json.loads((vault / ".erudition/ui.json").read_text(encoding="utf-8"))
+    synced(server)
     link = control(vault, "login-link", account="personal", thread="t-1")["link"]
     vault.rename(vault.with_name("elsewhere"))
     vault.mkdir()
     assert server.ask("POST", "/api/login", {"token": link.split("#login=")[1]}, X_Erudition_Key=None)[0] == 200
     assert ui._ask(state, "stop", 10, {}) == {"stopping": True} and server.ends() == 0
-    assert not list(vault.iterdir())
+    assert [path.relative_to(vault).as_posix() for path in vault.rglob("*")] == []
 
 
 def test_an_accounts_page_whose_vault_was_moved_ends_as_before(visit, vault):

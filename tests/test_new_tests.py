@@ -185,12 +185,17 @@ class Report(NamedTuple):
 
 @pytest.fixture
 def report(repo, tmp_path):
-    """Runs the script as the workflow does, with two copies and one worker each."""
+    """Runs the script as the workflow does, with two copies and one worker each. Its temp folder is one of its own: the
+    workflow plays these tests too, in copies whose folders have the same names."""
+    temp = tmp_path / "temp"
+    temp.mkdir()
+
     def _report(*more: str, base: str = "main") -> Report:
         summary = tmp_path / "summary.md"
         summary.unlink(missing_ok=True)
         done = subprocess.run([sys.executable, str(SCRIPT), "--base", base, "--copies", "2", "--workers", "1", *more], cwd=repo.root, capture_output=True,
-                              text=True, encoding="utf-8", env={**os.environ, "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_ACTIONS": "true"},
+                              text=True, encoding="utf-8", env={**os.environ, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(temp)),
+                                   "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_ACTIONS": "true"},
                               stdin=subprocess.DEVNULL, timeout=120, check=False)
         return Report(done.returncode, summary.read_text(encoding="utf-8"), done.stdout + done.stderr)
 
@@ -247,6 +252,9 @@ def test_a_test_that_fails_anyway_blocks_the_merge(repo, report):
     assert (said.code, "**Failed: 1**" in said.seen, "**Failed under load" in said.seen) == (1, True, False)
 
 
+WHICH_RUN = "import os\nimport time\nfrom pathlib import Path\n\nRUN = Path(os.environ['TMPDIR']).parent.name\n\n"
+"""`once`, `copy-1`, ...; the test's own name while pytest only looks for the cases."""
+
 BROKEN = {
     "the first run ends": ("tests/conftest.py", "once", "os._exit(3)", "the first run: pytest ended with 3"),
     "a copy ends": ("tests/conftest.py", "copy-1", "os._exit(9)", "copy 1: pytest ended with 9"),
@@ -260,7 +268,7 @@ def test_a_run_that_breaks_off_blocks_the_merge(repo, report, file, run, does, t
     """As when the memory runs out. It looked like one that the time ended, which blocks nothing."""
     repo.write("tests/test_mine.py", "def test_sound():\n    pass\n")
     before = (repo.root / file).read_text(encoding="utf-8") if (repo.root / file).exists() else ""
-    repo.write(file, f"import os\nfrom pathlib import Path\n\nif {run!r} in Path(os.environ['TMPDIR']).parts:\n    {does}\n\n\n{before}")
+    repo.write(file, f"{WHICH_RUN}if RUN == {run!r}:\n    {does}\n\n\n{before}")
     said = report()
     assert said.code == 1 and "**Runs that broke off: 1**" in said.seen and f"\n- {told}" in said.seen
     assert " in time" not in said.seen and "The time was over" not in said.seen
@@ -341,7 +349,7 @@ def test_what_a_run_tells_while_it_is_ended_is_no_test_that_failed(script, repo,
 
 
 def test_a_copy_that_the_time_ends_blocks_nothing_and_is_told(repo, report):
-    repo.write("tests/test_mine.py", "import os\nimport time\n\n\ndef test_slow_in_a_copy():\n    time.sleep(100 * ('copy-' in os.environ['TMPDIR']))\n")
+    repo.write("tests/test_mine.py", f"{WHICH_RUN}\ndef test_slow_in_a_copy():\n    time.sleep(100 * (RUN != 'once'))\n")
     said = report("--minutes", "0.2")
     assert said.code == 0 and "::warning title=New tests::The time was over: " in said.log
     assert "The time was over before 1 case had run in every copy." in said.seen or "**Not run in time: 1**" in said.seen or "no time left for the copies" in said.seen

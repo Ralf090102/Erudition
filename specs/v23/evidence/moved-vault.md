@@ -99,8 +99,8 @@ faults had come in with the second reader's cures, neither of them in a released
 2. **An old place that can't be looked into counted as the vault that this one was copied from**, so the logins and the
    paired machines went. Only a page's file that is there and held by another program counts so now.
 3. **A stray folder that got the old folder's number counted as the vault**, also when it was empty. Some file systems
-   give a number again at once. It has to hold `.erudition/` as well now, and a stray folder with the same number in
-   which an older hook made that one is still taken for the vault: backlog.
+   give a number again at once. Its `.erudition/` has to be the vault's own as well now, by its number (see the fourth
+   reader).
 4. A manifest outside the vault (`manifest_path` absolute or with `..`) counted as a sign of the vault wherever that was.
    It is no sign now.
 5. The README said "whatever was open at the move" where only the MCP servers and the page look. It names both now, and
@@ -117,12 +117,16 @@ and no way left in which a vault that was only moved loses its logins. All four 
 1. **A copy could keep the first vault's logins and paired machines for good**, when another program held the copy's own
    `ui-address.json` at the moment of its first start: the start took the file for empty and then wrote the copy's name into
    it. It waits for the file now.
-2. The page made `.erudition/` in a stray folder itself: by a sync, by a login from a thread's link, and at its server's
-   end by the lock for `ui.json`. With it a stray folder of the same number passes for the vault. It makes none now.
+2. The page made `.erudition/` in a stray folder itself: by a sync, by a login from a thread's link, and at its
+   server's end by the lock for `ui.json`. With it a stray folder of the same number passed for the vault. None of the
+   three does so now. The report on new tests then found a fourth way, in five of five copies: a sync that runs at the
+   move writes how it ended (played again with a slow sync: 10 of 10 red, and with the cured test 10 of 10 green).
+   Both cures had taken for granted that nothing of ours writes into a stray folder, which no list of writers can
+   promise, so the sign is no longer that a `.erudition/` is there but that it is the vault's own, by its number.
 3. A stray folder whose page's file names no vault, as 0.26.0 writes it, had no test. It has one.
 4. A sentence of the README spoke of "the folder" after several about another one.
 
-Two tests were red before, and each of seven breaks of this code turns one red.
+Three cases were red before, and each of twelve breaks of this code turns one red.
 
 ## The first run
 
