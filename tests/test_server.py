@@ -954,18 +954,27 @@ def test_a_tool_writes_into_no_folder_that_stands_at_a_moved_vaults_place(reload
 
 
 def test_a_vault_that_was_made_anew_or_lost_its_manifest_is_at_its_place(reload_server, vault_path):
-    """A clone in place of the folder is the vault, and so is the folder itself, whatever a person deletes there."""
+    """A copy in place of the folder is the vault, one from a backup without git too, and so is the folder itself,
+    whatever a person deletes there."""
     manifest = vault_path / "System/machines.toml"
     manifest.parent.mkdir()
     manifest.write_text("", encoding="utf-8")
+    (vault_path / ".git").mkdir()
     server = reload_server()
-    shutil.copytree(vault_path, vault_path.with_name("clone"))
+    shutil.copytree(vault_path, vault_path.with_name("clone"), ignore=shutil.ignore_patterns(".git"))
     vault_path.rename(vault_path.with_name("old"))
     vault_path.with_name("clone").rename(vault_path)
     assert server.write_note("Beds.md", "3 m").startswith("Written")
     server = reload_server()
     manifest.unlink()
     assert server.write_note("Oven.md", "warm").startswith("Written")
+
+
+def test_a_vault_with_nothing_to_know_it_by_is_any_folder_at_its_place(server, vault_path):
+    """It has neither a manifest nor git: a person may have put another one there."""
+    vault_path.rename(vault_path.with_name("old"))
+    vault_path.mkdir()
+    assert server.write_note("Beds.md", "3 m").startswith("Written")
 
 
 def test_a_tool_whose_vault_goes_meanwhile_says_that_it_wasnt_finished(server, vault_path, monkeypatch):

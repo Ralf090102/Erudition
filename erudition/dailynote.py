@@ -54,11 +54,13 @@ class Place:
     def is_left(self) -> bool:
         """Whether the vault isn't there any more. A folder that stands there
         now may be another one: some program knew the old path and made it, or
-        the vault's disk isn't connected and its place is empty. It is told by
-        what it lacks, the manifest or git, so for a vault that had neither
-        any folder will do. The vault's own folder may lose both."""
+        the vault's disk isn't connected and its place is empty. That one has
+        neither the manifest nor git, so for a vault that had none of them any
+        folder will do. The vault's own folder may lose both."""
         now = self._now()
-        return now is None or now != self._folder and not all(os.path.exists(sign) for sign in self._signs)
+        if now is None or now == self._folder or not self._signs:
+            return now is None
+        return not any(os.path.exists(sign) for sign in self._signs)
 
     def _now(self) -> tuple[int, int] | None:
         try:
