@@ -57,7 +57,9 @@ Choosing tests by touched file (D4); fewer tests; a rerun of a test that failed;
 
 ## Needed from the user
 
-1. **The guard refuses one more command** (05, fix 4): a work account's write to `.erudition/ui-address.json`, as it does for the page's other files today. It changes what an account may do, so it takes a yes of its own.
+**The user agreed to all of it on 2026-12-30** ("yes to all three"). Building begins once the critic's findings are settled; a finding that changes one of these three comes to the user again.
+
+1. **The guard refuses one more command** (05, fix 4): a work account's write to `.erudition/ui-address.json`, as it does for the page's other files today. It changes what an account may do, so it took a yes of its own.
 2. **Merging v24's pull requests and releasing 0.26.2** with `erudition pin 0.26.2`, without asking, once the checks and a fresh reviewer are green, as in v23.
 3. **Reports on GitHub:** a red macOS run opens an issue in the public repo with the names of the tests that failed and a link to the run, nothing else. One issue at a time; it closes itself when the next run is green.
 
