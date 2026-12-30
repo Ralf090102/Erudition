@@ -14,7 +14,7 @@ import shutil
 from ui_check import *  # noqa: F403
 from ui_checks.home import baking, folds, group, is_unfolded
 from ui_checks.shell import from_the_top, settled
-from ui_checks.views import peek_of, peeks, read_on
+from ui_checks.views import peek_of, peeks, read_on, unaware
 
 PROJECT = f"#/project/{BAKERY}"
 GARDEN_NOTE, KILN = "01-Projects/Garden/Garden.md", "01-Projects/Kiln/Kiln.md"
@@ -186,8 +186,8 @@ def check_a_tick_after_opening_earlier_lines_keeps_every_line_once(site: Callabl
 
 
 def check_a_note_changed_under_a_tick_says_so_and_reads_the_list_again(site: Callable[..., Site]) -> None:
-    """The list is read again by the tick itself: the rail's answers are held
-    while it ticks, and Home's sync watcher (it reloads the view shown 2 s
+    """The list is read again by the tick itself: the page hears of no change
+    and the rail's answers are held while it ticks, and Home's sync watcher (it reloads the view shown 2 s
     after Home saw a sync running) has had its turn before."""
     s = site(normal, page_world)
     page = s.page
@@ -197,10 +197,11 @@ def check_a_note_changed_under_a_tick_says_so_and_reads_the_list_again(site: Cal
     page.wait_for_timeout(2_500)
     held: list[Route] = []
     page.route(re.compile(r"/api/home(\?.*)?$"), held.append)
-    write_objectives(s.vault, "- [ ] Holiday menu page\n", "- [ ] Holiday menu pages\n")
-    exactly(page, "Holiday menu page").get_by_role("checkbox").click()
-    view_of(page).get_by_role("status").filter(has_text="This changed meanwhile, so it wasn't saved.").wait_for()
-    objective(page, "Holiday menu pages").wait_for()
+    with unaware(page):
+        write_objectives(s.vault, "- [ ] Holiday menu page\n", "- [ ] Holiday menu pages\n")
+        exactly(page, "Holiday menu page").get_by_role("checkbox").click()
+        view_of(page).get_by_role("status").filter(has_text="This changed meanwhile, so it wasn't saved.").wait_for()
+        objective(page, "Holiday menu pages").wait_for()
     assert not objective(page, "Holiday menu pages").get_by_role("checkbox").is_checked()
     assert "- [ ] Holiday menu pages\n" in note_of(s) and "✅ 2026-03-10\n- [x] Holiday" not in note_of(s)
     page.unroute(re.compile(r"/api/home(\?.*)?$"))

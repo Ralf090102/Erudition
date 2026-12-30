@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from pace import a_pass
 from repo_world import SECONDS, build, git
-from test_guard_reader import A_SECOND, _takes
+from test_guard_reader import A_SECOND, _takes, _what_there_was_set_aside
 
 from erudition import hook_guard, hooks, review
 
@@ -675,7 +675,8 @@ LONG = {
 
 @pytest.fixture(scope="module")
 def a_second():
-    return max(1.0, A_SECOND * a_pass())
+    with _what_there_was_set_aside():
+        yield max(1.0, A_SECOND * a_pass())
 
 
 @pytest.mark.speed

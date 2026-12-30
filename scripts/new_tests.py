@@ -362,7 +362,7 @@ def results(root: Path, found: Changed, copies: int, workers: str, until: float,
     asked_for = set(here)
     ran = {case: took for case, took in first.took.items() if case in asked_for}
     once_beside = [case for case in ran if case.partition("[")[0] in grouped]
-    in_fewer = sum(any(case not in one.took for one in (beside[:1] if case in once_beside else beside)) for case in ran)
+    in_fewer = sum(not beside or any(case not in one.took for one in (beside[:1] if case in once_beside else beside)) for case in ran)
     return Results(
         found, len(ran), sum(ran.values()), len(beside), [Case(case, said) for case, said in first.failed.items() if case in asked_for], under_load,
         [case for case in here if case not in ran and case not in first.skipped], in_fewer, len(once_beside) if beside else 0, broke,
@@ -381,10 +381,16 @@ def report(root: Path, base: str, copies: int, workers: str, minutes: float) -> 
     return told.text(), told.warnings(), told.blocks()
 
 
+def one_or_more(text: str) -> int:
+    if int(text) < 1:
+        raise argparse.ArgumentTypeError("it has to be 1 or more")
+    return int(text)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", default="origin/main")
-    parser.add_argument("--copies", type=int, default=5)
+    parser.add_argument("--copies", type=one_or_more, default=5)
     parser.add_argument("--workers", default="auto")
     parser.add_argument("--minutes", type=float, default=10)
     args = parser.parse_args(argv)
