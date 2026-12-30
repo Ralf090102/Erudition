@@ -4,7 +4,7 @@ Ticket 06 came on `main` with #221 on 2026-12-28 at 19:40 UTC. Counted since the
 
 ## The count: 40 of 40, 12 red, 5 of them false alarms
 
-The goal was at most one false alarm in 40, so it is missed. In two more of the red runs a false one stood beside what was real. Each was cured at its cause, all but the names in `test_lint.py` on the same day, and nothing was rerun. Until 2026-12-30 this page counted 35 with 7 red: it left out four cancelled runs with something red in them and held three others like them (the reviewer of #232). A second reader judges the red runs again once 40 are there (check 2).
+The goal was at most one false alarm in 40, so it is missed. In two more of the red runs a false one stood beside what was real. Each was cured at its cause, all but the names in `test_lint.py` on the same day, and nothing was rerun. Until 2026-12-30 this page counted 35 with 7 red: it left out four cancelled runs with something red in them and held three others like them (the reviewer of #232). A second reader, who had seen none of the verdicts, judged the twelve red runs again on 2026-12-30 from their logs and the code (check 2): the same twelve verdicts and the same causes.
 
 | Run | Verdict | What failed, and its cure |
 |---|---|---|
@@ -70,9 +70,22 @@ The run after the 40th, [52593261691](https://github.com/Ralf090102/Erudition/ac
 
 ## What the report on new tests named
 
-33 runs on ten pull requests, #222 to #231. One named a test under "Failed under load": `test_catchup.py::test_a_program_killed_at_any_moment_leaves_a_whole_vault`, once in five copies, in the last run of #227 ([52458157697](https://github.com/Ralf090102/Erudition/actions/runs/52458157697)). The check is green whatever it finds, and #227 was merged without anybody having read it. The log says only "it didn't happen". Repeated under load on GitHub with a look at what was left ([52470244644](https://github.com/Ralf090102/Erudition/actions/runs/52470244644)), it failed 15 times of 335, each time beside a lock without a name: the program had been killed before it wrote its name in it, and the next start left its fetch to that program. Cured in #230; with the cure, 345 repeats passed ([52471857760](https://github.com/Ralf090102/Erudition/actions/runs/52471857760)).
+33 runs on ten pull requests, #222 to #231; those of #232, #233 and #234 named none. One named a test under "Failed under load": `test_catchup.py::test_a_program_killed_at_any_moment_leaves_a_whole_vault`, once in five copies, in the last run of #227 ([52458157697](https://github.com/Ralf090102/Erudition/actions/runs/52458157697)). The check was green whatever it found (until #236), and #227 was merged without anybody having read it. The log says only "it didn't happen". Repeated under load on GitHub with a look at what was left ([52470244644](https://github.com/Ralf090102/Erudition/actions/runs/52470244644)), it failed 15 times of 335, each time beside a lock without a name: the program had been killed before it wrote its name in it, and the next start left its fetch to that program. Cured in #230; with the cure, 345 repeats passed ([52471857760](https://github.com/Ralf090102/Erudition/actions/runs/52471857760)).
+
+## What the tests take now (checks 3 and 5)
+
+| | 2026-12-25 | the last green pull request of the 40 ([52500759618](https://github.com/Ralf090102/Erudition/actions/runs/52500759618)) |
+|---|---|---|
+| Linux, Python 3.15, all tests added up | 54.5 minutes for 15,386 cases | 56.2 minutes for 19,031 |
+| Windows, Python 3.11 | 162.7 minutes | 198.7 minutes for 18,787 |
+| test functions | 4,580 in 0.25.0 | 4,859 with 0.26.1's code |
+| an ordinary pull request, from start to end | 13.6 minutes, median of 17 green ones | **18.9 minutes**, median of 17 green ones, 13.9 to 26.8 |
+
+- **On Linux 24% more cases take 3% more time;** on Windows they take 22% more. The tests that held a time run in `Speed` alone since 05.
+- **The wait has grown by five minutes, and mostly one job decides it.** `locked` plays the whole suite in one piece with the versions of `uv.lock`, while the other jobs of the suite have a third or a tenth of it. It was the longest job in each of the 17 runs (17.4 minutes, median) and the last to end in 13. Everything else was over after 13.6 minutes (median), the wait from before. In the backlog.
+- **No test was dropped.** Four names of 0.25.0 are gone, each with its successor in the same commit: the three about what a start pulls, since a start no longer waits for it (12), and the one on the checks that `main` requires, which now names `Speed` too (05).
 
 ## Still to come
 
 - The first pull request of Dependabot's: none has come since. The first ordinary one was #222: all checks green.
-- The time of the tests on each system over the 40 runs, and the wait of an ordinary pull request (check 3).
+- The owner decided on 2026-12-30 that the report on new tests blocks a merge from now on (check 4). The one test that it named had shown a real fault, and was merged unread. The change comes in a pull request of its own right after 0.26.1.

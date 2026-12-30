@@ -46,6 +46,7 @@ OWN_LOGIN = "github-actions[bot]"
 CHECKS_APP = "github-actions"
 REQUIRED_CHECKS = (
     "lint", "bootstrap-smoke", "smoke (ubuntu-latest)", "smoke (windows-latest)", "release-check", "Tests summary", "Speed",
+    "New tests",
 )
 PACKAGE_KEYS = {
     "name", "version", "source", "resolution-markers", "dependencies", "optional-dependencies", "sdist", "wheels",

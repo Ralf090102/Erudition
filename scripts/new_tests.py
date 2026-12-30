@@ -6,9 +6,11 @@ pytest runs them.
 
 New or changed is a test function whose source isn't the same where the branch left the base: its decorators, those of
 its class, and the tables of the same file that they name count as part of it. They run once, for their times and for
-what fails anyway, and then in several copies at once.
+what fails anyway, and then in several copies at once. A test in an `xdist_group` runs in one of the copies only: no two of
+its group run at once anywhere.
 
-It reports and never judges: the exit code is always 0, and a fault of its own is a warning. So the first line says how
+It ends with 1 when one of them failed, alone or beside the copies, and when it couldn't look: at a file of tests, at one
+of the runs to its end, or at all. What the time didn't reach blocks nothing and is a warning, and the first line says how
 many cases ran and how often. The report goes to GitHub's summary of the job, and to the log as plain text."""
 
 from __future__ import annotations
@@ -136,6 +138,8 @@ class Ran(NamedTuple):
     failed: dict[str, str]
     """What each failed case said last, and each file that couldn't be loaded."""
     skipped: dict[str, str]
+    broke: str = ""
+    """How it ended, when that was neither its tests' doing nor the time's."""
 
 
 def read(log: Path) -> Ran:
@@ -191,16 +195,24 @@ def start(root: Path, folder: Path, tests: list[str], workers: str) -> subproces
             cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=said, stderr=subprocess.STDOUT, start_new_session=os.name != "nt")
 
 
-def end(run: subprocess.Popen, until: float, log: Path) -> Ran:
+SOUND, WITH_FAILURES = (0, 5), 1
+"""What pytest ends with when all passed, when it found no test, and when some failed."""
+
+
+def end(run: subprocess.Popen, until: float, folder: Path) -> Ran:
     """Wait for it, and at the time end it with all that it started. What it told by then counts: while it is ended, it can take the end of its worker for
     a crash of the test."""
     try:
-        run.wait(max(until - time.monotonic(), 0.1))
-        return read(log)
+        code = run.wait(max(until - time.monotonic(), 0.1))
     except subprocess.TimeoutExpired:
-        told = read(log)
+        told = read(folder / "log.jsonl")
         kill(run)
         return told
+    told = read(folder / "log.jsonl")
+    if code in SOUND or code == WITH_FAILURES and told.failed:
+        return told
+    said = last_error((folder / "said.txt").read_text(encoding="utf-8", errors="replace"))
+    return told._replace(broke=f"pytest ended with {code}{said and f': {said}'}")
 
 
 def kill(run: subprocess.Popen) -> None:
@@ -218,6 +230,8 @@ COLLECTED = (0, 2, 5)
 def collected(root: Path, tests: list[str], mark: str | None = None) -> list[str]:
     """The cases of these functions that pytest finds here, with one mark or as an ordinary run takes them."""
     wanted, files = set(tests), sorted({test.partition("::")[0] for test in tests})
+    if not files:
+        return []
     done = subprocess.run([sys.executable, "-P", "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *(["-m", mark] if mark else []), *files],
                           cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120, check=False)
     if done.returncode not in COLLECTED:
@@ -272,23 +286,35 @@ class Results(NamedTuple):
     under_load: list[Case]
     not_in_time: list[str]
     in_fewer_copies: int
+    grouped: int
+    """Those that run in one copy only."""
+    broke: list[str]
     unread: list[Case]
     not_here: list[str]
     slowest: list[tuple[str, float]]
 
+    def blocks(self) -> bool:
+        return bool(self.failed or self.under_load or self.unread or self.broke)
+
     def text(self) -> str:
         """In Markdown."""
         tests, erudition = self.changed.lines
-        how = "none ran" if not self.cases else f"run once, then in {self.copies} copies at once" if self.copies else "run once, with no time left for the copies"
+        how = ("none ran" if not self.cases else "run once, with no time left for the copies" if not self.copies
+               else "run once, and once more" if self.copies == 1 else f"run once, then in {self.copies} copies at once")
         out = [f"**New and changed tests: {counted(len(self.changed.tests), 'function')}, {counted(self.cases, 'case')}, {self.seconds:.0f} s** ({how})  ",
                f"Tests +{tests} lines, Erudition +{erudition}."]
         for title, cases in (("Failed", self.failed), ("Failed under load", self.under_load)):
             if cases:
                 out += ["", f"**{title}: {len(cases)}**", "", *(f"- {code(without_folder(one.name))}{one.times}: {code(one.said)}" for one in cases)]
+        if self.broke:
+            out += ["", f"**Runs that broke off: {len(self.broke)}**", "", *(f"- {plain(one)}" for one in self.broke)]
         if self.not_in_time:
-            out += ["", f"**Not run in time: {len(self.not_in_time)}**", "", *(f"- {code(without_folder(name))}" for name in self.not_in_time)]
+            out += ["", f"**Not run{'' if self.broke else ' in time'}: {len(self.not_in_time)}**", "", *(f"- {code(without_folder(name))}" for name in self.not_in_time)]
         if self.in_fewer_copies:
-            out += ["", f"The time was over before {counted(self.in_fewer_copies, 'case')} had run in every copy."]
+            fewer = counted(self.in_fewer_copies, "case")
+            out += ["", f"Not run in every copy: {fewer}." if self.broke else f"The time was over before {fewer} had run in every copy."]
+        if self.grouped:
+            out += ["", f"{counted(self.grouped, 'case')} ran in one copy only, since no two tests of a group run at once."]
         if self.unread:
             out += ["", f"**Files that couldn't be read: {len(self.unread)}**", "", *(f"- {code(without_folder(one.name))}: {code(one.said)}" for one in self.unread)]
         if self.slowest:
@@ -301,6 +327,9 @@ class Results(NamedTuple):
         told = [warning("New test failed", f"{without_folder(one.name)}: {one.said}") for one in self.failed]
         told += [warning("New test failed under load", f"{without_folder(one.name)}{one.times}: {one.said}") for one in self.under_load]
         told += [warning("New test not read", f"{without_folder(one.name)}: {one.said}") for one in self.unread]
+        told += [warning("New tests", one) for one in self.broke]
+        if not self.broke and (self.not_in_time or self.in_fewer_copies):
+            told.append(warning("New tests", f"The time was over: {counted(len(self.not_in_time), 'case')} didn't run, {self.in_fewer_copies} not in every copy"))
         more = len(told) - MOST_WARNINGS
         return told if more <= 0 else [*told[:MOST_WARNINGS], warning("New tests", f"{more} more are in the run's summary")]
 
@@ -308,15 +337,18 @@ class Results(NamedTuple):
 def results(root: Path, found: Changed, copies: int, workers: str, until: float, folder: Path) -> Results:
     here = collected(root, found.tests)
     marked = {mark: collected(root, found.tests, mark) for mark in MARKS_LEFT_OUT}
+    grouped = {case.partition("[")[0] for case in collected(root, found.tests, "xdist_group")}
     names = {case.partition("[")[0] for case in here}
     wanted = [test for test in found.tests if test in names]
     lost = [test for test in found.tests if test not in names.union(case.partition("[")[0] for cases in marked.values() for case in cases)]
     once = start(root, folder / "once", [*wanted, *sorted({test.partition("::")[0] for test in lost})], workers) if wanted or lost else None
-    first = end(once, until, folder / "once" / "log.jsonl") if once else Ran({}, {}, {})
+    first = end(once, until, folder / "once") if once else Ran({}, {}, {})
+    ungrouped = [test for test in wanted if test not in grouped]
     beside: list[Ran] = []
     if wanted and until - time.monotonic() > 1:
-        runs = [start(root, folder / f"copy-{number}", wanted, workers) for number in range(1, copies + 1)]
-        beside = [end(run, until, folder / f"copy-{number}" / "log.jsonl") for number, run in enumerate(runs, 1)]
+        runs = [start(root, folder / f"copy-{number}", ungrouped if number > 1 else wanted, workers) for number in range(1, (copies if ungrouped else 1) + 1)]
+        beside = [end(run, until, folder / f"copy-{number}") for number, run in enumerate(runs, 1)]
+    broke = [f"{name}: {one.broke}" for name, one in [("the first run", first), *((f"copy {number}", one) for number, one in enumerate(beside, 1))] if one.broke]
     unread = [Case(rel, "it doesn't parse") for rel in found.unread] + [Case(rel, said) for rel, said in first.failed.items() if "::" not in rel]
     under_load = []
     for case in here:
@@ -329,20 +361,24 @@ def results(root: Path, found: Changed, copies: int, workers: str, until: float,
     not_here += [f"{counted(len(not_collected), 'function')} that pytest doesn't collect"] if not_collected else []
     asked_for = set(here)
     ran = {case: took for case, took in first.took.items() if case in asked_for}
+    once_beside = [case for case in ran if case.partition("[")[0] in grouped]
+    in_fewer = sum(any(case not in one.took for one in (beside[:1] if case in once_beside else beside)) for case in ran)
     return Results(
         found, len(ran), sum(ran.values()), len(beside), [Case(case, said) for case, said in first.failed.items() if case in asked_for], under_load,
-        [case for case in here if case not in ran and case not in first.skipped], sum(any(case not in one.took for one in beside) for case in ran), unread, not_here,
+        [case for case in here if case not in ran and case not in first.skipped], in_fewer, len(once_beside) if beside else 0, broke,
+        unread, not_here,
         sorted(ran.items(), key=lambda one: -one[1])[:MOST_SLOW])
 
 
-def report(root: Path, base: str, copies: int, workers: str, minutes: float) -> tuple[str, list[str]]:
+def report(root: Path, base: str, copies: int, workers: str, minutes: float) -> tuple[str, list[str], bool]:
+    """Its text, its warnings, and whether it blocks."""
     until = time.monotonic() + minutes * 60
     found = changed(root, base)
     if not found.tests and not found.unread:
-        return "No new or changed tests.\n", []
+        return "No new or changed tests.\n", [], False
     with tempfile.TemporaryDirectory(prefix="erudition-new-tests-", ignore_cleanup_errors=True) as folder:
         told = results(root, found, copies, workers, until, Path(folder))
-    return told.text(), told.warnings()
+    return told.text(), told.warnings(), told.blocks()
 
 
 def main(argv: list[str]) -> int:
@@ -353,10 +389,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--minutes", type=float, default=10)
     args = parser.parse_args(argv)
     try:
-        text, warnings = report(Path.cwd(), args.base, args.copies, args.workers, args.minutes)
+        text, warnings, blocks = report(Path.cwd(), args.base, args.copies, args.workers, args.minutes)
     except Exception as error:  # noqa: BLE001
         why = str(error) if isinstance(error, Fault) else f"{type(error).__name__}: {error}"
         text, warnings = f"**The report couldn't be made**: {code(why)}\n", [warning("New tests", f"The report couldn't be made: {why}")]
+        blocks = True
     if place := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(place, "a", encoding="utf-8", newline="\n") as file:
             file.write(text)
@@ -364,7 +401,7 @@ def main(argv: list[str]) -> int:
         print(*warnings, sep="\n", flush=True)
     words = html.unescape(re.sub(r"</?code>", "", text))
     print(*(for_the_log(line) for line in words.splitlines()), sep="\n")
-    return 0
+    return int(blocks)
 
 
 if __name__ == "__main__":
