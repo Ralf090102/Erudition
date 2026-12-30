@@ -536,8 +536,8 @@ class _Certificates:
 
 class LocalServer(ThreadingHTTPServer):
     """A made-up server at 127.0.0.1. Python's own asks the network for the
-    name of that address as it begins, and on GitHub's Macs it takes 35 s
-    until nobody answered."""
+    name of that address as it begins, and on GitHub's Macs, where nobody
+    answers, the first of a process waits 35 s for that."""
 
     daemon_threads = True
 
