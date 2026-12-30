@@ -7,7 +7,7 @@ run-name: Release ${{ github.event.workflow_run.head_sha || inputs.sha }}
 #   decide   reads the commit's facts (version, tag, PyPI, merged PR) via scripts/release_check.py
 #            and outputs publish, none or error. An error fails the run; an ordinary merge never
 #            publishes or tags, and a dispatch publishes only a release merge (a release/* PR's
-#            merge, or a commit that changes __version__).
+#            merge, or a commit that changes __version__) whose own Tests run on main was green.
 #   build    builds and smoke-installs the wheel at the decided commit.
 #   publish  uploads with Trusted Publishing (OIDC) in the `pypi` environment; files already on
 #            PyPI are skipped, so a rerun finishes a partial upload and never publishes twice.
@@ -66,7 +66,7 @@ jobs:
           else
             echo '[]' > "$RUNNER_TEMP/pulls.json"
           fi
-          # read only after an untagged release merge; a failed fetch leaves an empty file, which decide names
+          # read on a dispatch, and after an untagged release merge; a failed fetch leaves an empty file, which decide names
           gh api "repos/$REPO/actions/runs?branch=main&per_page=100" > "$RUNNER_TEMP/runs.json" || : > "$RUNNER_TEMP/runs.json"
       - name: Decide
         id: decide
