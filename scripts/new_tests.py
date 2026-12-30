@@ -381,10 +381,16 @@ def report(root: Path, base: str, copies: int, workers: str, minutes: float) -> 
     return told.text(), told.warnings(), told.blocks()
 
 
+def one_or_more(text: str) -> int:
+    if int(text) < 1:
+        raise argparse.ArgumentTypeError("it has to be 1 or more")
+    return int(text)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", default="origin/main")
-    parser.add_argument("--copies", type=int, default=5)
+    parser.add_argument("--copies", type=one_or_more, default=5)
     parser.add_argument("--workers", default="auto")
     parser.add_argument("--minutes", type=float, default=10)
     args = parser.parse_args(argv)
