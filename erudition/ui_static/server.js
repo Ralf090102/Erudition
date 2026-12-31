@@ -12,7 +12,9 @@ const BEAT_MS = 5_000, QUIET_BEATS = 6, HELLO_MS = 10_000, CHANGE_MS = 12_000, S
 /* As long as `erudition upgrade` waits at most for the page's server to end
    and for the next one to start (upgrade.py), and a little more. */
 const INSTALL_MS = 90_000;
-const CHANGES = "/api/changes", PAGE = crypto.randomUUID(), VERSION = document.querySelector("meta[name=version]").content;
+const CHANGES = "/api/changes", PAGE = crypto.randomUUID();
+/* The version whose page this is. */
+export const VERSION = document.querySelector("meta[name=version]").content;
 
 export function kept(name) {
   try { return sessionStorage.getItem(name); } catch { return null; }
@@ -23,9 +25,10 @@ export function keep(name, value) {
   } catch { /* Blocked storage: it lasts until a reload. */ }
 }
 /* Out of the storage with the key, and with what is kept for its login: the
-   look, whose page it is, and what app.js keeps for the way back. */
+   look, whose page it is, the install's window, and what app.js keeps for the
+   way back. */
 export function dropKey() {
-  for (const name of ["key", "look", "elsewhere", "trip"]) keep(name, null);
+  for (const name of ["key", "look", "elsewhere", "trip", "window"]) keep(name, null);
 }
 export function recall() {
   S.key ??= kept("key");
@@ -65,26 +68,34 @@ const OTHER = () => `Another program uses Erudition's address. ${again()}`;
 const STOPPED = () => S.elsewhere ? `Erudition on ${S.elsewhere.host} doesn't answer. ${S.loadedAt ? `This page is from ${time(S.loadedAt)}. ` : ""}${again()}`
   : !S.key ? `Erudition has stopped. ${again()}`
   : `Erudition has stopped. This page ${S.loadedAt ? `is from ${time(S.loadedAt)} and ` : ""}comes back by itself.`;
-/* A tab that saw an install begin (health.js keeps the version) knows why its
+/* A tab that saw an install begin (installwindow.js keeps the version) knows why its
    server is away, for as long as an install takes that away. A server that is
    away for longer has stopped, whatever began. */
 let answered = performance.now();
 const isInstalling = () => !!S.key && !!kept("installing") && performance.now() - answered < INSTALL_MS;
-const INSTALLING = () => `Installing ${kept("installing")}${S.elsewhere ? ` on ${S.elsewhere.host}` : ""}. This page comes back by itself.`;
-const RELOADS = {version: "Erudition was updated. This page reloads once your text is saved.",
-  rights: "This account's access may have changed. This page reloads once your text is saved."};
+const INSTALLING = () => `Installing ${kept("installing")}${S.elsewhere ? ` on ${S.elsewhere.host}` : ""}. ${BACK}`;
+const BACK = "This page comes back by itself.", SAVED = "This page reloads once your text is saved.";
+const RELOADS = {version: `Erudition was updated. ${SAVED}`, rights: `This account's access may have changed. ${SAVED}`};
 /* The bar at the top. The same words aren't put there twice: a screen reader
-   would say them again at each try. */
-function tell(text) {
+   would say them again at each try. Those of an install stand in its window
+   while that is open (installwindow.js). */
+let gone = null, isInWindow = () => false;
+export const onAway = inWindow => { isInWindow = inWindow; };
+export function tellAway() {
+  const text = !S.gone ? reloads() : gone.isCalm && isInWindow() ? "" : gone.why;
   if ($("gone").textContent !== text) $("gone").textContent = text;
   if ($("gone").hidden !== !text) $("gone").hidden = !text;
+  dispatchEvent(new Event("away-told"));
 }
+/* What the window says of it below its title, which names the install. */
+export const awayLine = () => S.gone && isInstalling() ? BACK : !S.gone && reloads() ? SAVED : "";
 function setGone(why, isCalm = !why) {
   const isBack = S.gone && !why;
   S.gone = !!why;
   if (isBack) dispatchEvent(new Event("serverback"));
+  gone = {why, isCalm};
   $("gone").classList.toggle("calm", isCalm);
-  tell(why || reloads());
+  tellAway();
 }
 const reloads = () => old && !isOnlyForGone() ? RELOADS[old] : "";
 const setAway = () => isInstalling() ? setGone(INSTALLING(), true) : setGone(STOPPED());
@@ -101,8 +112,8 @@ export function startOver() {
   S.out = true;
   S.entry = null;
   edits.clear();
-  for (const id of ["away", "app", "peek", "toasts", "said", "gone"]) $(id).replaceChildren();
-  $("away").hidden = $("bar").hidden = $("gone").hidden = $("peek").hidden = $("peek-scrim").hidden = true;
+  for (const id of ["away", "app", "peek", "toasts", "said", "gone", "steps"]) $(id).replaceChildren();
+  $("away").hidden = $("bar").hidden = $("gone").hidden = $("peek").hidden = $("peek-scrim").hidden = $("steps").hidden = true;
   $("q").value = $("capture-text").value = "";
   document.title = "Erudition";
   location.reload();
@@ -208,7 +219,7 @@ function renew() {
   if (!old) renewing = clearInterval(renewing);
   if (!old) return;
   if (S.out || S.gone) return;
-  tell(reloads());
+  tellAway();
   if (asking || isUnsaved() || performance.now() - reloaded < HELLO_MS) return;
   reloaded = performance.now();
   location.reload();

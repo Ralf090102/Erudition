@@ -22,6 +22,7 @@ import * as health from "./health.js";
 import * as waiting from "./waiting.js";
 import * as settings from "./settings.js";
 import * as project from "./project.js";
+import * as installwindow from "./installwindow.js";
 import "./peek.js";
 
 /* A view of v17 is a module that exports `view(el, route)`, which fills
@@ -112,6 +113,7 @@ function draw() {
   rail.drawRail();
   fit();
   toasts();
+  installwindow.drawWindow();
   if (wanted || had) refocus(wanted, had, order, caret);
   typedIn = typing;
   if (scrollY !== top) scrollTo(scrollX, top);
@@ -182,9 +184,9 @@ addEventListener("home-changed", () => {
 });
 
 /* What the page shows: Home's document, which the rail reads too, the look,
-   and what the view follows. */
+   the last install while that is told of, and what the view follows. */
 live.follow(() => {
-  const own = VIEWS[S.route.name].follows?.() ?? [], everywhere = [rail.followed, settings.followed];
+  const own = VIEWS[S.route.name].follows?.() ?? [], everywhere = [rail.followed, settings.followed, ...(installwindow.isFollowed() ? [installwindow.followed] : [])];
   return [...everywhere.filter(topic => !own.some(({name}) => name === topic.name)), ...own];
 });
 /* A view that follows nothing is read again when its tab is shown again, when
@@ -301,6 +303,7 @@ async function begin() {
   if (!S.key) return sayOnly(loggedOut());
   ping();
   await look.load();
+  installwindow.begin();
   pickUp();
   arrive();
 }

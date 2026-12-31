@@ -2106,11 +2106,29 @@ class Installed:
 
     def tab(self, at: str = "#/health", account: str = "") -> Page:
         page = self.s.open(self.s.new_link(account))
+        self.machine.clock_is(time.time() - page.evaluate("Date.now()") / 1000)
         go(page, at)
         return page
 
     def in_use(self, version: str) -> None:
         until(lambda: self.machine.versions.current() == version)
+
+
+WINDOW = """() => {
+  const el = document.getElementById("steps"), words = el => el.textContent.replace(/\\s+/g, " ").trim();
+  return el.hidden ? null : {title: words(el.querySelector("h2")), time: words(el.querySelector("header .took")),
+    steps: [...el.querySelectorAll("li")].map(li => [li.className, words(li.children[1]), words(li.querySelector(".took"))]),
+    notes: [...el.querySelectorAll(".notes p")].map(words), buttons: [...el.querySelectorAll("button")].map(words)};
+}"""
+
+
+def window_of(page: Page) -> dict | None:
+    """What the install's window shows, None while there is none."""
+    return page.evaluate(WINDOW)
+
+
+def until_window(page: Page, title: str | None) -> None:
+    soon(page, lambda: (window_of(page) or {}).get("title") == title)
 
 
 def ready(machine: update_world.Machine) -> None:
@@ -2156,6 +2174,7 @@ def check_a_click_installs_the_version_that_is_ready(site: Callable[..., Site], 
     page.get_by_role("button", name=f"Install {NEXT}", exact=True).dblclick()
     says_update(page, INSTALLING)
     assert page.locator("#app .update button").count() == 0
+    until_window(page, f"Installing {NEXT}")
     page.screenshot(path=shots / "update-installing.png", full_page=True)
     other.locator("#app").get_by_text("is ready to install").wait_for(state="detached")
     page.reload()
@@ -2171,13 +2190,13 @@ def check_a_click_installs_the_version_that_is_ready(site: Callable[..., Site], 
     machine.go("page")
     says_update(page, f"{NEXT}, up to date.")
     done = f"Erudition {NEXT} is in use now."
-    soon(page, lambda: told == [done])
+    until_window(page, f"{NEXT} is in use")
     soon(other, lambda: told_too == [done])
     page.screenshot(path=shots / "update-done.png", full_page=True)
     page.reload()
     says_update(page, f"{NEXT}, up to date.")
     page.wait_for_timeout(1_500)
-    assert (told, told_too) == ([done], [done]), "the outcome is told twice"
+    assert (told, told_too) == ([], [done]), "the outcome is told twice"
     assert [run["args"][-2:] for run in machine.ran()] == [["--to", NEXT]]
     shell.without_a_server(here.s)
 
@@ -2193,15 +2212,17 @@ def check_a_failed_install_says_why_and_can_be_tried_again(site: Callable[..., S
     told = toasts_of(page)
 
     def press(button: str) -> None:
-        page.get_by_role("button", name=button, exact=True).click()
-        page.get_by_role("button", name=f"Install {NEXT}", exact=True).click()
+        page.locator("#app").get_by_role("button", name=button, exact=True).click()
+        page.locator("#app").get_by_role("button", name=f"Install {NEXT}", exact=True).click()
 
     press("Install")
     says_update(page, INSTALLING)
+    until_window(page, f"Installing {NEXT}")
     here.comes_back(NOW)
     machine.go("install")
     failed = page.locator("#app .update .line").filter(has_text=re.compile(rf"^{NEXT} wasn't installed: .+\. {NOW} is still in use\.$"))
     failed.wait_for()
+    until_window(page, f"{NEXT} wasn't installed")
     page.screenshot(path=shots / "update-failed.png", full_page=True)
     machine.upgrades(check="install", why="uv not found")
     press("Try again")
@@ -2211,7 +2232,8 @@ def check_a_failed_install_says_why_and_can_be_tried_again(site: Callable[..., S
     says_update(page, f"{NEXT}, up to date.")
     assert told == [], "a page of the version before says that the new one is in use"
     here.comes_back(NEXT)
-    soon(page, lambda: told == [f"Erudition {NEXT} is in use now."])
+    until_window(page, f"{NEXT} is in use")
+    assert told == [], "the window and a message both tell the end"
     shell.without_a_server(here.s)
 
 
@@ -2262,7 +2284,7 @@ def check_a_version_is_installed_with_tab_and_enter(site: Callable[..., Site]) -
     page.keyboard.press("Shift+Tab")
     assert focused(page) == f"install yes {NEXT} waiting"
     page.keyboard.press("Enter")
-    page.locator("#toasts").get_by_text(INSTALLING).wait_for()
+    until_window(page, f"Installing {NEXT}")
     page.locator("#needs").get_by_text("is ready to install").wait_for(state="detached")
     assert page.evaluate("document.activeElement.matches('#app a, #app h1, #app summary')"), focused(page)
     until(here.machine.ran)
@@ -2299,7 +2321,8 @@ def check_only_the_personal_account_is_offered_to_go_back(site: Callable[..., Si
     page.wait_for_timeout(300)
     page.unroute("**/api/home*")
     here.comes_back(BEFORE)
-    soon(page, lambda: told == [f"Erudition {BEFORE} is in use now."])
+    until_window(page, f"{BEFORE} is in use")
+    assert told == []
     assert [run["args"][-1] for run in here.machine.ran()] == ["--back"]
     shell.without_a_server(here.s)
     shell.expected_trouble(here.s, "ERR_FAILED")
@@ -2353,3 +2376,128 @@ def check_health_says_this_machines_version_where_it_has_no_report(site: Callabl
     go(page, "#/health")
     says_update(page, f"Erudition {NEXT} is ready to install.")
     page.get_by_text("This vault has no machine manifest.").wait_for()
+
+
+# --- the install's window (v25/03) -------------------------------------------
+
+
+STEPS = {"published": ("Checking who published it", "Publisher checked"), "fetched": ("Downloading", "Downloaded"),
+         "installed": (f"Installing beside {NOW}", f"Installed beside {NOW}"), "checked": ("Checking that it works", "Checked that it works"),
+         "in use": ("Putting it in use", "In use"), "page": ("Restarting this page", "Page restarted"), "tidied": ("Tidying up", "Tidied up")}
+"""The table of `specs/v25/tickets/03-window/prd.md`: each step at work, and finished or to come."""
+
+
+def doctor_of(here: Installed, version: str, **found: list[dict]) -> None:
+    """What the doctor of `version` found when the install checked it: nothing, but for the accounts named."""
+    for account in ("personal", "acme"):
+        ui_world.doctor_result(here.s.vault, found.get(account, [ui_world.check("vault", "ok", "")]), account=account, by=version)
+
+
+def by_steps(machine: update_world.Machine) -> None:
+    """An install that waits before each step."""
+    machine.pins(NEXT)
+    machine.upgrades(waits=("begin", *STEPS))
+
+
+def lines_at(at: str | None, state: str = "at-work", plan: tuple[str, ...] = tuple(STEPS)) -> list[tuple[str, str]]:
+    """The lines of the window while the step `at` is at work, or once it failed; all are done without one."""
+    done = plan.index(at) if at else len(plan)
+    failed = ": failed" if state == "failed" else ""
+    return [("done", f"{STEPS[key][1]}, done") if i < done else (state, f"{STEPS[key][0]}{failed or ', at work'}") if i == done else ("to-come", f"{STEPS[key][1]}, to come")
+            for i, key in enumerate(plan)]
+
+
+def until_steps(page: Page, *at: object) -> dict:
+    """The window once its lines are those of `lines_at(*at)`."""
+    want = lines_at(*at)  # type: ignore[arg-type]
+    seen: list[object] = []
+
+    def is_there() -> bool:
+        window = window_of(page)
+        seen[:] = [[tuple(step[:2]) for step in window["steps"]] if window else None]
+        return seen == [want]
+
+    try:
+        soon(page, is_there)
+    except AssertionError:
+        raise AssertionError(f"the window has {seen[0]}, not {want}") from None
+    window = window_of(page)
+    assert window and all(bool(took) == (state == "done") for state, _, took in window["steps"]), window
+    return window
+
+
+def pressed(page: Page, label: str = "Install", yes: str = f"Install {NEXT}", within: str = "#app") -> None:
+    page.locator(within).get_by_role("button", name=label, exact=True).click()
+    page.locator(within).get_by_role("group").get_by_role("button", name=yes, exact=True).click()
+
+
+def show_steps(page: Page) -> Locator:
+    return page.locator("#app").get_by_role("button", name="Show steps", exact=True)
+
+
+def heard_by(page: Page) -> list[str]:
+    """What a screen reader is told beside the messages, over reloads too."""
+    heard: list[str] = []
+    page.expose_function("heard", heard.append)
+    watch = """() => {
+      const said = document.getElementById("said");
+      if (said) new MutationObserver(() => window.heard(said.textContent)).observe(said, {childList: true});
+    }"""
+    page.add_init_script(f"addEventListener('DOMContentLoaded', {watch})")
+    page.evaluate(watch)
+    return heard
+
+
+def check_the_window_shows_an_install_step_by_step(site: Callable[..., Site], shots: Path) -> None:
+    """03/1: held against the ticket's table before each step, over the reload
+    into the new version, until it closes by itself after 6 seconds."""
+    here = Installed(site(shop, page_world), by_steps)
+    machine, page = here.machine, here.tab()
+    told, heard = toasts_of(page), heard_by(page)
+    pressed(page)
+    window = until_steps(page, "published")
+    assert (window["title"], window["notes"], window["buttons"]) == (f"Installing {NEXT}", [], ["Hide"]), window
+    soon(page, lambda: focused(page) == "update health")
+    assert show_steps(page).count() == 0
+    machine.go("begin")
+    before = 0
+    for step, after in zip(STEPS, list(STEPS)[1:], strict=False):
+        if step == "page":
+            break
+        until_steps(page, step)
+        machine.go(step)
+        time_said = until_steps(page, after)["time"]
+        minutes, seconds = map(int, time_said.split(":"))
+        assert before <= minutes * 60 + seconds < 60, time_said
+        before = minutes * 60 + seconds
+    page.screenshot(path=shots / "window-at-work.png")
+    doctor_of(here, NEXT)
+    here.s.kill()
+    soon(page, lambda: (window_of(page) or {}).get("notes") == ["This page comes back by itself."])
+    page.wait_for_timeout(6_000)
+    window = until_steps(page, "page")
+    assert window["title"] == f"Installing {NEXT}" and page.locator("#gone").is_hidden(), "the bar says it too"
+    page.screenshot(path=shots / "window-away.png")
+    reloads = shell.loads(page)
+    here.comes_back(NEXT)
+    until(lambda: page.wait_for_timeout(50) or len(reloads) == 1, 9)
+    until_steps(page, "page")
+    machine.go("page")
+    window = until_steps(page, "tidied")
+    assert window["title"] == f"Installing {NEXT}" and window["buttons"] == ["Hide"], window
+    machine.go("tidied")
+    window = until_steps(page, None)
+    ended = time.monotonic()
+    assert (window["title"], window["notes"], window["buttons"]) == (f"{NEXT} is in use", [], ["Close"]), window
+    page.screenshot(path=shots / "window-done.png")
+    soon(page, lambda: page.evaluate("document.getElementById('steps').hidden") or time.monotonic() - ended > 4.5)
+    assert window_of(page), "it closed before its time"
+    until_window(page, None)
+    assert 5.5 < time.monotonic() - ended < 8, time.monotonic() - ended
+    page.wait_for_timeout(1_500)
+    assert told == [] and heard == [f"Installing {NEXT}.", f"{NEXT} is in use."], (told, heard)
+    page.reload()
+    says_update(page, f"{NEXT}, up to date.")
+    page.wait_for_timeout(1_500)
+    assert window_of(page) is None and told == [], told
+    shell.without_a_server(here.s)
