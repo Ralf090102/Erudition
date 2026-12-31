@@ -2483,10 +2483,10 @@ def check_the_button_alone_marks_what_is_new_as_seen(site: Callable[..., Site]) 
     ui_world.write(s.vault, LATER, "---\nname: Later\ncreated: 2026-03-10T09:01:00+01:00\n---\n\nSaved after it.\n")
     ui_world.write(s.vault, SIDE, "# Bakery decisions\n\n- 2026-03-11: Doors open at six.\n")
     row(page, "Later").first.wait_for()
-    chooses(page, "Later")
+    chooses(page, "Writing style")
     page.locator("#new").get_by_role("button", name=re.compile("^Mark ")).click()
     page.locator("#new").wait_for(state="detached")
-    assert chosen(page) == "Later" and marked(page) == ["Later"]
+    assert chosen(page) == "Writing style" and marked(page) == ["Writing style"]
 
 
 def check_the_fold_opened_last_is_what_is_chosen(site: Callable[..., Site]) -> None:
@@ -2578,21 +2578,27 @@ def check_memories_are_read_and_corrected_by_keyboard(site: Callable[..., Site])
     assert page.url.endswith("#/")
 
 
-HOLDS_DOWN = """times => { const began = performance.now();
-  for (let n = 0; n < times; n++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true}));
-  return (performance.now() - began) / times; }"""
+HOLDS_DOWN = """async times => { let took = 0;
+  for (let n = 0; n < times; n++) {
+    const began = performance.now();
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true}));
+    took += performance.now() - began;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  return [took / times, window.wrote.length]; }"""
 
 
 def check_down_held_over_200_rows_writes_the_address_once(site: Callable[..., Site]) -> None:
-    """Eval 4. How long one step takes is printed: a held key comes about every 30 ms."""
+    """Eval 4, over more than five seconds. How long one step takes is
+    printed: a held key comes about every 30 ms."""
     s, page = in_halves(site, lately(200))
     page.get_by_role("button", name="All 200", exact=True).click()
     row(page, MENU).click()
     page.wait_for_timeout(450)
     page.evaluate(WRITES)
-    took = page.evaluate(HOLDS_DOWN, 199)
+    took, written = page.evaluate(HOLDS_DOWN, 199)
     assert chosen(page) == listed_rows(page, "#new")[-1], chosen(page)
-    assert page.evaluate("wrote") == [], "it is written while the key is held"
+    assert written == 0, "it is written while the key is held"
     assert named(page).startswith("decision-") and len(page.evaluate("wrote")) == 1, page.evaluate("wrote")
     box = page.locator(".list [aria-current]").bounding_box()
     assert box and 0 <= box["y"] and box["y"] + box["height"] <= 900, f"the chosen row is out of sight: {box}"
@@ -2677,8 +2683,9 @@ def check_the_word_in_the_field_stays(site: Callable[..., Site]) -> None:
 
 
 def check_a_word_that_is_written_a_moment_late_isnt_lost(site: Callable[..., Site]) -> None:
-    """The page wants to load itself anew while somebody types, and a link
-    is followed before the 300 ms are over."""
+    """The page wants to load itself anew while somebody types, and the view
+    is left before the 300 ms are over: by a link, which takes no focus in
+    Safari, and from another field."""
     s, page = in_halves(site)
     reloads = shell.loads(page)
     with shell.another_version(s, page):
@@ -2690,12 +2697,13 @@ def check_a_word_that_is_written_a_moment_late_isnt_lost(site: Callable[..., Sit
     page.locator(".reader").wait_for()
     assert page.locator(".list input").input_value() == "in the shed." and page.url.endswith("?with=in+the+shed."), page.url
     assert listed_rows(page) == ["Garden tools"] * 2
-    row(page, "Garden tools").first.click()
-    page.locator("#rail").get_by_role("link", name="Log").click()
-    page.locator("#log").wait_for()
-    page.go_back()
-    soon(page, lambda: page.locator(".reader").count() == 1 and chosen(page) == "Garden tools")
-    assert listed_rows(page) == ["Garden tools"] * 2
+    ways = {"Garden tools": "document.querySelector('#rail a[href=\"#/log\"]').click()", "Writing style": "document.getElementById('q').focus(); location.hash = '#/log'"}
+    page.locator(".list input").fill("")
+    for name, leaves in ways.items():
+        page.evaluate("""([name, leaves]) => { [...document.querySelectorAll(".list .one")].find(el => el.innerText.includes(name)).click(); new Function(leaves)(); }""", [name, leaves])
+        page.locator("#log").wait_for()
+        page.go_back()
+        soon(page, lambda name=name: page.locator(".reader").count() == 1 and chosen(page) == name)
     shell.without_a_server(s)
 
 

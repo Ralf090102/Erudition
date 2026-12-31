@@ -26,8 +26,9 @@ const TIDY = "/api/memory-tidy", ENOUGH_DAYS = 60;
    what the address calls it. `own` says that a person chose it, and not the
    view: only then it stands in the address and is an open fold in the narrow
    form. `order` is the list as it was drawn last, `instead` what was chosen
-   before it went, `isAnew` whether the view is to choose as when it opens, `fold` the fold that was opened last when `row` was chosen,
-   `wide` the form that was drawn last, and `words` the word in the field. */
+   before it went, `isAnew` whether the view is to choose as when it opens,
+   `fold` the fold that was opened last when `row` was chosen, `wide` the form
+   that was drawn last, and `words` the word in the field. */
 const C = {row: null, name: null, own: false, order: [], instead: null, isAnew: false, fold: null, wide: null, words: ""};
 async function change(path, body) {
   M.changes++;

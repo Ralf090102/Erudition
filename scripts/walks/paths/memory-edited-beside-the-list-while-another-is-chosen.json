@@ -1,0 +1,18 @@
+{
+  "name": "in a wide window a memory is edited, another one is chosen, the window gets narrow and wide again, and the server begins anew: the text is there once its memory is chosen again",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "window", "tab": 0, "width": 1500},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "k": "row memory 1499bed4c8c9ca8e11baebe749831c86", "tab": 0, "how": "click"},
+    {"do": "press", "k": "edit 1499bed4c8c9ca8e11baebe749831c86", "tab": 0, "how": "Enter"},
+    {"do": "type", "k": "text memory 1499bed4c8c9ca8e11baebe749831c86", "tab": 0, "text": "typedx1n1x in my words"},
+    {"do": "press", "k": "next", "tab": 0, "how": "click"},
+    {"do": "window", "tab": 0, "width": 1280},
+    {"do": "window", "tab": 0, "width": 1500},
+    {"do": "server", "what": "starts again"},
+    {"do": "press", "k": "row memory 1499bed4c8c9ca8e11baebe749831c86", "tab": 0, "how": "click"},
+    {"do": "press", "k": "save memory 1499bed4c8c9ca8e11baebe749831c86", "tab": 0, "how": "click"}
+  ]
+}

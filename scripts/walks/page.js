@@ -387,7 +387,7 @@
     return "";
   };
   /* What stands around an open form: the draft or the memory that it is about, and the button that opened it. */
-  const BLOCK = ".item, details";
+  const BLOCK = ".item, details, .gone, .reader";
   /* That of a thing which is gone stands in a card of its own, under its name. */
   const blockOf = el => {
     const card = el.closest("section.card");
@@ -395,8 +395,10 @@
   };
   /* A project shows one thing that waits, and a draft that is edited keeps that place (`firstOf` in project.js): a new tab has another one there. */
   const FIRST = ".first-wait";
+  /* What Memories' reader shows stays while a word narrows the list to others: a new tab, which knows only the word, shows the first of those. */
+  const READER = ".reader", isNarrowedAway = () => !!document.querySelector(READER) && !document.querySelector(".list [aria-current]") && !!document.querySelector(".list [data-k=filter]")?.value.trim();
   const openForms = () => [...[...document.querySelectorAll("form.edit [data-k^='cancel '], form.edit [data-k^='keep ']")].map(el => el.dataset.k.replace(/^\S+ /, "")),
-    ...document.querySelector(`${FIRST} form.edit`) ? [FIRST] : []];
+    ...document.querySelector(`${FIRST} form.edit`) ? [FIRST] : [], ...isNarrowedAway() ? [READER] : []];
   /* An objective whose words are being changed stays where it is, also once another program ticked it. */
   const inHand = () => [...document.querySelectorAll(".objective form.edit")].map(el => squeeze(el.closest(".objective").querySelector("label span")?.textContent));
   /* It is drawn past the end of a list that is cut, where a new tab has it behind "Show all": the keys of those in hand, and which of them this tab cut away. */
@@ -419,16 +421,21 @@
     const again = location.hash.startsWith("#/project/") ? [...document.querySelectorAll(".objective:not(.done)")].filter(isMine) : [];
     const isAllTicked = el => el.matches("details") && !!el.querySelector(".objective") && [...el.querySelectorAll(".objective")].every(isTicked);
     for (const name of edited) {
-      if (name === FIRST) document.querySelectorAll(FIRST).forEach(el => aside.add(el));
+      if (name === FIRST || name === READER) document.querySelectorAll(name).forEach(el => aside.add(el));
       const [kind, id] = [name.split(" ")[0], name.replace(/^\S+ /, "")];
       for (const el of document.querySelectorAll("[data-k]")) {
         const key = el.dataset.k;
         if (kind === "add" && key === name) aside.add(el);
         if ((kind === "draft" || kind === "memory") && (key === `edit ${id}` || key === `fold ${name}` || key === `same edit ${id}` || key === `save ${name}` || key === `cancel ${name}` || key === `keep ${name}`)) aside.add(blockOf(el));
+        if (kind === "memory" && [`row memory ${id}`, `row new ${id}`].includes(key)) {  // its row says that it is being changed, and so does the reader once it is chosen
+          aside.add(el);
+          if (el.hasAttribute("aria-current")) aside.add(document.querySelector(READER));
+        }
       }
     }
     if (edited.some(name => name.startsWith("memory "))) {  // a memory in hand stays whatever the list is narrowed to, so that only the new tab has none
       [...document.querySelectorAll("#app p.muted")].filter(el => el.textContent === "No memory holds this text.").forEach(el => aside.add(el));
+      if (document.querySelector(".list [data-k=filter]")?.value.trim()) document.querySelectorAll(".list section > .head").forEach(el => aside.add(el));
     }
     for (const el of document.querySelectorAll(".objective")) if (behind.includes(el.querySelector("[data-k^='objective ']")?.dataset.k)) aside.add(el);
     for (const card of new Set([...aside].map(el => el.closest("section.card")).filter(Boolean))) {  // what is gone may leave a card that no new tab has
@@ -448,7 +455,7 @@
           if (el.matches("select")) state.push(`chosen ${el.value}`);
           if (el.matches("input[type=number], .hex")) state.push(`holds ${el.value}`);
           if (el.matches("img")) state.push(`picture ${el.alt}`);
-          for (const name of ["aria-pressed", "aria-checked", "aria-current"]) if (el.hasAttribute(name)) state.push(`${name.slice(5)} ${el.getAttribute(name)}`);
+          for (const name of ["aria-pressed", "aria-checked", "aria-current"]) if (el.hasAttribute(name) && !(edited.includes(READER) && el.closest(".list"))) state.push(`${name.slice(5)} ${el.getAttribute(name)}`);
           if (el.disabled || el.getAttribute("aria-disabled") === "true") state.push("disabled");
           if (again.length && own === "Next" && el.closest(".objective")) continue;
           if (own || state.length) (again.includes(el.closest(".objective")) ? last : lines).push([el.dataset.k ?? "", own, state.join(", "), sectionOf(el, root)]);
