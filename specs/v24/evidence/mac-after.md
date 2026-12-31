@@ -26,7 +26,20 @@ The issue holds names of tests and of a part, the version, the commit and links,
 
 ## Checks 5 and 6
 
-5 comes with the release (`times.md`). 6 is the user's: whether GitHub's mail about #241 arrived.
+5 was done with the release: `times.md`.
+
+**6 failed at first: no mail came about #241** (the owner, 2026-12-31). GitHub had told nobody. The owner's list of notifications had none about the issue: GitHub tells of an issue those who watch the repo, and nobody watches this one, or who are assigned or named, and nobody was.
+
+What the list has are failed runs that the owner had started, by a push or by hand. A failed run that a workflow's own token starts isn't there: the red trial run 52765750449 was one, and so is each run after a release, which only the thread that released would have read. A daily run that is red is told to whoever wrote its timetable, by GitHub's documentation; none has been red yet. A run that ends as `cancelled`, as with a lost Mac beside a red part, may be told to nobody: 52769381873, started by hand, isn't in the list.
+
+Since then the issue is assigned to the repo's owner as it is opened, which adds nothing to its text. Tried with the same token and rights as the report's own job, on a throwaway branch (`try/v24-assign`), with the runs of check 2:
+
+| The run it told of | What GitHub did |
+|---|---|
+| the red one, 52765750449 | [#246](https://github.com/Ralf090102/Erudition/issues/246) opened for the owner; in their notifications 20 seconds later (02:03:49 and 02:04:09 UTC), by the reason `assign` |
+| the green one after it, 52767858292 | the comment "Green again" and the issue closed; the same notification again, unread |
+
+**The mail about #246 arrived** (the owner, 2026-12-31), so check 6 holds with the cure.
 
 ## What the reviewer of #243 found
 
