@@ -99,7 +99,7 @@ env -u CLAUDE_CONFIG_DIR uv run pytest -q -n 0 tests/test_decisionline.py
 28 passed, 5 deselected
 ```
 
-A table of 24 written lines: both parts, one, none, brackets after the day, "Why:" twice, "Beat:" before "Why:", a day there isn't. `test_what_is_new_and_the_projects_page_say_the_same_of_each_decision` writes all 24 into a project's note, and into one beside it, and compares what `/api/memories` and `/api/decisions` say of each, by `id`.
+A table of 24 written lines (38 since the release's reviewer): both parts, one, none, brackets after the day, "Why:" twice, "Beat:" before "Why:", a day there isn't. `test_what_is_new_and_the_projects_page_say_the_same_of_each_decision` writes them all into a project's note, and into one beside it, and compares what `/api/memories` and `/api/decisions` say of each, by `id`.
 
 Two things differ from before on the project's page, since Home's reading was taken for both. A line whose day has no colon after it ("2026-03-08 one menu.") has a day and stands among the dated ones; it was given whole, at the end. A day that isn't one ("2026-02-31:") is no day; it was taken for one.
 
@@ -253,3 +253,24 @@ Runs: Memories' checks 58 ok, in two halves; those of the thread and the shell t
 - **No check saw a row that the keys choose half in sight.** `keys_choose_is_in_sight` goes down 24 rows and up again. Without the scrolling, and with one only for rows that are wholly out of sight: `('ArrowDown', 'Step 3 is done by hand.', 894.6, 953.7)` in a window of 900 px.
 
 Runs: 113 page checks with a word of this view, none failed.
+
+## The release
+
+On `release/0.29.0`, with 0.28.0 in it, on the Mac.
+
+**A fresh reviewer of the whole diff** said "ship with fixes". They broke thirteen things on purpose; eleven had a check that went red. Their findings:
+
+- **A page check was red on the release's code, the page was right:** `the_reader_stays_in_sight` set the room that the install's window takes by hand, and since 0.27.0 the window writes that itself. The check opens a real window now, also under the strip of another machine's page. Red with a reader that doesn't heed the window: `(None, 600, … 'height': 880 …)`.
+- **Days written in another way were no longer new on Home:** "2026-03-08. One menu.", "2026-03-08—One menu.", "2026-03-08) …", "2026-03-08/09: …" and "2026-03-08..2026-03-09: …" counted in 0.28.0 and didn't here, and "2026-03-08 - One menu." had the hyphen in its title. All have their day again, and what stands between the day and the words isn't part of the title. Fourteen lines more in the table, nine of them red before. What begins with a day and goes on as a name ("2026-03-08.md", "2026-03-08-ovens", "2026-03-08's menu") is no dated decision, on purpose.
+- **The word in brackets after the day was gone from the project's page:** "2026-03-08 (user): …" stood there whole in 0.28.0, and without "(user)" here. It stands in the muted line under the decision now, and beside the day in 0.30.0's page.
+- In the backlog: the rail's "Memories" leaves the word in the field behind, and `untell` in the wide form has no check of its own.
+
+**All page checks**, in two parts side by side: 728 checks, 2 failed.
+
+- `the_reader_stays_in_sight`, as the reviewer said (above).
+- `another_machines_page_opens_and_back`: a word that is typed in the field, or a row that is chosen, was lost on the way back when the tab went to another machine's page within 0.3 seconds. What was chosen is written into the address a moment after the last move, or at once by a press on a link, and a machine in the rail is a button. It counts as a link now. The check types and presses in one step of the page: red without the cure, `a word that was typed right before the tab left`. A page that a person loads anew within those 0.3 seconds still begins without the last choice.
+
+**Two tests that `Daily Mac` found red on 0.27.1**, both by a Mac that had too much to do, and neither by a fault of Erudition's:
+
+- `test_a_server_that_crashed_was_not_running`: the test went on once what had started the server was gone, and the server itself could still answer. `kill` waits for the server's own end now. With a kill that takes hold half a second later: two tests red before, none now. In 0.28.0 already.
+- `test_a_server_stays_while_other_machines_may_open_its_page`: a server that ends one second after its last use had to hear the switch within that second (in use it's eight hours). The switch is on before that server begins now. With a second and a half before the press: red before, passed now; three seeds of `stalls` pass.

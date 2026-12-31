@@ -275,7 +275,7 @@ function decisions(path, given) {
   return h("section", {class: "fact", "aria-label": "Decisions"}, head("Decisions", toggle),
     list.length ? h("ol", {class: "decisions"}, list.map(item => h("li", {},
       h("p", {}, plain(item.decision ?? item.line)),
-      item.why || item.beat ? h("p", {class: "small muted"}, [item.why, item.beat ? `Beat: ${item.beat}` : null].filter(Boolean).map(plain).join(" ")) : null)))
+      item.aside || item.why || item.beat ? h("p", {class: "small muted"}, [item.aside ? `(${item.aside})` : null, item.why, item.beat ? `Beat: ${item.beat}` : null].filter(Boolean).map(plain).join(" ")) : null)))
       : muted("None recorded yet."),
     error ? unread("decisions", error) : null);
 }
