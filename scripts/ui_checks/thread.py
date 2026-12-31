@@ -2466,8 +2466,9 @@ def check_the_subagents_rows_at_every_width(site: Callable[..., Site], shots: Pa
                     .filter(el => el.getBoundingClientRect().right > right || el.scrollWidth > el.clientWidth + 1).map(el => el.textContent); }""")
             assert cut == [] and page.locator(".how .own").count() == 10, (width, cut)
             if width >= 760:
-                panel, story, side = (page.locator(f".sheet > {at}").bounding_box() for at in (".thread-panel", "#story", ".thread-side"))
-                gaps = [below["y"] - above["y"] - above["height"] for above, below in ((panel, story), (story, side))]
+                panel, story, side = page.evaluate("""() => ['.thread-panel', '#story', '.thread-side'].map(at => {
+                    const {top, bottom} = document.querySelector(`.sheet > ${at}`).getBoundingClientRect(); return [top, bottom]; })""")
+                gaps = [below[0] - above[1] for above, below in ((panel, story), (story, side))]
                 assert max(gaps) < 60, f"a long tree pushes the panel, the story and the project apart: {gaps} at {width}"
             page.screenshot(path=shots / f"subagents-{scheme}-{width}.png", full_page=True)
         s.close()
@@ -2926,6 +2927,10 @@ def check_the_right_column_stays_in_sight(site: Callable[..., Site], shots: Path
         opens(page, name)
     assert page.locator("#fills .twisty[aria-expanded=true]").count() >= 5
     stands("unfolded")
+    page.emulate_media(media="print")
+    now = places(page)
+    assert not now["scrolls"] and now["last"]["bottom"] <= now["story"]["bottom"], ("what is printed is cut", now)
+    page.emulate_media(media="screen")
     page.evaluate("document.documentElement.style.setProperty('--foot', '320px')")
     stands("with something at the foot", 320)
     page.evaluate("document.documentElement.style.removeProperty('--foot')")

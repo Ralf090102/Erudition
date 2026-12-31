@@ -43,6 +43,9 @@
 .beside.stays { max-height: calc(100vh - var(--strip, 0px) - var(--gone, 0px) - var(--foot, 0px) - 32px + 2 * var(--ring)); }
 /* At the page's end it reaches past the story, beside the foot of the page. */
 .beside.stays:not(:last-child) { margin-bottom: -50vh; }
+@media print {
+  .beside.stays { position: static; max-height: none; overflow: visible; }
+}
 .spread:has(.beside + #story) > footer { margin-right: calc(clamp(420px, 36%, 600px) + var(--spacing-gutter)); }
 
 /* The story's end: the way to its routine commands, and what became of asking. */

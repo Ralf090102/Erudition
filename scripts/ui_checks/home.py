@@ -908,11 +908,12 @@ def check_today_s_lines_have_the_rows_width_beside_their_dot(site: Callable[...,
         s = stubbed(site, [], change)
         for width in WIDTHS:
             s.page.set_viewport_size({"width": width, "height": 900})
-            for line in s.page.locator("#today .timeline > li").all():
-                dot = line.evaluate("li => parseFloat(getComputedStyle(li, '::before').left) + li.getBoundingClientRect().left + 9")
-                text, whole = line.locator(":scope > div").bounding_box(), line.bounding_box()
-                assert text and whole and text["x"] >= dot and text["x"] + text["width"] >= whole["x"] + whole["width"] - 1, \
-                    (width, line.inner_text())
+            lines = s.page.evaluate("""() => [...document.querySelectorAll('#today .timeline > li')].map(li => {
+                const row = li.getBoundingClientRect(), text = li.querySelector(':scope > div').getBoundingClientRect();
+                return [li.innerText, parseFloat(getComputedStyle(li, '::before').left) + row.left + 9, text.left, text.right, row.right]; })""")
+            assert lines
+            for said, dot, left, right, end in lines:
+                assert left >= dot and right >= end - 1, (width, said, dot, left, right, end)
         s.close()
 
 

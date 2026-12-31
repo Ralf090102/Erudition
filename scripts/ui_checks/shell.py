@@ -1451,21 +1451,28 @@ def check_the_room_says_which_form_is_drawn(site: Callable[..., Site]) -> None:
     for room, is_wide in ((400, False), (1048, False), (1099, False), (1100, True), (1616, True)):
         with_room(page, room)
         assert page.evaluate(asks) is is_wide, room
-    page.evaluate("new MutationObserver(all => { window.drawn += all.length; }).observe(document.getElementById('app'), {attributeFilter: ['aria-busy']})")
+    page.evaluate("""() => { const app = document.getElementById('app'), set = app.setAttribute.bind(app);
+        app.setAttribute = (name, value) => { if (name === 'aria-busy' && new Error().stack.includes('/room.js')) window.drawn += 1; set(name, value); }; }""")
 
-    def drawn_at(room: int, asked: bool = True) -> int:
+    def drawn_at(room: int, asked: bool = True, crosses: bool = False) -> int:
         page.evaluate(asks) if asked else None
         page.evaluate("window.drawn = 0")
         with_room(page, room)
+        if crosses:
+            soon(page, lambda: page.evaluate("drawn") > 0)
         page.wait_for_timeout(100)
         return page.evaluate("drawn")
 
     assert [drawn_at(room) for room in (1300, 1101, 1100)] == [0, 0, 0], "drawn without a crossing"
-    assert drawn_at(1099) == 1 and drawn_at(1000) == 0 and drawn_at(1100) == 1 and drawn_at(1500) == 0
+    times = [drawn_at(1099, crosses=True), drawn_at(1000), drawn_at(1100, crosses=True), drawn_at(1500)]
+    assert times == [1, 0, 1, 0], times
     page.evaluate(asks)
     go(page, "#/health")
     page.wait_for_timeout(300)
     assert drawn_at(1000, asked=False) == 0 and drawn_at(1200, asked=False) == 0, "a view that has one form is drawn anew"
+    page.evaluate(asks)
+    times = [drawn_at(1000, asked=False, crosses=True), drawn_at(900, asked=False), drawn_at(1200, asked=False)]
+    assert times == [1, 0, 0], f"a view that asked once and not again: {times}"
 
 
 # --- the drawing every view shares: ridge.js -------------------------------------
