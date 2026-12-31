@@ -13,7 +13,9 @@ the button is pressed there, and the real `erudition upgrade` runs.
 Three clocks look at it, and none knows of the others: a process of its own
 that knows no line of Erudition's (`MARKS`), the record beside the versions as
 that same process finds it, and the page, which says what its window shows
-whenever that changes.
+whenever that changes. What they say is held to the ticket: record and marks
+agree within a second, and the window is 2.5 s behind the record at most while
+a server answers. Beside other work both can fail for the machine's sake.
 
   press     an install by the button, `--rounds` times, each in a fresh home
   back      the same, and then "Go back"
@@ -60,7 +62,7 @@ from test_doctor_json import a_claude, what_bootstrap_takes  # noqa: E402
 from test_pins import PROVENANCE_ANSWER, RELEASE_ANSWER  # noqa: E402
 
 BEFORE, AFTER, BROKEN = "0.90.1", "0.90.2", "0.90.3"
-STEPS = {"published": "Publisher checked", "fetched": "Downloaded", "installed": "Installed beside", "checked": "Checked that it works",
+STEPS = {"published": "Publisher checked", "fetched": "Downloaded", "installed": "Installed", "checked": "Checked that it works",
          "in use": "In use", "page": "Page restarted", "tidied": "Tidied up"}
 LATE_AT_MOST, MARKS_AGREE = 2.5, 1.0
 
@@ -155,12 +157,14 @@ there.put_launcher(Path(program))
 access.write_lock(Path(vault), load_manifest(Path(vault)).access)
 """
 
-WATCHES_THE_WINDOW = """
+WATCHES_THE_PAGE = """
 (() => {
   let last = null;
   const look = () => {
-    const place = document.querySelector(%s), said = place ? place.innerText : null;
-    if (said !== last) { last = said; window.windowSays(Date.now() / 1000, said); }
+    const el = document.querySelector("#steps"), isOpen = !!el && !el.hidden;
+    const said = JSON.stringify({title: isOpen ? el.querySelector("h2").textContent : null, message: document.querySelector("#toasts")?.innerText.trim() || null,
+      steps: isOpen ? [...el.querySelectorAll("li")].map(one => [one.children[1].firstChild.textContent, one.className]) : []});
+    if (said !== last) { last = said; window.pageSays(Date.now() / 1000, said); }
   };
   addEventListener("DOMContentLoaded", () => {
     new MutationObserver(look).observe(document.documentElement, {childList: true, subtree: true, characterData: true, attributes: true});
@@ -168,7 +172,6 @@ WATCHES_THE_WINDOW = """
   });
 })();
 """
-WINDOW = "#install"
 
 
 def built(version: str, into: Path, breaks: bool = False) -> bytes:
@@ -384,15 +387,16 @@ def until(holds: Callable[[], object], within: float, page: Page | None = None) 
         page.wait_for_timeout(50) if page else time.sleep(0.05)
 
 
-Told = list[tuple[float, str | None]]
+Told = list[tuple[float, dict[str, Any]]]
 
 
 def opened(browser: Browser, machine: Machine) -> tuple[Page, Told]:
-    """The page, and what its window says from now on, each with its time."""
-    page, told = browser.new_page(viewport={"width": 1280, "height": 900}), Told()
+    """The page, and what its window and its messages say from now on, each
+    with its time."""
+    page, told = browser.new_page(viewport={"width": 1280, "height": 900}), list[tuple[float, dict[str, Any]]]()
     page.set_default_timeout(8000)
-    page.expose_function("windowSays", lambda at, said: told.append((at, said)))
-    page.add_init_script(WATCHES_THE_WINDOW % json.dumps(WINDOW))
+    page.expose_function("pageSays", lambda at, said: told.append((at, json.loads(said))))
+    page.add_init_script(WATCHES_THE_PAGE)
     page.goto(machine.link())
     page.locator('[data-k^="install "]').first.wait_for()
     return page, told
@@ -407,14 +411,24 @@ def pressed(page: Page, version: str) -> float:
     return at
 
 
-def ticked(said: str | None, key: str) -> bool:
-    """Whether the window shows this step as finished."""
-    line = next((line for line in (said or "").splitlines() if STEPS[key] in line), None)
-    return line is not None
+def ticked(told: Told, begun: float) -> dict[str, float]:
+    """When the window first showed each step as done."""
+    first: dict[str, float] = {}
+    for at, said in told:
+        for name, state in said["steps"] if at >= begun else ():
+            key = next(key for key, words in STEPS.items() if name.startswith(words) or state != "done")
+            if state == "done":
+                first.setdefault(key, at)
+    return first
 
 
-def shown(told: Told, begun: float) -> dict[str, float]:
-    return {key: next(at for at, said in told if at >= begun and ticked(said, key)) for key in STEPS if any(at >= begun and ticked(said, key) for at, said in told)}
+def late(marks: dict[str, float], record: dict[str, float], window: dict[str, float]) -> dict[str, float]:
+    """How long after the record the window ticked a step. The time in which
+    no server answered doesn't count: nobody could tell the page then."""
+    def could_be_told(at: float) -> float:
+        return marks["page"] if "page" in marks and marks.get("away", at + 1) <= at <= marks["page"] else at
+
+    return {key: at - could_be_told(record[key]) for key, at in window.items() if key in record}
 
 
 def table(begun: float, columns: dict[str, dict[str, float]], keys: list[str]) -> str:
@@ -484,26 +498,47 @@ def one_round(what: str, machine: Machine, browser: Browser, shots: Path | None,
 
 def installs(what: str, machine: Machine, page: Page, told: Told, to: str, shots: Path | None, number: int) -> None:
     """The button for `to` is pressed, on Home or else in Health, and what
-    came of it is said."""
+    came of it is said and held to the ticket."""
     if page.locator(f'[data-k^="install {to} "]').count() == 0:
         page.locator("nav").get_by_text("Health", exact=True).first.click()
+    has_window, fails = page.locator("#steps").count() == 1, what == "breaks"
     with machine.watched(to) as out:
         begun = pressed(page, to)
         if shots:
             shots.mkdir(parents=True, exist_ok=True)
-            page.wait_for_timeout(1500)
+            page.wait_for_timeout(1200)
             page.screenshot(path=shots / f"{what}-{number}-during.png")
         until(lambda: "over" in marks_of(out, "mark"), 60, page)
-        page.wait_for_timeout(3500)
+        over = time.time()
+        page.wait_for_timeout(3000)
+        if shots:
+            page.screenshot(path=shots / f"{what}-{number}-after.png")
+        if has_window and not fails:
+            until(lambda: told[-1][1]["title"] is None, 15, page)
         marks, record = marks_of(out, "mark"), marks_of(out, "record")
+    window = ticked(told, begun)
+    titles = [title for title in dict.fromkeys(said["title"] for at, said in told if at >= begun) if title]
+    stood = next((said["message"] for at, said in reversed(told) if at < begun), None)
+    messages = [said for said in dict.fromkeys(said["message"] for at, said in told if at >= begun) if said and said != stood]
     state = json.loads((machine.versions / "state.json").read_text(encoding="utf-8"))
-    if page.locator('[data-k^="update "]').count() == 0:
-        page.locator("nav").get_by_text("Health", exact=True).first.click()
-    line = page.locator('[data-k^="update "]').first.inner_text()
-    print(f"\n{what}, {number + 1}: {machine.in_use()} in use, the launcher runs {machine.runs()}, the run ended as {state['result']!r}, the page says {line!r}")
-    print(table(begun, {"mark": marks, "record": record, "window": shown(told, begun)}, ["listed", *STEPS, "away"]), flush=True)
-    if shots:
-        page.screenshot(path=shots / f"{what}-{number}-after.png")
+    behind = late(marks, record, window)
+    print(f"\n{what}, {number + 1}: {machine.in_use()} in use, the launcher runs {machine.runs()}, the run ended as {state['result']!r}")
+    print(table(begun, {"mark": marks, "record": record, "window": window}, ["listed", *STEPS, "away"]))
+    print(f"window's titles: {titles}; messages: {messages}")
+    if window:
+        closed = "" if fails else f"; the window closed {told[-1][0] - over:.1f} s after the run's end"
+        print(f"behind the record by {', '.join(f'{key} {seconds:.2f}' for key, seconds in behind.items())}{closed}", flush=True)
+    assert machine.runs() == machine.in_use() == (BEFORE if fails else to)
+    for key in STEPS.keys() & marks.keys() & record.keys():
+        assert abs(marks[key] - record[key]) <= MARKS_AGREE, (key, marks[key] - record[key])
+    assert all(-0.05 <= seconds <= LATE_AT_MOST for seconds in behind.values()), behind
+    if page.locator("#steps").count() == 0:
+        assert messages[-1] == f"Erudition {to} is in use now.", messages
+        assert len(messages) == (1 if has_window else 2), messages
+    elif has_window:
+        assert messages == [], messages
+        assert titles[-1] == (f"{to} wasn't installed" if fails else f"{to} is in use"), titles
+        assert set(window) == set(record), (window, record)
 
 
 if __name__ == "__main__":
