@@ -28,15 +28,17 @@ INSTALL, BACK = list(SECONDS), ["checked", "in use", "page", "tidied"]
 """The steps that `steps.json` has, by the version that wrote it (tests/test_installsteps.py says what the real command writes)."""
 
 STAND_IN = '''\
-"""Stands in for `erudition upgrade`; `plan.json` says what it comes to."""
+"""Stands in for `erudition upgrade`; `plan.json` says what it comes to. Its
+steps are written down by the code that does it for the command."""
 import json, os, sys, time
 from pathlib import Path
 
 sys.modules.pop("erudition", None)
 sys.path[:0] = {path!r}
+from erudition.installsteps import Steps
 from erudition.versions import WORDS, State, Versions
 
-home, args = Path({home!r}), sys.argv[1:]
+home, args, steps = Path({home!r}), sys.argv[1:], Steps(lambda name: None)
 plan = json.loads((home / "plan.json").read_text(encoding="utf-8"))
 sys.stdout.reconfigure(encoding="utf-8")
 with open(home / "runs.jsonl", "a", encoding="utf-8") as log:
@@ -52,6 +54,11 @@ def wait_for(name):
         time.sleep(0.02)
 
 
+def tell(state):
+    steps.tells(state)
+    here.tell(state)
+
+
 wait_for("begin")
 if plan["refuses"]:
     sys.exit(print("❌ upgrade: " + plan["refuses"]) or 1)
@@ -60,17 +67,27 @@ with here.locked():
     was, before = here.current(), here.state()
     to = before.previous if back else args[args.index("--to") + 1]
     begun = State("installing", was, to, previous=was if back else before and before.previous)
-    here.tell(begun)
+    steps.begin(here, begun)
+    tell(begun)
+    if not back:
+        steps.step("swept")
+        steps.step("fetched")
     wait_for("install")
     if plan["check"]:
-        here.tell(begun.failed(plan["check"]))
+        tell(begun.failed(plan["check"]))
         what = "isn't in use again" if back else "wasn't installed"
         sys.exit(print(f"❌ upgrade: {{to}} {{what}}: {{WORDS[plan['check']]}} ({{plan['why']}}); {{was}} is still in use") or 1)
     if not here.folder(to).exists():
         {make}
+    if not back:
+        steps.step("compared")
+    steps.step("checked")
     here.switch(to)
+    steps.step("launcher")
     wait_for("page")
-    here.tell(begun.done(was))
+    steps.step("page started")
+    tell(begun.done(was))
+steps.step("ended")
 print("✅ upgrade: " + to + " installed")
 '''
 _MAKE = '''\

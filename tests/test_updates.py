@@ -962,6 +962,53 @@ def test_an_erudition_that_the_page_cannot_update_has_no_install_to_show(machine
     assert told(machine) == NOTHING
 
 
+def installed(tab: Page) -> dict:
+    status, said = tab.ask("/api/install")
+    assert status == 200, said
+    return said
+
+
+def done(said: dict) -> list[str]:
+    return [step["key"] for step in said["steps"] if step["done"]]
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_a_click_is_followed_from_step_to_step(machine, tab, account):
+    """By the page that began it and by a server that began in the middle of
+    it, as the old one is gone once the new version's page starts."""
+    machine.pins(NEXT)
+    machine.says()
+    machine.upgrades(waits=("begin", "install", "page"))
+    page = tab(account)
+    assert installed(page) == NOTHING
+    assert page.ask("/api/upgrade", {"to": NEXT})[0] == 200
+    said = installed(page)
+    assert {**said, "at": None} == {**NOTHING, "state": "installing", "to": NEXT, "from": NOW, "steps": steps(update_world.INSTALL, 0)}
+    machine.go("begin")
+    until(lambda: done(installed(page)) == ["published", "fetched"])
+    machine.go("install")
+    until(lambda: done(installed(page)) == ["published", "fetched", "installed", "checked", "in use"])
+    assert installed(tab(account)) == installed(page) and installed(page)["state"] == "installing"
+    machine.go("page")
+    until(lambda: installed(page)["state"] == "done")
+    until(lambda: all(step["seconds"] is not None for step in installed(page)["steps"]))
+    assert done(installed(page)) == update_world.INSTALL and installed(page) == installed(tab(account))
+
+
+def test_an_account_that_left_during_an_install_hears_no_more_of_it(machine, tab):
+    machine.pins(NEXT)
+    machine.upgrades(waits=("begin",))
+    page, own = tab("acme"), tab()
+    assert page.ask("/api/upgrade", {"to": NEXT})[0] == 200
+    assert installed(page)["state"] == "installing"
+    approved_without_acme(machine.vault)
+    status, said = page.ask("/api/install")
+    assert (status, said["reason"]) == (403, "access") and NEXT not in json.dumps(said)
+    assert installed(own)["state"] == "installing"
+    machine.go("begin")
+    until(lambda: installed(own)["state"] == "done")
+
+
 # --- doctor keeps out of an install (v25/02) --------------------------------
 
 
@@ -1235,6 +1282,19 @@ def test_every_file_the_row_is_built_from_makes_home_old(refused, account):
         page.close()
 
 
+@pytest.mark.parametrize("account", ["personal", "acme"])
+@pytest.mark.parametrize("build", [a_click_at_work, one_that_failed, a_click_that_refused_after_one_that_failed])
+def test_every_file_the_document_is_built_from_makes_it_old(machine, build, account):
+    """One of an install that worked is looked at in tests/test_changes.py."""
+    machine.pins(NEXT)
+    build(machine)
+    page = Tab(account)
+    try:
+        assert unnamed(page, "install", machine.vault) == []
+    finally:
+        page.close()
+
+
 def test_a_run_that_never_ends_is_no_longer_said_after_an_hour(machine, monkeypatch):
     """By the clock alone: no file changes, and the tab is told."""
     machine.pins(NEXT)
@@ -1242,13 +1302,14 @@ def test_a_run_that_never_ends_is_no_longer_said_after_an_hour(machine, monkeypa
     try:
         note = {"pid": os.getpid(), "began": updates.process_began(os.getpid()), "to": NEXT, "at": changes._now().isoformat(), "before": None}
         ui_world.write(machine.vault, ".erudition/upgrade-run.json", json.dumps(note))
-        page.tags("home")
+        page.tags("home", "install")
         ui_world.let_the_clock_tick()
-        first = page.tags("home")
+        first = page.tags("home", "install")
         clock.passes(minutes=50)
-        assert (page.tags("home"), row_of(page)["state"]) == (first, "installing")
+        assert (page.tags("home", "install"), row_of(page)["state"], installed(page)["state"]) == (first, "installing", "installing")
         clock.passes(minutes=11)
-        assert page.tags("home") != first and row_of(page)["state"] == "failed"
+        then = page.tags("home", "install")
+        assert not then.items() & first.items() and row_of(page)["state"] == installed(page)["state"] == "failed"
     finally:
         page.close()
 
@@ -1258,8 +1319,8 @@ def test_going_back_that_failed_leaves_the_row_by_the_clock(machine, monkeypatch
     clock, page = Clock(monkeypatch), Tab()
     try:
         machine.says(result="failed", was=NOW, to=OLD, previous=OLD, check="server", at=changes._now().isoformat(timespec="seconds"))
-        assert row_of(page)["state"] == "not back"
+        assert row_of(page)["state"] == installed(page)["state"] == "not back"
         clock.passes(hours=25)
-        assert row_of(page)["state"] == "level"
+        assert (row_of(page)["state"], installed(page)["state"]) == ("level", "none")
     finally:
         page.close()

@@ -112,6 +112,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 if TYPE_CHECKING:
+    from erudition import access
     from erudition.installsteps import Steps
     from erudition.pins import Pin, Wheel
     from erudition.versions import Check, Failed, OnThePath, State, Versions
@@ -823,7 +824,7 @@ def _report_background_run(paths: ToolPaths, vault: Path | None) -> None:
         status, _, text = rest.partition(" ")
         print(f"{'✅' if status == 'ok' else '❌'} upgrade: background run at {stamp}: {text}")
         if status == "ok":
-            for account in _accounts(vault):
+            for account in accounts(vault):
                 print(f"↷ upgrade: to do: {_its_doctor_says('it', account)}")
     try:
         os.replace(paths.log, paths.seen)
@@ -860,14 +861,15 @@ def _leftover_held(paths: ToolPaths, host: Host, windows: bool) -> bool | None:
     return windows and host.in_use(paths.prev)
 
 
-def _scoped_accounts(vault: Path | None) -> list[str]:
-    """The non-personal accounts whose config folder exists on this host."""
+def _scoped_accounts(vault: Path | None, table: access.AccessTable | access.LockProblem | None = None) -> list[str]:
+    """The non-personal accounts whose config folder exists on this host, by
+    the vault's lock: the `table`, for one who has read it."""
     if vault is None:
         return []
     from erudition import access
     from erudition.manifest import host_key
 
-    table = access.load_lock(vault)
+    table = table or access.load_lock(vault)
     if not isinstance(table, access.AccessTable):
         return []
     host = host_key()
@@ -875,9 +877,9 @@ def _scoped_accounts(vault: Path | None) -> list[str]:
     return [a for a, folder in folders.items() if a != access.PERSONAL and folder is not None and folder.is_dir()]
 
 
-def _accounts(vault: Path | None) -> list[str | None]:
+def accounts(vault: Path | None, table: access.AccessTable | access.LockProblem | None = None) -> list[str | None]:
     """The accounts on this host as `--scope` names them: None for the personal one."""
-    return [None, *_scoped_accounts(vault)]
+    return [None, *_scoped_accounts(vault, table)]
 
 
 def _for(command: str, account: str | None) -> str:
@@ -897,17 +899,17 @@ class Left(NamedTuple):
     command: str
 
 
-def left_to_do(version: str, vault: Path | None) -> list[Left]:
+def left_to_do(version: str, vault: Path | None, those: Sequence[str | None] | None = None) -> list[Left]:
     """What the person has to do in each account now that this version is in
     use, by what its own doctor found when it was checked: `erudition
     bootstrap` where a check names it, and what else fails there. Without such
     a result, to ask that doctor. What it says of the version is left out: the
-    upgrade says that itself."""
+    upgrade says that itself. `those`: the accounts, for one who has them."""
     from erudition import access, doctor
     from erudition.manifest import host_key
 
     left = []
-    for account in _accounts(vault):
+    for account in accounts(vault) if those is None else those:
         ask, mend = _for("doctor", account), _for("bootstrap", account)
         found = doctor.read_cached(vault, host_key(), account or access.PERSONAL) if vault is not None else "missing"
         if not isinstance(found, dict) or found.get("erudition") != version:

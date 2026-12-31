@@ -485,10 +485,12 @@ def _left(vault: Path, version: str, account: str, sources: Sources) -> list[dic
     in use found. The owner is told of each account, another one of itself."""
     from erudition import upgrade
 
-    for one in sources.value("accounts here", lambda: tuple(upgrade._accounts(vault))):
+    lock = sources.lock
+    here = sources.value("accounts here", lambda: tuple(upgrade.accounts(vault, lock)))
+    for one in here:
         sources.file(doctor.cache_path(vault, one or access.PERSONAL))
     to_do: dict[str, list[dict[str, str]]] = {}
-    for left in upgrade.left_to_do(version, vault):
+    for left in upgrade.left_to_do(version, vault, here):
         to_do.setdefault(left.account or access.PERSONAL, []).append({"line": left.line, "command": left.command})
     return [{"account": name, "to_do": those} for name, those in to_do.items() if account in (access.PERSONAL, name)]
 

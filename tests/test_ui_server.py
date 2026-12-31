@@ -39,6 +39,7 @@ import erudition
 import pace
 import page_world
 import ui_world
+import update_world
 from erudition import accesspage, doctor, door, home, logline, tailscale, ui, updates
 from erudition.access import write_lock
 from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
@@ -340,7 +341,7 @@ def test_the_pages_files_need_no_login(start, path):
 @pytest.mark.parametrize("headers", [{}, {"X_Erudition_Key": "wrong"}, {"Cookie": "erudition_{port}={key}"}])
 @pytest.mark.parametrize("method, path", [
     ("GET", "/api/home"), ("GET", "/api/nothing"), ("POST", "/api/refresh"), ("POST", "/api/drafts"),
-    ("POST", "/api/ping"), ("POST", "/api/bye"), ("POST", "/api/look"), ("POST", "/api/settings")])
+    ("POST", "/api/ping"), ("POST", "/api/bye"), ("POST", "/api/look"), ("POST", "/api/settings"), ("GET", "/api/install"), ("POST", "/api/upgrade")])
 def test_the_vaults_answers_need_this_tabs_key(start, method, path, headers):
     server = start().login()
     headers = {"X_Erudition_Key": None} | {name: value.format(port=server.port, key=server.key) for name, value in headers.items()}
@@ -1864,6 +1865,25 @@ def test_what_is_done_at_the_machine_itself_is_refused_at_the_door(open_door):
             assert status == 403 and "Do this at my-laptop." in text, path
             assert not path.startswith("/api/") or json.loads(text)["reason"] == "elsewhere", path
         assert tab.ask("GET", path)[0] == 403, path
+
+
+def test_an_install_is_shown_at_the_door_and_begun_at_the_machine_alone(open_door, vault, tmp_path, monkeypatch):
+    """As its steps are what another machine's page can say while it waits."""
+    machine = update_world.Machine(tmp_path, vault)
+    monkeypatch.setattr(sys, "prefix", str(machine.prefix))
+    machine.pins(update_world.NEXT)
+    machine.clicked(update_world.NEXT)
+    for account in ("personal", "acme"):
+        there, here = open_door.tab(account), open_door.tab_here(account)
+        status, text = there.ask("GET", "/api/install")
+        assert (status, json.loads(text)["state"], json.loads(text)["to"]) == (200, "installing", update_world.NEXT)
+        assert here.ask("GET", "/api/install") == (status, text)
+        status, text = there.ask("POST", "/api/upgrade", {"to": update_world.NEXT})
+        assert (status, json.loads(text)["reason"]) == (403, "elsewhere")
+        for tab in (there, here):
+            for method, path in (("GET", "/api/install"), ("POST", "/api/upgrade")):
+                status, text = tab.ask(method, path, key="nobody's")
+                assert status == 403 and update_world.NEXT not in text
 
 
 def test_a_sync_that_pushes_access_files_is_asked_at_the_machine_itself(open_door):

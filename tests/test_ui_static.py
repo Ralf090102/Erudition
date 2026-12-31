@@ -190,6 +190,15 @@ def test_a_new_route_is_a_change_or_a_look():
     assert sorted(changes ^ asked - LOOKED_AT) == [] and not changes & LOOKED_AT
 
 
+def test_a_page_asks_for_all_that_a_view_follows_in_one_question():
+    """What the view names beside what every view follows, and the last
+    install, which one more of them may follow (v25/02)."""
+    named = {path.name: set(re.findall(r"\{name: ([^,]+), held:", path.read_text(encoding="utf-8"))) for path in FOLDER.glob("*.js")}
+    everywhere = named.pop("rail.js") | named.pop("settings.js") | {'"install"'}
+    assert everywhere >= {'"home"', '"look"'} and named["thread.js"] and named["memories.js"] == {'"memories"', '"memory-tidy"'}
+    assert {file: len(topics | everywhere) for file, topics in named.items() if len(topics | everywhere) > ui.TOPICS_A_QUESTION} == {}
+
+
 def test_no_script_exports_what_nothing_uses():
     """A part of a view that moved to another script leaves nothing behind
     (`log.js` kept Home's old story for two releases)."""
