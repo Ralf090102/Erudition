@@ -28,7 +28,7 @@ The owner's sessions in the vault itself are too few to compare (rule 4 of the t
 
 ## The day of the install
 
-**The Mac, 2026-12-30.** 0.26.1 was installed by the page's button in the evening. The PC follows on 2026-12-31.
+**The Mac, 2026-12-30.** 0.26.1 was installed by the page's button in the evening. The PC follows [below](#the-pc-2026-12-31-with-0262).
 
 - `erudition --version` says 0.26.1. Doctor fails nothing for either account: 13 checks are fine for the owner, 11 for the work account, whose one warning (the vault's own hooks) was there before.
 - A new session of the work account started and ran its commands. `python3 -c "import erudition.access_plan"` was refused.
@@ -77,3 +77,21 @@ It was `visible` before and after each of them, and the events are trusted ones.
 What it doesn't cover: a page that is loaded anew still counts as touched for five minutes, and so does one that a person moves the pointer over in passing.
 
 **What else changes with it:** a tab on Home or the Log counted as visited at each of those events, so lines lost their "new" with nobody there. That ends. In return a Home that stays open in T3 Code counts a visit only when it is opened, loaded or refreshed, and its lines stay "new" for longer. All of this was measured with tabs that were never shown: what T3 Code says to a tab when a person opens its thread isn't known.
+
+### The PC, 2026-12-31, with 0.26.2
+
+Installed by the page's button in the morning. Measured between 10:31 and 10:35 (UTC+8), 1 to 23% busy, one account after the other.
+
+- `erudition --version` says 0.26.2. Doctor fails nothing for either account: 13 checks are fine for the owner, 11 for the work account, with the one warning that was there before.
+- A new session of the work account started and ran its commands. `python -c "import erudition.access_plan"` was refused. No hook named an error in either session.
+- No page server ran, as on the day before the update, so there is no number for it.
+
+The two frequent hooks (`--run`, medians of 25, two runs that count for each account):
+
+| | Work account | The owner's |
+|---|---|---|
+| a bare start of Python | 49, 48 ms | 49, 48 ms |
+| `git-guard` | 173, 169 ms; 3.5 starts (4.9 before) | 170, 164 ms; 3.5 and 3.4 (4.9 before) |
+| `prompt` | 261, 253 ms; 5.3 and 5.2 (9.2 before) | 238, 233 ms; 4.9 (8.9 before) |
+
+The guard takes 67 to 71% of what it took: over the plan's 63, within the 72 that the owner accepted on 2026-12-29. `prompt` takes 52 to 58%, with 55 as the target: the owner's account meets it, the work account's stands at its edge. On a built vault 11 had measured 65 and 43% there.
