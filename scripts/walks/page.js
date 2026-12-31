@@ -591,6 +591,8 @@
     /* The server is gone, and with it what it hadn't answered. */
     cut() { cuts.forEach(end => end()); cuts.clear(); },
     hide(set) { hidden = set; document.dispatchEvent(new Event("visibilitychange")); },
+    /* A person went to another tab and is back: a page that was visible all along takes the event for nothing. */
+    comesBack() { this.hide(true); this.hide(false); },
     secrets(source) { if (source !== hides) told = false; hides = source; secrets = source ? new RegExp(source, "g") : null; keep(); },
     held: () => secrets ? holds(secrets) : [],
     folds, click(k) { const el = [...document.querySelectorAll("[data-k]")].find(el => el.dataset.k === k && isDrawn(el)); el?.click(); return !!el; },
