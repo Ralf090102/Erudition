@@ -41,6 +41,10 @@ Both are ok on this page.
 
 `nothing_about_the_server_stays_once_it_is_back`: ok. After 5 seconds, twice after 60 with a moment's answer between them (the 90 seconds count from that again), after 120 in the same version and after 120 in the new one. Within 7 seconds the bar is gone or the page has loaded anew, and neither "doesn't answer" nor "hasn't come back" stands on it.
 
+What was to be said at the end of the 90 seconds isn't said once the server is back: the page's clock goes past that moment and the bar stays empty.
+
+`a_page_that_a_text_holds_blames_no_install_that_is_over`: ok. The critic's find: a page of the old version that a typed text holds still awaits the end of its install, so a later silence of the new server was laid on that install ("Erudition hasn't come back since the install of 0.23.0 began"), though it had come back. The install is a reason only until the new version's server has answered.
+
 ## 4. "has stopped"
 
 ```
@@ -60,6 +64,8 @@ A machine that "has stopped reporting" gets that sentence from `erudition/home.p
 | the window | its line stays after 90 seconds | never happened |
 | once it is back | the bar keeps its words | never happened |
 | another machine | the way back is left out | never happened |
+| once it is back, the moment of the turn | the timer turns the words whether the server is back or not | the bar said "Installing 0.23.0. …" |
+| a page that a text holds | the install is the reason for as long as the page keeps it | the bar isn't "Erudition doesn't answer. …" |
 
 ## The other checks
 

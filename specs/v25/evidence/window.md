@@ -30,13 +30,15 @@ They use a real browser and a real server whose `erudition upgrade` is the stand
 
 `an_install_shows_its_steps_on_another_machine_too` (`Two`): ok. No running time; a failure has "Close" alone; what is left to do says "Do this at my-laptop."
 
+`an_open_window_shows_the_last_install_and_the_next_one_opens_none`: ok. The critic's find: a window left open over a failure went when the pin was raised, and came back by itself for the next run from a terminal, or with the old failure. Now it is over once the document has nothing to show. A window that is there goes on with whatever run is the last one, as its title says.
+
 ## 4. Hidden, then the end
 
 `a_hidden_window_leaves_the_end_to_a_message`: ok. Hidden over a reload, and hidden while the server is away. "0.23.0 wasn't installed." with "Show steps", which opens it; the line keeps "Show steps", in a tab opened later too. One that worked: "Erudition 0.23.0 is in use now.", once.
 
 ## 5. It stays while somebody is at it
 
-`the_window_stays_while_somebody_is_at_it`: ok. 20 seconds under the pointer, 20 with the focus in it, 20 in a hidden tab; the 6 seconds begin again each time. The hidden tab was a fault that the check found: the time that had begun ran out there.
+`the_window_stays_while_somebody_is_at_it`: ok. 20 seconds under the pointer, 20 with the focus in it, 20 in a hidden tab; the 6 seconds begin again each time. The hidden tab was a fault that the check found: the time that had begun ran out there. The critic found the other half: hidden for a second only, the tab was shown again with the rest of the six seconds. They begin anew there too.
 
 `the_window_stays_with_what_is_left_to_do`: ok. A line for each account with its command to copy for the owner, its own line alone for `acme`.
 
@@ -137,3 +139,7 @@ Each against a page that breaks its rule, in a copy of the repo:
 - The page checks: `server-away.md` has the run of all of them, on 04's branch.
 - `pytest tests/test_updates.py tests/test_doctor.py tests/test_ui_static.py tests/test_walk_map.py tests/test_code_rules.py`, `ruff check erudition tests`, `mypy erudition` and `mypy --platform linux erudition`: `server-away.md` too.
 - One fault of the checks themselves came up in the last run: three of them read the window as soon as the page's reload was asked for, while the old document was still there. They wait for the new document now (`documents` in `views.py`).
+
+## After the critic's round
+
+Three cures, each with a check that was red without it: the two above, and what a hidden window keeps for its run, which is gone with the run's end. `two_tabs_that_both_press_install_show_one_run` counted the runs before the stand-in had written its own down, and could fail on a busy machine: it waits for that now. Left as it is: on a touch screen the browser takes the last tap for a pointer that rests there, so a finished window that was tapped stays until something else is.

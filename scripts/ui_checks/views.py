@@ -2077,7 +2077,7 @@ def check_what_there_is_to_tidy_is_asked_again_after_a_change_in_the_list(site: 
 
 
 INSTALLING = f"Installing {NEXT}. This page comes back by itself."
-BEFORE = update_world.OLD
+BEFORE, AFTERWARDS = update_world.OLD, "0.24.0"
 KEEP = "Running sessions keep the version they began with until they end."
 
 
@@ -2543,9 +2543,9 @@ def copies(page: Page) -> str:
     return text
 
 
-def on_a_terminal(here: Installed) -> subprocess.Popen:
+def on_a_terminal(here: Installed, to: str = NEXT) -> subprocess.Popen:
     """`erudition upgrade`, as a person starts it."""
-    return subprocess.Popen([*update_world.versions.command(here.machine.prefix), "upgrade", "--to", NEXT], cwd=here.s.vault,
+    return subprocess.Popen([*update_world.versions.command(here.machine.prefix), "upgrade", "--to", to], cwd=here.s.vault,
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -2686,8 +2686,9 @@ def check_two_tabs_that_both_press_install_show_one_run(site: Callable[..., Site
     here.machine.go("begin")
     for tab in tabs:
         until_steps(tab, "published")
-    assert len(here.machine.ran()) == 1
+    until(here.machine.ran)
     goes_well(here, *tabs)
+    assert len(here.machine.ran()) == 1
     ends(here)
     for tab in tabs:
         until_window(tab, f"{NEXT} is in use")
@@ -2736,8 +2737,38 @@ def check_a_hidden_window_leaves_the_end_to_a_message(site: Callable[..., Site])
     done = f"Erudition {NEXT} is in use now."
     soon(page, lambda: told == [done])
     page.wait_for_timeout(1_500)
-    assert told == [done] and window_of(page) is None, told
+    assert told == [done] and window_of(page) is None and page.evaluate("sessionStorage.getItem('window')") is None, told
     shell.without_a_server(here.s)
+
+
+def check_an_open_window_shows_the_last_install_and_the_next_one_opens_none(site: Callable[..., Site]) -> None:
+    """03/1 and 2. The window of a failure goes on with a run from a terminal.
+    It goes once there is nothing to show, and neither a later run nor the old
+    failure brings it back."""
+    here = Installed(site(shop, page_world), ready)
+    machine, page = here.machine, here.tab()
+    machine.upgrades(check="server", at="checked")
+    pressed(page)
+    until_steps(page, "checked", "failed")
+    by_steps(machine)
+    run = on_a_terminal(here)
+    machine.go("begin")
+    until_steps(page, "published")
+    run.kill()
+    run.wait(20)
+    until_window(page, f"{NEXT} wasn't installed")
+    machine.pins(AFTERWARDS)
+    until_window(page, None)
+    says_update(page, f"Erudition {AFTERWARDS} is ready to install.")
+    assert page.evaluate("sessionStorage.getItem('window')") is None
+    run = on_a_terminal(here, AFTERWARDS)
+    machine.go("begin")
+    says_update(page, f"Installing {AFTERWARDS}. This page comes back by itself.")
+    show_steps(page).wait_for()
+    page.wait_for_timeout(1_500)
+    assert window_of(page) is None, "it came for a run that began elsewhere"
+    run.kill()
+    run.wait(20)
 
 
 def check_the_window_stays_while_somebody_is_at_it(site: Callable[..., Site]) -> None:
@@ -2765,13 +2796,16 @@ def check_the_window_stays_while_somebody_is_at_it(site: Callable[..., Site]) ->
     page.wait_for_timeout(100)
     page.clock.run_for(4_500)
     assert window_of(page), "the six seconds don't begin again"
-    set_seen(page, False)
-    page.wait_for_timeout(100)
-    page.clock.run_for(20_000)
-    assert window_of(page), "it closed while nobody could see it"
-    set_seen(page, True)
-    page.wait_for_timeout(100)
-    page.clock.run_for(6_500)
+    for hidden_for in (1_000, 20_000):
+        set_seen(page, False)
+        page.wait_for_timeout(100)
+        page.clock.run_for(hidden_for)
+        assert window_of(page), "it closed while nobody could see it"
+        set_seen(page, True)
+        page.wait_for_timeout(100)
+        page.clock.run_for(4_500)
+        assert window_of(page), "the six seconds don't begin again when the tab is shown"
+    page.clock.run_for(2_000)
     assert window_of(page) is None
     shell.without_a_server(here.s)
 
@@ -3228,9 +3262,40 @@ def check_the_window_and_its_line_say_what_the_bar_says(site: Callable[..., Site
     shell.without_a_server(here.s)
 
 
+def check_a_page_that_a_text_holds_blames_no_install_that_is_over(site: Callable[..., Site]) -> None:
+    """The new version's server has answered. When it goes later, the install
+    isn't why, though this page of the old version still awaits its reload."""
+    here = Installed(site(shop, page_world), by_steps)
+    page = here.tab()
+    pressed(page)
+    page.locator("#capture-text").fill("Buy string")
+    here.machine.go("begin", *STEPS)
+    here.in_use(NEXT)
+    doctor_of(here, NEXT)
+    here.comes_back(NEXT)
+    shell.bar(page, shell.UPDATED).wait_for(timeout=7_000)
+    ends(here)
+    until_window(page, f"{NEXT} is in use")
+    tabs = without_an_answer(here, page)
+    for seconds in (5, 88, 91):
+        silent_for(tabs, seconds)
+        shell.bar(page, NOBODY).wait_for(timeout=7_000)
+        window = window_of(page)
+        assert re.fullmatch(rf"{re.escape(NOBODY)}\d and comes back by itself\.", bar_of(page)), (seconds, bar_of(page))
+        assert window and window["title"] == f"{NEXT} is in use" and window["notes"] == [] and "hasn't come back" not in line_of(page), (window, line_of(page))
+    assert page.locator("#capture-text").input_value() == "Buy string"
+    here.s.start(NEXT)
+    shell.bar(page, shell.UPDATED).wait_for(timeout=7_000)
+    shell.without_a_server(here.s)
+
+
+NOTES_THE_BAR = "() => { const bar = document.getElementById('gone'); window.barSaid = []; new MutationObserver(() => window.barSaid.push(bar.textContent)).observe(bar, {childList: true}); }"
+
+
 def check_nothing_about_the_server_stays_once_it_is_back(site: Callable[..., Site]) -> None:
     """04/3: after 5 seconds, after 120, and in the new version. Between them it
-    was back for a moment, from which the 90 seconds count again."""
+    was back for a moment, from which the 90 seconds count again. What was to
+    be said at their end isn't, once it is back."""
     here = Installed(site(shop, page_world), by_steps)
     page, unseen = here.tab("#/"), here.tab("#/health")
     pressed(page)
@@ -3257,5 +3322,11 @@ def check_nothing_about_the_server_stays_once_it_is_back(site: Callable[..., Sit
         for tab in tabs:
             tab.wait_for_selector("#app[aria-busy=false]")
             soon(tab, lambda tab=tab: not ABOUT_THE_SERVER.search(tab.locator("body").inner_text()) and bar_of(tab) == "")
+        if version == NOW and seconds < 90:
+            page.evaluate(NOTES_THE_BAR)
+            for _ in range(seconds, 94, 2):
+                page.clock.run_for(2_000)
+                page.wait_for_timeout(60)
+            assert page.evaluate("window.barSaid") == [], (seconds, page.evaluate("window.barSaid"))
     says_update(unseen, f"{NEXT}, up to date.")
     shell.without_a_server(here.s)
