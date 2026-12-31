@@ -3088,6 +3088,30 @@ def check_the_focus_of_what_is_gone_goes_to_a_place_in_sight(site: Callable[...,
                 assert now == scrolled(page, now["page"] if events == 300 else END, END), (events, now)
 
 
+AS_BEFORE = {("home", 700): (430, 184.9, 9.67), ("home", 1048): (420, 180.6, 9.45), ("thread", 700): (304, 130.7, 6.84), ("thread", 1048): (478, 205.5, 10.75)}
+"""The small chart's width and height and the size of its letters, by view and
+room, all in px and measured on 0.27.1."""
+
+
+def check_with_less_room_the_chart_is_as_it_was(site: Callable[..., Site]) -> None:
+    """The panel of a thread below 1100 px of room, and Home's, look as in
+    0.27.1: the chart's measure, its letters, and the panel's."""
+    s = site(shop, page_world)
+    page = s.page
+    for view, panel, letters in (("home", ".feature", [10.5, 12, 13, 15, 76]), ("thread", ".thread-panel", [10.5, 12, 12.5, 84])):
+        if view == "thread":
+            go(page, f"#/thread/{SHOP}")
+        page.locator(f"{panel} .ridge").wait_for(timeout=12_000)
+        for room in (700, 1048):
+            with_room(page, room)
+            box, *chart, names, sizes = page.evaluate("""panel => { const all = document.querySelector(panel), svg = all.querySelector('.ridge svg'), {width, height} = svg.getBoundingClientRect(), drawn = svg.querySelector('text');
+                const size = el => parseFloat(getComputedStyle(el).fontSize), says = el => [...el.childNodes].some(one => one.nodeType === 3 && one.data.trim()) && el.checkVisibility() && !el.closest('svg, .tip');
+                return [svg.getAttribute('viewBox'), width, height, size(drawn) * drawn.getScreenCTM().a, svg.querySelectorAll('.jump').length, [...new Set([...all.querySelectorAll('*')].filter(says).map(size))].sort((a, b) => a - b)]; }""", panel)
+            assert (box, names) == ("0 0 400 172", 0), (view, room, box, names)
+            assert all(abs(is_now - was) < 0.1 for is_now, was in zip(chart, AS_BEFORE[view, room], strict=True)), (view, room, chart)
+            assert sizes == letters, (view, room, sizes)
+
+
 def check_a_chart_with_the_focus_is_the_one_of_its_form(site: Callable[..., Site]) -> None:
     """The dot that has the focus has it in the new chart as well, over 1100 px
     either way, by the mouse and by the keyboard, and the chart goes on to
