@@ -1112,7 +1112,8 @@ def _counts_more(kept: dict | Literal["missing", "unreadable"], doc: dict) -> bo
     if not pins.is_version(by) or by == own:
         return False
     state = versions.Versions(versions.home_of(Path(sys.prefix)) or versions.home_folder()).state()
-    return older(own, by) or (state is not None and state.result != "failed" and state.to == by)
+    wanted = state.to if state is not None and state.result != "failed" else None
+    return wanted == by or (wanted != own and older(own, by))
 
 
 CACHE_TIME = "%Y-%m-%dT%H:%M:%SZ"

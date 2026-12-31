@@ -448,6 +448,7 @@ def test_the_real_commands_own_reason_is_told_to_the_personal_account(machine, m
     line = machine.update()["line"]
     assert line.startswith(f"{NEXT} wasn't installed: {words} ({lacks} ") and line.endswith(f"). {NOW} is still in use."), line
     assert machine.update("acme")["line"] == f"{NEXT} wasn't installed: {words}. {NOW} is still in use."
+    assert told(machine)["details"].startswith(f"Erudition {NEXT} wasn't installed: {words}. {NOW} is still in use.\n{MORE_OF_IT}\n")
 
 
 def own_dead_process() -> int:
@@ -909,6 +910,7 @@ def test_only_an_install_that_worked_leaves_something_to_do(machine):
         assert told(machine)["left"] == []
 
 
+MORE_OF_IT = "What the command said is in .erudition/upgrade.log, and can name folders and accounts."
 SYSTEM = f"System: {platform.platform()}, Python {platform.python_version()}"
 
 
@@ -943,17 +945,31 @@ def test_what_is_copied_says_as_much_as_is_known(machine):
     assert told(machine)["details"].splitlines()[5:9] == ["published: 0.4 s", "fetched: 1.1 s", "installed, once more without uv's cache: failed", "checked: not begun"]
 
 
-def test_the_reason_that_is_copied_is_the_one_that_the_viewer_is_told(machine):
-    """A refusal's own words can name a folder: the owner reads them on the
-    page too."""
+def test_what_is_copied_leaves_out_what_a_refusal_said(machine):
+    """Its words can name a folder and another account. The owner reads them
+    on the page, and is told in the copy where they are."""
     machine.pins(NEXT)
     where = f"nothing can be written in {machine.home}"
     machine.clicked(NEXT, goes_on=False)
     ui_world.write(machine.vault, ".erudition/upgrade.log", f"a line of the log\n❌ upgrade: {where}\n")
-    assert told(machine)["details"].startswith(f"Erudition {NEXT} wasn't installed: {where}. {NOW} is still in use.\n")
-    theirs = told(machine, "acme")
-    assert theirs["details"].startswith(f"Erudition {NEXT} wasn't installed: it couldn't begin. {NOW} is still in use.\n")
-    assert str(machine.home) not in json.dumps(theirs) and "a line of the log" not in json.dumps([theirs, told(machine)])
+    mine, theirs = told(machine), told(machine, "acme")
+    bare = f"Erudition {NEXT} wasn't installed: it couldn't begin. {NOW} is still in use.\n"
+    assert mine["why"] == where and theirs["why"] == "it couldn't begin"
+    assert mine["details"].startswith(f"{bare}{MORE_OF_IT}\n") and theirs["details"].startswith(f"{bare}Before: ")
+    assert str(machine.home) not in json.dumps([mine["details"], theirs]) and "a line of the log" not in json.dumps([mine, theirs])
+
+
+def test_what_is_copied_leaves_out_what_a_check_found(machine):
+    machine.pins(NEXT)
+    found = "doctor --scope acme: hooks: /home/someone/.claude-acme/settings.json lacks git-guard"
+    words = versions.WORDS["doctor"]
+    machine.clicked(NEXT, goes_on=False)
+    machine.says(result="failed", was=NOW, to=NEXT, check="doctor")
+    ui_world.write(machine.vault, ".erudition/upgrade.log", f"❌ upgrade: {NEXT} wasn't installed: {words} ({found}); {NOW} is still in use\n")
+    mine = told(machine)
+    assert mine["why"] == f"{words} ({found})"
+    assert mine["details"].startswith(f"Erudition {NEXT} wasn't installed: {words}. {NOW} is still in use.\n{MORE_OF_IT}\n")
+    assert "acme" not in mine["details"] and "/" not in mine["details"].replace(MORE_OF_IT, "").replace(SYSTEM, "")
 
 
 def test_an_erudition_that_the_page_cannot_update_has_no_install_to_show(machine, monkeypatch):

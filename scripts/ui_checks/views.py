@@ -2559,8 +2559,7 @@ def ends(here: Installed) -> None:
 
 def check_the_window_says_at_which_step_an_install_failed(site: Callable[..., Site], shots: Path) -> None:
     """03/2: at each step, for the owner and for a work account. The reason is
-    that of Home's line, and what is copied is the whole text; a work
-    account's names no path."""
+    that of Home's line; what is copied has the bare one and names no path."""
     here = Installed(site(shop, page_world, permissions=["clipboard-read", "clipboard-write"]), by_steps)
     machine = here.machine
     place = str(machine.home / "versions")
@@ -2583,8 +2582,8 @@ def check_the_window_says_at_which_step_an_install_failed(site: Callable[..., Si
             until_buttons(page, "Try again", "Copy details", "Close")
             assert (place in why) == (not account), why
             details = copies(page)
-            assert f"{step}: failed" in details and details.startswith(f"Erudition {line}") and (place in details) == (not account), details
-            assert str(here.s.vault.parent) not in details or not account, details
+            assert f"{step}: failed" in details and details.startswith(f"Erudition {NEXT} wasn't installed: "), details
+            assert str(here.s.vault.parent) not in details and ("upgrade.log" in details) == (not account), details
             soon(page, lambda: heard == [f"Installing {NEXT}.", f"{NEXT} wasn't installed. {why}"])
         page.screenshot(path=shots / f"window-failed-{account or 'owner'}.png")
         assert told == [], told
@@ -3078,6 +3077,23 @@ def check_the_window_says_that_a_typed_text_holds_the_reload(site: Callable[...,
     until_window(page, f"{NEXT} is in use")
     assert window_of(page)["notes"] == []  # type: ignore[index]
     shell.without_a_server(here.s)
+
+
+def check_the_window_draws_the_steps_that_the_document_has(site: Callable[..., Site]) -> None:
+    """A click for a version that is there already shows seven steps until the
+    run has written its record, and then six; `installed` can join again."""
+    here = Installed(site(shop, page_world), by_steps)
+    page = here.tab()
+    pressed(page)
+    until_steps(page, "published")
+    taken_out: list[str] = ["installed"]
+    answers(page, "/api/install", lambda doc: doc.update(steps=[step for step in doc["steps"] if step["key"] not in taken_out]))
+    here.machine.go("begin", "published")
+    six = tuple(step for step in STEPS if step != "installed")
+    until_steps(page, "fetched", "at-work", six)
+    taken_out.clear()
+    here.machine.go("fetched")
+    until_steps(page, "installed")
 
 
 # --- what the page says while its server is away (v25/04) --------------------
