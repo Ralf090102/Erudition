@@ -2281,6 +2281,72 @@ def check_a_text_begun_in_the_panel_stays(site: Callable[..., Site]) -> None:
     without_a_server(s)
 
 
+def check_an_edited_draft_keeps_the_panel_once_nobody_stands_on_it(site: Callable[..., Site]) -> None:
+    """The project gets blocked, which leads before a draft, while a text for
+    the draft is typed and the focus is elsewhere. Once it is dropped, what
+    blocks the project has the panel."""
+    s = site(drafting("Planned the menu"), page_world)
+    page, card, note = s.page, panel_of(s.page).locator(".first-wait"), s.vault / BAKERY
+    go(page, PROJECT)
+    card.get_by_role("button", name="Edit").click()
+    page.get_by_label("Outcome").fill("Ten cakes")
+    page.locator("#q").focus()
+    note.write_text(re.sub("^blocked:.*$", "blocked: No flour", note.read_text(encoding="utf-8"), flags=re.MULTILINE), encoding="utf-8", newline="\n")
+    page.locator("#q").blur()
+    card.get_by_text("and 1 more").wait_for(timeout=2 * WITHIN)
+    assert focused(page) == "BODY" and card.get_by_label("Outcome").input_value() == "Ten cakes", (focused(page), card.text_content())
+    card.get_by_role("button", name="Cancel").click()
+    card.get_by_role("button", name="Edit").wait_for()
+    page.evaluate("document.activeElement.blur()")
+    card.get_by_text("Bakery is blocked").wait_for(timeout=WITHIN)
+
+
+def check_next_is_the_following_one_once_the_view_was_left(site: Callable[..., Site]) -> None:
+    """The one that was ticked keeps the panel only until then."""
+    s = site(noted("- [ ] Order flour\n- [ ] Order sugar\n- [ ] Order salt"), page_world)
+    page, leads = s.page, s.page.locator("#app .leads")
+    go(page, PROJECT)
+    soon(page, lambda: said(leads) == ["NEXT Order flour"])
+    exactly(page, "Order flour").get_by_role("checkbox").click()
+    soon(page, lambda: said(leads) == ["NEXT \u00b7 DONE Order flour"] and "- [x] Order flour" in note_of(s))
+    poll(page)
+    go(page, "#/")
+    go(page, PROJECT)
+    soon(page, lambda: said(leads) == ["NEXT Order sugar"])
+    poll(page)
+    page.wait_for_timeout(300)
+    assert said(leads) == ["NEXT Order sugar"], said(leads)
+
+
+def check_each_more_says_whether_its_text_is_open(site: Callable[..., Site]) -> None:
+    """For a screen reader: what is next and a draft in the panel, and State."""
+    long_state = "## State\n" + "The order form is live, and prices come next. " * 12 + "\n"
+
+    def stated(change: Callable[[Path], None]) -> Callable[[Path], None]:
+        def both(vault: Path) -> None:
+            change(vault)
+            text = (vault / BAKERY).read_text(encoding="utf-8")
+            ui_world.write(vault, BAKERY, re.sub(r"(?s)## State\n.*?(?=\n## )", lambda _: long_state, text))
+        return both
+
+    for name, world in (("next", noted(f"- [ ] {LONG_ONE}, and what follows from that for the order form")), ("a draft", drafting(f"{LONG_ONE}. {LONG_ONE}. {LONG_ONE}"))):
+        s = site(stated(world), page_world)
+        page = s.page
+        page.set_viewport_size({"width": 400, "height": 900})
+        go(page, PROJECT)
+        view_of(page).wait_for()
+        page.wait_for_timeout(150)
+        for part in (panel_of(page).locator(".leads"), page.get_by_role("region", name="State")):
+            more = part.locator("button[data-k^='more ']")
+            assert (more.is_visible(), more.get_attribute("aria-expanded")) == (True, "false"), (name, more.evaluate("el => el.outerHTML"))
+            more.press("Enter")
+            soon(page, lambda more=more: more.get_attribute("aria-expanded") == "true" and (more.text_content() or "") == "Less")
+            assert not part.locator(".clamp").count()
+            more.press("Enter")
+            soon(page, lambda more=more: more.get_attribute("aria-expanded") == "false" and (more.text_content() or "") == "More")
+        s.close()
+
+
 LONG_ONE = "Compare a week of real orders with the one before, day by day, and say which cakes are ordered most, which are never ordered, and what each of them costs us in the end"
 
 

@@ -43,7 +43,7 @@ export const doItThere = () => h("p", {class: "small muted"}, `Do this at ${S.el
 export function cut(key, cls, ...kids) {
   const open = S.open.has(key);
   return [h("p", {class: open ? cls : `${cls} clamp`}, ...kids),
-    h("button", {type: "button", class: "text small", "data-k": `more ${key}`, hidden: !open, onclick: () => flip(key)}, open ? "Less" : "More")];
+    h("button", {type: "button", class: "text small", "data-k": `more ${key}`, "aria-expanded": String(open), hidden: !open, onclick: () => flip(key)}, open ? "Less" : "More")];
 }
 export function flip(key) {
   S.open.has(key) ? S.open.delete(key) : S.open.add(key);

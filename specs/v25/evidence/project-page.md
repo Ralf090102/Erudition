@@ -446,7 +446,7 @@ A page that holds its reload back for a text in hand can be given an older versi
 | 0.29.0 | 4,344 | 421 (3 of them) | 3,076 | 7,841 px |
 | 0.30.0 | 1,087 | 258 (6 of them) | 771 | 2,116 px, 27 % |
 
-It goes by how long the texts are. These have 119 characters on average, of 13 to 188; the lines of this repo's own backlog have 248 in the middle. With short ones, 55 on average, it was 5,582 and 2,225 px, **40 %, which is more than a third**: a row with its box can't be lower than 33 px. Rows and entries got 2 to 4 px lower after that.
+It goes by how long the texts are. These have 119 characters on average, of 13 to 188; the lines of this repo's own backlog have 248 in the middle. With short ones, 55 on average, it is 5,582 and 2,097 px, **38 %, which is more than a third**: a row with its box can't be lower than 33 px.
 
 ## Check 7: every width
 
@@ -483,3 +483,22 @@ On 2026-12-31, on the branch with `v25/07-thread-wide` and `v25/08-page` merged 
 - `ruff check erudition tests` and `mypy erudition` (also with `--platform linux`): nothing found.
 
 Not run: the whole suite and all page checks in one go, which is CI's and the coordinator's (check 11).
+
+## After the critic
+
+The critic passed the ticket and named what no check saw. On the final code, with `v25/08-page` at c31b326 merged in:
+
+- **An edited draft keeps the panel** also when nobody stands on it: `check_an_edited_draft_keeps_the_panel_once_nobody_stands_on_it` takes the focus out of the form, and then the project gets blocked. Red without the line in `firstOf` (the form is gone).
+- **"Next" after the view was left:** `check_next_is_the_following_one_once_the_view_was_left` ticks it, goes Home and comes back. Red without `P.next = null` in `enter` ("Next · done" stands there still).
+- **"More" says whether its text is open:** `cut()` in `dom.js` sets `aria-expanded` now, so in each view that cuts a text: the panel, State, a roadmap's amendments, the drafts and what waits on Home and in a thread. `check_each_more_says_whether_its_text_is_open` was red before.
+- **Two groups of the same name** were played and stand in the backlog.
+- **Check 6** was measured again: 2,116 px with the long texts (27 %) and 2,097 px with the short ones (38 %).
+- **Check 10** was measured again, since `inset` had come. The same way as above, but with 10 open objectives under ticked ones and 954 entries; five runs of each state in turns, load 12 to 15:
+
+| | before 08 | 09 without `inset` | 09 |
+|---|---|---|---|
+| time, the middle one of five | 66.0 ms | 54.0 ms | 53.7 ms |
+| its five runs | 63.8 to 68.7 | 51.9 to 56.5 | 51.5 to 55.7 |
+| size | 50.1 KB | 54.9 KB | 55.0 KB, 10 % more than before 08 |
+
+Run: the 21 page checks of the project, Home, a thread and Settings that open a cut text or look at the panel, 0 failed; `test_ui_static` and `test_walk_map`, 156 passed; `ruff check erudition tests scripts/walks`, nothing found.
