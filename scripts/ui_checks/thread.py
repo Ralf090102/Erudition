@@ -3326,14 +3326,39 @@ def check_a_scrollbar_that_takes_room_changes_no_form(site: Callable[..., Site])
         browser.close()
 
 
+def reads_much(vault: Path) -> None:
+    """`shop`, whose bakery thread took in three large files: a note that its
+    account may know of, one that it may not, and another repo's file."""
+    shop(vault)
+    code = vault.parent / "code"
+    log = page_world.Transcript(page_world.BAKERY, code / "Shop-Site")
+    log.prompt("What do we have on ovens?")
+    log.tool("mcp__my-notes__read_note", {"path": "01-Projects/Bakery/Oven.md"}, "y" * 80_000, 10_000)
+    log.tool("mcp__my-notes__read_note", {"path": "01-Projects/Garden/Garden.md"}, "x" * 60_000, 30_000)
+    log.tool("Read", {"file_path": str(code / "Garden" / "beds.py")}, "z" * 40_000, 45_000)
+    log.tool("Bash", {"command": "ls"}, "beds.py", 55_000)
+    log.save(vault.parent / "home" / ".claude-acme")
+
+
 def check_an_account_sees_at_a_jump_what_its_tip_has(site: Callable[..., Site]) -> None:
-    s = site(shop, page_world)
-    page = s.beside("thread-bakery", "acme")
-    with_room(page, 1380)
-    page.locator(".thread-panel .ridge").wait_for(timeout=12_000)
-    names = page.evaluate("[...document.querySelectorAll('.thread-panel text.jump tspan')].map(el => el.textContent)")
-    tips = page.evaluate("[...document.querySelectorAll('.thread-panel .ridge .at')].map(el => el.dataset.label)")
-    assert names and all(any(tip == name or "\u2026" in name and tip.startswith(name.split("\u2026")[0]) for tip in tips) for name in names), (names, tips)
+    """Eval 6: the page names the garden's note and file to the personal
+    account and says to the other one only that they are a note and a file, at
+    the jump, in the tip and in the text alternative alike."""
+    s = site(reads_much, page_world)
+    theirs, mine = s.beside("thread-bakery", "acme"), s.page
+    go(mine, "#/thread/thread-bakery")
+    seen = {}
+    for who, page in (("acme", theirs), ("personal", mine)):
+        with_room(page, 1380)
+        page.locator(".thread-panel text.jump").first.wait_for(timeout=12_000)
+        names = page.evaluate("[...document.querySelectorAll('.thread-panel text.jump tspan')].map(el => el.textContent)")
+        tips = page.evaluate("[...document.querySelectorAll('.thread-panel .ridge .at')].map(el => el.dataset.label).filter(Boolean)")
+        assert len(names) == 3 and set(names) <= set(tips), (who, names, tips)
+        seen[who] = (sorted(names), page.evaluate("document.querySelector('.thread-panel').outerHTML"))
+    assert seen["acme"][0] == ["Oven.md", "a file", "a vault note"], seen["acme"][0]
+    assert seen["personal"][0] == ["Garden.md", "Oven.md", "beds.py"], seen["personal"][0]
+    for word in ("Garden", "beds"):
+        assert word not in seen["acme"][1] and word in seen["personal"][1], word
 
 
 def check_a_note_opens_over_the_right_column(site: Callable[..., Site]) -> None:
