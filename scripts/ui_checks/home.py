@@ -1210,9 +1210,9 @@ def check_a_tile_shows_a_short_label_and_reads_its_full_name(site: Callable[...,
     go(page, f"#/project/{BAKERY}")
     soon(page, lambda: page.locator("#bar dt [aria-hidden=true]").count() == 3)
     shown = page.evaluate("[...document.querySelectorAll('#bar dt')].map(dt => (dt.querySelector('[aria-hidden=true]') ?? dt).textContent)")
-    assert shown == ["Done", "Waiting", "Threads", "Touched"], shown
+    assert shown == ["Open", "Waiting", "Threads", "Touched"], shown
     names = [dt.text_content() for dt in page.locator("#bar dt .unseen").all()]
-    assert names == ["Objectives done", "Waiting on you", "Last touched"], names
+    assert names == ["Open objectives", "Waiting on you", "Last touched"], names
     no_findings(page)
 
 
@@ -1633,26 +1633,24 @@ def check_a_group_whose_last_thread_leaves_while_it_is_open_goes(site: Callable[
     assert focused(page) == "card thread-c"
 
 
+CUT = "el => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight"
+
+
+def lines_of(one: Locator) -> int:
+    return round(one.evaluate("el => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)"))
+
+
 def check_a_lone_thread_of_a_group_is_its_card_with_the_groups_name(site: Callable[..., Site]) -> None:
-    """In the panel too, whole at each width when it is as long as names are.
-    A long one is cut there, and whole in its tip and for a screen reader."""
-    given = grouped(threads(), {"a": ("Bread week", ["thread-a"])})
-    page = stubbed(site, given["threads"], grouped=given["grouped"]).page
-    cut = []
-    for width in (400, 560, 700, 820, 900, 1024, 1280, 1600, 1920):
-        page.set_viewport_size({"width": width, "height": 900})
-        page.wait_for_timeout(50)
-        if page.locator("#working .feature .in-group").evaluate("el => el.scrollWidth > el.clientWidth"):
-            cut.append(width)
-    assert cut == [], cut
-    long = "Bread week and everything that belongs to it " * 4
+    """In the panel too. A long one is cut, and whole in its tip and for a
+    screen reader."""
+    long = "Bread week and everything that belongs to it " * 8
     given = grouped(threads(), {"a": (long.strip(), ["thread-a"]), "b": ("", ["thread-b"])})
     s = stubbed(site, given["threads"], grouped=given["grouped"])
     page = s.page
     assert page.locator("#app .group").count() == 0 and page.locator("#working .cards .thread-card").count() == 2
     named = page.locator("#working .feature .in-group")
     assert named.text_content() == named.get_attribute("title") == long.strip()
-    assert named.evaluate("el => el.scrollWidth > el.clientWidth") and named.evaluate("el => el.getClientRects().length") == 1
+    assert named.evaluate(CUT) and lines_of(named) == 3
     assert squeeze(page.locator("#working .cards .where").first.inner_text()).upper() == "A ATLAS · MY-LAPTOP · UNNAMED GROUP"
 
 
@@ -1765,3 +1763,155 @@ def check_every_state_of_a_group_looks_right(site: Callable[..., Site], shots: P
                 s.page.screenshot(path=shots / f"group-{name}-{'day' if scheme == 'light' else 'night'}-{width}.png", full_page=True)
             no_findings(s.page)
             s.close()
+
+
+# --- small faults of the band and the groups (v25/06) --------------------------------------
+
+BAND_WORDS = """() => {
+  const end = document.getElementById('bar').getBoundingClientRect().right;
+  const parts = [...document.querySelectorAll('#bar :is(h1, .crumbs, .menu, dt > [aria-hidden=true], dt:not(:has([aria-hidden=true])), dd)')].filter(el => el.checkVisibility());
+  const words = parts.map(el => {
+    const text = document.createRange(), line = el.getBoundingClientRect();
+    text.selectNodeContents(el);
+    const {left, right} = text.getBoundingClientRect();
+    return {said: el.innerText, left, right, top: line.top, bottom: line.bottom};
+  });
+  const over = words.flatMap((one, i) => words.slice(i + 1).filter(other => one.left < other.right && other.left < one.right && one.top < other.bottom && other.top < one.bottom)
+    .map(other => `${one.said} / ${other.said}`));
+  return {count: words.length, wrong: [...over, ...words.filter(one => one.right > end).map(one => `${one.said} leaves the band`)]};
+}"""
+"""The words and figures of the band that lie over each other or leave it. How
+wide one is comes from its letters, how high from its line: the letters of the
+display face stand in a box that is higher."""
+
+
+def check_no_figure_of_the_band_reaches_into_the_next(site: Callable[..., Site]) -> None:
+    """Home's and a project's, with figures of up to four digits and a day.
+    Under 900 px the sidebar is a sheet: the band is measured without it and
+    behind it."""
+    def many(home: dict) -> None:
+        home["rail"]["counts"]["log_today"] = 1234
+        home["rail"]["projects"][0].update(done=0, total=4321)
+        home["waiting"]["total"] = 2345
+
+    s = stubbed(site, threads(), base=page_world, home=many)
+    page = s.page
+    stub(s.context, "/api/project", lambda said: said["counts"].update(objectives_done=0, objectives_total=4321, waiting=2345, threads=1234, last_touched="2026-02-28"))
+    wrong = {}
+    for at in ("#/", f"#/project/{BAKERY}"):
+        go(page, at)
+        soon(page, lambda: "2345" in page.locator("#bar").inner_text() and "1234" in page.locator("#bar").inner_text())
+        for width in (400, 700, 900, 1000, 1280, 1920):
+            page.set_viewport_size({"width": width, "height": 900})
+            page.wait_for_timeout(50)
+            fits(page, f"{at} at {width}")
+            said = [page.evaluate(BAND_WORDS)]
+            if width < 900:
+                page.locator("#bar .menu").click()
+                page.locator("#rail").wait_for()
+                said.append(page.evaluate(BAND_WORDS))
+                page.keyboard.press("Escape")
+                page.locator("#rail").wait_for(state="hidden")
+            assert all(one["count"] >= 9 for one in said), said
+            wrong |= {f"{at} at {width}": one["wrong"] for one in said if one["wrong"]}
+    assert not wrong, wrong
+
+
+def check_a_groups_name_stands_whole_in_the_panel(site: Callable[..., Site]) -> None:
+    """Up to 60 characters, on a second line where one is too short, and on a
+    third only where its words break badly."""
+    names = {"Bread week and the winter menu": 2, "Bread week, the winter menu, and what the new oven is for us": 2, "B" * 60: 2,
+             "Straightforwardnesses internationalisation straightforwardly": 3}
+    assert sorted(map(len, names)) == [30, 60, 60, 60]
+    cut = []
+    for name, most in names.items():
+        given = grouped(threads(), {"a": (name, ["thread-a"])})
+        s = stubbed(site, given["threads"], grouped=given["grouped"])
+        named = s.page.locator("#working .feature .in-group")
+        assert named.text_content() == name
+        for width in (400, 560, 700, 760, 820, 900, 960, 1024, 1100, 1280, 1440, 1600, 1920):
+            s.page.set_viewport_size({"width": width, "height": 900})
+            s.page.wait_for_timeout(50)
+            fits(s.page, name)
+            no_text_over_text(s.page, f"{name} at {width}")
+            if named.evaluate(CUT) or lines_of(named) > most:
+                cut.append(f"{name} at {width}: {lines_of(named)} lines")
+        s.close()
+    assert not cut, "\n".join(cut)
+
+
+def fullest_said(page: Page) -> str:
+    """The thread that a folded group names, and how full the card says it is."""
+    return squeeze(f"{group(page).locator('.fullest').inner_text()} {group(page).locator('.numeral').inner_text()}")
+
+
+def check_a_folded_group_that_waits_names_the_thread_that_waits(site: Callable[..., Site]) -> None:
+    """The fullest of them when several do, also when Home's panel shows it,
+    and the fullest of all when none does."""
+    said = {}
+    for states, says in (({"thread-c": "waiting"}, "Weekly digest 22%"), ({"thread-c": "waiting", "thread-d": "waiting"}, "Weekly digest 22%"),
+                         ({"thread-a": "waiting", "thread-c": "waiting"}, "Retry failed card payments 87%"), ({"thread-d": "working"}, "Import the old tickets 36%")):
+        rows = [*threads(), row("thread-d", "Shelf labels", 0.12, "idle", turns=None, frees=None)]
+        for one in rows:
+            one["state"] = states.get(one["thread"], "idle")
+        given = grouped(rows, {"g": ("Bread week", ["thread-b", "thread-c", "thread-d", *(["thread-a"] if "thread-a" in states else [])])})
+        s = stubbed(site, given["threads"], grouped=given["grouped"])
+        if fullest_said(s.page) != says:
+            said[says] = fullest_said(s.page)
+        s.close()
+    assert not said, said
+
+
+def check_back_from_one_of_the_others_leads_to_its_name_in_the_open_list(site: Callable[..., Site]) -> None:
+    """With the keyboard alone, on Home and on a project's page. A thread that
+    began to work meanwhile is a card by then, which takes the focus. A new
+    visit begins with the list folded."""
+    given = grouped(threads(), {"g": ("Bread week", ["thread-b", "thread-c"])}, {"g": 3}, ["g"])
+    s = stubbed(site, given["threads"], grouped=given["grouped"])
+    page, others = s.page, s.page.locator("[data-k='others g']")
+
+    def opens_the_second() -> None:
+        others.focus()
+        if others.get_attribute("aria-expanded") == "false":
+            page.keyboard.press("Enter")
+        for _ in range(2):
+            page.keyboard.press("Tab")
+        assert focused(page) == "card g-more-1", focused(page)
+        page.keyboard.press("Enter")
+        page.wait_for_url("**/#/thread/g-more-1")
+        settled(page)
+
+    opens_the_second()
+    page.go_back()
+    settled(page)
+    assert (others.get_attribute("aria-expanded"), focused(page)) == ("true", "card g-more-1"), (others.get_attribute("aria-expanded"), focused(page))
+    opens_the_second()
+    began = grouped([*threads(), row("g-more-1", "Quiet loaf 2", 0.05, turns=None, frees=None)], {"g": ("Bread week", ["thread-b", "thread-c", "g-more-1"])}, {"g": 1}, ["g"])
+    s.context.unroute_all(behavior="ignoreErrors")
+    stub(s.context, "/api/active", lambda said: said.update(threads=copy.deepcopy(began["threads"]), grouped=copy.deepcopy(began["grouped"]), problems=[]))
+    page.go_back()
+    settled(page)
+    soon(page, lambda: group(page).locator(".thread-card [data-k='card g-more-1']").count() == 1)
+    assert focused(page) == "card g-more-1", focused(page)
+    go(page, "#/health")
+    go(page, "#/")
+    assert others.get_attribute("aria-expanded") == "false"
+    not_found(s)
+    s.close()
+
+    s = site(baking, page_world)
+    page = s.page
+    go(page, f"#/project/{BAKERY}")
+    folds(page).wait_for(timeout=8_000)
+    if not is_unfolded(page):
+        folds(page).click()
+    page.locator("[data-k='others g-bread']").focus()
+    for key in ("Enter", "Tab"):
+        page.keyboard.press(key)
+    assert focused(page) == "card thread-old", focused(page)
+    page.keyboard.press("Enter")
+    page.wait_for_url("**/#/thread/thread-old")
+    settled(page)
+    page.go_back()
+    settled(page)
+    assert focused(page) == "card thread-old" and group(page).get_by_role("link", name="Order the flour").count() == 1, focused(page)
