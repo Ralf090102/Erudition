@@ -70,7 +70,7 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 
 Each has its path in `scripts/walks/paths/open/`, and why it waits stands in v22's `09-walks/cures.md`.
 
-- **`R1-5`**: Sign out takes a line that stands in “Add to inbox” with it, typed and not sent or sent and refused, and nobody asks. Each time, also at the first press; the walk itself sees it only where no server is left. Seen in two random walks. Cure: Sign out stops for what stands in that field and says so in its own words, as it does for a draft that wasn't saved (`allArrived` in `capture.js`, `startOver` in `server.js`).
+- **`R1-5`**: Sign out takes with it what is typed and not saved, and nobody asks: a line in “Add to inbox”, never sent or sent and refused, and the words in a draft's open form. Each time, also at the first press. The walk itself sees it only where no server is left (two random walks), and says nothing of it else. Cure: Sign out stops for such a text and says so in its own words, as it does for a draft that wasn't saved (`startOver` in `server.js` empties the field and turns off the browser's question; `allArrived` in `capture.js` doesn't look at the field).
 - **`R2-14`**: the owner deletes a memory of an account that just lost its access, and reads "There is no such memory".
 - **`R2-16`**: what a server refuses while the page is about to load itself anew is seen by nobody (a draft, day or night).
 - **`R2-21`**: Undo of a move puts an objective last when the one after it is in the note twice. What it should do is to be decided.
@@ -156,6 +156,7 @@ From the security review of v22/01 and 06 and from 06's critic. None of them sho
 - **A reload begins at the top of the page** (seen in v25/07; as in 0.27.1, in every view): the page writes down where it was scrolled to as it leaves (`pagehide` in `app.js`), and Chromium gives that back to a page one returns to, never to one that is loaded again. The page also loads itself again for a new version. Cure: keep it in the tab's storage, as the way to another machine does (`setAside`).
 - **The install's steps, rare** (v25/01 and 02, their reviewers): a run that is killed after the switch reads as done, and as no install once the next run tidied up. If `state.json` itself can't be written, the record of the run before is already replaced. A session's start loads `erudition.upgrade` for its line of doctor's, about 8 ms. After an install that failed its check, a result of the version in use that overlapped the check gives way to the newer version's, so a failure that it found shows with the next run only.
 - **The tests' made-up machine asks the real PyPI** (v25/02): with an upgrade planted (`plant_upgrade` in `tests/test_canary_v6.py`), the page's daily look for new versions isn't kept from the network.
+- **Memories, small things** (v25/08, its critics and the release's reviewer): the rail's "Memories" opens the view without the word that its field held; Back brings it. A newest line of about 99 KB would be listed alone. "Mark all seen" leaves a kind new when more of it is new than is listed and none of that kind is listed. The memories document sets no time for the moment a decision passes its seven days. One cure (`untell` in the wide form, `halves` in `memories.js`) has no check that goes red without it.
 
 ## Not now, by the user
 

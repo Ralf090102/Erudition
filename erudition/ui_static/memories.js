@@ -103,7 +103,7 @@ function writeNow() {
   if (S.route.name === "memories") write();
 }
 holds({settles: () => writing > 0});
-addEventListener("click", event => { if (event.target.closest?.("a")) writeNow(); }, true);
+addEventListener("click", event => { if (event.target.closest?.("a, [role=link]")) writeNow(); }, true);
 addEventListener("focusout", ({target, relatedTarget}) => { if (relatedTarget && target.closest(".list") && !relatedTarget.closest(".list")) writeNow(); }, true);
 
 /* What an address names is a fold in the narrow form, but for a decision. */

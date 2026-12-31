@@ -2893,8 +2893,9 @@ def check_the_names_at_the_jumps(site: Callable[..., Site], shots: Path) -> None
             wanted, own = {}, {}
             for step in sorted(made["steps"], key=lambda one: -one["growth"])[:3]:
                 item = step["items"][-1]
-                name = item["target"].rpartition("/")[2]
-                said = f"{name if len(name) <= 28 else name[:15] + '\u2026' + name[-12:]} +{kilo(item['tokens']) if item['tokens'] >= 1000 else item['tokens']}"
+                name, size = item["target"].rpartition("/")[2], item["tokens"]
+                short = name if len(name) <= 28 else f"{name[:15]}\u2026{name[-12:]}"
+                said = f"{short} +{kilo(size) if size >= 1000 else size}"
                 wanted[said] = name
                 own.setdefault(said, []).append(f"{local(step['at'])} \u00b7 {kilo(step['tokens'])}")
             names = drawn["names"]
