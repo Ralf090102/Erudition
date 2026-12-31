@@ -51,6 +51,7 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 
 ## Groups of threads
 
+- Two objectives of the same text on a project's page: ticking one can show the other one's box ticked once the list is read. In a panel whose group's name takes a line of its own, the line above it ends in a lone "·" (400 and 900 px).
 - An account that times it can tell that the owner is looking at a page: a quiet thread of the account, whose project has nothing else of the account's on Home, shows its group after 60 s if the owner looks at a page and has a thread of the same project on Home, and after 600 s else. No name and no number is told.
 - No test sees when a page's goodbye counts as asking for the lists, or when the lists near Home no longer go first.
 - After more than ten minutes without T3 Code a group can stay one thread short for up to 18 minutes, not ten: when the first list it didn't give was that of a project which has only that quiet thread in the group. Cure: once T3 Code gives something again, the failure that began the silence is taken back.

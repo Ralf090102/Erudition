@@ -1817,6 +1817,27 @@ def check_no_figure_of_the_band_reaches_into_the_next(site: Callable[..., Site])
     assert not wrong, wrong
 
 
+def check_a_vaults_long_name_leaves_the_band_its_width(site: Callable[..., Site]) -> None:
+    """Settings names the vault among its counts: a long name goes on in the
+    next line, and the page doesn't scroll sideways for it."""
+    for name in ("my-vault-with-everything-in-it", "my vault with everything in it since the first year", "v" * 62):
+        s = stubbed(site, threads(), base=page_world, home=lambda home, name=name: home["rail"]["account"].update(vault=name))
+        go(s.page, "#/settings")
+        soon(s.page, lambda s=s, name=name: name in s.page.locator("#bar dd").first.inner_text())
+        for width in (400, 700, 900, 1000, 1100, 1280, 1440, 1920):
+            s.page.set_viewport_size({"width": width, "height": 900})
+            s.page.wait_for_timeout(50)
+            fits(s.page, f"a vault's name of {len(name)} letters at {width}")
+        s.close()
+
+
+GROUP_NAMED = f"""() => {{
+  const el = document.querySelector('#working .feature .in-group');
+  return {{said: el.textContent, isCut: ({CUT})(el), lines: Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))}};
+}}"""
+"""In one go: the panel can be drawn anew between two questions, and what it held before has no size."""
+
+
 def check_a_groups_name_stands_whole_in_the_panel(site: Callable[..., Site]) -> None:
     """Up to 60 characters, on a second line where one is too short, and on a
     third only where its words break badly."""
@@ -1827,15 +1848,15 @@ def check_a_groups_name_stands_whole_in_the_panel(site: Callable[..., Site]) -> 
     for name, most in names.items():
         given = grouped(threads(), {"a": (name, ["thread-a"])})
         s = stubbed(site, given["threads"], grouped=given["grouped"])
-        named = s.page.locator("#working .feature .in-group")
-        assert named.text_content() == name
         for width in (400, 560, 700, 760, 820, 900, 960, 1024, 1100, 1280, 1440, 1600, 1920):
             s.page.set_viewport_size({"width": width, "height": 900})
             s.page.wait_for_timeout(50)
             fits(s.page, name)
             no_text_over_text(s.page, f"{name} at {width}")
-            if named.evaluate(CUT) or lines_of(named) > most:
-                cut.append(f"{name} at {width}: {lines_of(named)} lines")
+            named = s.page.evaluate(GROUP_NAMED)
+            assert named["said"] == name and named["lines"] >= 1, named
+            if named["isCut"] or named["lines"] > most:
+                cut.append(f"{name} at {width}: {named['lines']} lines")
         s.close()
     assert not cut, "\n".join(cut)
 
