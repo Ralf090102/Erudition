@@ -274,3 +274,13 @@ On `release/0.29.0`, with 0.28.0 in it, on the Mac.
 
 - `test_a_server_that_crashed_was_not_running`: the test went on once what had started the server was gone, and the server itself could still answer. `kill` waits for the server's own end now. With a kill that takes hold half a second later: two tests red before, none now. In 0.28.0 already.
 - `test_a_server_stays_while_other_machines_may_open_its_page`: a server that ends one second after its last use had to hear the switch within that second (in use it's eight hours). The switch is on before that server begins now. With a second and a half before the press: red before, passed now; three seeds of `stalls` pass.
+
+**What ran after the cures, on the release's code:**
+
+| | |
+|---|---|
+| The page checks that open Memories or a project, in two parts | 183, 0 failed |
+| Screenshots of 0.28.0 and 0.29.0 side by side | Memories is new; everything else differs by the version number, or by what had loaded at that moment |
+| All saved walks, in three parts | 332 paths, 0 failed |
+
+The random walk of 20 minutes and the speed tests run beside the pull request's checks and before the merge; their result stands with 0.30.0's. For 0.28.0, the speed tests passed on the quiet Mac (385 in 373 s) before its merge.
