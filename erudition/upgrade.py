@@ -112,6 +112,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 if TYPE_CHECKING:
+    from erudition.installsteps import Steps
     from erudition.pins import Pin, Wheel
     from erudition.versions import Check, Failed, OnThePath, State, Versions
 
@@ -1099,10 +1100,11 @@ class _Beside:
     runs until the first move, and is there still for a while after it.
     `suspect`: the version in use while it isn't trusted (`look_for_damage`).
     `finished`: the version that an earlier run, which was cut short, had put
-    in use without its last lines."""
+    in use without its last lines. `steps`: the record of what this run does."""
 
     args: argparse.Namespace
     host: Host
+    steps: Steps
     versions: Versions
     vault: Path | None
     pin: Pin
@@ -1158,13 +1160,16 @@ class _Beside:
             left = self.suspect if self.suspect not in ("", target) else known.previous if known else None
             begun = State("installing", was, target, held=known.held if known else None, previous=left if left != was else None)
             if missing is not None:
+                self.steps.begin(versions, begun, is_here=versions.is_whole(target), is_published=missing.check != "published")
                 return self.failed(begun, missing, before)
             if was != seen:
                 raise Refusal(f"another run has put {was} in use meanwhile; run it again")
-            if not versions.tell(begun):
+            is_here = self.is_here(target)
+            self.steps.begin(versions, begun, is_here)
+            if not self.tell(begun):
                 return self.failed(begun, Failed("install", "what it does can't be written down"), before)
             versions.step("begun")
-            does = (f"checking {target}, which is here already, before it takes the place of {before}" if self.is_here(target) else
+            does = (f"checking {target}, which is here already, before it takes the place of {before}" if is_here else
                     f"installing {target} {'in a folder of its own, ' if first else ''}beside {before}")
             print(f"↷ upgrade: {does}{', downgrading' if older(target, was) else ''}", flush=True)
             try:
@@ -1200,7 +1205,8 @@ class _Beside:
             was, state = self.in_use(), versions.state_before()
             to = self.version_before(state)
             begun = State("installing", was, to, previous=was, held=state.held if state else None)
-            if not versions.tell(begun):
+            self.steps.begin(versions, begun)
+            if not self.tell(begun):
                 return self.failed(begun, Failed("install", "what it does can't be written down"), was)
             versions.step("begun")
             print(f"↷ upgrade: going back from {was} to {to}", flush=True)
@@ -1488,10 +1494,16 @@ class _Beside:
         versions.step("launcher")
         _page_server_anew(versions, self.host, self.vault, command(versions.folder(begun.to)))
         versions.step("page started")
-        told = versions.tell(begun.done(self.before(begun)))
+        told = self.tell(begun.done(self.before(begun)))
         versions.step("told")
         if told:
             versions.prune(_pinned(self.vault))
+
+    def tell(self, state: State) -> bool:
+        """Write down how this run stands. A page shows the record of its steps
+        only beside a state that the record names, so that is written first."""
+        self.steps.tells(state)
+        return self.versions.tell(state)
 
     def before(self, begun: State) -> str | None:
         """The version to go back to once this run is done: the one it found,
@@ -1514,7 +1526,7 @@ class _Beside:
             versions.problems.append(f"{versions.home / 'current'} still names {begun.to} ({exc}); the next upgrade tries again")
 
     def failed(self, begun: State, why: Failed, in_use: str) -> int:
-        self.versions.tell(begun.failed(why.check))
+        self.tell(begun.failed(why.check))
         print(f"❌ upgrade: {self.not_done(begun, why, in_use)}")
         self.say_problems()
         return 1
@@ -1576,6 +1588,7 @@ class _Beside:
                   "the first upgrade after that session has ended puts the launcher in its place")
         if self.paths is not None and there == "launcher" and os.path.lexists(self.paths.folder):
             print(f"↷ upgrade: {_what_uv_holds(self.paths, self.host)}")
+        self.versions.step("ended")
         return 0
 
 
@@ -1677,7 +1690,7 @@ def _page_server_anew(versions: Versions, host: Host, vault: Path | None, progra
     versions.forget_page()
 
 
-def _upgrade(args: argparse.Namespace, host: Host) -> int:
+def _upgrade(args: argparse.Namespace, host: Host, steps: Steps) -> int:
     import erudition
     from erudition import access, cli, doctor, versions
     from erudition.dailynote import WORKDIR, read_json
@@ -1690,7 +1703,7 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
     pin = _pin(vault, strict=args.to is None and not args.back)
     target = "" if args.back else _target(args.to, pin)
     if (home := versions.home_of(host.prefix)) is not None:
-        beside = _Beside(args, host, versions.Versions(home, host.step), vault, pin, uvs_paths(host))
+        beside = _Beside(args, host, steps, versions.Versions(home, steps.step), vault, pin, uvs_paths(host))
         beside.look_for_damage()
         return beside.back() if args.back else beside.run(target)
     uv = _uv(host)
@@ -1700,7 +1713,7 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
     current = _recover_interrupted(paths, windows, args.check)
     is_the_tool = access.same_folder(host.prefix, paths.folder)
     source, tool = _source(current) if is_the_tool else None, _tool_in(current)
-    beside = _Beside(args, host, versions.Versions(Path(os.path.realpath(versions.home_folder())), host.step), vault, pin, paths, tool)
+    beside = _Beside(args, host, steps, versions.Versions(Path(os.path.realpath(versions.home_folder())), steps.step), vault, pin, paths, tool)
     beside.look_for_damage()
     through_uvx = not is_the_tool and _runs_through_uvx(uv, host)
     if (through_uvx or source is not None) and beside.has_moved():
@@ -1806,6 +1819,10 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
 
 
 def run(argv: list[str], host: Host | None = None) -> int:
+    from erudition.installsteps import Steps
+
+    host = host or Host()
+    steps = Steps(host.step)
     parser = argparse.ArgumentParser(prog="erudition upgrade", description="Install the erudition version the vault pins.")
     parser.add_argument("--check", action="store_true", help="print what would happen, and install nothing")
     parser.add_argument("--to", help="install this version (x.y.z) instead of the pin")
@@ -1818,7 +1835,7 @@ def run(argv: list[str], host: Host | None = None) -> int:
     if args.older and args.to is None:
         parser.error("--older needs --to")
     try:
-        return _upgrade(args, host or Host())
+        return _upgrade(args, host, steps)
     except Refusal as exc:
         print(f"❌ upgrade: {exc}")
         return 1
