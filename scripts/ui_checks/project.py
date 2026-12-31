@@ -13,7 +13,7 @@ import shutil
 
 from ui_check import *  # noqa: F403
 from ui_checks.home import baking, folds, group, is_unfolded
-from ui_checks.shell import from_the_top, settled
+from ui_checks.shell import ALL_VIEWS, from_the_top, labels_of, settled
 from ui_checks.views import peek_of, peeks, read_on, unaware
 
 PROJECT = f"#/project/{BAKERY}"
@@ -125,7 +125,7 @@ def check_a_ticked_objective_is_done_at_once_and_among_the_done_ones_on_the_next
     soon(page, lambda: squeeze(holiday.inner_text()) == "Holiday menu page TODAY")
     assert holiday.get_by_role("checkbox").is_checked()
     assert "done" in (holiday.get_attribute("class") or "")
-    assert view_of(page).locator(".goals .head").text_content().endswith("2 of 3")
+    assert view_of(page).locator(".goals .head").text_content().endswith("1 open")
     page.get_by_role("button", name="Undo").click()
     toast(page, "Unticked.")
     soon(page, lambda: "- [ ] Holiday menu page\n" in note_of(s) and said(rows)[0] == "Holiday menu page NEXT")
@@ -299,21 +299,21 @@ def adder_of(page: Page) -> Locator:
     return view_of(page).locator(".goals").get_by_role("button", name="Add an objective")
 
 
-def done_of(page: Page) -> str:
-    """What the band says of the objectives done, such as "1 of 3"."""
-    return squeeze(page.locator("#bar .counts div", has=page.locator("dt [aria-hidden=true]", has_text=re.compile("^Done$", re.IGNORECASE))).locator("dd").text_content())
+def open_of(page: Page) -> str:
+    """What the band says of the open objectives, such as "3"."""
+    return squeeze(page.locator("#bar .counts div", has=page.locator("dt [aria-hidden=true]", has_text=re.compile("^Open$", re.IGNORECASE))).locator("dd").text_content())
 
 
 def check_an_objective_is_added_from_the_project(site: Callable[..., Site]) -> None:
     """With the note view's own control (v19/02): under `### Now` where the
     note has it, else under `## Objectives` itself. The list and the band
     follow without a reload, and the control has the focus again."""
-    for world, before, after, above, below in ((shop, "1 of 6", "1 of 7", "### Now", "### Later"), (normal, "1 of 3", "1 of 4", "## Objectives", "### Later")):
+    for world, before, after, above, below in ((shop, "5", "6", "### Now", "### Later"), (normal, "2", "3", "## Objectives", "### Later")):
         s = site(world, page_world)
         page = s.page
         go(page, PROJECT)
         adder_of(page).wait_for()
-        assert done_of(page) == before, done_of(page)
+        assert open_of(page) == before, open_of(page)
         rows = view_of(page).locator(".goal-list .objective").count()
         adder_of(page).click()
         page.keyboard.type("Ask the baker")
@@ -321,7 +321,7 @@ def check_an_objective_is_added_from_the_project(site: Callable[..., Site]) -> N
         exactly(page, "Ask the baker").wait_for()
         text = note_of(s)
         assert text.index(above) < text.index("- [ ] Ask the baker\n") < text.index(below), text
-        assert view_of(page).locator(".goal-list .objective").count() == rows + 1 and done_of(page) == after, done_of(page)
+        assert view_of(page).locator(".goal-list .objective").count() == rows + 1 and open_of(page) == after, open_of(page)
         soon(page, lambda page=page: focused(page) == f"add {BAKERY}")
         no_findings(page)
         page.keyboard.press("Enter")
@@ -400,7 +400,7 @@ def check_an_objective_is_added_only_where_it_can_be(site: Callable[..., Site]) 
     s.page.keyboard.press("Enter")
     exactly(s.page, "Fire it").wait_for()
     text = (s.vault / KILN).read_text(encoding="utf-8")
-    assert text.index("## Objectives") < text.index("- [ ] Fire it\n") < text.index("## State") and done_of(s.page) == "0 of 1", text
+    assert text.index("## Objectives") < text.index("- [ ] Fire it\n") < text.index("## State") and open_of(s.page) == "1", text
 
 
 def check_an_empty_project_says_what_is_missing(site: Callable[..., Site]) -> None:
@@ -1887,3 +1887,152 @@ def check_a_project_shows_its_own_threads_of_a_group(site: Callable[..., Site], 
     go(page, "#/")
     folds(page).wait_for()
     assert is_unfolded(page), "it is one group, wherever it was opened"
+
+
+# --- open counts, one face for labels, and two ticks at once (v25/06) ----------------------
+
+CELLAR = "01-Projects/Cellar/Cellar.md"
+
+
+def trays(vault: Path) -> None:
+    """The Bakery with 20 objectives open and 4 done, the Cellar with 30 done,
+    and the Kiln without any."""
+    kiln(vault)
+    ui_world.write(vault, CELLAR, "---\ntype: project\n---\n\n# Cellar\n\n## Objectives\n" + "".join(f"- [x] Shelf {n}\n" for n in range(30)))
+    normal(vault)
+    write_objectives(vault, "- [ ] Holiday menu page\n", "- [ ] Holiday menu page\n" + "".join(f"- [ ] Tray {n}\n" for n in range(18)) + "".join(f"- [x] Cake {n}\n" for n in range(3)))
+
+
+def check_what_is_open_is_counted_and_not_the_share_done(site: Callable[..., Site]) -> None:
+    """The same number in the sidebar, the project's band and its head, with
+    no bar. 0 where all are done, and nothing where a note has none."""
+    s = site(trays, page_world)
+    page = s.page
+    rail = page.locator("#rail .projects")
+    rail.locator("li").first.wait_for()
+    assert squeeze(rail.locator(".rail-label").inner_text()).upper() == "PROJECTS OPEN", rail.locator(".rail-label").inner_text()
+    for name, at, count, band, head in (("Bakery", BAKERY, "20 open", "20", "20 open"), ("Cellar", CELLAR, "0 open", "0", "0 open"), ("Kiln", KILN, None, "None", "")):
+        row = rail.locator("li", has_text=name)
+        assert said(row.locator(".count")) == ([count.upper()] if count else []), (name, row.inner_text())
+        if count:
+            assert row.get_by_role("link", name=re.compile(rf"{count}$")).count() == 1, name
+        go(page, f"#/project/{at}")
+        view_of(page).locator(".goals").wait_for()
+        assert open_of(page) == band, (name, open_of(page))
+        assert squeeze(view_of(page).locator(".goals .head").inner_text()).removeprefix("Objectives").strip().lower() == head, name
+    assert said(view_of(page).locator(".goals .head")) == ["Objectives"]
+    go(page, PROJECT)
+    view_of(page).get_by_role("button", name="Show all (4)").wait_for()
+    shares = {}
+    for at in ALL_VIEWS:
+        go(page, at)
+        page.wait_for_timeout(100)
+        found = re.findall(r"\b\d+ ?(?:of|/) ?(?:24|30)\b", page.locator("body").inner_text())
+        if found or page.locator(".mini, .progress").count():
+            shares[at] = found
+    assert not shares, shares
+    not_found(s)
+
+
+def check_a_projects_small_labels_have_one_face(site: Callable[..., Site]) -> None:
+    """Under a long list, in a head and in the activity, where they are
+    buttons and links."""
+    def long(vault: Path) -> None:
+        planned(vault)
+        note = vault / BAKERY
+        old = "".join(f"- 2025-01-{1 + n:02}: old way number {n}. Why: it was at hand.\n" for n in range(20))
+        note.write_text(note.read_text(encoding="utf-8").replace("## Decisions\n", f"## Decisions\n{old}"), encoding="utf-8")
+        ui_world.daily(vault, "2026-03-08", "".join(f"- [[Bakery]] Older line {i} (manual)\n" for i in range(25)))
+
+    page = site(long, page_world).page
+    go(page, PROJECT)
+    roadmap_of(page).wait_for()
+    version_of(page, "v5").locator("summary").click()
+    faces = labels_of(page)
+    pressed = " ".join(faces["pressed"])
+    assert re.search(r"\d+ earlier", pressed) and re.search(r"\d+ more", pressed) and "Open the note" in pressed, pressed
+    assert not faces["wrong"], faces["wrong"]
+
+
+WATCHED = """names => {
+  window.unticked = [];
+  window.looks = 0;
+  setInterval(() => {
+    for (const row of document.querySelectorAll('.objective')) {
+      const name = names.find(name => row.textContent.includes(name));
+      if (!name) continue;
+      window.looks++;
+      if (!row.querySelector('input').checked) window.unticked.push(name);
+    }
+  }, 20);
+}"""
+
+
+def check_two_objectives_ticked_at_once_keep_their_ticks(site: Callable[..., Site]) -> None:
+    """Each from its press until its own answer, in whichever order the two
+    come, also when the list is read in between and when the view was left
+    and opened again. The boxes are looked at every 20 ms."""
+    both = ("Holiday menu page", "Photos of the cakes")
+    lost = []
+    for first, away in ((0, False), (1, False), (0, True), (1, True)):
+        s = site(normal, page_world)
+        page = s.page
+        go(page, PROJECT)
+        held: list[Route] = []
+        page.route("**/api/objectives", changes_to(held))
+        boxes = [objective(page, name).get_by_role("checkbox") for name in both]
+        for n, box in enumerate(boxes):
+            box.click()
+            soon(page, lambda n=n, held=held: len(held) == n + 1)
+        page.evaluate(WATCHED, list(both))
+        poll(page)
+        if away:
+            go(page, "#/memories")
+            go(page, PROJECT)
+            view_of(page).locator(".goals").wait_for()
+        held[first].continue_()
+        soon(page, lambda s=s, first=first: f"- [x] {both[first]}" in note_of(s))
+        poll(page)
+        page.wait_for_timeout(600)
+        other = boxes[1 - first]
+        kept = (other.is_checked(), other.get_attribute("aria-disabled"))
+        held[1 - first].continue_()
+        soon(page, lambda s=s, first=first: f"- [x] {both[1 - first]}" in note_of(s))
+        page.wait_for_timeout(600)
+        looks, unticked = page.evaluate("[window.looks, [...new Set(window.unticked)]]")
+        assert looks > 40, looks
+        if unticked or kept != (True, "true") or not all(box.is_checked() for box in boxes):
+            lost.append(f"the answer to {both[first]} first{', view left' if away else ''}: {unticked or 'none'} stood without its tick, the other {kept}")
+        soon(page, lambda boxes=boxes: all(box.get_attribute("aria-disabled") is None for box in boxes))
+        s.close()
+    assert not lost, "\n".join(lost)
+
+
+def check_undo_or_a_refusal_of_one_tick_leaves_the_other(site: Callable[..., Site]) -> None:
+    """Undo of the first while the second has no answer, and then the second
+    is refused: its box is empty again, with the reason once."""
+    s = site(normal, page_world)
+    page = s.page
+    go(page, PROJECT)
+    held: list[Route] = []
+    page.route("**/api/objectives", changes_to(held))
+    menu, photos = (objective(page, name).get_by_role("checkbox") for name in ("Holiday menu page", "Photos of the cakes"))
+    menu.click()
+    soon(page, lambda: len(held) == 1)
+    photos.click()
+    soon(page, lambda: len(held) == 2)
+    held[0].continue_()
+    toast(page, "Ticked.").get_by_role("button", name="Undo").click()
+    soon(page, lambda: len(held) == 3)
+    assert (menu.is_checked(), photos.is_checked()) == (False, True)
+    held[2].continue_()
+    toast(page, "Unticked.")
+    poll(page)
+    page.wait_for_timeout(400)
+    assert (menu.is_checked(), photos.is_checked()) == (False, True)
+    assert (menu.get_attribute("aria-disabled"), photos.get_attribute("aria-disabled")) == (None, "true")
+    held[1].fulfill(status=503, json={"error": "The vault is busy."})
+    view_of(page).get_by_text("Not saved: The vault is busy.").wait_for()
+    soon(page, lambda: not photos.is_checked() and photos.get_attribute("aria-disabled") is None)
+    assert "- [ ] Holiday menu page\n" in note_of(s) and "- [ ] Photos of the cakes" in note_of(s)
+    s.trouble[:] = [text for text in s.trouble if "503" not in text]

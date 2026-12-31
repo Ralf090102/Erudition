@@ -114,14 +114,12 @@ function label(name, right) {
   return h("div", {class: "rail-label mono muted"}, h("h2", {}, name), h("span", {"aria-hidden": "true"}, right));
 }
 function projects(list) {
-  return h("section", {class: "projects"}, label("Projects", "Done"), h("ul", {}, list.map(project => {
-    const total = isCount(project.total) ? project.total : 0, done = isCount(project.done) ? Math.min(project.done, total) : 0;
-    const filled = h("b", {});
-    filled.style.width = `${total ? Math.round(done / total * 100) : 0}%`;
+  return h("section", {class: "projects"}, label("Projects", "Open"), h("ul", {}, list.map(project => {
+    const total = isCount(project.total) ? project.total : 0, open = Math.max(0, total - (isCount(project.done) ? project.done : 0));
     return h("li", {}, h("a", {href: address("project", project.path), "aria-current": current(`project ${project.path}`), "data-k": `rail project ${project.path}`, onclick: closeOnNarrow},
       h("i", {class: "tile", "aria-hidden": "true"}, String(project.letter ?? project.name ?? "?").slice(0, 1).toUpperCase()),
       h("span", {class: "what"}, h("span", {class: "name"}, project.name), project.threads ? h("small", {class: "mono muted"}, project.threads) : null),
-      total ? h("span", {class: "done"}, h("span", {class: "mono muted"}, `${done}/${total}`), h("span", {class: "mini", "aria-hidden": "true"}, filled)) : null));
+      total ? h("span", {class: "count mono muted"}, open, h("span", {class: "unseen"}, " open")) : null));
   })));
 }
 

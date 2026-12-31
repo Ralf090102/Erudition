@@ -29,7 +29,8 @@ const WEB = /^https?:\/\//i;
 /* `docs` and `failures`, by path; `askedAt`, when each document was asked
    for (groups.js); `host`, the machine the cards were drawn
    for; `earlier`, the Activity pages after the first that were opened;
-   `ticking`, the ticks sent and not yet read back, and `undrawn`, those read
+   `ticking`, by each line that an objective had meanwhile, the ticks sent and
+   not yet read back, `{done, isHeard, text, depth}`, and `undrawn`, those read
    back in a list that isn't drawn yet; `stood`, by the key of an objective
    that was ticked here, its place then, `{at, isBelow}`, below being among
    the done ones; `roadmaps` and `inputs`,
@@ -67,8 +68,7 @@ async function bring(route, limit = undefined) {
     P.askedAt.set(path, at);
     if (said.objectives) mayAdd(path, said.objectives);
     P.failures.delete(path);
-    P.undrawn.set(path, new Map([...P.undrawn.get(path) ?? [], ...P.ticking.get(path) ?? []]));
-    P.ticking.delete(path);
+    readBack(path, said.objectives?.items ?? []);
     if (before && !sameActivity(before.activity, said.activity)) reread(path, said);
     if (S.open.has(decisionsKey(path))) readDecisions(path);
   }
@@ -193,6 +193,20 @@ const hostNow = () => homeDoc()?.host ?? null;
 
 /* --- ticking --- */
 
+const ticksOf = path => P.ticking.get(path) ?? P.ticking.set(path, new Map()).get(path);
+/* A tick stands until the list that is read after its own answer. The one
+   that is read before may hold it already, on a line that isn't known yet. */
+function readBack(path, items) {
+  const ticks = ticksOf(path), lines = new Set(items.map(lineOf)), undrawn = P.undrawn.get(path) ?? new Map();
+  for (const [line, own] of [...ticks]) {
+    const now = own.isHeard || lines.has(line) ? null : items.find(item => item.text === own.text && item.depth === own.depth && item.done === own.done);
+    if (own.isHeard) undrawn.set(line, own);
+    if (own.isHeard) ticks.delete(line);
+    if (now) ticks.set(lineOf(now), own);
+  }
+  P.undrawn.set(path, undrawn);
+}
+
 /* Until the list is read again and drawn, which waits for a button that is
    down, a box shows its tick and takes no other: that one would name the line
    as it was before. Until the view is left it stays where it was: the second
@@ -206,8 +220,9 @@ function inPlace(items) {
 }
 
 async function tick(path, item, done) {
-  const ticks = P.ticking.get(path) ?? new Map();
-  P.ticking.set(path, ticks.set(item.line, done));
+  const ticks = ticksOf(path), own = {done, isHeard: false, text: item.text, depth: item.depth}, before = ticks.get(item.line);
+  for (const [line, other] of ticks) if (other === before) ticks.set(line, own);
+  ticks.set(item.line, own);
   if (!P.stood.has(item.key)) P.stood.set(item.key, {at: P.goals.findIndex(one => one.key === item.key), isBelow: !done});
   P.told = null;
   S.changes++;
@@ -215,11 +230,12 @@ async function tick(path, item, done) {
   const said = await call("/api/objectives", {path, request: {do: done ? "tick" : "untick", line: item.line}});
   S.changes++;
   if (said.state === "done") {
-    ticks.set(said.line, done);
+    own.isHeard = true;
+    ticks.set(said.line, own);
     passFocus(`objective ${item.key}`, item.key);
     notify(done ? "Ticked." : "Unticked.", "Undo", () => tick(path, {...item, line: said.line}, !done));
   } else {
-    ticks.delete(item.line);
+    for (const [line, other] of ticks) if (other === own) ticks.delete(line);
     const why = said.state === "changed" ? CHANGED : failure("Not saved", said, said.error ?? said.warnings?.[0] ?? said.state ?? "no answer");
     P.told = {path, text: why === CHANGED ? `${why} The list is read again.` : why};
     if (!isShown(path)) notify(`${few(item.text)}: ${why}`);
@@ -318,17 +334,14 @@ function objectives(doc) {
   const ticks = P.ticking.get(path) ?? new Map(), keys = unique(list.items.map(item => item.text));
   const items = inPlace(list.items.map((item, at) => {
     const line = lineOf(item);
-    return {...item, line, key: `${path} ${keys[at]}`, done: ticks.get(line) ?? item.done};
+    return {...item, line, key: `${path} ${keys[at]}`, done: ticks.get(line)?.done ?? item.done};
   }));
   P.goals = items;
   P.undrawn.delete(path);
   const next = items.find(item => !item.done && !item.in_thread);
   const open = items.filter(item => !isBelow(item)), done = items.filter(isBelow);
   const [doneShown, more] = limited(`done ${path}`, done, DONE_SHOWN, item => !item.done);
-  const share = list.total ? Math.round(list.done / list.total * 100) : 0;
-  const bar = h("div", {class: "progress", "aria-hidden": "true"}, h("b", {}));
-  bar.firstChild.style.width = `${share}%`;
-  return h("section", {class: "goals", "aria-label": "Objectives"}, head("Objectives", h("span", {class: "mono muted"}, `${list.done} of ${list.total}`)), bar,
+  return h("section", {class: "goals", "aria-label": "Objectives"}, head("Objectives", h("span", {class: "mono muted"}, `${list.total - list.done} open`)),
     list.writable ? null : muted("This account may read this note but not change it, so its objectives can't be ticked here."),
     h("ul", {class: "goal-list"}, [...open, ...doneShown].map(item => goal(path, item, list.writable, item === next))), more, control && h("div", {class: "add"}, control), told);
 }
@@ -490,7 +503,7 @@ export function band(route) {
   const {counts} = doc, handled = (doc.waiting?.items ?? []).filter(item => item.kind === "draft" && isHandled(item.id)).length;
   const waiting = Math.max(0, (counts.waiting ?? 0) - handled);
   return {back: home, place: "Project", name: doc.title, counts: [
-    {label: "Done", said: "Objectives done", value: counts.objectives_total ? `${counts.objectives_done} of ${counts.objectives_total}` : "None"},
+    {label: "Open", said: "Open objectives", value: counts.objectives_total ? counts.objectives_total - counts.objectives_done : "None"},
     {label: "Waiting", said: "Waiting on you", value: waiting, accent: waiting > 0},
     {label: "Threads", value: counts.threads},
     {label: "Touched", said: "Last touched", value: counts.last_touched ? when(counts.last_touched) : "Never"}]};
