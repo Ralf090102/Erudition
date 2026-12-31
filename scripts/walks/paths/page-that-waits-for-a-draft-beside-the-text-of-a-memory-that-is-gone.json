@@ -1,0 +1,18 @@
+{
+  "name": "A memory is deleted while it is being changed, and a draft's text is typed elsewhere: the page waits for the one that can still be saved, and for no other",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "k": "fold memory ac8aadfe64c50bc978fce51dc0f8e770", "tab": 0, "how": "click"},
+    {"do": "press", "k": "edit ac8aadfe64c50bc978fce51dc0f8e770", "tab": 0, "how": "click"},
+    {"do": "type", "tab": 0, "k": "text memory ac8aadfe64c50bc978fce51dc0f8e770", "text": "Buy typedx1n20x flour"},
+    {"do": "outside", "what": "a memory is deleted", "n": 84025, "about": "home/.claude/projects/-code-garden/memory/tools.md"},
+    {"do": "server", "what": "comes back in a new version"},
+    {"do": "go", "tab": 0, "at": "#/thread/thread-garden"},
+    {"do": "outside", "what": "a draft is settled", "n": 23537, "about": "d9"},
+    {"do": "press", "tab": 0, "k": "edit d3", "how": "click"},
+    {"do": "type", "tab": 0, "k": "what draft d3", "text": "typedx1x"},
+    {"do": "press", "tab": 0, "k": "save draft d3", "how": "click", "then": 9.0}
+  ]
+}

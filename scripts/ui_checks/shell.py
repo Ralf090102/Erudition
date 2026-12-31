@@ -37,8 +37,9 @@ SOWING = "44444444-2222-4333-8444-555555555555"
 
 
 def without_a_server(site: Site) -> None:
-    """The browser logs each request that found none; this check had some."""
-    site.trouble[:] = [text for text in site.trouble if not re.search("ERR_(CONNECTION|EMPTY|SOCKET)_", text)]
+    """The browser logs each request that found none, and each answer that a
+    killed one had half sent; this check had some."""
+    site.trouble[:] = [text for text in site.trouble if not re.search("ERR_(CONNECTION|EMPTY|SOCKET|CONTENT_LENGTH)_", text)]
 
 
 def bar(page: Page, text: str | re.Pattern[str]) -> Locator:

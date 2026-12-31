@@ -153,7 +153,7 @@ def test_a_failure_is_known_by_its_rule_place_and_last_step(folder: Path) -> Non
 OPEN = [(path, name) for path, name in run.known_ones()]
 VIEWS = {place["name"] for place in Map.load().places} | {"any", "the page"}
 CAUSES = {
-    "R1": {"as the page loaded itself anew", "after its note was renamed or deleted", "while its save was on its way", "refused as the tab went", "as its page took the server for gone", "as the net was away when the tab went", "as its server was gone when the tab went"},
+    "R1": {"as the page loaded itself anew", "after its note was renamed or deleted", "while its save was on its way", "refused as the tab went", "as its page took the server for gone", "as the net was away when the tab went", "as its server was gone when the tab went", "as Sign out was pressed"},
     "R2": {"before its account lost its access", "before its access couldn't be read", "before its thread went to another account", "before its answer came", "while its answer was on its way",
            "refused after the person went on", "as its draft was gone already", "as its page took the server for gone", "refused as the tab went", "while its draft still waits",
            "as the net was away when the tab went", "as its server was gone when the tab went", "as its save failed", "while its file was held", "after its note was renamed or deleted",
@@ -406,7 +406,7 @@ def approves(files: dict[str, str]) -> list[ledger.Right]:
 
 def syncs(*may: str) -> Callable:
     """The account may do this in the zone of its own repo."""
-    return lambda files: [ledger.synced(0, "/w", "acme", lambda: {"professional/acme": [*may]} if may else {})]
+    return lambda files: [ledger.synced("/w", "acme", lambda: {"professional/acme": [*may]} if may else {})]
 
 
 def closed(*what: str) -> str:
@@ -538,6 +538,38 @@ def test_a_change_may_touch_what_it_is_about_and_nothing_else(what: str, right: 
     assert bool(ledger.Ledger(dict(was), right(was)).harms(dict(now), {})) is is_harm
 
 
+def test_only_a_sync_that_took_something_in_may_write_the_rules(tmp_path: Path) -> None:
+    """The page's server syncs by itself, so nobody pressed for it. Git writes
+    each merge down, and nothing of a sync that found nothing new."""
+    book, may = tmp_path / ".git/logs/HEAD", {"professional/acme": ["read", "write"]}
+    book.parent.mkdir(parents=True)
+    book.write_text(took_in(1), encoding="utf-8")
+    one = ledger.Ledger({RULES: OWN_RULES, R: NOTE})
+    one.heeds_syncs(tmp_path, "/w", "acme", lambda: may)
+
+    def said(rules: str, note: str = NOTE) -> list[str]:
+        found = [harm.place for harm in one.harms({RULES: rules, R: note}, {})]
+        one.files = {RULES: OWN_RULES, R: NOTE}
+        return found
+
+    harmed, short = "with harm to an account's settings", swapped(NOTE, ("### Someday\n", ""))
+    assert said(CLOSED) == [f"nothing was done, {harmed}"]
+    book.write_text(took_in(1) + "0 1 Ada <a@b> 0 +0000\tcommit: a note\n", encoding="utf-8")
+    assert said(CLOSED) == [f"nothing was done, {harmed}"]
+    one.may(ledger.tick(0, R, "Bake")[0])
+    book.write_text(took_in(2), encoding="utf-8")
+    assert said(CLOSED) == []
+    assert said(swapped(CLOSED, (', "Read(~/.keys/**)"', ""))) == [f"sync, {harmed}"]
+    assert said(OWN_RULES, short) == ["tick, with harm to a project's note"], "what a person did keeps its name"
+    one.end(lambda right: right.tab == 0)
+    assert said(CLOSED) == [f"tick, {harmed}"], "the right ends with the sync"
+
+
+def took_in(times: int) -> str:
+    """What git writes down beside a branch that took in others' work so often."""
+    return "0 1 Ada <a@b> 0 +0000\tcommit (initial): the notes\n" + "1 2 Ada <a@b> 0 +0000\tmerge 2f: Fast-forward\n" * times
+
+
 # --- the server's walker ----------------------------------------------------------------------------
 
 
@@ -643,6 +675,8 @@ OWNER, ACCOUNT = step("open", account="", thread="thread-garden"), step("open", 
     ("nothing tells of a change: thread", "R4", [OWNER, step("outside", what="a thread goes on", n=1, about="thread-garden")]),
     ("what is done goes again: /api/context-setting/undo", "R2", [OWNER, step("write", tab=0, what="turn off my-notes"), step("write", tab=0, what="undo-setting my-notes")]),
     ("a login never ends", "R3", [ACCOUNT, step("bind", thread="thread-bakery", account="")]),
+    ("a sync that found nothing writes the rules", "R2", [OWNER, step("write", tab=0, what="capture", text="typedx1x")]),
+    ("a merge takes a rule of the person's own", "R2", [step("outside", what="another machine pushes", n=5), OWNER]),
     *(("what is done goes again", "R2", [OWNER, *(step("read", tab=0, what=what) for what in reads), step("write", tab=0, what=what, text="typedx1x")]) for what, *reads in (
         ["capture"], ["approve d2"], ["discard d2"], ["edit d2"], ["add-objective"], ["tick Clean the oven"], ["reword Clean the oven"], ["move Clean the oven"],
         ["change-memory Garden tools zqh7name", "memories"], ["delete-memory Garden tools zqh7name", "memories"], ["set appearance dark"], ["compact"], ["turn off my-notes"])),

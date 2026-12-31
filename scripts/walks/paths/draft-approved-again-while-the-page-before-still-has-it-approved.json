@@ -1,0 +1,12 @@
+{
+  "name": "A draft's approval waits for a held file as its page is loaded again, and it is approved once more: the first one does it, and the page says so",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "press", "tab": 0, "k": "approve d3", "how": "click"},
+    {"do": "outside", "what": "a file is held", "n": 71542, "about": "d3", "then": 0},
+    {"do": "reload", "tab": 0},
+    {"do": "net", "tab": 0, "on": "write", "how": "lost", "then": 0},
+    {"do": "press", "tab": 0, "k": "approve d3", "how": "click"}
+  ]
+}

@@ -237,7 +237,10 @@ class Site:
         return True
 
     def close(self) -> None:
-        """For good: the next site's server takes another port if a program that this one was just starting still holds its own."""
+        """For good: the next site's server takes another port if a program that this one was just starting still holds its own.
+        An answer that a route of this check still waits for would else fail the next one."""
+        for page in self.context.pages:
+            page.unroute_all(behavior="ignoreErrors")
         self.context.close()
         self.end()
 

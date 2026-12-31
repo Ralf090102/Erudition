@@ -434,6 +434,7 @@ class Try:
 
     def __post_init__(self) -> None:
         self.stage.anew()
+        self.ledger.heeds_syncs(self.stage.vault, str(self.stage.vault.parent.resolve()), world.ACCOUNT, lambda: given(self.stage.vault, world.APPROVED).get(world.ACCOUNT, {}))
         self.ledger.others(self.disk())
 
     # --- asking -----------------------------------------------------------------------------
@@ -504,6 +505,7 @@ class Try:
             self.follow(tab)
         news = self._goes_on(step.get("then", THEN))
         self._harms(self.disk())
+        self.ledger.rights.clear()
         if step.get("then", THEN) >= QUIET and not self.stage.later and not self.found and self.stage.pid:
             self.stage.settle(0)
             self._compare(news)
