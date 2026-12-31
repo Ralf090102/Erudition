@@ -2077,7 +2077,7 @@ def check_what_there_is_to_tidy_is_asked_again_after_a_change_in_the_list(site: 
 
 
 INSTALLING = f"Installing {NEXT}. This page comes back by itself."
-BEFORE = update_world.OLD
+BEFORE, AFTERWARDS = update_world.OLD, "0.24.0"
 KEEP = "Running sessions keep the version they began with until they end."
 
 
@@ -2543,9 +2543,9 @@ def copies(page: Page) -> str:
     return text
 
 
-def on_a_terminal(here: Installed) -> subprocess.Popen:
+def on_a_terminal(here: Installed, to: str = NEXT) -> subprocess.Popen:
     """`erudition upgrade`, as a person starts it."""
-    return subprocess.Popen([*update_world.versions.command(here.machine.prefix), "upgrade", "--to", NEXT], cwd=here.s.vault,
+    return subprocess.Popen([*update_world.versions.command(here.machine.prefix), "upgrade", "--to", to], cwd=here.s.vault,
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -2686,8 +2686,9 @@ def check_two_tabs_that_both_press_install_show_one_run(site: Callable[..., Site
     here.machine.go("begin")
     for tab in tabs:
         until_steps(tab, "published")
-    assert len(here.machine.ran()) == 1
+    until(here.machine.ran)
     goes_well(here, *tabs)
+    assert len(here.machine.ran()) == 1
     ends(here)
     for tab in tabs:
         until_window(tab, f"{NEXT} is in use")
@@ -2736,8 +2737,38 @@ def check_a_hidden_window_leaves_the_end_to_a_message(site: Callable[..., Site])
     done = f"Erudition {NEXT} is in use now."
     soon(page, lambda: told == [done])
     page.wait_for_timeout(1_500)
-    assert told == [done] and window_of(page) is None, told
+    assert told == [done] and window_of(page) is None and page.evaluate("sessionStorage.getItem('window')") is None, told
     shell.without_a_server(here.s)
+
+
+def check_an_open_window_shows_the_last_install_and_the_next_one_opens_none(site: Callable[..., Site]) -> None:
+    """03/1 and 2. The window of a failure goes on with a run from a terminal.
+    It goes once there is nothing to show, and neither a later run nor the old
+    failure brings it back."""
+    here = Installed(site(shop, page_world), ready)
+    machine, page = here.machine, here.tab()
+    machine.upgrades(check="server", at="checked")
+    pressed(page)
+    until_steps(page, "checked", "failed")
+    by_steps(machine)
+    run = on_a_terminal(here)
+    machine.go("begin")
+    until_steps(page, "published")
+    run.kill()
+    run.wait(20)
+    until_window(page, f"{NEXT} wasn't installed")
+    machine.pins(AFTERWARDS)
+    until_window(page, None)
+    says_update(page, f"Erudition {AFTERWARDS} is ready to install.")
+    assert page.evaluate("sessionStorage.getItem('window')") is None
+    run = on_a_terminal(here, AFTERWARDS)
+    machine.go("begin")
+    says_update(page, f"Installing {AFTERWARDS}. This page comes back by itself.")
+    show_steps(page).wait_for()
+    page.wait_for_timeout(1_500)
+    assert window_of(page) is None, "it came for a run that began elsewhere"
+    run.kill()
+    run.wait(20)
 
 
 def check_the_window_stays_while_somebody_is_at_it(site: Callable[..., Site]) -> None:
@@ -2765,13 +2796,16 @@ def check_the_window_stays_while_somebody_is_at_it(site: Callable[..., Site]) ->
     page.wait_for_timeout(100)
     page.clock.run_for(4_500)
     assert window_of(page), "the six seconds don't begin again"
-    set_seen(page, False)
-    page.wait_for_timeout(100)
-    page.clock.run_for(20_000)
-    assert window_of(page), "it closed while nobody could see it"
-    set_seen(page, True)
-    page.wait_for_timeout(100)
-    page.clock.run_for(6_500)
+    for hidden_for in (1_000, 20_000):
+        set_seen(page, False)
+        page.wait_for_timeout(100)
+        page.clock.run_for(hidden_for)
+        assert window_of(page), "it closed while nobody could see it"
+        set_seen(page, True)
+        page.wait_for_timeout(100)
+        page.clock.run_for(4_500)
+        assert window_of(page), "the six seconds don't begin again when the tab is shown"
+    page.clock.run_for(2_000)
     assert window_of(page) is None
     shell.without_a_server(here.s)
 

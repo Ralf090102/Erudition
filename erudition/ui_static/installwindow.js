@@ -61,8 +61,10 @@ async function load(limit) {
   drawWindow();
   if (isOffered !== !!showSteps()) drawSoon();
 }
+/* A window that is open shows the last install, whoever began it. Once there
+   is none to show, the next one opens nothing here. */
 function heard(doc) {
-  if (W.isKept && doc.to !== W.to) become(null);
+  if (doc.state === "none" || W.isKept && doc.to !== W.to) become(null);
   W.doc = doc;
   if (!hasEnded(doc)) keep("installing", doc.to);
   if (!isOpen()) return;
@@ -112,6 +114,9 @@ const isOver = () => isOpen() && W.doc.state === "done" && !W.doc.left.length &&
 const isAtIt = () => document.visibilityState !== "visible" || $("steps").matches(":hover") || $("steps").contains(document.activeElement);
 function closeSoon() {
   if (isOver() && !isAtIt()) return void (W.closing ||= setTimeout(ifNobodyIsAtIt, CLOSES_MS));
+  stay();
+}
+function stay() {
   clearTimeout(W.closing);
   W.closing = 0;
 }
@@ -121,7 +126,10 @@ function ifNobodyIsAtIt() {
   if (!isAtIt()) shut();
 }
 for (const moved of ["pointerenter", "pointerleave", "focusin", "focusout"]) $("steps").addEventListener(moved, () => setTimeout(closeSoon));
-onShown(closeSoon);
+onShown(() => {
+  stay();
+  closeSoon();
+});
 $("steps").addEventListener("keydown", event => { if (event.key === "Escape") leave(); });
 
 /* --- how it ended ---
