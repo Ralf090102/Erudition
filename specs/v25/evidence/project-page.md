@@ -1,6 +1,55 @@
 # 09: a project's page
 
-## The document
+The server's half (branch `v25/09-data`, on top of `v25/08-data`): `erudition/project.py`. The page's half comes after 07.
+
+## The document, for the page's builders
+
+`POST /api/project` has every key that it had. New, or different:
+
+| Key | Is |
+|---|---|
+| `day` | today by the server's clock, `2026-12-31`. "Due" and the bars go by it, so the page labels them with it and not with its own clock: a page on another machine can have another day |
+| `objectives.items[].due` | the day at the very start of the text, or `null`. On ticked ones too |
+| `objectives.items[].shown` | the text without that day. Only there when `due` is one, so a row draws `shown ?? text` |
+| `objectives.items` | the open ones in the order of `prd.md` 5, then the ticked ones, newest first, as before. Group by `section` in the order of `sections`: what comes before the first group has `section: null` |
+| `objectives.next` | the place in `items` of the one that is next, or `null` |
+| `activity.days` | 28 numbers, the oldest day first, today last. The same on each `page` |
+| `decisions.items` | the newest 6, where it was 3 |
+| `decisions.items[].id`, `aside` | as in Memories ([memories-reader.md](memories-reader.md)) |
+| `decisions.items[].line` | the whole line, only for one without a day (its other parts are `null`). For all others it is now `null`, since the parts have the text already. The same in `POST /api/decisions` |
+
+What to know when drawing it:
+
+- **A tick names the line** by `before + text + after`, never by `shown`. `text`, `before` and `after` are the note's, letter for letter, day and all.
+- **Due** ("due 30 Dec", in full from the start) is `due <= day`. The two are compared as texts.
+- **The panel's one** is `items[next]`. The page must take this over: it draws "Next" itself today, as the first open objective that isn't in a thread, which since the new order can be one with a day to come, one in Later, or one under another.
+- **A day in a text**: `2026-12-30: look at it`. The colon belongs to it, and words must follow. `2026-02-31: …`, a day alone, one without a colon ("2026-12-30 look"), one in bold and one further on in the text are text. That is stricter than a decision's line, where the colon may be missing.
+- **In a group** those with a day come first, the earliest at the top. One that stands under an open one goes with it, whatever its own day, so `depth` still draws the indent. One under a ticked one is a row of its own among the others, with its own `depth`.
+- **"62 entries in 28 days"** is the sum of `days`. `activity.total` counts all of the list, which goes back further. An entry with a day to come is in the list and in no bar.
+- **Without an entry in 28 days** `days` is 28 zeros: that is "without those too" of `prd.md` 1.
+- **An entry of a ticked objective** has the text with its day, as the note has it: Ticked “2026-12-30: look at it”.
+- **An objective in a thread** is found by its whole text in the thread's title, day and all. One that gets a day after its thread began is no longer found.
+- **When the day ends** the document is old, and the tab that follows it hears of it at its next question: `day`, `next` and `days` are then of the new day.
+- **An old server** gives no `next`, `due`, `day` or `days`.
+
+An objective list with days, on 2026-03-10 (shortened to what differs):
+
+```json
+{
+ "items": [
+  {"text": "2026-03-09: Look at the prices", "before": "- [ ] ", "after": " ^prices", "due": "2026-03-09", "shown": "Look at the prices", "section": "Now", "depth": 0},
+  {"text": "2026-03-20: Order flour", "before": "- [ ] ", "after": "", "due": "2026-03-20", "shown": "Order flour", "section": "Now", "depth": 0},
+  {"text": "Ask what it costs", "before": "  - [ ] ", "after": "", "due": null, "section": "Now", "depth": 1},
+  {"text": "Print the menu for the week", "before": "- [ ] ", "after": "", "due": null, "section": "Now", "depth": 0},
+  {"text": "2026-03-01: A second oven", "before": "- [ ] ", "after": "", "due": "2026-03-01", "shown": "A second oven", "section": "Later", "depth": 0},
+  {"text": "2026-03-05: Clean the oven", "before": "- [x] ", "after": " ✅ 2026-03-06", "due": "2026-03-05", "shown": "Clean the oven", "section": "Later", "depth": 0}
+ ],
+ "next": 0,
+ "sections": ["Now", "Later"]
+}
+```
+
+The answer of the test vault, held to the fixtures by `tests/test_project.py::test_each_example_in_the_shape_file_comes_from_the_fixtures` (it stands for the one in `specs/v17/evidence/project-data.md`):
 
 <!-- example: a project -->
 ```json
@@ -301,3 +350,47 @@
  "grouped": []
 }
 ```
+
+## Today's page with this server
+
+0.27.1's `project.js` reads each key that it read. It draws up to 6 decisions, since it draws all that it is given, and says "All 5" beside five that are all there; a day at the start of an objective is part of its text; "Next" can be on another row than `next`. The page checks that count three decisions (`scripts/ui_checks/project.py`: `check_all_decisions_are_asked_for_when_a_person_opens_them`, `check_decisions_that_cant_be_read_leave_the_newest`) want six from here on. They are the page's half's to change; no page check was run here.
+
+## Check 1: `due`, `shown`, `next`
+
+`tests/test_project.py`: 15 forms of a text, each open, with a block id and ticked (`DUE`); 8 orders (`ORDERED`); 13 cases of `next` (`NEXT`); an objective with a day is ticked through `objectives.change` by `before + text + after`, and the note's line keeps its day and gets its tick; and at 19:00 eight hours west of UTC what is due goes by the day there, five hours later by the next one. The press on the page's box is the page's half's.
+
+## Check 2: `activity.days`
+
+`tests/test_project.py`: the 28 numbers against a count of the list's own entries by day over all its pages, for the owner, and for an account that may read the note and not log to it, which gets fewer; the first of the 28 days and the one before it; an entry of tomorrow. `test_the_document_gets_old_when_the_day_ends` holds the moment on the days on which the clocks change. `tests/test_changes.py::test_midnight_brings_a_project_its_next_objective_and_an_empty_day` plays 22:00 to 00:00 on an open page, for both accounts.
+
+## Check 9: an account that may not log to the project
+
+`tests/test_canary_v6.py`: `test_an_account_that_may_not_log_to_a_project_counts_nothing_of_its_log`, and in each state of the sweep `page_leaks` holds each project's bars and total to the entries that the viewer is given. `test_an_entry_that_only_a_projects_bars_count_is_caught` shows that it finds one more.
+
+`uv run pytest -q -n 1 tests/test_canary_v6.py`: 154 passed in 1482.52s, beside other work (load up to 140).
+
+## Check 10: what the document costs
+
+`scripts/page_speed.py` holds the largest project page to its size, 45 KB. Its time was taken beside it: a server on the built vault of `tests/test_page_speed.py`, whose project got 60 open objectives (12 with a day), 110 ticked ones, 122 decisions and 716 entries. One line of the note changes 40 times, and each time the document is asked for; the number is the median of the server's processor time. Three states of the package took turns, each in a process of its own. **Other work ran on the machine (load 20 to 40).**
+
+| | before 08 | 08 | 09 |
+|---|---|---|---|
+| time, three runs each | 69.7, 72.9, 71.4 ms | 59.0, 59.3, 59.3 ms | 60.7, 58.6, 59.7 ms |
+| size, that project | 47.2 KB | 47.3 KB | 51.9 KB |
+| size, the project that `test_the_largest_project_keeps_its_size_with_ten_more_threads` builds | 39.6 KB | 39.8 KB | 42.6 KB, under 45 |
+
+Time: 1 % more than with 08, 16 % less than before it. Size: 7 to 10 % more, for the three more decisions and a `due` for each objective. With the text of each decision sent twice, as before, it would have been 14 %.
+
+Not taken: `scripts/page_speed.py` on the real vault, since the installed server is 0.26. That belongs to the release.
+
+## The tests see it
+
+Each of 25 broken variants of `project.py` was put in and taken out again: 24 turn a test red (a day without its colon, a day alone, an impossible one, `text` without its day, `next` in a thread, in Later, under another or by UTC, bars of one page's entries, by UTC or a day off, midnight by the morning's offset, the Log of an account that may not log, …). The one that doesn't, digits of any script in the day, changes nothing: Python takes no such date.
+
+## The runs
+
+On 2026-12-31, beside other work on the machine (load 20 to 140):
+
+- `tests/test_changes.py`: 233 passed. `test_home`, `test_project`, `test_page_data`, `test_ui_routes`, `test_decisionline`, `test_code_rules`, `test_declared_files` and `test_ui_static` together: 665 passed.
+- `pytest -n 0 -m "speed or not speed" tests/test_page_speed.py`: 30 passed; the speed tests of `tests/test_decisionline.py`: 5 passed.
+- The new tests that wait, with the seeds 1, 2 and 3 of `tests/stalls.py`: 5 passed each time.
