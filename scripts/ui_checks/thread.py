@@ -2974,7 +2974,8 @@ def check_the_right_column_stays_in_sight(site: Callable[..., Site], shots: Path
 
 def check_the_right_column_ends_above_an_installs_window(site: Callable[..., Site], shots: Path) -> None:
     """v25/03 and 07 together: the window in the lower right corner stands over
-    the column, whose last row can still be reached above it."""
+    the column, whose last row can still be reached above it. Where it stands
+    clear of the column, that keeps its height."""
     here = views.Installed(site(shop, page_world), views.by_steps)
     page = here.s.beside(SHOP)
     with_room(page, 1380)
@@ -2993,6 +2994,17 @@ def check_the_right_column_ends_above_an_installs_window(site: Callable[..., Sit
         now, top = scrolled(page, to, END), page.locator("#steps").bounding_box()["y"]
         assert now["scrolls"] and now["last"]["bottom"] <= top, (to, now["last"], top)
     page.screenshot(path=shots / "column-above-the-window.png")
+
+    def height() -> float:
+        return page.locator(".beside").bounding_box()["height"]
+
+    page.set_viewport_size({"width": 2560, "height": 800})
+    clear, column = page.locator("#steps").bounding_box(), scrolled(page, 6_000, END)
+    assert column["beside"]["right"] < clear["x"] and column["last"]["bottom"] <= 800, (column, clear)
+    tall = height()
+    page.locator("#steps").get_by_role("button", name="Hide").click()
+    page.locator("#steps").wait_for(state="hidden")
+    assert abs(height() - tall) < 1 and tall > 700, f"a window that stands clear of the column takes {height() - tall} px of its height"
 
 
 def check_the_right_column_begins_under_another_machines_strip(site: Callable[..., Site]) -> None:

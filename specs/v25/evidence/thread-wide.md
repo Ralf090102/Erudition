@@ -96,3 +96,13 @@ Entering the view from the Log, 30 turns: `ratio of medians 1.015`.
 - Five minutes more after the critic's round: one new failure, three times of three on 0.27.1 too (in the backlog: a discarded draft and an account's settings).
 - `pytest tests/test_canary_v6.py tests/test_walks.py`: 780 passed. `tests/test_ui_static.py tests/test_code_rules.py tests/test_walk_map.py tests/test_ui_check.py`: passed.
 - Not run: check 12 (the release and its walk of 20 minutes) and check 13 (the user's), which aren't this ticket's builder's.
+
+## The release
+
+On `release/0.28.0`, with 0.27.0 and 0.27.1 in it, on the Mac.
+
+**A fresh reviewer of the whole diff** said "ship with fixes". They broke eight rules on purpose, and each had a check that went red. Their findings:
+
+- **The install's window took its height off the right column where the two don't even meet:** in a window of 2560 by 800 px the column was 170 px high. Now it keeps its height there, and `the_right_column_ends_above_an_installs_window` holds it (red before: 291 px less). Where they meet, up to about 2,240 px, the column still ends above the window, so that its last row can be reached: beside a failed install with a long reason that leaves 270 px in a window 900 px high and 70 px in one of 700, until somebody presses Close.
+- README named the room for the window ("1100 px or more beside the rail"). It says "a window of about 1,400 px or more" now, and that the column scrolls by itself.
+- A reload for a new version begins at the top of the page: known, in the backlog.
