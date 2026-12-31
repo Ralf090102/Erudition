@@ -92,8 +92,8 @@ Entering the view from the Log, 30 turns: `ratio of medians 1.015`.
 - After the critic's round, all of them once more, 386 in two halves: 385 passed. The other one, `a_refusal_moves_no_focus_in_another_thread`, stands in for a thread that the server doesn't know, and a question for news that came in time under load said so. It answers that question too now, and passes with one asked on purpose.
 - After the critic's second round and its cure: `story_that_goes`, `goes_to_a_place`, `nothing_jumps`, `outgrows`, `tab_follows`, `one_of_its_form`, `full_window`, `right_column_stays`, `columns_place`, `half_typed`: passed. `tests/test_ui_static.py` 138 and `tests/test_code_rules.py` 44 passed. All page checks run once more before the release.
 - `run.py --saved` (before that round; no saved path has a window that gives the wide form): the second half `all played in 896 s, as it should be`. The first reached its limit of 15 minutes beside other work; the 11 paths it hadn't come to were played alone, `all played in 54 s, as it should be`. Of 322 paths, 298 hold and 24 fail as known.
-- A random walk of five minutes on the thread's page in windows of 1300 to 1920 px, in a copy: one new failure, which 0.27.1 has as well, three times of three (in the backlog: a line for the inbox that goes unasked with a second Sign out).
-- Five minutes more after the critic's round: one new failure, three times of three on 0.27.1 too (in the backlog: a discarded draft and an account's settings).
+- A random walk of five minutes on the thread's page in windows of 1300 to 1920 px, in a copy: one new failure, which 0.27.1 has as well, three times of three (in the backlog as `R1-5`).
+- Five minutes more after the critic's round: one new failure, three times of three on 0.27.1 too: a misjudgement of the walker, cured since ([walk-finds](walk-finds.md)).
 - `pytest tests/test_canary_v6.py tests/test_walks.py`: 780 passed. `tests/test_ui_static.py tests/test_code_rules.py tests/test_walk_map.py tests/test_ui_check.py`: passed.
 - Not run: check 12 (the release and its walk of 20 minutes) and check 13 (the user's), which aren't this ticket's builder's.
 
@@ -106,3 +106,15 @@ On `release/0.28.0`, with 0.27.0 and 0.27.1 in it, on the Mac.
 - **The install's window took its height off the right column where the two don't even meet:** in a window of 2560 by 800 px the column was 170 px high. Now it keeps its height there, and `the_right_column_ends_above_an_installs_window` holds it (red before: 291 px less). Where they meet, up to about 2,240 px, the column still ends above the window, so that its last row can be reached: beside a failed install with a long reason that leaves 270 px in a window 900 px high and 70 px in one of 700, until somebody presses Close.
 - README named the room for the window ("1100 px or more beside the rail"). It says "a window of about 1,400 px or more" now, and that the column scrolls by itself.
 - A reload for a new version begins at the top of the page: known, in the backlog.
+
+**What ran, on the release's code:**
+
+| | |
+|---|---|
+| All page checks, in three parts side by side | 692 checks, 2 failed. Both were faults of the checks: a server that is killed in the middle of an answer leaves a message in the browser that the check didn't know, and a route of one check was still under way as the next began. Both were provoked on purpose, cured, and pass |
+| Screenshots of 0.27.1 and 0.28.0 side by side | the wide thread is new; everything else differs by the version number, or by what had loaded at that moment |
+| Twelve old finds of the walker, played again | eleven were misjudgements and are cured with a planted fault each, one is Erudition's and is saved as an open path ([walk-finds](walk-finds.md)) |
+| All saved walks, in three parts | 328 paths, 0 failed |
+| `test_ui_static`, `test_code_rules`, `test_ui_check`, `test_walk_map`, `test_walks` | 849 passed |
+
+The random walk of 20 minutes found one new failure, which 0.27.1 has as well and which is a known one under a wrong name ([walk-finds](walk-finds.md), 5). The speed tests ran beside the pull request's second round of checks and before the merge; their result stands with 0.29.0's. The first round was red with Python 3.11 alone: a page check used a backslash inside an f-string, which 3.11 can't read.

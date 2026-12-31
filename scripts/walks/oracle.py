@@ -2346,7 +2346,7 @@ class Judge:
         if text is not None and re.search(r"no such memory|This is gone", said):
             is_left_out = self.stage.held_until.get(rel, float("-inf")) >= asked_at(look, "/api/memories")
             is_of_another = f"/.claude-{world.ACCOUNT}/" in rel and self.is_out(world.ACCOUNT)
-            seen = "as its list leaves out what another program holds" if is_left_out else "though it is there" + (", as its account isn't in the approved access" if is_of_another else "")
+            seen = "though it is there, as its account isn't in the approved access" if is_of_another else "as its list leaves out what another program holds" if is_left_out else "though it is there"
         elif re.search(r"changed meanwhile|it changed", said) and (text is not None and hashlib.sha256(text.encode()).hexdigest() == body.get("version") or line and note.split("\n").count(line) == 1):
             seen = "though it is as it was"
         if seen:

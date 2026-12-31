@@ -69,7 +69,7 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 
 Each has its path in `scripts/walks/paths/open/`, and why it waits stands in v22's `09-walks/cures.md`.
 
-- **`R1-5`**: Sign out takes a line that stands in “Add to inbox” with it, typed and not sent or sent and refused, and nobody asks. Each time, also at the first press; the walk itself sees it only where no server is left. Seen in two random walks. Cure: Sign out stops for what stands in that field and says so in its own words, as it does for a draft that wasn't saved (`allArrived` in `capture.js`, `startOver` in `server.js`).
+- **`R1-5`**: Sign out takes with it what is typed and not saved, and nobody asks: a line in “Add to inbox”, never sent or sent and refused, and the words in a draft's open form. Each time, also at the first press. The walk itself sees it only where no server is left (two random walks), and says nothing of it else. Cure: Sign out stops for such a text and says so in its own words, as it does for a draft that wasn't saved (`startOver` in `server.js` empties the field and turns off the browser's question; `allArrived` in `capture.js` doesn't look at the field).
 - **`R2-14`**: the owner deletes a memory of an account that just lost its access, and reads "There is no such memory".
 - **`R2-16`**: what a server refuses while the page is about to load itself anew is seen by nobody (a draft, day or night).
 - **`R2-21`**: Undo of a move puts an objective last when the one after it is in the note twice. What it should do is to be decided.
