@@ -187,12 +187,16 @@ class Ui:
         return int(self.told.read_text(encoding="utf-8"))
 
     def kill(self) -> None:
-        """Ends the server as a crash does, and with it what started it."""
-        if self.process.poll() is None:
-            with contextlib.suppress(OSError, ValueError):
-                os.kill(self.pid, signal.SIGTERM if sys.platform == "win32" else signal.SIGKILL)
-        self.process.kill()
-        self.process.wait(10)
+        """Ends the server as a crash does, and is back once it has ended: what
+        started it ends then too, and until then the server can still answer."""
+        try:
+            if self.process.poll() is None:
+                with contextlib.suppress(OSError, ValueError):
+                    os.kill(self.pid, signal.SIGTERM if sys.platform == "win32" else signal.SIGKILL)
+                    self.process.wait(10)
+        finally:
+            self.process.kill()
+            self.process.wait(10)
 
     def ready(self) -> Ui:
         seen = self.said
