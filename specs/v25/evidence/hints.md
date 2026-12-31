@@ -103,3 +103,19 @@ B's warning is new. 65 bytes were left, and any input takes more.
 ## Check 5: no names
 
 Read once for that alone on 2026-12-31: no name of a project, a file of theirs or a person, no prompt, and none of B's and C's words.
+
+## Check 6: the other account's notes
+
+At the user's word a session of that account counted there on the same day, by the same rule: six project notes that this account can't read, none with 10 counted sessions, so none was changed and none has inputs. It also held A's inputs against its own 49 sessions of project A, and no verdict above is contradicted:
+
+| Input | Matched | Read, of those |
+|---|---|---|
+| A1, the new words | 12 (24%) | 2 (17%) |
+| A2 | 20 (41%) | 8 (40%) |
+| A3 | 13 (27%) | 6 (46%) |
+| A4 | 11 (22%) | 2 (18%) |
+| A5 | 17 (35%) | 4 (24%) |
+| A6 | 4 (8%) | 0 |
+| A7 | 5 (10%) | 0 |
+
+A1's file was read in 3 of the 49 (6%), as seldom as here, which speaks for taking it off `always`.
