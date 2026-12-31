@@ -1,6 +1,6 @@
 # 09: a project's page
 
-The server's half (branch `v25/09-data`, on top of `v25/08-data`): `erudition/project.py`. The page's half comes after 07.
+The server's half (branch `v25/09-data`, on top of `v25/08-data`): `erudition/project.py`. The page's half (branch `v25/09-page`) starts at [The page](#the-page).
 
 ## The document, for the page's builders
 
@@ -12,6 +12,7 @@ The server's half (branch `v25/09-data`, on top of `v25/08-data`): `erudition/pr
 | `objectives.items[].due` | the day at the very start of the text, or `null`. On ticked ones too |
 | `objectives.items[].shown` | the text without that day. Only there when `due` is one, so a row draws `shown ?? text` |
 | `objectives.items` | the open ones in the order of `prd.md` 5, then the ticked ones, newest first, as before. Group by `section` in the order of `sections`: what comes before the first group has `section: null` |
+| `objectives.items[].inset` | only on an open one that stands under a ticked one: the number of open ones it stands under. It joined with the page's half, which draws the row that far in |
 | `objectives.next` | the place in `items` of the one that is next, or `null` |
 | `activity.days` | 28 numbers, the oldest day first, today last. The same on each `page` |
 | `decisions.items` | the newest 6, where it was 3 |
@@ -29,7 +30,7 @@ What to know when drawing it:
 - **Without an entry in 28 days** `days` is 28 zeros: that is "without those too" of `prd.md` 1.
 - **An entry of a ticked objective** has the text with its day, as the note has it: Ticked “2026-12-30: look at it”.
 - **An objective in a thread** is found by its whole text in the thread's title, without the day at its start, which can have come after the thread began.
-- **What stands under a ticked objective** stays together where the ticked one's day puts it, indented, with nothing above it. So a tick moves no other row, also where the ticked one is still in the note at a later load.
+- **What stands under a ticked objective** stays together where the ticked one's day puts it, with its `depth`, with nothing above it, and with `inset` for how far in it is drawn. So a tick moves no other row, also where the ticked one is still in the note at a later load.
 - **When the day ends** the document is old, and the tab that follows it hears of it at its next question: `day`, `next` and `days` are then of the new day.
 - **An old server** gives no `next`, `due`, `day` or `days`.
 
@@ -352,9 +353,9 @@ The answer of the test vault, held to the fixtures by `tests/test_project.py::te
 }
 ```
 
-## Today's page with this server
+## 0.27.1's page with this server
 
-0.27.1's `project.js` reads each key that it read. It draws up to 6 decisions, since it draws all that it is given, and says "All 5" beside five that are all there; a day at the start of an objective is part of its text; "Next" can be on another row than `next`. The page checks that count three decisions (`scripts/ui_checks/project.py`: `check_all_decisions_are_asked_for_when_a_person_opens_them`, `check_decisions_that_cant_be_read_leave_the_newest`, `check_an_answer_that_comes_late_changes_no_list_of_decisions`) want six from here on. They are the page's half's to change; no page check was run here.
+0.27.1's `project.js` reads each key that it read. It draws up to 6 decisions, since it draws all that it is given, and says "All 5" beside five that are all there; a day at the start of an objective is part of its text; "Next" can be on another row than `next`. The page checks that count three decisions (`scripts/ui_checks/project.py`: `check_all_decisions_are_asked_for_when_a_person_opens_them`, `check_decisions_that_cant_be_read_leave_the_newest`, `check_an_answer_that_comes_late_changes_no_list_of_decisions`) want six from here on. They changed with the page's half.
 
 ## Check 1: `due`, `shown`, `next`
 
@@ -395,3 +396,58 @@ On 2026-12-31, beside other work on the machine (load 20 to 140):
 - `tests/test_changes.py`: 233 passed. `test_home`, `test_project`, `test_page_data`, `test_ui_routes`, `test_decisionline`, `test_code_rules`, `test_declared_files` and `test_ui_static` together: 665 passed.
 - `pytest -n 0 -m "speed or not speed" tests/test_page_speed.py`: 30 passed; the speed tests of `tests/test_decisionline.py`: 5 passed.
 - The new tests that wait, with the seeds 1, 2 and 3 of `tests/stalls.py`: 5 passed each time.
+
+## The page
+
+`project.js`, `project.css`, the new `daybars.js`, and `fitLine` in `dom.js`: a part of the class `opens` shows one line, and its button is there only while that line is cut or something stands under it. No change was needed in `waiting.js`, `drafts.js` or `style.css`: `.project-panel` gives the colour roles the panel's values, so a draft's form and a question are in the panel's inks as they are.
+
+How a few things were settled, where the ticket left them open:
+
+- **Next stays on its row** ("Next · due 9 Mar") only while something that waits has the panel. Else the panel says it.
+- **One ticked while it is Next** keeps the panel until the view is left, which then reads "Next · done".
+- **The done ones** stand in a last group "Done", 3 at first and "37 more", as before.
+- **Two groups of the same name** in a note are one group on the page.
+- **A day more than half a year away** has its year ("due 2 Jan 2025").
+- **A line with nothing under it** that isn't cut is a button that takes no press, so it is no stop of Tab.
+- **"Updated 9 Mar"** stands under State, since the head with "Open the note" had no room for it.
+- **One filled button:** while the panel holds one, "Add" of a new objective is outlined.
+- **A decision that is open** stays open when its why gets other words: its key is its day and how it begins.
+
+Found on the way: in 0.29.0 no objective of a project's page is indented under its parent (`.goal-list .objective` took the padding of `.in1` away). It is now.
+
+What was already so: of two objectives that are the same to the letter the server changes none, and the page says that it wasn't saved.
+
+## Check 1, on the page
+
+`check_an_objective_with_a_day_is_ticked_with_its_day`: the rows say "due 9 Mar" and "20 Mar", their texts have no day, `2026-02-31: …` is text, and the note's lines read `- [x] 2026-03-09: Look at the prices ✅ 2026-03-10`.
+
+## Check 3: the panel
+
+`check_the_panel_shows_the_one_thing_that_leads`: a question, a draft, a blocked project, Next due, without a day and with one to come, the last days alone, and nothing. In each: one panel (none with nothing), no text in it in an ink that isn't the panel's, red only on a question, one filled button at most, also while an objective is being added, and axe.
+
+## Check 4: a draft in the panel
+
+`check_a_draft_is_changed_approved_and_discarded_in_the_panel`, and `check_a_text_begun_in_the_panel_stays`: through news, a question that comes, and another version; the reload follows once the text was dropped, and then the question has the panel. The focus is on the form's button there, since the page draws nothing while a person stands in a text.
+
+## Check 5: only the box ticks
+
+`check_only_the_box_ticks_an_objective` (a press on the text and "More" open and send nothing; six presses 15 px off the box's middle tick and untick; choosing words is no press), `check_the_objectives_go_by_the_keyboard_alone`, `check_ticks_and_an_undo_leave_every_row_where_it_is` (every row's place and indent to the pixel, also after the list was read again, with and without something in the panel), and beside them `check_what_stands_under_a_ticked_one_is_no_child_of_the_row_above` and `check_the_same_objective_twice_keeps_two_boxes`.
+
+## Check 6: how high it is
+
+`check_every_text_is_one_line_until_it_is_opened`, with 60 objectives, 85 decisions and 480 entries, one of 3,000 characters. Heights at 1380 px, the same vault with the package of `v25/08-page` and with this one:
+
+| | Objectives | Decisions | Activity | together |
+|---|---|---|---|---|
+| 0.29.0 | 4,344 | 421 (3 of them) | 3,076 | 7,841 px |
+| 0.30.0 | 1,087 | 258 (6 of them) | 771 | 2,116 px, 27 % |
+
+It goes by how long the texts are. These have 119 characters on average, of 13 to 188; the lines of this repo's own backlog have 248 in the middle. With short ones, 55 on average, it was 5,582 and 2,225 px, **40 %, which is more than a third**: a row with its box can't be lower than 33 px. Rows and entries got 2 to 4 px lower after that.
+
+## Check 7: every width
+
+`check_the_project_fits_at_every_width`: 400, 700, 979, 980, 1380 and 1616 px of window, and 979 and 980 px of room, where the form changes, by night and by day: nothing wider than the view, the order, one stop of Tab for the bars, axe. `check_the_last_days_are_bars_by_their_share_of_the_fullest` holds the bars, their keys and their tip, with the server's day another than the browser's.
+
+## Check 8: what isn't there
+
+`check_a_part_that_isnt_there_leaves_no_gap`: without objectives, without Why, without Why and State, without an entry.

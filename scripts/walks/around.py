@@ -197,6 +197,14 @@ def objective_removed(stage: Stage, n: int) -> Did | None:
     return () if change(stage, _note(stage, n, PROJECTS), line, "") else None
 
 
+def dated_added(stage: Stage, n: int) -> Did | None:
+    """One with a day at its start, longer than its line in any view."""
+    rel = _note(stage, n, PROJECTS)
+    said = f"2026-03-12: Order {word(n, 'sugar')}{hides(rel, 'sugar')}, {'before the shop opens and the first cakes go out, ' * 4}as always"
+    done = change(stage, rel, re.compile(r"(?m)^## Objectives\n(### Now\n)?"), rf"\g<0>- [ ] {said}\n")
+    return (word(n, "sugar"),) if done else None
+
+
 def many_added(stage: Stage, n: int) -> Did | None:
     rel = _note(stage, n, PROJECTS)
     lines = "".join(f"- [ ] Bake {word(n, f'loaf{i}')}{hides(rel, 'loaf')}\n" for i in "abcdefghi")
@@ -1021,6 +1029,7 @@ THERE = ("the paired machine's page is closed or opened", "the paired machine re
 OUTSIDE: dict[str, Callable[..., Did | None]] = {
     "an objective is added": objective_added,
     "many objectives are added": many_added,
+    "an objective with a day is added": dated_added,
     "an objective is ticked": objective_ticked,
     "a note's objectives are all ticked": all_ticked,
     "an objective is reworded": objective_reworded,

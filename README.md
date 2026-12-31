@@ -911,7 +911,9 @@ From top to bottom (in a window with 1100 px or more beside the rail, the first 
 
 ### A project
 
-A project on the rail, on Home or on a thread's page opens as a view of its parts, in three columns: the facts (Why and State, each its first paragraph with "More", then the newest three Decisions with "All N", which loads the older ones when you press it), the work (what waits on you for this project, Objectives, its threads with their bars, its Roadmap) and Activity at full height (its Log lines, objective ticks and dated decisions, newest first, with earlier lines 20 at a time). The band counts open objectives, what waits on you, threads, and when it was last touched. The whole note is one click away ("Open the note"). Objectives can be ticked and added here; nothing else in the view writes.
+A project on the rail, on Home or on a thread's page opens as a view of its parts. On top stands one panel. At its left is the first thing that waits on you for this project, with everything you can do about it, or else the objective that is next. At its right are the last 28 days, a bar for each by how much happened. Three columns follow: the facts (State, then Why, then the newest six Decisions with "All N", which loads the older ones when you press it), the work (Objectives, its threads with their bars, its Roadmap) and Activity at full height (its Log lines, objective ticks and dated decisions by day, newest first, with earlier lines 20 at a time). Everything under the panel but State is one line until you press it; a decision then shows its why and what it beat, an entry its outcome. The band counts open objectives, what waits on you, threads, and when it was last touched. The whole note is one click away ("Open the note"). Objectives can be ticked and added here, and a draft in the panel kept, changed or discarded; nothing else in the view writes.
+
+**Objectives** stand in the groups of the note (`### Now`, `### Later`), six of each at first. Only the box ticks one; a press on its text opens it. A date and a colon at the very start of an objective are its day, as in `- [ ] 2026-12-30: look at the hints`: the row shows it at the right, "due 30 Dec" from that day on, and those with a day come first in their group. Next is the first whose day has come, then the first without a day, then the one whose day comes first, never one that is in a thread, under another objective, or in Later or Someday.
 
 ![A project: Why, State and Decisions, Objectives and Threads, Activity, and its Links as a graph](https://raw.githubusercontent.com/Ralf090102/Erudition/main/docs/project.png)
 
@@ -926,7 +928,7 @@ The versions stand on one line, newest first. Those whose plan says `status: bui
 
 **Links** span the first two columns as a graph: the project in the middle, a node for each note it links to, by kind (note, memory, Daily note, project), and the notes one step further as small dots. A node opens its note beside the page; hover or focus marks its edges and shows its whole title. One Tab stop reaches the graph, and the arrow keys move between its nodes. The layout is computed in the page, the same every time for the same links, and nothing in it moves. The graph shows up to 40 nodes, those with the most links first, and says how many more are not shown. "As a list" shows the same links grouped by kind; under 560 px the list comes first. To a screen reader the graph is one image named with its counts, then the list.
 
-When the view is narrower than 980 px, the columns stack in reading order: the facts, the work, Activity, then Links.
+When the view is narrower than 980 px, the columns stack in reading order: the panel, the facts, the work, Activity, then Links.
 
 ### Search, notes, objectives, memories
 

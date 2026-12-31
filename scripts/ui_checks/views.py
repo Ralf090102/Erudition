@@ -1165,7 +1165,7 @@ def check_the_projects_first_waiting_item_has_a_muted_index(site: Callable[..., 
     page = s.beside(SHOP, at=f"#/project/{BAKERY}")
     n = page.locator(".first-wait .kind .n")
     n.wait_for()
-    assert n.text_content() == "01" and style(n, "color") == role_color(page, "--text-muted")
+    assert n.text_content() == "01" and style(n, "color") == role_color(page, "--panel-muted")
 
 
 # --- v19/05: the peek ---------------------------------------------------------

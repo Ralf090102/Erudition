@@ -2098,9 +2098,14 @@ def check_undo_or_a_refusal_of_one_tick_leaves_the_other(site: Callable[..., Sit
 # --- the panel, and everything under it on one line (v25/09) ---------------------------------
 
 TODAY = ui_world.NOW.date()
-WORK = ("Ask the miller what a sack costs from April on, and write it into the table", "Look at the hints on the order form", "Try the rye with less water",
-        "Compare a week of real orders with the one before, day by day, and say which cakes are ordered most", "Halve the text on the first page",
-        "Write the holiday menu, with prices that hold until the new year and a line for people who can't have nuts", "A bigger sign")
+WORK = ("Ask the miller what a sack costs from April on, and write it into the table, so that the prices on the order form are right before the first of the month",
+        "Look at the hints on the order form",
+        "Try the rye with less water: the crumb was too dense three times in a row, and the note about the second rise says that 72 % was fine in the old oven, where the bottom heat was lower",
+        "Compare a week of real orders with the one before, day by day, and say which cakes are ordered most",
+        "Halve the text on the first page (the opening hours twice, the way to the shop, the line about the car park), since on a phone nobody gets as far as the order form",
+        "Write the holiday menu, with prices that hold until the new year and a line for people who can't have nuts: twelve cakes at most, and each of them one that two people can finish before ten",
+        "A bigger sign")
+"""As long as a project's lines are: in this repo's own backlog the middle one has 248 characters."""
 
 
 def day_before(days: int) -> str:
@@ -2444,9 +2449,16 @@ HEIGHT_OF_TEXT = """() => [...document.querySelectorAll('.goal-list .words, .dec
       /due|in a thread/i.test(row?.querySelector('.says')?.textContent ?? '')]; })"""
 
 
+HIGH = """() => ['Objectives', 'Decisions', 'Activity'].map(name => { const part = document.querySelector(`.project section[aria-label=${name}]`), top = part.getBoundingClientRect().top;
+    return Math.max(...[...part.querySelectorAll('*')].filter(el => el.checkVisibility()).map(el => el.getBoundingClientRect().bottom)) - top; }).reduce((all, one) => all + one)"""
+HIGH_BEFORE = 7_841
+"""Objectives, Decisions and Activity of `full` together at 1380 px, in 0.29.0."""
+
+
 def check_every_text_is_one_line_until_it_is_opened(site: Callable[..., Site]) -> None:
-    """v25/09, eval 6: 60 objectives, 85 decisions and 480 entries. In full
-    are only those that are due or in a thread. A decision and an entry open at
+    """v25/09, eval 6: 60 objectives, 85 decisions and 480 entries take at most
+    a third of the height that they took. In full are only those that are due
+    or in a thread. A decision and an entry open at
     a press on their line, with what stands under them; an entry of 3,000
     characters does too."""
     essay = "All that was said about the oven. " * 88
@@ -2458,6 +2470,10 @@ def check_every_text_is_one_line_until_it_is_opened(site: Callable[..., Site]) -
     s = site(with_an_essay, page_world)
     page = s.page
     go(page, PROJECT)
+    page.set_viewport_size({"width": 1380, "height": 900})
+    page.get_by_role("button", name="All 85").wait_for()
+    page.wait_for_timeout(150)
+    assert page.evaluate(HIGH) <= HIGH_BEFORE / 3, page.evaluate(HIGH)
     page.get_by_role("button", name="All 85").click()
     page.get_by_role("button", name="Close").wait_for()
     for width in (1380, 400):
@@ -2516,7 +2532,8 @@ def check_the_last_days_are_bars_by_their_share_of_the_fullest(site: Callable[..
     found = bars.evaluate(BARS)
     whole = found[0][4]
     assert [bar[0] for bar in found] == [1 if not n else round(max(2.0, whole * n / 200), 1) for n in days], found
-    assert all(bar[1] for bar in found) and [bar[2] for bar in found] == [not n for n in days] and len({bar[3] for bar in found}) == 2
+    assert all(bar[1] for bar in found) and [bar[2] for bar in found] == [not n for n in days]
+    assert [bar[3] for bar in found] == [role_color(page, "--panel-text" if n else "--panel-muted") for n in days], found
     assert page.evaluate(GROUNDS)["reds"] == []
     tip = bars.locator(".tip")
     assert not tip.is_visible()

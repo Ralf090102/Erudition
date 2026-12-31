@@ -2897,9 +2897,12 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[Shows, S
         if any(stand[0][k] != stand[1][k] for k in stand[0].keys() & stand[1].keys()):
             own["app"] = new["app"] = []
     if judge.ticked.get(number) == look.at:
+        groups = [line for shows in (own, new) for line in shows["app"] if line[0].startswith("all group ")]
+        for shows in (own, new):  # a group of a project is cut in one of them alone when the others are just as many as it shows
+            shows["app"] = [line for line in shows["app"] if line not in groups]
         for part, lines in new.items():
-            cut = {line[3] for line in lines if line[0].startswith(("all objectives ", "all done "))}
-            for line in (line for them in (own[part], lines) for line in them if line[0].startswith(("all objectives ", "all done "))):
+            cut = {line[3] for line in (*lines, *groups) if line[0].startswith(("all objectives ", "all group "))}
+            for line in (line for them in (own[part], lines) for line in them if line[0].startswith("all objectives ")):
                 line[1] = SMALL.sub("#", line[1])
             left, new[part] = list(own[part]), []
             for line in lines:
@@ -2938,7 +2941,7 @@ def _can_be_compared(judge: Judge, look: Look) -> bool:
     return not keeps_its_thread and "access back" not in look.keys()
 
 
-FOLDS = re.compile(r"^(fold |open fills/|all |more |how|commands$|routine$|decisions |earlier |links as |menu |change |rail menu|tick |delete |same delete |remove (?!yes |no )|access look$|others )")
+FOLDS = re.compile(r"^(fold |open fills/|all |more |how|commands$|routine$|decisions |decision |entry |earlier |links as |menu |change |rail menu|tick |delete |same delete |remove (?!yes |no )|access look$|others )")
 
 
 def _open_alike(stage: Stage, tab: Tab, fresh: Tab) -> None:

@@ -82,7 +82,7 @@ button.head-link:hover { background: none; }
 .goal-group + .goal-group { margin-top: var(--spacing-lg); }
 .goal-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 2px; }
 .goal-list { list-style: none; margin: 0; padding: 0; }
-.goal-list .objective { padding-block: 2px; border-top: 1px solid var(--hairline); border-radius: 0; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 0; }
+.goal-list .objective { padding-block: 0; border-top: 1px solid var(--hairline); border-radius: 0; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 0; }
 .goal-list .objective:first-child { border-top: 0; }
 .goal-list .objective > label { display: grid; place-items: center; width: 32px; height: 32px; margin-left: -8px; }
 .goal-list .objective > label > input { margin: 0; }
@@ -135,7 +135,7 @@ button.head-link:hover { background: none; }
 /* Activity: a head for each day, its entries a line each, then the way to the rest. */
 .activity h3 { font-weight: 400; margin: var(--spacing-md) 0 2px; }
 .activity .head + h3 { margin-top: 0; }
-.entries li { padding: 4px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.entries li { padding: 3px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .activity .earlier { margin-top: var(--spacing-md); }
 
 /* Links: the graph (graph.js), or the list by kind. Until a person picks,
