@@ -4,7 +4,7 @@ The look at the hints on real prompts that has been due since 2026-12-30: words 
 
 ## Behaviour
 
-1. **What is counted,** from the part "Inputs" of each project's page, for the last 30 days, in the account that builds v25: for each declared input the sessions, those that called for it (matched), those that read it, and the files read often without being declared.
+1. **What is counted,** from the part "Inputs" of each project's page, for the last 30 days, in the account that builds v25: for each declared input the sessions, those that called for it (matched), those that read it (a read by a subagent alone counts), and the files read often without being declared.
 2. **Three verdicts** for a `when` input, in a project with at least 10 sessions:
 
    | Found | Verdict |

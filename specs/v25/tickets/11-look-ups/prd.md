@@ -9,7 +9,7 @@ Two open questions of the project's note get an answer. Neither builds a feature
    - Something that replaces a part of Erudition: the user hears of it with a recommendation, and nothing is changed before they answer.
 2. **Is one slow merge test still too slow?** `test_a_really_ended_merge_of_many_notes_loses_none` writes 1,200 notes twice. v24 changed when it runs. Its time is taken from the last ten runs of `Tests` for each system, and three times on the quiet Mac.
    - Under 60 s everywhere and in no run the slowest of its part: the objective is dropped with these numbers.
-   - Else fewer notes, as few as still bring the merge into its half: each of the moments that the test ends must be hit in 20 of 20 runs on each system, and with the undoing of a cut-off merge taken out the test must still fail. No limit of time is raised.
+   - Else fewer notes, as few as still bring the merge into its half: on Linux and macOS at least one merge is cut off in 20 of 20 runs, and with the undoing of a cut-off merge taken out the test fails. On Windows, where a merge may end before it is reached (the test's own words), the number is written down and isn't lower than today's. The runs are one job of CI on a branch. No limit of time is raised.
 
 ## Non-goals
 

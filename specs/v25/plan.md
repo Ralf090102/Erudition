@@ -73,11 +73,12 @@ If another thread takes one of these numbers, the later ones move up.
 CI doesn't run the page checks, the walks or the speed on a Mac, so each release's own checks are these, in this order:
 
 1. The ticket's Claude-runs checks, with their output in `specs/v25/evidence/`.
-2. The whole suite once on the Mac with two workers, `pytest -m speed -n 0` on the quiet Mac, and each new test that waits with three seeds of `stalls`.
+2. On the Mac: the tests of the modules that changed, `pytest -m speed -n 0` while it is quiet, and each new test that waits with three seeds of `stalls`. The whole suite runs there before 0.27.0 alone, which changes how a version is installed. For the others the pull request runs all of it on Linux and Windows, and `Daily Mac` on the tag (v24's D1).
 3. All page checks, and the screenshots of every view looked at, not only of the one that changed.
-4. The walks: each new control in `maps/`, `run.py --saved` green, and one new walk of 20 minutes with two walkers.
-5. A fresh reviewer who gets the diff, the ticket and nothing of what was thought, with the limits for this Mac in the brief. Their findings are cured, and a finding above the bar gets a second look by another fresh one.
-6. The pull request's checks, the merge, the Release run, the pin, and the look at `Daily Mac` 80 minutes later (`CLAUDE.md`, "Releasing").
+4. The walks: each new control in `maps/`, `run.py --saved` green, and before 0.28.0, 0.29.0 and 0.30.0 a new walk of 20 minutes with two walkers, beside the other work.
+5. The changed view seen from another machine (the stand-in for Tailscale), as an account with fewer rights, and with the old version's page open while the new one's server answers.
+6. A fresh reviewer who gets the diff, the ticket and nothing of what was thought, with the limits for this Mac in the brief. Their findings are cured, and a finding above the bar gets a second look by another fresh one.
+7. The pull request's checks, the merge, the Release run, the pin, and the look at `Daily Mac` 80 minutes later (`CLAUDE.md`, "Releasing").
 
 ## Decisions
 
@@ -106,6 +107,7 @@ The user settled D1 to D10 on 2026-12-31 in two rounds ("yes to all, release 0.2
 | D19 | Of the open objectives, those are done that need nobody else: 06, 10, 11 and 12. Calibrating the skill `fallback-audit` waits | the user's "a sort of cleanup"; that one needs an answer key that somebody else writes | all of them |
 | D20 | "Whatever writes is tested with an interruption halfway", which was agreed as the next version, comes right after v25 | it is large, and the page's faults are met every day | inside v25; before it |
 | D21 | In the thread's right column the drafts and the project's card stand under "What fills it", and the column stays while the story scrolls (mine, from the user's reason for D14) | the same empty space would else come back beside a long story | a right column that ends after 480 px |
+| D22 | On a project's page only the box ticks an objective; a press on a text opens it (mine, on the third critic's word) | decisions and entries beside it open at a press, and the same press must not change a note | the whole line ticks, as today and as in the Objectives view |
 
 ## Coverage
 
@@ -158,6 +160,10 @@ At the sign-off:
 ## The critics' rounds
 
 A fresh critic read 01 to 05 against the code on 2026-12-31: fifteen findings, all taken. What would have gone wrong: a run with nothing to do would have erased the steps of a failure that still stood; two runs at once could have shown one's end with the other's steps; the way to know a run by its process would never have worked on Windows; and "done" was defined nowhere. Cut: a third fault of 04 that isn't one (a hidden tab does ask), and the log's lines in "Copy details", which name folders and accounts and would end up in public places.
+
+A second one read the three views and the cleanup before the user chose, and their points went into the drawings and the tickets.
+
+A third read 05 to 13 against the code: 25 findings, 24 taken, some in another form. What would have gone wrong: a press on an objective's text would have ticked it where the same press beside it opens a text; a day taken off an objective's text would have broken the tick, which names the note's line; "+18k" would have stood beside a file of 6k; two of the comparisons with today were made at widths that today's page never has; and the reader of 08 would have left the same empty strip that it was drawn to fill. Not taken: that "Next" would disagree with Home, since Home shows no "Next".
 
 ## Amendments
 

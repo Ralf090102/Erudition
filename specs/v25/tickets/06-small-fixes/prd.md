@@ -13,8 +13,8 @@ Numbers that say something, one face in the heads of sections, and six small fau
    | A project's band | "Done: 0 of 20" | "Open: 20" (said "Open objectives"), "None" without objectives |
    | A project's head "Objectives" | "0 of 20" and a long bar | "20 open", no bar |
 
-   The done ones keep their place below the open ones, with "Show all (n)".
-2. **One face in a section's head.** Every button and link beside a section's name is set in DM Mono as the words beside it are, in every view. Today "HOW IT GOT HERE", "HIDE COMMANDS" and "ALL 85" are in Montserrat, since they are buttons.
+   The done ones keep their place below the open ones, with "Show all (n)". The sidebar's bare "20" is told to a screen reader as "20 open".
+2. **One face for the small labels.** What is a mono label is set in DM Mono when it is a button or a link too, in every view: "HOW IT GOT HERE", "HIDE COMMANDS" and "ALL 85" in the heads of sections, "5 more" and "460 earlier" under lists. Today the buttons among them are in Montserrat (`button.text` and `button.head-link` take the face of the text around them).
 3. **Home's band at 900 px.** With the sidebar open no figure or word of the band reaches into the next one, from 400 px to a full window.
 4. **A group's name in Home's panel** of up to 60 characters is there whole, on two lines where one is too short. (Today one of 30 characters loses its end.)
 5. **A folded group that waits** names the thread that waits, with that thread's fullness. If several wait, it is the fullest of those. Today "Waiting on you" stands under the title of the fullest thread, whichever waits.
