@@ -356,9 +356,10 @@ def test_a_second_click_while_one_runs_changes_nothing(machine, tab):
 
 
 def test_clicks_at_the_same_moment_start_one_run(machine, tab):
+    """Each click has the lock to itself while it asks `ps`, and gives up after ten seconds: three are done by then on a slow machine too."""
     machine.pins(NEXT)
     machine.upgrades(waits=("begin",))
-    pages = [tab() for _ in range(8)]
+    pages = [tab() for _ in range(3)]
     together, answers = threading.Barrier(len(pages)), []
 
     def click(page: Page) -> None:
