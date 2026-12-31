@@ -10,6 +10,7 @@ trace in it, not even in a count.
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import datetime as dt
 import functools
@@ -29,14 +30,16 @@ from erudition.manifest import folded, path_under
 from erudition.vault import Vault
 from erudition.vaultscan import Scan
 
-DECISIONS_SHOWN = 3
+DECISIONS_SHOWN = 6
 IN_THREAD_FROM = 12
 ACTIVITY_PAGE = 20
+ACTIVITY_DAYS = 28
 LINKS_SHOWN = 40
 BLAME_SECONDS = 5.0
 STAMP_DIGITS = 12
 
 _DONE = re.compile(r"✅\s*(\d{4}-\d\d-\d\d)")
+_DUE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}):\s*(?=\S)")
 _BLAME_LINE = re.compile(r"([0-9a-f]{40}) \d+ \d+(?: \d+)?")
 _UNCOMMITTED = "0" * 40
 
@@ -108,11 +111,13 @@ class _Project:
         decisions, goals, threads = self.decisions, self.objectives, self.threads()
         waiting, activity = self.waiting(), self.activity(page)
         newest = self.activity(0)["items"][:1] if page else activity["items"][:1]
+        self.sources.changes_at(dt.datetime.combine(self.now.date() + dt.timedelta(days=1), dt.time()).astimezone())
         return {
             "path": self.rel,
             "name": self.name,
             "title": search_index.page_title(self.rel, self.note),
             "letter": self.name[:1].upper(),
+            "day": self.now.date().isoformat(),
             "counts": {"objectives_done": goals["done"] if goals else 0, "objectives_total": goals["total"] if goals else 0,
                        "waiting": waiting["total"], "threads": len(threads),
                        "last_touched": newest[0]["at"] if newest else None},
@@ -157,7 +162,8 @@ class _Project:
 
     def activity(self, page: int) -> dict[str, Any]:
         """The project's Log lines, objective ticks and dated decisions,
-        newest first, `ACTIVITY_PAGE` a `page`, the total, and the `stamp` of
+        newest first, `ACTIVITY_PAGE` a `page`, the total, how many each of
+        the last `ACTIVITY_DAYS` `days` has, today last, and the `stamp` of
         them all, which tells a page that has them that one changed. Within a day
         the timed lines lead, newest first; then the untimed Log lines as
         Home lists them, the ticks and the decisions, each in its note's
@@ -175,7 +181,12 @@ class _Project:
                    for item in self.decisions or [] if item["date"]]
         merged = sorted([*logs, *ticks, *decided], key=_newest, reverse=True)
         return {"items": merged[page * ACTIVITY_PAGE:(page + 1) * ACTIVITY_PAGE], "total": len(merged), "page": page,
-                "stamp": _stamp_of(merged)}
+                "days": self.by_day(merged), "stamp": _stamp_of(merged)}
+
+    def by_day(self, items: list[dict[str, Any]]) -> list[int]:
+        counted = collections.Counter(item["at"][:10] for item in items)
+        today = self.now.date()
+        return [counted[(today - dt.timedelta(days=ago)).isoformat()] for ago in reversed(range(ACTIVITY_DAYS))]
 
     def log_entries(self) -> list[logline.LogEntry]:
         if self.interface is None:
@@ -258,20 +269,37 @@ class _Project:
 
     @functools.cached_property
     def objectives(self) -> dict[str, Any] | None:
-        """Open ones in the note's order, then done ones newest first; None
-        without the section. Each has its text once: its line, which a tick
-        names, is `before`, `text` and `after` in a row, or `line` where a
-        stamp stands in the middle of the text."""
+        """Open ones by the note's sections, in each those with a day first
+        (`_by_due`), then done ones newest first; None without the section.
+        `next` is the place of the one that is next (`next_of`). Each has
+        its text once: its line, which a tick names, is `before`, `text` and
+        `after` in a row, or `line` where a stamp stands in the middle of the
+        text. One with a day (`due`) has the text without it as `shown`."""
         if not _has_section(self.note, objectives.OBJECTIVES):
             return None
         listed = objectives.read(self.vault, self.rel, self.view, self.scan)
-        items = [{"text": item["text"], **objectives.around(item), "done": item["done"], "done_on": _done_on(item["line"]),
-                  "section": section["name"], "depth": item["depth"],
-                  "in_thread": not item["done"] and self.in_thread(item["text"])}
-                 for section in listed["sections"] for item in section["items"]]
-        done = sorted((item for item in items if item["done"]), key=lambda item: item["done_on"] or "", reverse=True)
-        return {"items": [item for item in items if not item["done"]] + done, "writable": listed["writable"],
+        sections = [[{"text": item["text"], **objectives.around(item), **_due(item["text"]), "done": item["done"],
+                      "done_on": _done_on(item["line"]), "section": section["name"], "depth": item["depth"],
+                      "in_thread": not item["done"] and self.in_thread(item["text"])} for item in section["items"]]
+                    for section in listed["sections"]]
+        done = sorted((item for items in sections for item in items if item["done"]), key=lambda item: item["done_on"] or "", reverse=True)
+        items = [item for items in sections for item in _by_due(items)] + done
+        return {"items": items, "next": self.next_of(items), "writable": listed["writable"],
                 "sections": [section["name"] for section in listed["sections"]], "done": len(done), "total": len(items)}
+
+    def next_of(self, items: list[dict[str, Any]]) -> int | None:
+        """The place of the objective to do next: one whose day is today or
+        past, the earliest first; then the first without a day; then the one
+        whose day comes first. Never one that is done, in a thread, under
+        another, or in a section that Home doesn't count as next."""
+        today = self.now.date().isoformat()
+
+        def order(place: int) -> tuple[int, str]:
+            due = items[place]["due"]
+            return (1, "") if due is None else (0 if due <= today else 2, due)
+
+        return min((place for place, item in enumerate(items) if not (item["done"] or item["in_thread"] or item["depth"])
+                    and item["section"] not in home._NOT_NEXT), key=order, default=None)
 
 
 def _refuse_other_types(rel: str, note: lint.Note, interface: Interface | None) -> None:
@@ -499,6 +527,31 @@ def _plain(text: str) -> str:
 
 def _stamp_of(items: list[dict[str, Any]]) -> str:
     return tag_of(json.dumps(items, ensure_ascii=False))[:STAMP_DIGITS]
+
+
+def _due(text: str) -> dict[str, str | None]:
+    """The day an objective's text begins with, "2026-12-30: look at it", and
+    the text without it; any other text has no day."""
+    found = _DUE.match(text)
+    return {"due": found[1], "shown": text[found.end():]} if found and decisionline.is_a_day(found[1]) else {"due": None}
+
+
+def _by_due(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A section's open objectives, those with a day first, the earliest at
+    the top, then the others as the note has them. One goes with the open
+    one that it stands under, whatever its own day."""
+    blocks: list[list[dict[str, Any]]] = []
+    above: list[dict[str, Any]] = []
+    for item in items:
+        while above and above[-1]["depth"] >= item["depth"]:
+            above.pop()
+        if not item["done"]:
+            if any(not one["done"] for one in above):
+                blocks[-1].append(item)
+            else:
+                blocks.append([item])
+        above.append(item)
+    return [item for block in sorted(blocks, key=lambda block: block[0]["due"] or "9999-99-99") for item in block]
 
 
 def _done_on(line: str) -> str | None:

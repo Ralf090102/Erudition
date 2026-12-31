@@ -806,6 +806,30 @@ def test_an_hour_moves_nothing_and_midnight_moves_home(vault, tab, clock, accoun
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)
+def test_midnight_brings_a_project_its_next_objective_and_an_empty_day(vault, tab, clock, account):
+    """Ten in the evening of the next day, wherever this runs."""
+    page, now, rel = tab(account, doctor_fresh=float("inf")), dt.datetime.now().astimezone(), PROJECT[account]
+    evening = dt.datetime.combine(now.date() + dt.timedelta(days=1), dt.time(22)).astimezone()
+    tonight, tomorrow = evening.date().isoformat(), (evening.date() + dt.timedelta(days=1)).isoformat()
+    replaced(vault / rel, "## Objectives\n", f"## Objectives\n- [ ] Sweep the floor first\n- [ ] {tomorrow}: Count all of the stock\n")
+    clock.passes(seconds=(evening - now).total_seconds())
+    ui_world.daily(vault, tonight, f"- [[{Path(rel).stem}]] Swept half of the floor (manual)\n")
+
+    def told() -> tuple[str, str, int]:
+        document = page.load(f"project:{rel}")[2]
+        goals = document["objectives"]
+        return document["day"], goals["items"][goals["next"]]["text"], document["activity"]["days"][-1]
+
+    before = settled(page)
+    assert told() == (tonight, "Sweep the floor first", 1)
+    clock.passes(hours=1)
+    assert moved(page, before) == set()
+    clock.passes(hours=1, seconds=1)
+    assert "project" in moved(page, before)
+    assert told() == (tomorrow, f"{tomorrow}: Count all of the stock", 0)
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
 def test_building_again_after_a_moment_reads_no_file_of_the_vault(vault, tab, clock, account):
     page = tab(account)
     settled(page)
