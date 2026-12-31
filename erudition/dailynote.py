@@ -32,7 +32,7 @@ WORKDIR = ".erudition"
 _REPLACE_RETRY_SECONDS = 5.0
 _LEFT_SECONDS = 3600.0
 PENDING = "Log (pending)"
-_HEADING_RE = re.compile(r"^ {0,3}#{1,2}\s")
+_HEADING_RE = re.compile(r"^#{1,2}\s")
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
 
 
@@ -327,11 +327,7 @@ def insert_log_line(text: str, line: str) -> str:
 
 
 def find_heading(lines: list[str], name: str) -> int | None:
-    return next((i for i, text in enumerate(lines) if _is_heading(text, name)), None)
-
-
-def _is_heading(text: str, name: str) -> bool:
-    return text.strip() == f"## {name}" and bool(_HEADING_RE.match(text))
+    return next((i for i, text in enumerate(lines) if text.strip() == f"## {name}"), None)
 
 
 def fenced(lines: list[str]) -> set[int]:
@@ -349,8 +345,10 @@ def fenced(lines: list[str]) -> set[int]:
 
 
 def section_end(lines: list[str], start: int) -> int:
-    """The index of the first heading after `start`, or len."""
-    return next((i for i in range(start + 1, len(lines)) if _HEADING_RE.match(lines[i])), len(lines))
+    """The index of the first heading after `start`, or len. An indented one
+    is a comment in some code, but for the two that `find_heading` finds."""
+    ends = ("## Log", f"## {PENDING}")
+    return next((i for i in range(start + 1, len(lines)) if _HEADING_RE.match(lines[i]) or lines[i].strip() in ends), len(lines))
 
 
 def with_blank_lines_above(lines: list[str], at: int) -> range:
@@ -386,15 +384,15 @@ def section(lines: list[str], name: str) -> tuple[int, int] | None:
     return None if start is None else (start, section_end(lines, start))
 
 
-def pending_headings(lines: list[str]) -> list[int]:
+def pending_headings(lines: list[str], fenced: set[int]) -> list[int]:
     """The index of the pending heading, and of each that a merge left right
-    behind its section. One further down is another section's text."""
+    behind its section. One further down, or in fenced code, is only text."""
     found: list[int] = []
     at = find_heading(lines, PENDING)
-    while at is not None:
+    while at is not None and at not in fenced:
         found.append(at)
         end = section_end(lines, at)
-        at = end if end < len(lines) and _is_heading(lines[end], PENDING) else None
+        at = end if end < len(lines) and lines[end].strip() == f"## {PENDING}" else None
     return found
 
 

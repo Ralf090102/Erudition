@@ -329,6 +329,7 @@ MIXED_UP = [
     pytest.param([EARLY, FEWER, D2], [[COMMITS, D1]], [EARLY, COMMITS, D2], [D1], id="more-commits-under-pending"),
     pytest.param([EARLY, COMMITS], [[FEWER, D1]], [EARLY, COMMITS], [D1], id="fewer-commits-under-pending"),
     pytest.param([EARLY], [[FEWER, D1, COMMITS]], [EARLY, COMMITS], [D1], id="two-commit-lines-under-pending"),
+    pytest.param([EARLY, STUCK], [[STUCK, D1]], [EARLY, STUCK], [D1], id="a-log-line-that-is-in-the-log-too"),
 ]
 
 
@@ -371,6 +372,8 @@ def test_the_pending_heading_in_an_example_is_only_text(vault, interface, sectio
     ([EARLY], [D1, "  - [[Alpha]] see also (manual)"]),
     ([EARLY], ["```", STUCK, "```"]),
     ([EARLY], [STUCK, "  ```", "  its code", "  ```"]),
+    ([EARLY], [STUCK, f"  {D1}"]),
+    ([EARLY], [D1, "```", "## Log (pending)", "```"]),
     ([EARLY, D1_EDITED], [D1, "  - what a person added"]),
 ])
 def test_what_no_merge_put_under_the_pending_heading_stays_there(vault, interface, log, waits):
@@ -380,6 +383,16 @@ def test_what_no_merge_put_under_the_pending_heading_stays_there(vault, interfac
     assert [entry.line for entry in read_log_lines(vault, interface, None, 0, "oldest", TODAY)] == log
     append_log_line(vault, interface, "Alpha", "next", date=DAY)
     assert daily(vault) == _day([*log, NEXT], [waits])
+
+
+def test_a_comment_in_the_code_below_a_line_ends_no_section(vault, interface):
+    code = ["  ```sh", "  # install", "  uv sync", "  ```"]
+    later = "- [[Alpha]] later (manual)"
+    _write(vault, DAILY, _day([EARLY, *code, later], [[D1, *code, D2]]))
+    assert [entry.line for entry in read_log_lines(vault, interface, None, 0, "oldest", TODAY)] == [EARLY, later]
+    assert [item.line for item in pending.list_pending(vault, interface, today=TODAY)[0]] == [D1, D2]
+    append_log_line(vault, interface, "Alpha", "next", date=DAY)
+    assert daily(vault) == _day([EARLY, *code, later, NEXT], [[D1, *code, D2]])
 
 
 def test_an_indented_pending_heading_is_one_too(vault, interface):
