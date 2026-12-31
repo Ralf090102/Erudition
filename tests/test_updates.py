@@ -1040,9 +1040,10 @@ def runs_of_doctor(page: Page, log: Path) -> Callable[[], list[str]]:
 @pytest.mark.parametrize("by", ["a click", "a terminal"])
 def test_the_page_begins_no_doctor_while_an_install_goes_on(machine, tab, tmp_path, by):
     """Its results are old, so it would: the install has the new version look
-    at the same machine meanwhile, and this one would write over that."""
+    at the same machine meanwhile, and this one would write over that. Once it
+    is over the next question begins one, which is held until it was seen."""
     machine.pins(NEXT)
-    page = tab()
+    page, held = tab(), tmp_path / "held"
     runs = runs_of_doctor(page, tmp_path / "doctor.txt")
     if by == "a click":
         machine.upgrades(waits=("begin",), check="server")
@@ -1056,11 +1057,13 @@ def test_the_page_begins_no_doctor_while_an_install_goes_on(machine, tab, tmp_pa
             assert page.ask(path, body)[1]["doctor_running"] is False
         time.sleep(0.5)
         assert runs() == []
+        held.touch()
     if by == "a click":
         machine.go("begin")
         until(lambda: row_of(page)["state"] != "installing")
     assert page.ask("/api/refresh", {})[1]["doctor_running"] is True
     until(runs)
+    held.unlink()
 
 
 def test_a_round_of_doctors_ends_where_an_install_begins(machine, tab, tmp_path):
