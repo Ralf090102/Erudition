@@ -3088,7 +3088,10 @@ LATE = f"Erudition hasn't come back since the install of {NEXT} began."
 RUN_IT, ASK_THE_AGENT = "Run `erudition ui` again.", "Ask the agent in this thread to open Erudition again."
 ABOUT_THE_SERVER = re.compile("doesn't answer|hasn't come back|has stopped\\.")
 NOTES_ANSWERS = """() => { const real = window.fetch; window.heard = Date.now();
-  window.fetch = async (path, how) => { const answer = await real(path, how); window.heard = Date.now(); return answer; }; }"""
+  window.fetch = async (path, how) => { const answer = await real(path, how); window.heard = Date.now(); return answer; };
+  const bar = document.getElementById("gone"); window.turned = null;
+  new MutationObserver(() => { if (bar.textContent.includes("hasn't come back")) window.turned ??= Date.now() - window.heard; }).observe(bar, {childList: true}); }"""
+"""When the last answer came, and how long after it the bar said that the server hasn't come back."""
 
 
 def silent_for(tabs: list[Page], seconds: float) -> None:
@@ -3158,10 +3161,12 @@ def check_bar_home_and_health_say_the_same_while_an_install_has_the_server(site:
         silent_for(tabs, seconds)
         for tab in tabs:
             words = f"{LATE} {ends[tab]}" if seconds > 90 else INSTALLING
-            soon(tab, lambda tab=tab: bar_of(tab) != "")
-            soon(tab, lambda tab=tab, words=words: (bar_of(tab), line_of(tab)) == (words, words) or seconds == 88)
+            if seconds == 5:
+                soon(tab, lambda tab=tab: bar_of(tab) != "")
             assert (bar_of(tab), line_of(tab)) == (words, words), (seconds, tab.url, bar_of(tab), line_of(tab))
             assert ("calm" in (tab.locator("#gone").get_attribute("class") or "")) == (seconds < 90)
+    turned = [tab.evaluate("window.turned") for tab in tabs]
+    assert all(90_000 <= ms < 90_600 for ms in turned), turned
     shots_at(home, shots, "server-away-home")
     no_findings(home)
     run.kill()
@@ -3188,7 +3193,8 @@ def check_the_window_and_its_line_say_what_the_bar_says(site: Callable[..., Site
             window = window_of(page) or {}
             return window.get("title"), window.get("notes"), bar_of(page), line_of(page)
 
-        soon(page, lambda words=words: said() == words or seconds == 88)
+        if seconds == 5:
+            soon(page, lambda words=words: said() == words)
         assert said() == words, (seconds, said())
         until_steps(page, "published")
     page.screenshot(path=shots / "server-away-window.png")
@@ -3209,7 +3215,7 @@ def check_nothing_about_the_server_stays_once_it_is_back(site: Callable[..., Sit
     in_window(page, "Hide").click()
     unseen.evaluate("import('/server.js').then(server => server.keep('installing', null))")
     tabs = [page, unseen]
-    for seconds, version in ((5, NOW), (60, NOW), (60, NOW), (120, NEXT)):
+    for seconds, version in ((5, NOW), (60, NOW), (60, NOW), (120, NOW), (120, NEXT)):
         without_an_answer(here, *tabs)
         if version == NEXT:
             here.machine.go("install", *STEPS)
