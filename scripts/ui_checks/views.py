@@ -2360,7 +2360,7 @@ def check_every_state_of_this_machines_version_reads_well(site: Callable[..., Si
                 assert page.locator("#app").get_by_text(never).locator("visible=true").count() == (stage is failed and view == "health"), view
                 for asked in (False, True):
                     if asked:
-                        page.locator("#app .update button").first.click()
+                        page.locator("#app .update .acts button").first.click()
                         page.locator("#app").get_by_text(KEEP).wait_for()
                     name = f"update-{stage.__name__}-{view or 'home'}{'-asked' if asked else ''}-{scheme}"
                     shots_at(page, shots, name)
