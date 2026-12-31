@@ -75,3 +75,11 @@ A script took every box in the band and the view (place, size, letters, colour, 
 `80 turns: median old 31.6 new 32.7 = 1.034; lower quartile 30.5 31.7 = 1.040; median of the turns' ratios 1.039; sums 1.035`
 
 Entering the view from the Log, 30 turns: `ratio of medians 1.015`.
+
+## The runs
+
+- Page checks of the thread, Home and the shell, 382 in two halves side by side: 379 passed. Three measured in several looks and met a redraw between two of them while the machine was at a load of 130; they measure in one look now and pass (`today_s_lines`, `subagents_rows_at`, `room_says`).
+- `run.py --saved`: the second half `all played in 896 s, as it should be`. The first reached its limit of 15 minutes beside other work; the 11 paths it hadn't come to were played alone, `all played in 54 s, as it should be`. Of 322 paths, 298 hold and 24 fail as known.
+- A random walk of five minutes on the thread's page in windows of 1300 to 1920 px, in a copy: one new failure, which 0.27.1 has as well, three times of three (in the backlog: a line for the inbox that goes unasked with a second Sign out).
+- `pytest tests/test_canary_v6.py tests/test_walks.py`: 780 passed. `tests/test_ui_static.py tests/test_code_rules.py tests/test_walk_map.py tests/test_ui_check.py`: passed.
+- Not run: check 12 (the release and its walk of 20 minutes) and check 13 (the user's), which aren't this ticket's builder's.
