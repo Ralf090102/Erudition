@@ -69,7 +69,9 @@ async function bring(route, limit = undefined) {
     if (said.status === 404 || said.status === 400) P.docs.delete(path);
   } else {
     const before = P.docs.get(path);
-    P.docs.set(path, whole(said));
+    said.day ??= dayOf(new Date());  // from an older version, which the server went back to while a text in hand holds the reload back
+    said.activity.days ??= [];
+    P.docs.set(path, said);
     P.askedAt.set(path, at);
     if (said.objectives) mayAdd(path, said.objectives);
     P.failures.delete(path);
@@ -80,10 +82,6 @@ async function bring(route, limit = undefined) {
   drawSoon();
 }
 const topicOf = path => `project:${path}`;
-/* A page that holds its reload back for a text in hand is given the document
-   of the version that the server went back to, which may have no day and no
-   bars. */
-const whole = doc => ({...doc, day: doc.day ?? dayOf(new Date()), activity: {...doc.activity, days: doc.activity.days ?? []}});
 /* An address without a path names no project to ask about. */
 export const follows = route => !pathOf(route) ? [] : [{name: topicOf(pathOf(route)), held: () => shown(route), load: limit => bring(route, limit), lost: () => {
   P.failures.set(pathOf(route), {error: "This note isn't there any more", status: 404});
