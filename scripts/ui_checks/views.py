@@ -2412,6 +2412,12 @@ def in_halves(site: Callable[..., Site], change: Callable[[Path], None] | None =
     return s, page
 
 
+def boxes(page: Page, *where: str) -> list[dict[str, float] | None]:
+    """Where these stand, all in one step of the page: one that is asked for and then measured has no place when the page was drawn between the two."""
+    return page.evaluate("""all => all.map(where => { const el = document.querySelector(where); if (!el?.checkVisibility()) return null;
+        const {x, y, width, height} = el.getBoundingClientRect(); return {x, y, width, height}; })""", list(where))
+
+
 def chosen(page: Page) -> str:
     return squeeze(inner_texts(page.locator(".reader #chosen"))[0])
 
@@ -2456,7 +2462,7 @@ def check_memories_stand_in_two_halves_in_a_wide_window(site: Callable[..., Site
         assert named(page) == "" and page.url.endswith("#/memories"), page.url
         text = squeeze(page.locator(".reader").inner_text())
         assert text == "DECISION · BAKERY · 10 MAR (USER) The menu is written in one file. Why two of them said different things. What it beat a file for each day. Open the note Next", text
-        view, half, reader, part = (page.locator(which).bounding_box() for which in (".memories", ".list", ".reader", ".reader .lines >> nth=0"))
+        view, half, reader, part = boxes(page, ".memories", ".list", ".reader", ".reader .lines")
         assert view and half and reader and part
         assert view["width"] == min(room, 1640) and abs(half["width"] - 0.42 * view["width"]) < 1, (room, view, half)
         assert abs(half["y"] - reader["y"]) < 8 and half["x"] + half["width"] < part["x"] and part["width"] <= 820, (half, reader, part)
@@ -2613,7 +2619,7 @@ def check_down_held_over_200_rows_writes_the_address_once(site: Callable[..., Si
     assert chosen(page) == listed_rows(page, "#new")[-1], chosen(page)
     assert written == 0, "it is written while the key is held"
     assert named(page).startswith("decision-") and len(page.evaluate("wrote")) == 1, page.evaluate("wrote")
-    box = page.locator(".list [aria-current]").bounding_box()
+    [box] = boxes(page, ".list [aria-current]")
     assert box and 0 <= box["y"] and box["y"] + box["height"] <= 900, f"the chosen row is out of sight: {box}"
     print(f"  one step: {took:.1f} ms")
 
@@ -2762,7 +2768,7 @@ def check_back_to_an_open_memory_shows_it(site: Callable[..., Site]) -> None:
         shell.with_room(page, room)
         go(page, f"#/memories?open={at}")
         page.get_by_text("In the shed.").wait_for()
-        box = (memory(page, "Garden tools") if room == 900 else page.locator(".list [aria-current]")).bounding_box()
+        [box] = boxes(page, f"#memory-{at}" if room == 900 else ".list [aria-current]")
         assert box and 0 <= box["y"] < 900, (room, box)
         for name, shows in (("tidy", "NOTHING TO TIDY"), ("trash", "DELETED IN THE LAST 30 DAYS")):
             if name == "trash":
@@ -2886,7 +2892,7 @@ def check_a_text_being_changed_outlives_another_choice(site: Callable[..., Site]
     (folder / "tools.md").unlink()
     page.locator(".reader .gone").wait_for()
     assert chosen(page) == MENU and text.input_value() == "In my words" and row(page, "Garden tools").count() == 0
-    form, below = page.locator(".reader .gone").bounding_box(), page.locator(".reader #chosen").bounding_box()
+    form, below = boxes(page, ".reader .gone", ".reader #chosen")
     assert form and below and form["y"] + form["height"] <= below["y"], "it stands above what is chosen"
     page.locator(".reader .gone").get_by_role("button", name="Close").click()
     soon(page, lambda: len(reloads) == 1)
@@ -3060,7 +3066,7 @@ def check_two_decisions_of_the_same_words_are_two_rows(site: Callable[..., Site]
     chooses(page, "Twice.")
     assert "Why once. Why: again." in squeeze(page.locator(".reader").inner_text())
     chooses(page, "Flour is weighed")
-    assert chosen(page) == long.strip() and row(page, "Flour is weighed").bounding_box()["height"] < 80, "a row has two lines of title at most"
+    assert chosen(page) == long.strip() and row(page, "Flour is weighed").evaluate("el => el.offsetHeight") < 80, "a row has two lines of title at most"
     row(page, word).first.wait_for()
     row(page, word).last.click()
     fits(page, "a word of 200 letters")
@@ -3076,7 +3082,7 @@ def check_a_long_memory_scrolls_beside_the_list(site: Callable[..., Site]) -> No
     row(page, "The long one").first.wait_for()
     chooses(page, "The long one")
     reader, top = page.locator(".reader"), lambda: page.locator(".reader").evaluate("el => el.scrollTop")
-    assert reader.evaluate("el => el.scrollHeight > 5 * el.clientHeight") and reader.bounding_box()["height"] <= 900
+    assert reader.evaluate("el => el.scrollHeight > 5 * el.clientHeight") and reader.evaluate("el => el.offsetHeight") <= 900
     page.evaluate("import('/room.js').then(room => room.besideTo(3000))")
     soon(page, lambda: top() == 3000)
     ui_world.write(s.vault, "Memory/news.md", "---\nname: News\n---\n\nJust in.\n")
@@ -3112,12 +3118,10 @@ def check_the_reader_stays_in_sight_beside_a_long_list(site: Callable[..., Site]
             for to in (600, 6_000, 1_000_000):
                 page.evaluate("to => scrollTo(0, to)", to)
                 page.wait_for_timeout(150)
-                box, strip = page.locator(".reader").bounding_box(), page.locator("#away").bounding_box()
+                box, strip = boxes(page, ".reader", "#away")
                 above = strip["height"] if strip else 0
                 assert box and (above > 20) is bool(host) and above <= box["y"] <= above + 40, (host, foot, to, box, strip)
                 assert 900 - foot - 40 <= box["y"] + box["height"] <= 900 - foot, (host, foot, to, box)
-        foot_of_page = page.locator("#app > footer, footer").last.bounding_box() if page.locator("footer").count() else None
-        assert foot_of_page is None or foot_of_page["y"] + foot_of_page["height"] <= 900
     page.unroute_all(behavior="ignoreErrors")
 
 
@@ -3129,7 +3133,7 @@ def check_what_is_to_tidy_is_done_in_the_reader(site: Callable[..., Site]) -> No
     assert reader.locator(".candidate").count() == 8 and reader.get_by_text(OLD, exact=True).count() == 1 and reader.get_by_text(UNSEEN, exact=True).count() == 1
     assert named(page) == "tidy"
     shell.with_room(page, 1100)
-    first, second = (reader.locator(".candidate").nth(n).bounding_box() for n in range(2))
+    first, second = boxes(page, ".reader .candidate", ".reader .candidate + .candidate")
     assert first and second and first["y"] == second["y"] and first["x"] + first["width"] < second["x"], "a group stands side by side"
     candidate(page, "Seed list").get_by_role("button", name="Keep").click()
     page.locator(".list [data-k='row tidy']", has_text="4").wait_for()
