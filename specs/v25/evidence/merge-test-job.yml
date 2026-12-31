@@ -1,0 +1,150 @@
+# The measuring job of v25/11. It isn't a workflow of this repo and is never merged: copy it to
+# .github/workflows/merge-test.yml on a branch try/v25-merge-test made from v25/11-look-ups, and push that branch.
+# Each part runs the merge test RUNS times with a number of notes, as it is and with the undoing of a
+# cut-off merge taken out, and prints one line of counts for each of the test's two cases.
+name: Merge test
+
+on:
+  push:
+    branches: [try/v25-merge-test]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: ${{ matrix.os }}, ${{ matrix.notes }} notes
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.notes == 1200 && 150 || 60 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-26-intel]
+        notes: [75, 100, 150, 300, 600]
+        include:
+          # Today's number on Windows, which the new one mustn't be lower than. Without the variant.
+          - os: windows-latest
+            notes: 1200
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - name: A cryptography with a wheel (macOS)
+        if: runner.os == 'macOS'
+        run: uv pip install --system 'cryptography<49'
+        env:
+          UV_HTTP_RETRIES: "7"
+      - run: uv pip install --system -e . --group dev
+        env:
+          UV_HTTP_RETRIES: "7"
+      - name: Temp files on D (Windows, as the workflow Tests has them)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p /d/t
+          printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
+      - name: Measure
+        shell: bash
+        env:
+          NOTES: ${{ matrix.notes }}
+          RUNS: "20"
+        run: |
+          mkdir -p probe
+          cat > probe/merge_probe.py <<'EOF'
+          """A pytest plugin (-p merge_probe) that counts what the merges came to, and the runner (python merge_probe.py)."""
+
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import sys
+
+          import pytest
+
+          TEST = "tests/test_sync_cut_off.py"
+          NAME = "test_a_really_ended_merge_of_many_notes_loses_none"
+          CASES = ("asked to end", "killed")
+
+
+          @pytest.hookimpl(wrapper=True)
+          def pytest_runtest_call(item):
+              from erudition import git_utils
+
+              seen = {"case": item.callspec.id, "cut": 0, "half_written": 0}
+              real_merge, real_undo = git_utils.merge_upstream, git_utils.undo_cut_off_merge
+
+              def merge(vault):
+                  got = real_merge(vault)
+                  if got.outcome not in ("merged", "current"):
+                      seen["cut"] += 1
+                  return got
+
+              def undo(vault):
+                  if git_utils.cut_off_path(vault).exists():
+                      if git_utils.run_git(vault, "--no-optional-locks", "status", "--porcelain", timeout=120).stdout:
+                          seen["half_written"] += 1
+                  return [] if os.environ.get("NO_UNDO") else real_undo(vault)
+
+              git_utils.merge_upstream, git_utils.undo_cut_off_merge = merge, undo
+              try:
+                  return (yield)
+              finally:
+                  git_utils.merge_upstream, git_utils.undo_cut_off_merge = real_merge, real_undo
+                  with open(os.environ["MERGE_PROBE"], "a", encoding="utf-8") as out:
+                      out.write(json.dumps(seen) + "\n")
+
+
+          def one(probe, no_undo):
+              probe.unlink(missing_ok=True)
+              environment = dict(os.environ, MERGE_PROBE=str(probe), PYTHONPATH=str(pathlib.Path(__file__).resolve().parent))
+              environment.pop("NO_UNDO", None)
+              if no_undo:
+                  environment["NO_UNDO"] = "1"
+              done = subprocess.run(
+                  [sys.executable, "-m", "pytest", f"{TEST}::{NAME}", "-q", "-n", "0", "-p", "merge_probe", "-rf",
+                   "--durations=0"], env=environment, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=900)
+              red = [line for line in done.stdout.splitlines() if line.startswith("FAILED")]
+              took = {case: float(s) for s, case in re.findall(rf"([0-9.]+)s call\s+\S+{NAME}\[(.+?)\]", done.stdout)}
+              seen = {row["case"]: row for row in map(json.loads, probe.read_text(encoding="utf-8").splitlines())}
+              return seen, took, [case for case in CASES if any(f"{NAME}[{case}]" in line for line in red)], done.stdout
+
+
+          def main():
+              notes, runs = int(os.environ["NOTES"]), int(os.environ["RUNS"])
+              test = pathlib.Path(TEST)
+              text, changed = re.subn(r'(a, b, notes = world\["a"\], world\["b"\], )\d+', rf"\g<1>{notes}",
+                                      test.read_text(encoding="utf-8"))
+              assert changed == 1, "the line that sets the number of notes wasn't found"
+              test.write_text(text, encoding="utf-8", newline="\n")
+              probe = pathlib.Path(__file__).resolve().parent / "one.jsonl"
+              for no_undo in (False, True) if notes < 1200 else (False,):
+                  rows = {case: [] for case in CASES}
+                  for number in range(runs):
+                      seen, took, failed, said = one(probe, no_undo)
+                      for case in CASES:
+                          rows[case].append(dict(seen[case], failed=case in failed, call=took.get(case, 0.0)))
+                      if failed and not no_undo:
+                          print(said, flush=True)
+                  for case, got in rows.items():
+                      result = json.dumps({
+                          "os": os.environ.get("RUNNER_OS", ""), "notes": notes, "no_undo": no_undo, "case": case,
+                          "runs": runs, "runs_with_a_cut": sum(row["cut"] > 0 for row in got),
+                          "cuts_min": min(row["cut"] for row in got), "cuts_max": max(row["cut"] for row in got),
+                          "runs_half_written": sum(row["half_written"] > 0 for row in got),
+                          "runs_failed": sum(row["failed"] for row in got), "call_s_max": max(row["call"] for row in got),
+                      })
+                      print("RESULT", result, flush=True)
+                      with open(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull), "a", encoding="utf-8") as summary:
+                          summary.write(f"    {result}\n")
+
+
+          if __name__ == "__main__":
+              main()
+          EOF
+          python probe/merge_probe.py
