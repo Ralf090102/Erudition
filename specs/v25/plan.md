@@ -1,7 +1,8 @@
 ---
 version: v25
-status: planning
-build: sequential
+status: building
+signed_off: 2026-12-31
+build: orchestrated
 ---
 
 # v25: an install shows its steps, and a full window is used (Erudition 0.27.0 to 0.30.0)
@@ -169,4 +170,4 @@ A third read 05 to 13 against the code: 25 findings, 24 taken, some in another f
 
 ## Amendments
 
-None yet.
+- **2026-12-31, begun and built in parallel where nothing is shared.** The user: "lets start with v25 try to oneshot it feel free to spin up other threads, use multi-agent orchestration, etc." `build` goes from `sequential` to `orchestrated`. The order of the releases stays as it was signed off. What runs side by side: 06 (the page's files alone) beside 01 and 02 (the server's files alone), 10 and 11 beside everything, and later parts are begun while an earlier one waits for its release. Each part is brought up to `main` before its own release, and is checked on that.
