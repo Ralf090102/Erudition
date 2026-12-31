@@ -276,7 +276,8 @@ class _Project:
         `next` is the place of the one that is next (`next_of`). Each has
         its text once: its line, which a tick names, is `before`, `text` and
         `after` in a row, or `line` where a stamp stands in the middle of the
-        text. One with a day (`due`) has the text without it as `shown`."""
+        text. One with a day (`due`) has the text without it as `shown`, and
+        one under a ticked one how many open ones it stands under (`inset`)."""
         if not _has_section(self.note, objectives.OBJECTIVES):
             return None
         listed = objectives.read(self.vault, self.rel, self.view, self.scan)
@@ -285,6 +286,8 @@ class _Project:
                       "in_thread": not item["done"] and self.in_thread(item["text"])} for item in section["items"]]
                     for section in listed["sections"]]
         done = sorted((item for items in sections for item in items if item["done"]), key=lambda item: item["done_on"] or "", reverse=True)
+        for of_section in sections:
+            _inset(of_section)
         items = [item for items in sections for item in _by_due(items)] + done
         return {"items": items, "next": self.next_of(items), "writable": listed["writable"],
                 "sections": [section["name"] for section in listed["sections"]], "done": len(done), "total": len(items)}
@@ -549,6 +552,18 @@ def _by_due(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             blocks.append([])
         blocks[-1].append(item)
     return [item for block in sorted(blocks, key=lambda block: block[0]["due"] or "9999-99-99") for item in block if not item["done"]]
+
+
+def _inset(items: list[dict[str, Any]]) -> None:
+    """Notes on each open one of a section, in the note's order, how many
+    open ones it stands under, where that isn't its `depth`."""
+    above: list[dict[str, Any]] = []
+    for item in items:
+        del above[item["depth"]:]
+        inset = sum(not one["done"] for one in above)
+        if not item["done"] and inset != item["depth"]:
+            item["inset"] = inset
+        above.append(item)
 
 
 def _done_on(line: str) -> str | None:

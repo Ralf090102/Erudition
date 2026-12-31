@@ -432,6 +432,17 @@ def test_a_tick_moves_no_other_objective(vault, ticked):
     assert after == [text for text in before if text != ticked] + [ticked]
 
 
+def test_one_under_a_ticked_objective_says_how_many_open_ones_it_stands_under(vault):
+    """The page draws no ticked one above it, so by `depth` alone it would
+    look like a child of the open one that happens to stand there."""
+    lines = ("- [ ] A\n  - [ ] Under A\n- [x] P\n  - [ ] Under P\n    - [ ] Under that\n- [ ] G\n  - [x] Q\n    - [ ] Under Q\n"
+             "### Later\n- [ ] B\n  - [ ] Under B")
+    goals_of(vault, lines)
+    items = doc(vault)["objectives"]["items"]
+    assert {item["text"]: (item["depth"], item["inset"]) for item in items if "inset" in item} == {
+        "Under P": (1, 0), "Under that": (2, 1), "Under Q": (2, 1)}
+
+
 NEXT = {
     "one of today before one without a day": ("- [ ] A\n- [ ] 2026-03-10: B", "2026-03-10: B"),
     "the earliest that is past, in any group": ("- [ ] 2026-03-09: A\n### Now\n- [ ] 2026-03-01: B\n- [ ] C", "2026-03-01: B"),
