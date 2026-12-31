@@ -389,7 +389,7 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 | 07 | [thread-wide](v25/tickets/07-thread-wide/prd.md) | ready | 06 | 7 |
 | 08 | [memories-reader](v25/tickets/08-memories-reader/prd.md) | ready | 07 | 8 |
 | 09 | [project-page](v25/tickets/09-project-page/prd.md) | ready | 08 | 9 |
-| 10 | [hints](v25/tickets/10-hints/prd.md) | ready | – | 1 |
-| 11 | [look-ups](v25/tickets/11-look-ups/prd.md) | ready | – | 10 |
+| 10 | [hints](v25/tickets/10-hints/prd.md) | done (2026-12-31): nine projects counted, one input changed and two notes got their first ones; the eight new lines call in 14 to 45 % of the sessions; a real session got the new hint and one without the word didn't; lint has one new finding, a note's size, which is taken ([evidence](v25/evidence/hints.md)). orchestrated · Opus 5.6 · 0 critic rounds (no code) · pass · 0 conflicts | – | 1 |
+| 11 | [look-ups](v25/tickets/11-look-ups/prd.md) | done (2026-12-31): Claude Code's own memory stays on one machine, nothing since 2026-12-07 replaces a part of Erudition, next look on 2027-03-31 ([evidence](v25/evidence/platform-memory.md)); the merge test has 300 notes instead of 1,200, 44 s at most where it took up to 201, and 20 of 20 runs fail on each system without what it guards ([evidence](v25/evidence/merge-test.md)). orchestrated · Sonnet 5.6 · 0 critic rounds (the trial on CI took their place and moved the number from 75 to 300) · pass · 0 conflicts | – | 10 |
 | 12 | [shorter-claude-md](v25/tickets/12-shorter-claude-md/prd.md) | ready | 06 to 09 | 10 |
 | 13 | [smoke-run](v25/tickets/13-smoke-run/prd.md) | ready | 01 to 12 | 11 |

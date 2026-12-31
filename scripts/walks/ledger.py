@@ -341,16 +341,15 @@ def approved(draft: str, what: str, outcome: str, account: str) -> str:
     return f"- [[{project}]] {' → '.join(filter(None, parts))} ({by}) {match['id']}"
 
 
-def drafts(tab: int, verb: str, id: str, files: Files, asked: Container[str] = ()) -> list[Right]:
+def drafts(tab: int, verb: str, id: str, files: Files) -> list[Right]:
     """This draft goes from what waits, to the Log of its own day when it is
-    approved. The heading of what waits goes with the last one: `asked` are the
-    drafts that somebody approved or discarded, as their lines stand in the Log by then."""
+    approved. The heading of what waits stays, also after the last one."""
     own, own_days = f" ^{id}", [rel for rel, text in files.items() if rel.startswith("my-vault/Daily/") and any(line.endswith(f" ^{id}") for line in part(lines(rel, text), WAITING))]
 
     waited = {line for rel in own_days for line in part(lines(rel, files[rel]), WAITING) if line.endswith(own)}
 
     def goes(line: str, after: Lines) -> bool:
-        return line.endswith(own) or line == WAITING and not any(other in after for rel in own_days for other in part(lines(rel, files[rel]), WAITING) if not other.endswith(own) and other.rpartition(" ^")[2] not in asked)
+        return line.endswith(own)
 
     def comes(line: str, before: Lines) -> bool:
         return verb == "approve" and (line.endswith(own) or line == LOG and LOG not in before)

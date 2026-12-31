@@ -4,8 +4,8 @@ What is open and worth keeping, by theme, each thing once. Sorted anew on 2026-1
 
 ## Waits for a day
 
-- **Before 2027-01-06:** Inputs may leave out sessions whose worktree is deleted. The code places such a folder by its repo's name (`erudition/sessionrepo.py:76`), which speaks against it: count once more before the look at the hints.
-- **After 2026-12-30:** declared inputs in area notes, once the hints on real prompts have been looked at.
+- **Now open:** declared inputs in area notes. The hints on real prompts were looked at on 2026-12-31 (`specs/v25/evidence/hints.md`).
+- **A project's Inputs say "30 days" and count the newest 200 sessions** (`MOST` in `erudition/inputsread.py`), which is one week in a busy project. Say on the page how far back they reach.
 - **2027-01-02:** count how many digest drafts were discarded and edited (`erudition digest --stats`), then decide whether drafts go straight into the Log, and whether a session gets no draft that did nothing or whose work the day's Log already has. The private harness miscounts trivial sessions, so mend its rule first. (`erudition/digest.py:42` skips only sessions that logged themselves.)
 - **After 2027-01-02, if at all:** a daily message with two or three proposals for the next piece of work. First only the message, and a threat model before any reply may start something.
 - **2027-02-01:** do the four working rules of v21/17 help? Count the corrections again with `scripts/corrections.py`, over as many days as `specs/v21/evidence/corrections.md` did. A cause that still comes up on more than half as many days as in December gets an automatic check.
@@ -47,6 +47,13 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 - An approval doesn't name every repo that opens: a linked repo's own place outside the projects folder (3 of 260 made-up tables), or one that opens at a later start because the projects folder was away.
 - The search for client names misses one written without its space, with `%20` or `&amp;`, with a curly apostrophe or with bold inside.
 - **The access files in a linked folder or a submodule of the vault** (v23/13's second review, so since 0.25.0 or before): a work account's Stop asks git whether they changed, and git sees nothing of a file there. The approved lock still says what holds; what is missing is the line that says so and the held push.
+- **A merge of two machines' Dailies can log a draft that nobody decided, and bring decided ones back** (2026-12-31; for the version after v25, by the owner's word). Git's union merge keeps both sides of edits that touch. 0.26.4 keeps the pending heading and reads what got under it as it was meant (`logline.put_right`). Left, each tried with a real merge:
+  - **An undecided draft in the Log, and nobody is asked:** one machine approves two or more drafts of a day as they are while the other one's digest writes a new draft there. With a section behind the drafts in both orders of the merge, else in one. 0.26.3 did it after a single approved draft too, in both.
+  - **Decided drafts wait again:** two or more approved as they are while the other machine logged a line; the last one discarded while the other machine wrote a new one; a draft decided beside one that the other machine discarded, changed or approved.
+  - **Both machines decided the same draft:** approved here with the others and discarded there, it is neither in the Log nor waiting; approved here and edited there, it can stand in the Log twice.
+  - **Two copies of a commit line in the Log** are added up on Home, and the digest goes by the first one (`logline.existing_line`), so the higher count can be lost, though the README says that a line is never lowered.
+
+  Cure: after the merge (`syncing.merge_fetched`) compare each Daily with the base and both sides. A draft that either side took away goes; one that neither side approved goes back under the pending heading; each Log line of either side stays; of two commit lines with one id the higher count does. Each machine's verdicts stay on that machine (`erudition/verdicts.py`), so the other one can't tell a decided draft by them. A vault synced without Erudition (plain `git pull`) doesn't get this cure.
 - **`bootstrap`, as in 0.24.1:** two runs in the same second share a backup's name, so the older state can be lost from it; a killed run leaves its temp file beside the settings, and a file that is read-only leaves one at every run; a read-only manifest is told with Windows' own words and the advice to run again.
 
 ## Groups of threads
