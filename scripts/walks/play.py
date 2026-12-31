@@ -325,7 +325,7 @@ class Try:
                 return None
         look = self.looks[number]
         place = self.judge.map.place_of(look.at)["name"]  # type: ignore[index]
-        if WAITS_FOR_TEXT in look.out and judge.no_more.get(number):
+        if WAITS_FOR_TEXT in look.out and judge.no_more.get(number) and not any(value for key, value, _ in look.fields if key == "#capture-text"):
             return Finding("R4", "any, as what was being changed is gone", "the page is there again once the person is done with the text", f"it still says “{look.out[:120]}”, and nothing takes that text any more")
         if WAITS_FOR_TEXT in look.out and (UNAPPLIED.intersection(look.keys()) or any(value for key, value, _ in look.fields if key != "#q") or judge.is_unsaved(number, look)):
             self.told[number] = look.at

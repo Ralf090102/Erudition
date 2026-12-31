@@ -1,0 +1,10 @@
+{
+  "name": "an entry of the Activity whose text is cut is opened, and the window gets so narrow that its text has a line of its own: it stays open, and can be closed",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"do": "press", "tab": 0, "k": "entry 2026-03-01 decision one form for all orders, simpler than two.", "how": "click"},
+    {"do": "window", "tab": 0, "width": 390}
+  ]
+}

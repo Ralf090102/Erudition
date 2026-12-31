@@ -4,7 +4,7 @@
    With less than 980 px of room the four stack in the same order, each after
    the first behind a horizontal ruler, and State folds to one line (T10). The
    document's order is that order at every width. */
-.on-project #app { max-width: none; flex: 1 0 auto; align-content: stretch; padding-top: 0; padding-bottom: 0; }
+#page #app:has(> .project) { max-width: none; flex: 1 0 auto; align-content: stretch; padding-top: 0; padding-bottom: 0; }
 .project { container: project / inline-size; display: flex; flex-direction: column; min-width: 0; }
 .project-grid { flex: 1 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .project-grid > * { min-width: 0; padding: var(--spacing-lg) 0; }

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import shutil
+from itertools import pairwise
 
 from ui_check import *  # noqa: F403
 from ui_checks.home import baking, folds, group, is_unfolded
@@ -1797,6 +1798,8 @@ def check_a_text_stays_when_its_projects_note_is_deleted(site: Callable[..., Sit
     page.get_by_text("Nothing is at this address").wait_for(timeout=WITHIN)
     page.get_by_text(THEIRS).wait_for(timeout=1_000)
     assert fields_with(page, "Half a thought") == 1
+    parts = page.locator("#app > *").evaluate_all("els => els.map(el => el.getBoundingClientRect()).map(({top, bottom}) => [top, bottom])")
+    assert max(below[0] - above[1] for above, below in pairwise(parts)) <= 24 and max(bottom - top for top, bottom in parts) < 200, parts
     no_findings(page)
     note.write_text(text, encoding="utf-8", newline="\n")
     page.get_by_label("New objective").wait_for(timeout=2 * WITHIN)
