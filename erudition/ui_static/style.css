@@ -334,6 +334,9 @@ h2 + .item { border-top: 0; padding-top: 0; }
 .ridge .label.limit text { fill: var(--ink-accent); }
 .ridge .label.now rect { fill: var(--ink-accent); stroke: none; }
 .ridge .label.now text { fill: var(--ground); }
+/* A name at a jump has no box; a rim of the ground keeps it readable over the hatching. */
+.ridge text.jump { font: 9px var(--mono); letter-spacing: 0.02em; fill: var(--ink-muted); stroke: var(--ground); stroke-width: 4; stroke-linejoin: round; paint-order: stroke; }
+.ridge text.jump tspan { unicode-bidi: isolate; }
 .ridge text.axis { font: 9px var(--mono); letter-spacing: 0.06em; fill: var(--ink-muted); }
 .ridge .at { position: absolute; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; transform: translate(-50%, -50%); }
 .ridge .at.hot, .ridge .at:active { background: color-mix(in oklab, var(--ink) 12%, transparent); }

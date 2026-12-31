@@ -16,10 +16,12 @@
               reserve, and what is left of it is drawn as Free (a thread's
               card passes `compacts_at + reserve`)
 
-   ridge(points, marks, limit, {ground, interactive}) -> a `div`
+   ridge(points, marks, limit, {ground, interactive, wide}) -> a `div`
      points `[[iso, tokens]]` oldest first; marks `[{at, tokens, label,
-     kind}]`; limit where it compacts by itself, or null; interactive, the
-     marks and the end take the focus and show a tip.
+     kind, adds}]`; limit where it compacts by itself, or null; interactive,
+     the marks and the end take the focus and show a tip; wide, it is drawn
+     for the width it has on the page (one such drawing a page), and a step
+     that has `adds`, the tokens its item brought, is named beside its dot.
 
    legend(ground) -> the five groups' swatches and names.
    threadCard(row, {ground, group, level}) -> a row of `/api/active` as a card;
@@ -72,18 +74,18 @@ export function legend(ground = "canvas") {
 
 /* --- the ridge --- */
 
-const W = 400, H = 172, LEFT = 6, RIGHT = W - 6, TOP = 30, BOTTOM = 150, IDLE_MS = 10 * 60_000;
+const SMALL = {w: 400, h: 172}, WIDE_H = 220, SIDE = 6, TOP = 30, FOOT = 22, IDLE_MS = 10 * 60_000;
 const CHAR = 5.6, LABEL_H = 15, PAD = 8;
 let drawings = 0;
 
 /* Each step is one unit along; a pause of more than ten minutes is two, so
    a nine-hour pause doesn't squeeze the rest of the day into a corner. */
-function along(points) {
+function along(points, w) {
   const at = points.map(([when]) => Date.parse(when));
   const units = at.map((moment, i) => i === 0 ? 0 : moment - at[i - 1] > IDLE_MS ? 2 : 1);
   let sum = 0;
   const cumulative = units.map(unit => (sum += unit));
-  return cumulative.map(units => sum ? LEFT + units / sum * (RIGHT - LEFT) : RIGHT);
+  return cumulative.map(units => sum ? SIDE + units / sum * (w - 2 * SIDE) : w - SIDE);
 }
 /* The drops: each point lower than half the one before is a compaction. */
 const drops = points => points.flatMap(([when, tokens], i) => i && tokens < points[i - 1][1] / 2 ? [{at: when, from: points[i - 1][1], to: tokens}] : []);
@@ -91,13 +93,52 @@ const drops = points => points.flatMap(([when, tokens], i) => i && tokens < poin
 /* Boxes in the drawing's units, each placed where it covers no other: above
    its point, below it, then further up; a label with no room is left out
    (the text alternative and the tip still say it). */
-function place(labels) {
+function place(labels, {w: wide, h: high}) {
   const placed = [];
   const clash = box => placed.some(other => box.x < other.x + other.w + 2 && other.x < box.x + box.w + 2 && box.y < other.y + other.h + 2 && other.y < box.y + box.h + 2);
   for (const label of labels) {
-    const w = label.text.length * CHAR + PAD, x = Math.min(Math.max(label.x - (label.align === "end" ? w : w / 2), 0), W - w);
+    const w = label.text.length * CHAR + PAD, x = Math.min(Math.max(label.x - (label.align === "end" ? w : w / 2), 0), wide - w);
     const tries = label.fixed != null ? [label.fixed] : [label.y - 12 - LABEL_H, label.y + 8, ...[1, 2, 3, 4].map(k => label.y - 12 - LABEL_H - k * (LABEL_H + 3))];
-    const box = tries.map(y => ({...label, x, y, w, h: LABEL_H})).find(box => box.y >= 0 && box.y + box.h <= BOTTOM - 2 && !clash(box));
+    const box = tries.map(y => ({...label, x, y, w, h: LABEL_H})).find(box => box.y >= 0 && box.y + box.h <= high - FOOT - 2 && !clash(box));
+    if (box) placed.push(box);
+  }
+  return placed;
+}
+
+/* The names at the jumps, for the largest first. Each stands beside its dot,
+   best where the line leaves the drawing free, which is up and to the left of
+   a dot that the line rises to, else over the hatching. One that would lie
+   over a label, a dot, where it compacts or the edge is left out: its dot's
+   tip says it. */
+const NAME_H = 11, NAME_MOST = 28, GAP = 2;
+const wideness = text => [...text].reduce((sum, one) => sum + (one.codePointAt(0) < 0x250 ? CHAR : 2 * CHAR), 0);
+export function shortened(name) {
+  const all = [...name], tail = 12;
+  return all.length <= NAME_MOST ? name : `${all.slice(0, NAME_MOST - tail - 1).join("")}\u2026${all.slice(-tail).join("")}`;
+}
+function names(steps, taken, line, {w: wide, h: high}) {
+  const placed = [];
+  const over = (box, other) => box.x < other.x + other.w + GAP && other.x < box.x + box.w + GAP && box.y < other.y + other.h + GAP && other.y < box.y + box.h + GAP;
+  /* What a box has of the line above its lower edge: null for none, else how much of the line it hides. */
+  const hides = box => {
+    let hidden = null;
+    line.forEach(([x, y], i) => {
+      const [from, at] = line[i - 1] ?? [x, y], left = Math.max(from, box.x - GAP), right = Math.min(x, box.x + box.w + GAP);
+      if (left > right) return;
+      const height = where => x === from ? where === left ? at : y : at + (y - at) * (where - from) / (x - from);
+      const [high, low] = [height(left), x === from ? y : height(right)].sort((a, b) => a - b);
+      if (high >= box.y + box.h + GAP) return;
+      const part = low > high ? Math.max(Math.min(low, box.y + box.h) - Math.max(high, box.y), 0) / (low - high) : +(high >= box.y);
+      hidden += part * Math.hypot(right - left, low - high);
+    });
+    return hidden;
+  };
+  for (const step of steps) {
+    const item = shortened(step.label), adds = ` +${size(step.adds)}`, w = wideness(item) + adds.length * CHAR;
+    const tries = [[-SIDE - 4 - w, -NAME_H / 2 - 1], ...[0, 1].flatMap(up => [-SIDE - w, SIDE, -w / 2].map(along => [along, -NAME_H - 5 - up * (NAME_H + GAP)])), [SIDE, 5], [-SIDE - w, 5]];
+    const fits = tries.map(([x, y]) => ({item, adds, x: step.x + x, y: step.y + y, w, h: NAME_H, isBefore: x < 0}))
+      .filter(box => box.x >= 0 && box.x + box.w <= wide && box.y >= 0 && box.y + box.h <= high - FOOT && ![...taken, ...placed].some(other => over(box, other)));
+    const box = fits.find(box => hides(box) === null) ?? fits.sort((a, b) => hides(a) - hides(b))[0];
     if (box) placed.push(box);
   }
   return placed;
@@ -108,13 +149,12 @@ function place(labels) {
 export const stepName = item => item.target_kind === "path" ? item.target.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || item.target || item.name
   : item.target || item.name;
 
-/* `points` are `[iso time, tokens]`, oldest first; `marks` are moments worth
-   naming (`{at, tokens, label, kind}`); `limit` is where the thread compacts
-   by itself, or null. The limit, each compaction and the end are boxed; a
-   step is a dot, named in its tip and the text alternative. Interactive,
-   each mark and the end take the focus and show a tip. */
-export function ridge(points, marks, limit, {ground = "canvas", interactive = false} = {}) {
-  const id = `hatch-${++drawings}`, xs = along(points), last = points.at(-1);
+/* The drawing for `frame`, its width and height, and the places in it, in
+   hundredths, that have a tip. The limit, each compaction and the end are
+   boxed; a step is a dot, named in its tip and the text alternative. */
+function plotted(points, marks, limit, frame, isNamed) {
+  const {w: W, h: H} = frame, BOTTOM = H - FOOT;
+  const id = `hatch-${++drawings}`, xs = along(points, W), last = points.at(-1);
   const top = Math.max(count(limit), ...points.map(([, tokens]) => count(tokens)), 1);
   const y = tokens => BOTTOM - count(tokens) / top * (BOTTOM - TOP);
   const xy = points.map(([, tokens], i) => [xs[i], y(tokens)]);
@@ -128,15 +168,18 @@ export function ridge(points, marks, limit, {ground = "canvas", interactive = fa
     .map(mark => ({...mark, tokens: mark.tokens ?? points[mark.i][1], x: xs[mark.i], y: y(mark.tokens ?? points[mark.i][1])})).sort((a, b) => a.x - b.x);
   const labels = place([
     ...(limit ? [{text: `COMPACTS AT ${size(limit).toUpperCase()}`, x: 0, y: 0, fixed: Math.max(y(limit) - LABEL_H - 2, 0), kind: "limit"}] : []),
-    ...(last ? [{text: `NOW ${size(last[1]).toUpperCase()}`, x: RIGHT, y: y(last[1]), align: "end", kind: "now"}] : []),
+    ...(last ? [{text: `NOW ${size(last[1]).toUpperCase()}`, x: W - SIDE, y: y(last[1]), align: "end", kind: "now"}] : []),
     ...shown.filter(mark => mark.kind === "compaction")
       .map(mark => ({text: String(mark.label ?? "").toUpperCase(), x: mark.x, y: mark.y, kind: "compaction"})).filter(label => label.text),
-  ]);
+  ], frame);
+  const dots = [...shown.map(({x, y}) => [x, y, 3.5]), ...xy.slice(-1).map(([x, y]) => [x, y, 4.5])].map(([x, y, r]) => ({x: x - r, y: y - r, w: 2 * r, h: 2 * r}));
+  const jumps = isNamed ? names(shown.filter(mark => mark.kind === "step" && mark.label && mark.adds).sort((a, b) => b.growth - a.growth),
+    [...labels, ...dots, ...(limit ? [{x: 0, y: y(limit), w: W, h: 0}] : [])], xy, frame) : [];
   const line = xy.map(([x, at]) => `${x.toFixed(2)},${at.toFixed(2)}`).join(" ");
   const svg = shape("svg", {viewBox: `0 0 ${W} ${H}`, class: "ridge-plot", role: "img", "aria-label": said(points, limit, shown.filter(mark => mark.kind === "step" && mark.label))},
     shape("defs", {}, shape("pattern", {id, width: 5, height: 5, patternUnits: "userSpaceOnUse", patternTransform: "rotate(40)"},
       shape("line", {class: "hatch", x1: 0, y1: 0, x2: 0, y2: 5}))),
-    shape("rect", {class: "plot", x: LEFT, y: TOP, width: RIGHT - LEFT, height: BOTTOM - TOP}),
+    shape("rect", {class: "plot", x: SIDE, y: TOP, width: W - 2 * SIDE, height: BOTTOM - TOP}),
     limit ? shape("line", {class: "limit", x1: 0, x2: W, y1: y(limit), y2: y(limit)}) : "",
     xy.length > 1 ? shape("polygon", {class: "fill", fill: `url(#${id})`, points: `${xs[0]},${BOTTOM} ${line} ${xs.at(-1)},${BOTTOM}`}) : "",
     shape("line", {class: "base", x1: 0, x2: W, y1: BOTTOM, y2: BOTTOM}),
@@ -145,10 +188,44 @@ export function ridge(points, marks, limit, {ground = "canvas", interactive = fa
     xy.length ? shape("circle", {class: "end", cx: xy.at(-1)[0], cy: xy.at(-1)[1], r: 4.5}) : "",
     ...labels.map(box => shape("g", {class: `label ${box.kind}`}, shape("rect", {x: box.x, y: box.y, width: box.w, height: box.h, rx: 2}),
       shape("text", {x: box.x + box.w / 2, y: box.y + 10.5, "text-anchor": "middle"}, box.text))),
+    ...jumps.map(box => shape("text", {class: "jump", x: box.isBefore ? box.x + box.w : box.x, y: box.y + 8.5, "text-anchor": box.isBefore ? "end" : null}, shape("tspan", {}, box.item), box.adds)),
     ...(points.length ? [shape("text", {class: "axis", x: 0, y: H - 6}, time(points[0][0])),
       points.length > 1 ? shape("text", {class: "axis", x: W, y: H - 6, "text-anchor": "end"}, time(last[0])) : ""] : []));
+  const spots = points.length ? [...shown, {x: xy.at(-1)[0], y: xy.at(-1)[1], at: last[0], tokens: last[1], label: "Now", key: "mark now"}] : [];
+  return {svg, spots: spots.map(spot => ({...spot, left: `${spot.x / W * 100}%`, top: `${spot.y / H * 100}%`}))};
+}
+
+/* The wide drawing is made for the width it has, so its letters are the same
+   at every one. A new one is made for the width of the one before, and again,
+   before it is painted, when it gets another. A drawing whose dot has the
+   focus stays in the page and takes in the parts of the next one (live.js), so
+   what is drawn is kept here and not with it. */
+const broad = {width: 900, plot: null};
+const watcher = new ResizeObserver(entries => {
+  for (const {target, contentRect: {width}} of entries) {
+    if (!target.isConnected) watcher.unobserve(target);
+    else if (width > 0 && Math.abs(width - broad.width) > 0.01) {
+      broad.width = width;
+      refit(target);
+    }
+  }
+});
+function refit(el) {
+  const {svg, spots} = broad.plot();
+  el.querySelector("svg").replaceWith(svg);
+  el.querySelectorAll(".at").forEach((dot, i) => Object.assign(dot.style, {left: spots[i].left, top: spots[i].top}));
+  const dot = el.querySelector(".tip:not([hidden])") && el.querySelector(".at:is(.hot, :focus)");
+  if (dot) show(dot);
+}
+
+export function ridge(points, marks, limit, {ground = "canvas", interactive = false, wide = false} = {}) {
+  const draw = () => plotted(points, marks, limit, wide ? {w: broad.width, h: WIDE_H} : SMALL, wide), {svg, spots} = draw();
   const plot = h("div", {class: `ridge on-${ground}`}, svg);
-  if (interactive && points.length) tips(plot, [...shown, {x: xy.at(-1)[0], y: xy.at(-1)[1], at: last[0], tokens: last[1], label: "Now", key: "mark now"}]);
+  if (interactive && points.length) tips(plot, spots);
+  if (wide) {
+    broad.plot = draw;
+    watcher.observe(plot);
+  }
   return plot;
 }
 function said(points, limit, steps) {
@@ -175,8 +252,7 @@ function tips(plot, spots) {
       "aria-label": `${time(spot.at)}: ${size(spot.tokens ?? 0)}${spot.label ? `, ${spot.label}` : ""}`,
       onfocus: event => { told = event.currentTarget.dataset.k; show(event.currentTarget); }, onblur: event => { told = null; hide(event.currentTarget.closest(".ridge")); },
       onkeydown: event => { if (event.key === "Escape") { told = null; hide(event.currentTarget.closest(".ridge")); event.preventDefault(); } }});
-    dot.style.left = `${spot.x / W * 100}%`;
-    dot.style.top = `${spot.y / H * 100}%`;
+    Object.assign(dot.style, {left: spot.left, top: spot.top});
     return dot;
   });
   plot.addEventListener("pointermove", event => {

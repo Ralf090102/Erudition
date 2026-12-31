@@ -17,6 +17,7 @@ import memories from "./memories.js";
 import * as look from "./look.js";
 import * as live from "./live.js";
 import * as rail from "./rail.js";
+import {besideNow, besideTo, putBeside} from "./room.js";
 import * as log from "./log.js";
 import * as health from "./health.js";
 import * as waiting from "./waiting.js";
@@ -97,14 +98,14 @@ function draw() {
   waits = null;
   const view = VIEWS[S.route.name], at = document.activeElement, top = scrollY, wanted = S.focus, typing = typedIn;
   const had = $("app").contains(at) ? at.dataset.k : null, order = had ? [...$("app").querySelectorAll("[data-k]")].map(el => el.dataset.k) : [];
-  const caret = [at?.selectionStart, at?.selectionEnd];
+  const caret = [at?.selectionStart, at?.selectionEnd], beside = besideNow();
   S.focus = null;
   $("page").className = `on-${S.route.name}`;
   /* A field that goes says that it changed, and a button that it lost the
      focus: what they ask for then is drawn after this. */
   isDrawing = true;
-  const shown = JSON.stringify([S.route.name, S.route.arg]);
-  try { live.redraw($("app"), view.view(), shown !== drawn); } finally { isDrawing = false; }
+  const shown = JSON.stringify([S.route.name, S.route.arg]), isOther = shown !== drawn;
+  try { live.redraw($("app"), view.view(), isOther); } finally { isDrawing = false; }
   [drawn, aged] = [shown, view.ages?.()];
   $("app").setAttribute("aria-busy", String(!view.ready()));
   document.title = rail.tabTitle(view.title());
@@ -112,15 +113,17 @@ function draw() {
   rail.drawRail();
   fit();
   toasts();
+  if (scrollY !== top) scrollTo(scrollX, top);
+  putBeside(isOther ? null : beside);
   if (wanted || had) refocus(wanted, had, order, caret);
   typedIn = typing;
-  if (scrollY !== top) scrollTo(scrollX, top);
   if (view.ready()) settle();
   drawWaiting();
 }
 /* The focus goes to what is asked for, else stays where it was, else goes to
    the nearest control before it that leads somewhere: a press meant for the
-   one that is gone does nothing there. */
+   one that is gone does nothing there. In a column that scrolls by itself it
+   is brought into sight, unless it stayed where it was. */
 function refocus(wanted, had, order, caret) {
   const at = document.activeElement;
   if (!wanted && at.dataset.k === had && $("app").contains(at)) return;
@@ -130,6 +133,7 @@ function refocus(wanted, had, order, caret) {
     el?.focus({preventScroll: true});
     if (!el || document.activeElement !== el) continue;
     if (key === had && !wanted && caret[0] != null && el.setSelectionRange) el.setSelectionRange(...caret);
+    if (key !== had && el.closest(".beside")) el.scrollIntoView({block: "nearest"});
     return;
   }
 }
@@ -213,6 +217,7 @@ function settle() {
   const isNew = !restore.top && !restore.asLeft, name = S.route.params.get("at"), heading = isNew && name && headingAt(name);
   if (heading) heading.scrollIntoView();
   else scrollTo(0, restore.top);
+  besideTo(restore.beside ?? 0);
   if (restore.focus) keys().get(restore.focus)?.focus({preventScroll: true});
   const opened = S.route.params.get("open");
   if (opened && isNew) $(`memory-${opened}`)?.scrollIntoView();
@@ -233,7 +238,7 @@ function go(to, stay = false) {
 }
 function arrive(stay = false) {
   const before = S.entry, from = S.route.name === "note" ? S.route.arg : null;
-  if (before && !stay) left.set(before.id, {top: scrollY, focus: document.activeElement?.dataset?.k});
+  if (before && !stay) left.set(before.id, {top: scrollY, beside: besideNow()?.top, focus: document.activeElement?.dataset?.k});
   const known = history.state?.id ? history.state : null;
   if (!known) history.replaceState({id: crypto.randomUUID(), from: before ? S.route.name : null}, "");
   S.entry = history.state;
@@ -241,7 +246,7 @@ function arrive(stay = false) {
   live.dropUnwanted();
   if (!stay) {
     const typing = document.activeElement === $("q") && S.route.name === "search";
-    S.restore = left.get(S.entry.id) ?? {top: known?.top ?? 0, focus: before && !typing ? "title" : null};
+    S.restore = left.get(S.entry.id) ?? {top: known?.top ?? 0, beside: known?.beside, focus: before && !typing ? "title" : null};
     S.hold = 0;
     objectives.leave();
     if (S.route.name !== "search") leaveSearch();
@@ -310,7 +315,7 @@ async function begin() {
 /* What the tab leaves for another machine's page: that page is another
    document, so this one is made anew on the way back. */
 function setAside() {
-  keep("trip", JSON.stringify({id: S.entry.id, at: location.hash, top: scrollY, open: [...S.open], all: [...S.all], filter: S.filter, line: $("capture-text").value}));
+  keep("trip", JSON.stringify({id: S.entry.id, at: location.hash, top: scrollY, beside: besideNow()?.top, open: [...S.open], all: [...S.all], filter: S.filter, line: $("capture-text").value}));
 }
 /* By the browser's Back to the entry it was left at, or by the other page's
    link to this one, which names no view. What its address asked for was done
@@ -323,7 +328,7 @@ function pickUp() {
   for (const key of trip.open) S.open.add(key);
   for (const key of trip.all) S.all.add(key);
   S.filter = trip.filter;
-  left.set(trip.id, {top: trip.top, asLeft: true});
+  left.set(trip.id, {top: trip.top, beside: trip.beside, asLeft: true});
   if (!trip.line || $("capture-text").value) return;
   $("capture-text").value = trip.line;
   $("capture-text").dispatchEvent(new Event("input"));
@@ -359,7 +364,7 @@ addEventListener("pageshow", event => {
   shownAgain();
 });
 addEventListener("pagehide", () => {
-  if (S.entry) history.replaceState({...S.entry, top: scrollY}, "");
+  if (S.entry) history.replaceState({...S.entry, top: scrollY, beside: besideNow()?.top}, "");
   if (S.entry && rail.isGoing()) setAside();
   sendWaiting();
   sendLeaving();

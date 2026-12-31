@@ -31,7 +31,8 @@ function marks(context) {
   const falls = points.flatMap(([at, size], i) => i && size < points[i - 1][1] / 2 ? [{at, tokens: points[i - 1][1], label: "Compacted", kind: "compaction"}] : []);
   const steps = [...context.messages?.steps ?? []].sort((a, b) => b.growth - a.growth).slice(0, STEP_MARKS).filter(step => step.growth > 0);
   const largest = step => step.items.reduce((best, item) => !best || item.tokens > best.tokens ? item : best, null);
-  return [...falls, ...steps.map(step => ({at: step.at, tokens: step.tokens, label: largest(step) ? stepName(largest(step)) : "", kind: "step"}))];
+  return [...falls, ...steps.map(step => [step, largest(step)]).map(([step, item]) =>
+    ({at: step.at, tokens: step.tokens, label: item ? stepName(item) : "", kind: "step", adds: item?.tokens, growth: step.growth}))];
 }
 
 /* What the legend says: each group's share of the base, or, while what
@@ -45,8 +46,10 @@ function legendOf(context, asking) {
 }
 
 /* The panel. `live` is what the page may change here (compacting); null
-   for a thread whose compaction isn't the viewer's to ask for. */
-export function panel(doc, asking, live) {
+   for a thread whose compaction isn't the viewer's to ask for. In its wide
+   form it has two halves: how full and compacting, then how it grew. Without
+   that compacting is the second one, and without both there is one. */
+export function panel(doc, asking, live, wide = false) {
   const context = doc.context, limit = context.limit;
   const reserve = limit && context.window > limit ? context.window - limit : null;
   const turns = doc.turns_left?.turns;
@@ -55,12 +58,13 @@ export function panel(doc, asking, live) {
     Number.isFinite(turns) ? h("span", {}, `about ${plural(turns, "turn")} left`) : null,
     context.compactions ? h("span", {}, `compacted ${times(context.compactions)}`) : null];
   const growth = (context.growth ?? []).length > 1 ? h("div", {class: "grew"}, h("p", {class: "mono muted"}, "How it grew"),
-    ridge(context.growth, marks(context), limit, {ground: "panel", interactive: true})) : null;
+    ridge(context.growth, marks(context), limit, {ground: "panel", interactive: true, wide})) : null;
+  const full = [h("div", {class: "figure"}, h("p", {class: doc.near ? "numeral accent" : "numeral", "data-k": "share"}, figure),
+    h("p", {class: "mono muted of"}, said)),
+  filling(bar(context.groups, reserve, {ground: "panel", tokens: context.tokens, total: limit ? limit + (reserve ?? 0) : null})), legendOf(context, asking)];
+  const compact = compacting(doc, live), halves = growth ? [[full, compact], growth] : [[full], compact];
   return h("section", {class: "thread-panel on-panel", "aria-label": "How full it is"},
-    h("div", {class: "figure"}, h("p", {class: doc.near ? "numeral accent" : "numeral", "data-k": "share"}, figure),
-      h("p", {class: "mono muted of"}, said)),
-    filling(bar(context.groups, reserve, {ground: "panel", tokens: context.tokens, total: limit ? limit + (reserve ?? 0) : null})),
-    legendOf(context, asking), growth, compacting(doc, live));
+    wide && halves[1] ? [h("div", {class: "how-full"}, halves[0]), halves[1]] : [full, growth, compact]);
 }
 
 /* The bar fills the first time a view shows it. A redraw while it fills
