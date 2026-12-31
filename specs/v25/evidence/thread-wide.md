@@ -62,6 +62,8 @@ A script took every box in the band and the view (place, size, letters, colour, 
 
 `goes_to_a_place`: news take away the switch that has the focus, the last of 30. The focus goes to the head of its group, which is brought into sight, in a column that scrolls by itself and in one that goes with the page. Whoever had scrolled away from the switch stays where they look (at first the column went back to the focus). Red without the line that brings it into sight, with the page's place put back after the focus and not before, and for one who had scrolled away.
 
+`story_that_goes`: the critic's second round found that a press on "All N" in the story, whose button goes with it, took the page from 0 to 435 px: the focus went to a place in the column, which was then brought into sight. Only who was at a place in the column is followed there now. Red with the line as it was. `goes_to_a_place` also holds a column that scrolls by itself with the page at its top; red when "in sight" asks the window alone.
+
 `columns_place`: Back from another address in the same tab, Back from another machine's page, and that page's link back: a new document each time, with the page and the column where they were. Red without the column in what the page writes down as it leaves, for each of the two ways. **A reload begins at the top**, in 0.27.1 as well and in every view (in the backlog).
 
 ### 8. Tab, a half-typed text, axe
@@ -88,6 +90,7 @@ Entering the view from the Log, 30 turns: `ratio of medians 1.015`.
 
 - Page checks of the thread, Home and the shell, 382 in two halves side by side: 379 passed. Three measured in several looks and met a redraw between two of them while the machine was at a load of 130; they measure in one look now and pass (`today_s_lines`, `subagents_rows_at`, `room_says`).
 - After the critic's round, all of them once more, 386 in two halves: 385 passed. The other one, `a_refusal_moves_no_focus_in_another_thread`, stands in for a thread that the server doesn't know, and a question for news that came in time under load said so. It answers that question too now, and passes with one asked on purpose.
+- After the critic's second round and its cure: `story_that_goes`, `goes_to_a_place`, `nothing_jumps`, `outgrows`, `tab_follows`, `one_of_its_form`, `full_window`, `right_column_stays`, `columns_place`, `half_typed`: passed. `tests/test_ui_static.py` 138 and `tests/test_code_rules.py` 44 passed. All page checks run once more before the release.
 - `run.py --saved` (before that round; no saved path has a window that gives the wide form): the second half `all played in 896 s, as it should be`. The first reached its limit of 15 minutes beside other work; the 11 paths it hadn't come to were played alone, `all played in 54 s, as it should be`. Of 322 paths, 298 hold and 24 fail as known.
 - A random walk of five minutes on the thread's page in windows of 1300 to 1920 px, in a copy: one new failure, which 0.27.1 has as well, three times of three (in the backlog: a line for the inbox that goes unasked with a second Sign out).
 - Five minutes more after the critic's round: one new failure, three times of three on 0.27.1 too (in the backlog: a discarded draft and an account's settings).

@@ -98,7 +98,7 @@ function draw() {
   waits = null;
   const view = VIEWS[S.route.name], at = document.activeElement, top = scrollY, wanted = S.focus, typing = typedIn;
   const had = $("app").contains(at) ? at.dataset.k : null, order = had ? [...$("app").querySelectorAll("[data-k]")].map(el => el.dataset.k) : [];
-  const caret = [at?.selectionStart, at?.selectionEnd], beside = besideNow(), isSeen = !!wanted || !had || isInSight(at);
+  const caret = [at?.selectionStart, at?.selectionEnd], beside = besideNow(), isSeen = !!wanted || !had || !!at.closest(".beside") && isInSight(at);
   S.focus = null;
   $("page").className = `on-${S.route.name}`;
   /* A field that goes says that it changed, and a button that it lost the
@@ -132,7 +132,7 @@ function draw() {
    drawn, else to the nearest control before it that leads somewhere: a press
    meant for the one that is gone does nothing there. Where it comes to in the
    column beside is brought into sight, unless the person had scrolled away
-   from it. */
+   from it or was at a place outside that column. */
 function refocus(wanted, had, given, order, caret, isSeen) {
   const at = document.activeElement;
   if (!wanted && at.dataset.k === had && $("app").contains(at)) return;

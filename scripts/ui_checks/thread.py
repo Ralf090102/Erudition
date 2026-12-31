@@ -3087,6 +3087,40 @@ def check_the_focus_of_what_is_gone_goes_to_a_place_in_sight(site: Callable[...,
             assert head.evaluate(IS_SEEN) != is_away, (events, is_away, was, now)
             if is_away:
                 assert now == scrolled(page, now["page"] if events == 300 else END, END), (events, now)
+        if events == 300:
+            servers(30)
+            last.focus()
+            end = scrolled(page, 0, END)["column"]
+            was, box = scrolled(page, 0, end - 200), last.bounding_box()
+            assert not last.evaluate(IS_SEEN) and box and box["y"] > 0, "in the window, and above the column that scrolled on"
+            servers(29)
+            last.wait_for(state="detached")
+            now = places(page)
+            assert focused(page) == "open fills/servers" and (now["page"], now["column"]) == (was["page"], was["column"]), (was, now)
+
+
+def check_a_button_of_the_story_that_goes_moves_neither_the_page_nor_the_column(site: Callable[..., Site]) -> None:
+    """The nearest place that leads somewhere before it is in the column
+    beside, which comes first in the page. The focus goes there and nothing
+    is scrolled for it, by the mouse and by a key."""
+    for by_key in (False, True):
+        s, page, said = in_full(site, whole=False)
+        every = page.locator("#story").get_by_role("button", name=re.compile(r"^All \d+$"))
+        every.wait_for()
+        for at in (0, END):
+            was = scrolled(page, 0, at)
+            assert was["scrolls"] and (was["column"] > 0) == (at == END), was
+            if by_key:
+                every.evaluate("one => one.focus({preventScroll: true})")
+                page.keyboard.press("Enter")
+            else:
+                every.evaluate("one => { one.focus({preventScroll: true}); one.click(); }")
+            every.wait_for(state="detached")
+            page.wait_for_timeout(200)
+            now = places(page)
+            assert (now["page"], now["column"]) == (was["page"], was["column"]), (by_key, at, was, now)
+            page.reload()
+            every.wait_for()
 
 
 AS_BEFORE = {("home", 700): (430, 184.9, 9.67), ("home", 1048): (420, 180.6, 9.45), ("thread", 700): (304, 130.7, 6.84), ("thread", 1048): (478, 205.5, 10.75)}
