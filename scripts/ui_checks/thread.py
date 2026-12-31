@@ -1357,6 +1357,7 @@ def check_a_refusal_moves_no_focus_in_another_thread(site: Callable[..., Site]) 
 
     page.route("**/api/thread", as_garden)
     page.route("**/api/context-settings?*", lambda route: route.continue_(url=route.request.url.replace(SHOP, GARDEN)))
+    answers(page, "/api/changes", lambda said: [said["tags"].pop(topic, None) for topic in (f"thread:{SHOP}", f"settings:{SHOP}")])
     go(page, f"#/thread/{SHOP}")
     page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k").wait_for(timeout=8_000)
     before = focused(page)
