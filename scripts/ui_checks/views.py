@@ -2129,6 +2129,14 @@ def window_of(page: Page) -> dict | None:
     return page.evaluate(WINDOW)
 
 
+def documents(page: Page) -> list[str]:
+    """Every document that the page has read from now on. A request for one
+    (`shell.loads`) goes out while the one before it is still there."""
+    read: list[str] = []
+    page.on("domcontentloaded", lambda page: read.append(page.url))
+    return read
+
+
 def until_window(page: Page, title: str | None) -> None:
     soon(page, lambda: (window_of(page) or {}).get("title") == title)
 
@@ -2360,7 +2368,7 @@ def check_every_state_of_this_machines_version_reads_well(site: Callable[..., Si
                 assert page.locator("#app").get_by_text(never).locator("visible=true").count() == (stage is failed and view == "health"), view
                 for asked in (False, True):
                     if asked:
-                        page.locator("#app .update button").first.click()
+                        page.locator("#app .update .acts button").first.click()
                         page.locator("#app").get_by_text(KEEP).wait_for()
                     name = f"update-{stage.__name__}-{view or 'home'}{'-asked' if asked else ''}-{scheme}"
                     shots_at(page, shots, name)
@@ -2480,7 +2488,7 @@ def check_the_window_shows_an_install_step_by_step(site: Callable[..., Site], sh
     window = until_steps(page, "page")
     assert window["title"] == f"Installing {NEXT}" and page.locator("#gone").is_hidden(), "the bar says it too"
     page.screenshot(path=shots / "window-away.png")
-    reloads = shell.loads(page)
+    reloads = documents(page)
     here.comes_back(NEXT)
     until(lambda: page.wait_for_timeout(50) or len(reloads) == 1, 9)
     until_steps(page, "page")
@@ -2983,7 +2991,7 @@ def check_a_login_that_ends_takes_the_window_along(site: Callable[..., Site]) ->
     until_steps(page, "fetched")
     show_steps(theirs).click()
     until_steps(theirs, "fetched")
-    reloads = shell.loads(theirs)
+    reloads = documents(theirs)
     narrows(s.vault)
     soon(theirs, lambda: bool(reloads))
     until_steps(theirs, "fetched")
@@ -3071,7 +3079,7 @@ def check_the_window_says_that_a_typed_text_holds_the_reload(site: Callable[...,
     page.clock.run_for(20_000)
     window = window_of(page)
     assert window and window["notes"] == waits and page.locator("#capture-text").input_value() == "Buy string", window
-    reloads = shell.loads(page)
+    reloads = documents(page)
     page.locator("#capture-text").fill("")
     soon(page, lambda: bool(reloads))
     until_window(page, f"{NEXT} is in use")
@@ -3094,3 +3102,160 @@ def check_the_window_draws_the_steps_that_the_document_has(site: Callable[..., S
     taken_out.clear()
     here.machine.go("fetched")
     until_steps(page, "installed")
+
+
+# --- what the page says while its server is away (v25/04) --------------------
+
+
+NOBODY = "Erudition doesn't answer. This page is from 09:0"
+LATE = f"Erudition hasn't come back since the install of {NEXT} began."
+RUN_IT, ASK_THE_AGENT = "Run `erudition ui` again.", "Ask the agent in this thread to open Erudition again."
+ABOUT_THE_SERVER = re.compile("doesn't answer|hasn't come back|has stopped\\.")
+NOTES_ANSWERS = """() => { const real = window.fetch; window.heard = Date.now();
+  window.fetch = async (path, how) => { const answer = await real(path, how); window.heard = Date.now(); return answer; };
+  const bar = document.getElementById("gone"); window.turned = null;
+  new MutationObserver(() => { if (bar.textContent.includes("hasn't come back")) window.turned ??= Date.now() - window.heard; }).observe(bar, {childList: true}); }"""
+"""When the last answer came, and how long after it the bar said that the server hasn't come back."""
+
+
+def silent_for(tabs: list[Page], seconds: float) -> None:
+    """The pages' clock goes on until none of `tabs` has had an answer for so long. The last ones came within a second of each other."""
+    left = max(seconds * 1000 - tab.evaluate("Date.now() - window.heard") for tab in tabs)
+    if left > 0:
+        tabs[0].context.clock.run_for(int(left))
+    tabs[0].wait_for_timeout(200)
+
+
+def without_an_answer(here: Installed, *tabs: Page) -> list[Page]:
+    for tab in tabs:
+        tab.evaluate(NOTES_ANSWERS)
+    tabs[0].wait_for_timeout(2_500)
+    here.s.kill()
+    return list(tabs)
+
+
+def line_of(page: Page) -> str:
+    return page.locator("#app .installing, #app .update .line").first.inner_text()
+
+
+def bar_of(page: Page) -> str:
+    gone = page.locator("#gone")
+    return gone.inner_text() if gone.is_visible() else ""
+
+
+def check_a_tab_that_saw_no_install_says_only_that_nobody_answers(site: Callable[..., Site]) -> None:
+    """04/1, the first fault: it can't know why. The same in one without a
+    login, and for what isn't saved."""
+    here = Installed(site(shop, page_world), by_steps)
+    page = here.tab("#/")
+    tabs = [page]
+    shell.settled(page)
+    with unaware(page):
+        run = on_a_terminal(here)
+        here.machine.go("begin")
+        until(lambda: (here.machine.home / "steps.json").exists())
+        without_an_answer(here, page)
+    for seconds in (5, 88, 91):
+        silent_for(tabs, seconds)
+        shell.bar(page, NOBODY).wait_for(timeout=7_000)
+        assert re.fullmatch(rf"{re.escape(NOBODY)}\d and comes back by itself\.", bar_of(page)), bar_of(page)
+        assert "Installing" not in page.locator("body").inner_text()
+    page.locator("#capture-text").fill("Buy string")
+    page.locator("#capture-text").press("Enter")
+    toast(page, "Not added to the inbox: Erudition doesn't answer.").wait_for(timeout=12_000)
+    run.kill()
+    run.wait(20)
+    shell.without_a_server(here.s)
+
+
+def check_bar_home_and_health_say_the_same_while_an_install_has_the_server(site: Callable[..., Site], shots: Path) -> None:
+    """04/1, the second fault, and 04/2: the words turn 90 seconds after the
+    last answer, everywhere at once, also beside a thread."""
+    here = Installed(site(shop, page_world), by_steps)
+    home, health, waiting = here.tab("#/"), here.tab(), here.tab("#/waiting")
+    beside = here.s.beside(SHOP, at="#/health")
+    run = on_a_terminal(here)
+    here.machine.go("begin")
+    tabs = [home, health, waiting, beside]
+    for tab in tabs:
+        soon(tab, lambda tab=tab: line_of(tab) == INSTALLING)
+    without_an_answer(here, *tabs)
+    ends = dict.fromkeys(tabs, RUN_IT) | {beside: ASK_THE_AGENT}
+    for seconds in (5, 88, 91):
+        silent_for(tabs, seconds)
+        for tab in tabs:
+            words = f"{LATE} {ends[tab]}" if seconds > 90 else INSTALLING
+            if seconds == 5:
+                soon(tab, lambda tab=tab: bar_of(tab) != "")
+            assert (bar_of(tab), line_of(tab)) == (words, words), (seconds, tab.url, bar_of(tab), line_of(tab))
+            assert ("calm" in (tab.locator("#gone").get_attribute("class") or "")) == (seconds < 90)
+    turned = [tab.evaluate("window.turned") for tab in tabs]
+    assert all(90_000 <= ms < 90_600 for ms in turned), turned
+    shots_at(home, shots, "server-away-home")
+    no_findings(home)
+    run.kill()
+    run.wait(20)
+    shell.without_a_server(here.s)
+
+
+def check_the_window_and_its_line_say_what_the_bar_says(site: Callable[..., Site], shots: Path) -> None:
+    """04/2: the title names the install, so the line leaves that out."""
+    here = Installed(site(shop, page_world), by_steps)
+    page = here.tab()
+    pressed(page)
+    here.machine.go("begin")
+    until_steps(page, "published")
+    tabs = without_an_answer(here, page)
+    for seconds in (5, 88, 91):
+        silent_for(tabs, seconds)
+        if seconds < 90:
+            words = (f"Installing {NEXT}", ["This page comes back by itself."], "", INSTALLING)
+        else:
+            words = (f"Installing {NEXT}", [f"Erudition hasn't come back since the install began. {RUN_IT}"], f"{LATE} {RUN_IT}", f"{LATE} {RUN_IT}")
+
+        def said() -> tuple:
+            window = window_of(page) or {}
+            return window.get("title"), window.get("notes"), bar_of(page), line_of(page)
+
+        if seconds == 5:
+            soon(page, lambda words=words: said() == words)
+        assert said() == words, (seconds, said())
+        until_steps(page, "published")
+    page.screenshot(path=shots / "server-away-window.png")
+    no_findings(page)
+    here.comes_back(NOW)
+    soon(page, lambda: (window_of(page) or {}).get("notes") == [])
+    shell.without_a_server(here.s)
+
+
+def check_nothing_about_the_server_stays_once_it_is_back(site: Callable[..., Site]) -> None:
+    """04/3: after 5 seconds, after 120, and in the new version. Between them it
+    was back for a moment, from which the 90 seconds count again."""
+    here = Installed(site(shop, page_world), by_steps)
+    page, unseen = here.tab("#/"), here.tab("#/health")
+    pressed(page)
+    here.machine.go("begin")
+    until_steps(page, "published")
+    in_window(page, "Hide").click()
+    unseen.evaluate("import('/server.js').then(server => server.keep('installing', null))")
+    tabs = [page, unseen]
+    for seconds, version in ((5, NOW), (60, NOW), (60, NOW), (120, NOW), (120, NEXT)):
+        without_an_answer(here, *tabs)
+        if version == NEXT:
+            here.machine.go("install", *STEPS)
+            here.in_use(NEXT)
+            doctor_of(here, NEXT)
+        silent_for(tabs, seconds)
+        for tab in tabs:
+            soon(tab, lambda tab=tab: bar_of(tab) != "")
+        assert bar_of(page) == (f"{LATE} {RUN_IT}" if seconds > 90 else INSTALLING), (seconds, bar_of(page))
+        reloads = [shell.loads(tab) for tab in tabs]
+        here.comes_back(version)
+        began = time.monotonic()
+        for tab, asked in zip(tabs, reloads, strict=True):
+            until(lambda tab=tab, asked=asked: tab.wait_for_timeout(50) or (bool(asked) if version == NEXT else bar_of(tab) == ""), 7 - (time.monotonic() - began))
+        for tab in tabs:
+            tab.wait_for_selector("#app[aria-busy=false]")
+            soon(tab, lambda tab=tab: not ABOUT_THE_SERVER.search(tab.locator("body").inner_text()) and bar_of(tab) == "")
+    says_update(unseen, f"{NEXT}, up to date.")
+    shell.without_a_server(here.s)

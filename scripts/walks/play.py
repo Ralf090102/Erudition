@@ -336,7 +336,7 @@ class Try:
             path, is_silent, _ = look.waits[0]
             return Finding("R4", f"the page{path}" + (", as it is never answered" if is_silent else ", as its server never answers" if path in look.mute else ""), "the page gives up on a question that stays without an answer", f"{MOST_WAIT} seconds later it still waits for {path}")
         if self._asks_in_vain(look):
-            return Finding("R4", f"the page{NEWS}" + (", as its server never answers" if NEWS in look.mute else ""), "the page says that its server has stopped", f"for {MOST_WAIT} seconds none of these questions had a good answer, and it doesn't say so")
+            return Finding("R4", f"the page{NEWS}" + (", as its server never answers" if NEWS in look.mute else ""), "the page says that its server doesn't answer", f"for {MOST_WAIT} seconds none of these questions had a good answer, and it doesn't say so")
         if self._syncs(look):
             return Finding("R4", f"{place}/sync", "the page says how a sync ended soon after it did", f"it still says “{SYNCING}” {MOST_WAIT} seconds later")
         if again := self._again(tab, number):

@@ -342,7 +342,7 @@ OF_OBJECTIVES = ("tick", "move", "reword", "add an objective")
 OF_A_DRAFT = re.compile(r"^“.*(?:”|more)(?: still waits?\. |: )|already handled elsewhere: “", re.IGNORECASE)
 """What the page says at the foot of a draft or an objective whose view was left, by some of its words."""
 UNREAD_DAILY = "Couldn't read a Daily note"
-STOPPED = re.compile(r"has stopped|doesn't answer")
+STOPPED = re.compile(r"hasn't come back|doesn't answer")
 """What the bar says once no server answers: this machine's, or that of the page's own."""
 UNAPPLIED = {"access back"}
 """What is there as long as ticks in "Who may do what" wait to be applied: the page waits for them as for a text."""
@@ -639,7 +639,7 @@ class Judge:
     harmed_at: float = 0
     """When the disk was compared last."""
     stopped: dict[int, float] = field(default_factory=dict)
-    """When each tab said last that its server has stopped."""
+    """When each tab said last that its server doesn't answer."""
     sessions: dict[str, tuple[str, str]] = field(default_factory=dict)
     """Each thread's transcript, and when it was written last."""
     bound: dict[str, str] = field(default_factory=lambda: dict(world.THREADS))

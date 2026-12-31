@@ -162,7 +162,7 @@ def _dead_exports(scripts: dict[str, str]) -> list[str]:
 
 
 def test_a_page_waits_for_an_install_as_long_as_that_may_keep_its_server_away():
-    """After that it says that Erudition has stopped, which is wrong before."""
+    """After that it says that Erudition hasn't come back, which is wrong before."""
     said = re.search(r"const INSTALL_MS = ([\d_]+);", (FOLDER / "server.js").read_text(encoding="utf-8"))
     assert said and 0 < int(said[1]) / 1000 - (upgrade.PAGE_STOP_SECONDS + upgrade.PAGE_START_TIMEOUT) <= 30
 
