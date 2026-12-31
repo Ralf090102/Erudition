@@ -77,11 +77,20 @@ The by-hand count includes the session that measured, as does the code's in this
 
 ## Check 3: a real session gets the hint
 
-Not run here: it comes after the edits.
+Run on 2026-12-31, right after the edits, so that is the day on which A1 changed. Two sessions (`claude -p`, the smallest model) began in a worktree of project A's repo with the same prompt but for one word, and were asked to copy each line that declares something:
+
+| The prompt holds | Answer |
+|---|---|
+| one of A1's new words | the line of A1, word for word, and no other |
+| a word that no input has | `NONE` |
+
+Both are among the sessions of the next 30 days.
 
 ## Check 4: lint
 
-Not run on the notes here: it comes after the edits. The edits were made in memory and judged by lint's own functions before that:
+`erudition lint` for this account, after the edits: no finding about a block (L16) in A, B or C. One finding is new, B's size, as foreseen below. It is taken: any input at all crosses that line, and the note is under it again once its done items of this month are moved out.
+
+Before the edits they were made in memory and judged by lint's own functions:
 
 | Note | L16, the block | L3, the size |
 |---|---|---|
