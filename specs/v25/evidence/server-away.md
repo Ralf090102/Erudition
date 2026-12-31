@@ -63,4 +63,9 @@ A machine that "has stopped reporting" gets that sentence from `erudition/home.p
 
 ## The other checks
 
-OTHERS
+- All page checks (654), in two halves, before `--foot` and 02's last commit were merged in: 652 ok. The two red ones were faults of the checks. "what changes ten times a second is loaded every one and a half" measured a gap of 0.54 s on the loaded machine, and was ok four times of four alone. "every state of this machines version reads well" pressed the new "Show steps" for the version's button, which it no longer does.
+- On the last commit, those whose name has `window`, `install`, `version`, `health`, `ten_times`, `server`, `waits`, `quiet`, `message` or `answer`: 55 and 98 ok, none red. The run before that had one red, "the window says that a typed text holds the reload": `window.md`, "The other checks".
+- `scripts/walks/run.py --saved`, `--part 1/2` and `2/2` with two walkers each, on the last commit but the checks' last change: each path in `paths/` holds and each in `paths/open/` still fails, as it is known to. The first part reached its limit of 15 minutes on the loaded machine ("it took too long"), with 8 of its paths not played; those were played one by one with `--path`.
+- `pytest tests/test_updates.py tests/test_doctor.py tests/test_ui_static.py tests/test_walk_map.py tests/test_code_rules.py`: 465 passed.
+- `ruff check erudition tests`, `mypy erudition`, `mypy --platform linux erudition`: nothing found in 90 files.
+- Not run: the whole of `pytest`, which CI has.
