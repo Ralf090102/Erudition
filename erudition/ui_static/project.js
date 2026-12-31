@@ -10,7 +10,7 @@
 
 import {S, $, address, draw, drawSoon, edits, here, passFocus} from "./state.js";
 import {h, btn, muted, bad, cut, flip, isCut, fold, failed, failure} from "./dom.js";
-import {plain, few, plural, shortDay, stem, asDay, tokens, unique} from "./format.js";
+import {plain, few, plural, shortDay, stem, asDay, dayOf, tokens, unique} from "./format.js";
 import {call, read} from "./server.js";
 import {beside, isLacking, loading} from "./live.js";
 import {notify} from "./toasts.js";
@@ -69,7 +69,7 @@ async function bring(route, limit = undefined) {
     if (said.status === 404 || said.status === 400) P.docs.delete(path);
   } else {
     const before = P.docs.get(path);
-    P.docs.set(path, said);
+    P.docs.set(path, whole(said));
     P.askedAt.set(path, at);
     if (said.objectives) mayAdd(path, said.objectives);
     P.failures.delete(path);
@@ -80,6 +80,10 @@ async function bring(route, limit = undefined) {
   drawSoon();
 }
 const topicOf = path => `project:${path}`;
+/* A page that holds its reload back for a text in hand is given the document
+   of the version that the server went back to, which may have no day and no
+   bars. */
+const whole = doc => ({...doc, day: doc.day ?? dayOf(new Date()), activity: {...doc.activity, days: doc.activity.days ?? []}});
 /* An address without a path names no project to ask about. */
 export const follows = route => !pathOf(route) ? [] : [{name: topicOf(pathOf(route)), held: () => shown(route), load: limit => bring(route, limit), lost: () => {
   P.failures.set(pathOf(route), {error: "This note isn't there any more", status: 404});

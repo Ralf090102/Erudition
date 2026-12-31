@@ -2651,3 +2651,57 @@ def check_a_group_shows_six_and_keeps_a_family_together(site: Callable[..., Site
     assert said(groups.nth(1).locator(".words"))[-2:] == ["Tray 6", "Tray 7"] and groups.nth(1).get_by_role("button").count() == 0
     levels = page.evaluate("[...document.querySelectorAll('#app :is(h1, h2, h3, h4)')].map(el => el.tagName).filter((tag, at, all) => at && Number(tag[1]) > Number(all[at - 1][1]) + 1)")
     assert levels == [], levels
+
+
+def check_a_word_as_long_as_a_line_widens_nothing(site: Callable[..., Site]) -> None:
+    """An address in Why, a decision, an entry, an objective and what is next;
+    folded and opened."""
+    word = "https://example.com/" + "the-way-to-the-shop-" * 12
+
+    def change(vault: Path) -> None:
+        noted(f"- [ ] 2026-03-10: {word}\n- [ ] {word}again", f"## Decisions\n- 2026-03-09: {word} it is. Why: {word}. Beat: {word}.\n")(vault)
+        ui_world.write(vault, BAKERY, (vault / BAKERY).read_text(encoding="utf-8").replace("## Why\n", f"## Why\n{word}\n"))
+        ui_world.daily(vault, "2026-03-10", f"- [[Bakery]] {word} \u2192 {word} (manual)\n")
+
+    page = site(change, page_world).page
+    go(page, PROJECT)
+    view_of(page).wait_for()
+    for width in (400, 980, 1380):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(150)
+        fits(page, f"folded at {width}")
+    page.set_viewport_size({"width": 400, "height": 900})
+    closed = page.locator(".project [aria-expanded=false]:enabled:visible")
+    for _ in range(closed.count()):
+        closed.first.click()
+        page.wait_for_timeout(50)
+    assert closed.count() == 0 and page.locator(".project [aria-expanded=true]").count() >= 5
+    for width in (400, 980, 1380):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(150)
+        fits(page, f"opened at {width}")
+
+
+def check_a_server_that_went_back_leaves_the_text_in_the_panel(site: Callable[..., Site]) -> None:
+    """The page waits with its reload for a text in hand, and is given an
+    older version's document meanwhile: without a day, bars or what is next."""
+    s = site(drafting("Planned the menu"), page_world)
+    page, is_old = s.page, [False]
+
+    def older(said: dict) -> None:
+        if is_old[0]:
+            del said["day"], said["activity"]["days"], said["objectives"]["next"]
+            for item in said["objectives"]["items"]:
+                item.pop("due", None)
+
+    answers(page, "/api/project", older)
+    go(page, PROJECT)
+    settled(page)
+    card = panel_of(page).locator(".first-wait")
+    card.get_by_role("button", name="Edit").click()
+    page.get_by_label("Outcome").fill("Ten cakes")
+    card.get_by_role("button", name="Cancel").focus()
+    is_old[0] = True
+    write_objectives(s.vault, "- [ ] Order flour", "- [ ] Order flour\n- [ ] Order sugar")
+    exactly(page, "Order sugar").wait_for(timeout=2 * WITHIN)
+    assert card.get_by_label("Outcome").input_value() == "Ten cakes" and page.locator(".day-bars").count() == 0

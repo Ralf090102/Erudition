@@ -592,7 +592,7 @@ def check_objectives_tick_and_undo(site: Callable[..., Site]) -> None:
     title(page, "Bakery")
     assert page.url.endswith(f"#/project/{BAKERY}"), page.url
     objective(page, "Order form").wait_for()
-    assert inner_texts(page.locator(".objective label")) == ["Holiday menu page", "Ask for prices", "Flour", "Photos of the cakes", "A second oven", "Order form"]
+    assert inner_texts(page.locator(".objective .words")) == ["Holiday menu page", "Ask for prices", "Flour", "Photos of the cakes", "A second oven", "Order form"]
     assert page.get_by_role("heading", name="Objectives").count() == 1 and page.get_by_text("Holiday menu page").count() == 1
     objective(page, "Order form").get_by_role("checkbox").uncheck()
     page.get_by_text("Unticked.").wait_for()
