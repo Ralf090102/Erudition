@@ -82,6 +82,17 @@ A fresh critic held the eight checks and broke the code in 20 ways. What they fo
 - Check 4 failed once under load, because the panel was drawn anew between two of its questions. It asks in one go now.
 - In the backlog: two objectives of the same text, as before v25.
 
-## Checks 9 and 10
+## 9. The release
 
-Not run: 9 is the release's, 10 the user's.
+On `release/0.27.1`, with 0.27.0 in it, on the Mac:
+
+| What | How it ended |
+|---|---|
+| every page check, in three parts at the same time | 672, none failed |
+| every saved walk, in three parts | 322 paths, 0 failed, the open ones as they are known |
+| the screenshots | compared with 0.27.0's by a script: 489 of 671 differ, nearly all by the sidebar's numbers. Looked at: Home, a project, a thread, Health, decisions and groups, at 400, 900 and 1280 px, by day and by night |
+| `pytest -m speed -n 0` | 385 pass in 8 minutes, beside one walk of another run |
+| a fresh reviewer of the whole diff | "ship", nothing to cure. They broke ten rules on purpose, and each had a check that went red |
+| the page of 0.27.0 while this version's server answers | nothing in the server's documents changed, so it goes on as it was until it reloads |
+
+Check 10 is the user's: it comes with the install.
