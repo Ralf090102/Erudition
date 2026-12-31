@@ -274,8 +274,9 @@ def test_a_really_ended_merge_of_many_notes_loses_none(world, monkeypatch, grace
     """Real git, really ended at moments all through its checkout. A killed
     one leaves its locks, as on Windows: the test removes them as a user would.
     On Windows the merge may end before the kill reaches it; then this proves only that it counts as merged.
-    The first limit, 2 ms, is shorter than any merge of these notes, so a fast runner still cuts one off."""
-    a, b, notes = world["a"], world["b"], 1200
+    The first limit, 2 ms, is shorter than any merge of these notes, so a fast runner still cuts one off.
+    With 150 notes the merge had written nothing yet when it was ended on Linux, and the test proved nothing there."""
+    a, b, notes = world["a"], world["b"], 300
     monkeypatch.setattr(git_utils, "_LOCK_RETRY_SECONDS", 0.1)
     for number, text in enumerate(("one", "two")):
         for i in range(notes):

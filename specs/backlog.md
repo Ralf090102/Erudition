@@ -4,8 +4,8 @@ What is open and worth keeping, by theme, each thing once. Sorted anew on 2026-1
 
 ## Waits for a day
 
-- **Before 2027-01-06:** Inputs may leave out sessions whose worktree is deleted. The code places such a folder by its repo's name (`erudition/sessionrepo.py:76`), which speaks against it: count once more before the look at the hints.
-- **After 2026-12-30:** declared inputs in area notes, once the hints on real prompts have been looked at.
+- **Now open:** declared inputs in area notes. The hints on real prompts were looked at on 2026-12-31 (`specs/v25/evidence/hints.md`).
+- **A project's Inputs say "30 days" and count the newest 200 sessions** (`MOST` in `erudition/inputsread.py`), which is one week in a busy project. Say on the page how far back they reach.
 - **2027-01-02:** count how many digest drafts were discarded and edited (`erudition digest --stats`), then decide whether drafts go straight into the Log, and whether a session gets no draft that did nothing or whose work the day's Log already has. The private harness miscounts trivial sessions, so mend its rule first. (`erudition/digest.py:42` skips only sessions that logged themselves.)
 - **After 2027-01-02, if at all:** a daily message with two or three proposals for the next piece of work. First only the message, and a threat model before any reply may start something.
 - **2027-02-01:** do the four working rules of v21/17 help? Count the corrections again with `scripts/corrections.py`, over as many days as `specs/v21/evidence/corrections.md` did. A cause that still comes up on more than half as many days as in December gets an automatic check.

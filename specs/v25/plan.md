@@ -171,3 +171,4 @@ A third read 05 to 13 against the code: 25 findings, 24 taken, some in another f
 ## Amendments
 
 - **2026-12-31, begun and built in parallel where nothing is shared.** The user: "lets start with v25 try to oneshot it feel free to spin up other threads, use multi-agent orchestration, etc." `build` goes from `sequential` to `orchestrated`. The order of the releases stays as it was signed off. What runs side by side: 06 (the page's files alone) beside 01 and 02 (the server's files alone), 10 and 11 beside everything, and later parts are begun while an earlier one waits for its release. Each part is brought up to `main` before its own release, and is checked on that.
+- **2026-12-31, 11 goes out with the first pull request,** not with 12's: its one change of a test makes the checks of every release after it quicker.
