@@ -12,7 +12,7 @@ export const alsoShow = list => { waiting = list; };
 /* The key its button gets the focus by. */
 export function notify(text, label, run) {
   const key = `toast ${++count}`;
-  shown.push({text, label, key, run: run && (() => { withdraw(key); run(); })});
+  shown.push({text, label, key, run: run && (event => { withdraw(key); run(event); })});
   setTimeout(() => withdraw(key), UNDO_MS);
   toasts();
   return key;

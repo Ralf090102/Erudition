@@ -89,7 +89,7 @@ Erudition keeps its search index and what belongs to this machine in `{vault}/.e
 
 ## Upgrading
 
-A vault names the Erudition version it wants, its *pin*. When a machine runs an older one, the session start and `erudition doctor` say so, and so does the [page](#the-page): under Waiting on you and in Health. There **Install** asks once and then upgrades in the background; the page goes away with its server and comes back in the new version. The same in a terminal, as the personal account:
+A vault names the Erudition version it wants, its *pin*. When a machine runs an older one, the session start and `erudition doctor` say so, and so does the [page](#the-page): under Waiting on you and in Health. There **Install** asks once and then upgrades in the background; the page goes away with its server and comes back in the new version. A small window in its lower right corner shows each step, how long it took and what is left to do, or at which step it failed and why, with Try again and Copy details; Hide puts it away. Your other open pages have **Show steps** beside the line about the install, also for one that you started in a terminal. The same in a terminal, as the personal account:
 
 ```bash
 erudition upgrade

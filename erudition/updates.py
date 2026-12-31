@@ -62,6 +62,7 @@ TRIED_AGAIN_AFTER = dt.timedelta(hours=1)
 SETTING = "new_versions"
 _REFUSED = "❌ upgrade: "
 _CUT_SHORT = "the run was cut short"
+_DID_NOT_BEGIN = "it couldn't begin"
 
 
 class NotOffered(Exception):
@@ -259,11 +260,13 @@ def at_work(vault: Path) -> bool:
 
 
 class Failure(NamedTuple):
-    """The last run didn't come to the version `to`."""
+    """The last run didn't come to the version `to`. `bare` is the reason
+    `why` without what the command said, which can name folders and accounts."""
 
     to: str
     why: str
     at: dt.datetime
+    bare: str
 
 
 class Here:
@@ -333,11 +336,12 @@ class Here:
     @functools.cached_property
     def failure(self) -> Failure | None:
         if self.run is not None and self.is_silent:
-            return Failure(self.run.to, self._last_word(), self.run.at)
+            return Failure(self.run.to, self._last_word(), self.run.at, _CUT_SHORT if self._refused() is None else _DID_NOT_BEGIN)
         if self.state is None or self.state.result not in ("failed", "installing"):
             return None
-        why = self._with_its_reason(self.state.to, versions.WORDS[self.state.check]) if self.state.check else _CUT_SHORT
-        return Failure(self.state.to, why, dt.datetime.fromisoformat(self.state.at).astimezone())
+        bare = versions.WORDS[self.state.check] if self.state.check else _CUT_SHORT
+        why = self._with_its_reason(self.state.to, bare) if self.state.check else bare
+        return Failure(self.state.to, why, dt.datetime.fromisoformat(self.state.at).astimezone(), bare)
 
     def _refused(self) -> str | None:
         """The last thing that the click's run refused with."""
@@ -354,7 +358,7 @@ class Here:
         account's, so another is told only that it did."""
         if (refused := self._refused()) is None:
             return _CUT_SHORT
-        return refused.rstrip(". ") if self.personal else "it couldn't begin"
+        return refused.rstrip(". ") if self.personal else _DID_NOT_BEGIN
 
     def _with_its_reason(self, to: str, words: str) -> str:
         """The `words` of the check that failed and, for the personal account,
@@ -439,7 +443,7 @@ def install(vault: Path, pin: str | None, account: str, sources: Sources) -> dic
         return _shown("installing", **_told(here, here.installing, here.what_was_written, record))
     if line["state"] in ("failed", "not back") and (failed := here.failure):
         said = _shown(line["state"], **_told(here, failed.to, here.what_was_written, record), why=failed.why)
-        return {**said, "details": _details(line["line"], said)}
+        return {**said, "details": _details(line["line"], failed, said)}
     if here.state is None or here.state.result == "failed" or here.state.to != here.installed or not _is_of(record, here.state):
         return _shown("none")
     said = _shown("done", **_told(here, here.installed, here.state, record), left=_left(vault, here.installed, account, sources))
@@ -495,17 +499,21 @@ def _left(vault: Path, version: str, account: str, sources: Sources) -> list[dic
     return [{"account": name, "to_do": those} for name, those in to_do.items() if account in (access.PERSONAL, name)]
 
 
-def _details(line: str, said: dict[str, Any]) -> str:
-    """The failure as a text that a person can paste anywhere."""
+def _details(line: str, failed: Failure, said: dict[str, Any]) -> str:
+    """The failure as a text that a person can paste anywhere: the owner's
+    names no folder and no account either, and says where the rest is."""
     steps = said["steps"] or []
-    failed = next((step["key"] for step in steps if not step["done"]), None)
+    stopped_at = next((step["key"] for step in steps if not step["done"]), None)
 
     def came_to(step: installsteps.Step) -> str:
         again = ", once more without uv's cache" if said["again"] and step["key"] == "installed" else ""
-        how = f"{step['seconds']:.1f} s" if step["done"] else "failed" if step["key"] == failed else "not begun"
+        how = f"{step['seconds']:.1f} s" if step["done"] else "failed" if step["key"] == stopped_at else "not begun"
         return f"{step['key']}{again}: {how}"
 
-    lines = [f"Erudition {line}", f"Before: {said['from']}"]
+    lines = [f"Erudition {line.replace(failed.why, failed.bare, 1)}"]
+    if failed.why != failed.bare:
+        lines.append(f"What the command said is in {WORKDIR}/{RUN_LOG}, and can name folders and accounts.")
+    lines.append(f"Before: {said['from']}")
     if said["at"]:
         began = dt.datetime.fromisoformat(said["at"]).isoformat(" ", "seconds")
         lines.append(f"Began: {began[:19]} {began[19:]}")

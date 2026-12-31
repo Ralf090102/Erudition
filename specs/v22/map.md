@@ -401,6 +401,11 @@ Up to three tabs are open, of the owner and of a work account. In every second w
 | `paired` | a heading that only holds the focus |
 | `peek title` | the heading of the peek, as `title` |
 | `share` | a figure that only holds the focus; pressing it does nothing |
+| `steps copy *` | copies what an install left to do, in that window: as `steps show` |
+| `steps details` | copies why an install failed, in that window: as `steps show` |
+| `steps leave` | hides or closes that window: as `steps show` |
+| `steps show` | opens the install's window (installwindow.js), which stands only while an install goes on or has failed: as `install *`. scripts/ui_checks/views.py goes through the whole window |
+| `steps title` | that window's heading, which only holds the focus |
 | `title` | a heading that only holds the focus; pressing it does nothing |
 | `unopened cancel *` | as `fold unopened *` |
 | `unopened delete *` | as `fold unopened *` |

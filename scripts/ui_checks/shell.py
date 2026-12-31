@@ -433,14 +433,15 @@ def pressed_install(page: Page) -> None:
 
 
 def check_a_server_that_an_install_takes_away_has_not_stopped(site: Callable[..., Site], shots: Path) -> None:
-    """The tab that saw the install begin says so in the bar, as calmly as it
-    says that a new version waits, and on Home for as long as it runs. A
+    """The tab that saw the install begin and hid its window says so in the
+    bar, as calmly as it says that a new version waits, and on Home for as long as it runs. A
     server that doesn't come back has stopped, though an install took it."""
     here = Installed(site(shop, page_world), ready)
     s, page = here.s, here.tab("#/")
     says = page.locator("#needs .installing")
     pressed_install(page)
-    toast(page, INSTALLING).wait_for(state="detached", timeout=20_000)
+    page.locator("#steps").get_by_role("button", name="Hide").click()
+    says.wait_for()
     assert says.inner_text() == INSTALLING and page.locator("#needs").get_by_text("ready to install").count() == 0
     shots_at(page, shots, "installing-home")
     go(page, "#/waiting")

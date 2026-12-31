@@ -16,9 +16,9 @@ Run on the Mac on 2026-12-31, beside other work, each file with `env -u CLAUDE_C
 | `again` | the version is made a second time, without uv's cache |
 | `why` | of `failed` and `not back`: the reason, as Home's line has it |
 | `left` | of `done`: `account` and its `to_do`, each with a `line` to read and a `command` to copy; empty where nothing is left |
-| `details` | of `failed` and `not back`: the text for "Copy details" |
+| `details` | of `failed` and `not back`: the text for "Copy details". Its reason is the one that a work account is told, for the owner too, with a line that names `.erudition/upgrade.log` where the command said more |
 
-- The keys of the steps: `published`, `fetched`, `installed`, `checked`, `in use`, `page`, `tidied`. Going back has the last four. A version that is there already has no `installed`, which can join in the middle of a run.
+- The keys of the steps: `published`, `fetched`, `installed`, `checked`, `in use`, `page`, `tidied`. Going back has the last four. A version that is there already has no `installed`: after a click the document has seven steps until the run has written its record, and then six. The step can join again in the middle of a run.
 - The step at work, or the one that failed, is the first with `done` false.
 - `seconds` is null for a step that isn't done, and for `tidied` where the run ended before it could write that down.
 - `at` moves once by up to a second, early in a click's run: until the run has written its record, it is the moment of the click.

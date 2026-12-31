@@ -678,3 +678,13 @@ def test_a_run_leaves_what_the_version_found_that_the_machine_goes_back_to(overt
     check = "server" if result == "failed" else None
     (home / "state.json").write_text(versions.State(result, RUNS, OLDER, check, previous=RUNS).text(), encoding="utf-8")
     assert overtaken("personal", RUNS, OLDER) == kept
+
+
+@pytest.mark.parametrize("result, kept", [("installing", RUNS), ("back", RUNS), ("failed", NEWER)])
+def test_the_version_that_the_machine_goes_back_to_replaces_what_the_newer_one_found_meanwhile(overtaken, tmp_path, result, kept):
+    """The newer version's page had begun a run before the click."""
+    home = tmp_path / "versions of this machine"
+    home.mkdir()
+    check = "server" if result == "failed" else None
+    (home / "state.json").write_text(versions.State(result, NEWER, RUNS, check, previous=NEWER).text(), encoding="utf-8")
+    assert overtaken("personal", RUNS, NEWER) == kept
