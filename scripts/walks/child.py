@@ -41,8 +41,9 @@ REPO = Path(__file__).resolve().parent.parent.parent
 sys.path[:0] = [str(REPO), str(REPO / "tests"), str(REPO / "scripts")]
 from walks import waiting  # noqa: E402
 
-REFUSED = "refused"
-"""The file beside the vault with the drafts that the server didn't settle."""
+REFUSED, SETTLED = "refused", "settled-as-a-page-went"
+"""The files beside the vault with the drafts that the server didn't settle, and
+with those that it settled for a page that was going."""
 TAILNET = "WALK_TAILNET"
 """The variable that tells of the tailnet that the walk plays (`tailnet.py`)."""
 CLOCK = struct.Struct("dddd")
@@ -332,9 +333,14 @@ def cuts_off_a_silent_t3(threadpage, programs: Path) -> None:
     threadpage.summarise.run = cut_off
 
 
-def notes_refusals(ui, place: Path) -> None:
-    """Each draft that the server didn't settle goes into a file: a page that
-    is going sends its last approvals and hears of no answer."""
+GOES = threading.local()
+"""Whether what this thread answers was sent by a page as it went."""
+
+
+def notes_refusals(ui, folder: Path) -> None:
+    """Each draft that the server didn't settle goes into a file, and each that
+    it settled for a page that was going into another: such a page sends its
+    last approvals and hears of no answer."""
     drafts = ui._ROUTES["/api/drafts"]
 
     def noted(self, body, view):
@@ -345,8 +351,9 @@ def notes_refusals(ui, place: Path) -> None:
             settled = [*answer["approved"], *answer["discarded"]]
             return answer
         finally:
-            with place.open("a", encoding="utf-8") as lines:
-                lines.writelines(f"{id}\n" for id in ids if id not in settled)
+            for name, them in ((REFUSED, [id for id in ids if id not in settled]), (SETTLED, settled if getattr(GOES, "now", False) else [])):
+                with (folder / name).open("a", encoding="utf-8") as lines:
+                    lines.writelines(f"{id}\n" for id in them)
             SETTLES.pop()
 
     ui._ROUTES["/api/drafts"] = noted
@@ -360,9 +367,11 @@ def counts_the_last_words(ui) -> None:
         if not self.headers.get(ui.LEAVING_HEADER):
             return post(self)
         SETTLES.append(self.path)
+        GOES.now = True
         try:
             post(self)
         finally:
+            GOES.now = False
             LEFT.append(self.path)
             SETTLES.pop()
 
@@ -509,6 +518,34 @@ def _sends_nothing(ui) -> None:
     from erudition import syncing
 
     syncing._sync = lambda *_, **__: syncing._result("synced")
+
+
+def _writes_the_rules_of_old_news(ui) -> None:
+    """A sync that brought nothing writes the work accounts' rules all the same."""
+    from erudition import hook_account, syncing
+
+    merge = syncing.merge_fetched
+
+    def merges(vault, *given, **more):
+        if (came := merge(vault, *given, **more)).outcome == "current":
+            hook_account.follow_the_lock_unseen(vault)
+        return came
+
+    syncing.merge_fetched = merges
+
+
+def _takes_a_rule_with_a_merge(ui) -> None:
+    """The rules that follow a merge leave no other one of the person's."""
+    from erudition import hook_account
+
+    follow = hook_account.follow_the_lock_unseen
+
+    def follows(vault):
+        follow(vault)
+        for place in _root().glob("home/.claude-*/settings.json"):
+            place.write_text(re.sub(r"(?m)^.*Bash\(rm:\*\).*\n", "", place.read_text(encoding="utf-8")), encoding="utf-8")
+
+    hook_account.follow_the_lock_unseen = follows
 
 
 def _syncs_for_good(ui) -> None:
@@ -904,7 +941,7 @@ def _tells_a_code_as(ui, how: str) -> None:
 def _pairs_badly(ui, how: str) -> None:
     """Who is paired by a code takes the place of all others, isn't written
     down, or is written with something else than its secret's hash, beside the
-    one that it had, or since another day."""
+    one that it had, or since another day: one long ago, or the one in UTC."""
     from dataclasses import replace
 
     from erudition import door
@@ -914,7 +951,8 @@ def _pairs_badly(ui, how: str) -> None:
         "alone": lambda self, one: replace(self, pairings=(one,)), "nobody": lambda self, one: self,
         "by its name": lambda self, one: write(self, replace(one, hash=door.hash_of(one.name))),
         "twice": lambda self, one: replace(self, pairings=(*self.pairings, one)),
-        "since before": lambda self, one: write(self, replace(one, paired=one.paired - before))}[how]
+        "since before": lambda self, one: write(self, replace(one, paired=one.paired - before)),
+        "by the day in UTC": lambda self, one: write(self, replace(one, **dict.fromkeys(("paired", "used"), dt.datetime.now(dt.timezone.utc).date())))}[how]
 
 
 def _lets_an_account_ask(ui, path: str) -> None:
@@ -969,7 +1007,7 @@ BROKEN = {"a thread's first group stays": _keeps_the_first_group, "visitors may 
           "a move leaves what stands below": _leaves_what_stands_below, "two others are kept": _keeps_another, "an approval loses": _approving_loses, "all that was deleted is told": _tells_of_all_that_was_deleted, "a deleted memory isn't kept": _keeps_no_copy,
           "a line goes to another's inbox": _takes_the_wrong_inbox,
           "a long line is cut": _cuts_long_lines, "an objective beside it is unticked": _unticks_another, "a tick has another day": _ticks_with_another_day, "an untick leaves the day": _unticks_and_leaves_the_day, "a memory isn't listed again": _forgets_the_list, "a memory is listed elsewhere": _puts_the_list_in_another_order, "a sign-out ends each login": _ends_all_logins, "another setting is set": _sets_another,
-          "reading writes": _writes_as_it_reads, "what others wrote goes": _drops_what_others_wrote, "a login never ends": _keeps_logins, "access stays when it can't be read": _keeps_access, "what is done goes again": _puts_back, "a sync sends nothing": _sends_nothing, "a sync never ends": _syncs_for_good, "nothing tells of a change": _gives_no_tags, "a question hangs": _hangs}
+          "reading writes": _writes_as_it_reads, "what others wrote goes": _drops_what_others_wrote, "a login never ends": _keeps_logins, "access stays when it can't be read": _keeps_access, "what is done goes again": _puts_back, "a sync sends nothing": _sends_nothing, "a sync that found nothing writes the rules": _writes_the_rules_of_old_news, "a merge takes a rule of the person's own": _takes_a_rule_with_a_merge, "a sync never ends": _syncs_for_good, "nothing tells of a change": _gives_no_tags, "a question hangs": _hangs}
 """Servers with a fault put in on purpose, to test the walker's own rules with.
 After a colon stands where: `what is done goes again: untick`."""
 
@@ -1007,7 +1045,7 @@ def serve(order: dict, pages: range, answers: int, way=None) -> None:
 
     ui.Server.__init__, ui._show = init, say
     waits_for_others(ui)
-    notes_refusals(ui, Path.home().parent / REFUSED)
+    notes_refusals(ui, Path.home().parent)
     counts_the_last_words(ui)
     writes_down_what_breaks(ui)
     code = ui.run(["--no-open"], limits_of_a_walk(), ("/bin/sh", "-c", "echo '{}'"), way)

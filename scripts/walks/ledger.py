@@ -22,6 +22,7 @@ from collections import Counter
 from collections.abc import Callable, Container, Iterator
 from dataclasses import dataclass, field
 from itertools import combinations
+from pathlib import Path
 from typing import Any
 
 Files = dict[str, str]
@@ -222,6 +223,16 @@ class Ledger:
     """The disk as it stood at the last look."""
     rights: list[Right] = field(default_factory=list)
     own_report: str = OWN_REPORT
+    sync: Right | None = None
+    """What a sync may write once it took in what another machine pushed."""
+    merges: Callable[[], int] = lambda: 0
+    """How often the vault took such in, as its git has it now."""
+    merged: int = 0
+    """How often it had by the last look."""
+
+    def heeds_syncs(self, vault: Path, here: str, account: str, approved: Callable[[], dict[str, list[str]]]) -> None:
+        self.sync, self.merges = synced(here, account, approved), lambda: merges(vault)
+        self.merged = self.merges()
 
     def may(self, right: Right) -> None:
         self.rights.append(right)
@@ -235,7 +246,12 @@ class Ledger:
         self.rights = [one for one in self.rights if lives(one)]
 
     def harms(self, now: Files, pushed: Files) -> list[Harm]:
-        """What changed since the last look without anybody's right to it."""
+        """What changed since the last look without anybody's right to it. The
+        page's server syncs by itself, as a page opens and after each change.
+        That right is the oldest, so that harm keeps the name of what a person did."""
+        if (merged := self.merges()) > self.merged and self.sync:
+            self.rights.insert(0, self.sync)
+        self.merged = merged
         found = [harm for rel in sorted({*self.files, *now}) if self.files.get(rel) != now.get(rel) and not BOOKS.match(rel) and (harm := self._harm(rel, now, pushed))]
         self.files = dict(now)
         return found
@@ -571,7 +587,14 @@ def closes_what_is_approved(tab: int, here: str) -> Right:
                  lambda line, before: line in own or is_closed(line, before))
 
 
-def synced(tab: int, here: str, account: str, approved: Callable[[], dict[str, list[str]]]) -> Right:
+def merges(vault: Path) -> int:
+    """How often this vault took in what was pushed elsewhere. Git writes that
+    down beside its branch, and nothing of a look that found nothing new."""
+    book = vault / ".git/logs/HEAD"
+    return book.read_text(encoding="utf-8").count("\tmerge ") if book.exists() else 0
+
+
+def synced(here: str, account: str, approved: Callable[[], dict[str, list[str]]]) -> Right:
     """A sync that brings something may have brought a change of access, and
     writes the rules for what is approved by then. It opens and closes the
     account's own repo as that says, and never otherwise."""
@@ -583,7 +606,7 @@ def synced(tab: int, here: str, account: str, approved: Callable[[], dict[str, l
     def comes(line: str, before: Lines) -> bool:
         return own[line] in closed_to(account, approved(), here) if line in own else is_closed(line, before)
 
-    return Right(tab, "sync", _files(re.escape(f"home/.claude-{account}/settings.json")), goes, comes)
+    return Right(-1, "sync", _files(re.escape(f"home/.claude-{account}/settings.json")), goes, comes)
 
 
 def turned(tab: int, own_report: str = OWN_REPORT) -> list[Right]:
