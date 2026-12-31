@@ -14,7 +14,10 @@
    An element of the class "beside" is the wide form's second column, and what
    comes after it in the page is the first one, which it stands next to. While
    that is the longer one, "stays" is in its class: it is then no higher than
-   the window, stays in sight and scrolls by itself. app.js keeps where it was
+   the window, stays in sight and scrolls by itself. One that says
+   data-stays="always" does so beside a short column too, wherever it stands in
+   the page: Memories' reader comes after its list, as Tab does, and the list is
+   what the next one is chosen from. app.js keeps where the column was
    scrolled to: besideNow() says it, putBeside(was) and besideTo(top) bring it
    back. */
 
@@ -69,7 +72,7 @@ export function putBeside(was) {
 const sizes = new ResizeObserver(() => weigh());
 addEventListener("scroll", () => weigh(), {passive: true});
 
-const isShorter = el => (el.nextElementSibling?.offsetHeight ?? 0) >= el.scrollHeight;
+const isShorter = el => el.dataset.stays === "always" || (el.nextElementSibling?.offsetHeight ?? 0) >= el.scrollHeight;
 /* Whether the column stays follows its height and the other one's, without
    moving what a person looks at. One that begins to stay shows what the window
    showed of it. One that can't stay any more scrolls by itself until both

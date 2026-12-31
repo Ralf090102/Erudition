@@ -1,7 +1,7 @@
 /* The page: logs the tab in, follows the address, and draws the view it
    names. What is opened, typed, focused and scrolled to survives a redraw. */
 
-import {S, $, address, holds, isForGone, routeOf, onDraw, onShown, wouldLose} from "./state.js";
+import {isSettling, S, $, address, holds, isForGone, routeOf, onDraw, onShown, wouldLose} from "./state.js";
 import {dayOf} from "./format.js";
 import {h, fit} from "./dom.js";
 import {bye, count, isOutdated, keep, kept, linkToken, loggedOut, logIn, onReturn, parting, ping, recall, sayOnly, startOver} from "./server.js";
@@ -362,7 +362,7 @@ holds({types: isTyping, settles: isJustLeft});
 onReturn(() => {
   readAgain();
   live.askNow();
-}, () => wouldLose() || held() > 0 || !!$("toasts").querySelector("button") || isTyping() || isJustLeft());
+}, () => wouldLose() || held() > 0 || !!$("toasts").querySelector("button") || isTyping() || isSettling());
 listen(go);
 history.scrollRestoration = "manual";
 addEventListener("counted", event => count(event.detail));

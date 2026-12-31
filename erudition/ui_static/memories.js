@@ -4,7 +4,7 @@
    fold of a list; from there on (room.js) the list stands at the left and what
    is chosen in it at the right, in full. */
 
-import {S, address, answered, draw, drawSoon, say, edits, inOrder, isOpen, open, routeOf, sending, saved, passFocus, drawAnswer, here} from "./state.js";
+import {S, address, answered, draw, drawSoon, say, edits, holds, inOrder, isOpen, open, routeOf, sending, saved, passFocus, drawAnswer, here} from "./state.js";
 import {h, btn, title, muted, bad, fold, row, tag, failed, failure, field, editForm, stateText, GONE} from "./dom.js";
 import {dayOf, shortDay, moment, plain, plural, unique} from "./format.js";
 import {call, read} from "./server.js";
@@ -81,7 +81,8 @@ function enter() {
 
 /* It takes the entry's place, so Back leaves the view at once. A browser
    refuses many of these in a row, so it waits for the last move, unless the
-   page or the view is about to go. */
+   view is about to go. The page loads itself anew only once it is written: a
+   load asks for the address as it was, whatever "pagehide" writes. */
 const SETTLED_MS = 300;
 let writing = 0;
 function writeSoon() {
@@ -101,6 +102,7 @@ function writeNow() {
   if (S.route.name === "memories") write();
 }
 addEventListener("pagehide", writeNow);
+holds({settles: () => writing > 0});
 addEventListener("click", event => { if (event.target.closest?.("a")) writeNow(); }, true);
 addEventListener("focusout", ({target, relatedTarget}) => { if (relatedTarget && target.closest(".list") && !relatedTarget.closest(".list")) writeNow(); }, true);
 
@@ -617,7 +619,7 @@ function reader(row, rows) {
     : row.memory ? ofMemoryRow(row) : row.item ? ofDecision(row) : row.name === "tidy" ? ofTidy(row) : ofTrash(row);
   const next = row ? btn("Next", goOn, "next") : null;
   if (next && !nextOf(rows)) next.setAttribute("aria-disabled", "true");
-  return h("section", {class: "reader beside", "data-k": "reader", tabindex: 0, "aria-labelledby": "chosen"}, orphans("gone"), head, inside, h("div", {class: "acts"}, acts, next));
+  return h("section", {class: "reader beside", "data-stays": "always", "data-k": "reader", tabindex: 0, "aria-labelledby": "chosen"}, orphans("gone"), head, inside, h("div", {class: "acts"}, acts, next));
 }
 /* Whether the server left something out that an address can name. */
 const isUnsureOf = name => name.startsWith("decision-") ? isUnread() : name === "tidy" ? !!T.error : !!M.doc.left_out;
