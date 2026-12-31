@@ -151,5 +151,57 @@ What the next build has to know:
 - The address is written 300 ms after the last choice or letter, and at once when the view is left. A load of the page asks for the address as it was, whatever `pagehide` writes, so the page's own reload waits until it is written (`settles` in `holds`; `isSettling` in `state.js` is what the reload asks).
 - A view may say with `S.focus`, while it is drawn, where the focus of a control that went is to go (`app.js`).
 
-Each check was red once against a copy of the page with one thing broken, 54 breaks in all; they stand below what they broke.
+Each check was red once against a copy of the page with one thing broken, 58 breaks in all; they stand below what they broke.
 
+## Check 2: the narrow form is 0.28.0's
+
+A script of this ticket took every box of the band and the view (place, size, letters, colour, words) at 400, 700, 808 and 1099 px of room, in five states: folded, a memory open, To tidy open, a memory deleted, nothing new. The page of `v25/07-thread-wide` with 08's server against this one:
+
+```
+closed 400: 275 and 275 boxes, 2 other; page 1659 and 1659
+tidy 700: 276 and 276 boxes, 2 other; page 2587 and 2587
+none 1099: 169 and 169 boxes, 2 other; page 1549 and 1549
+```
+
+So in all 20. The two are the button ("Mark seen" is "Mark all 9 seen", and wider) and the day of a decision ("8 Mar" is "8 Mar (user)", decision 10). Against 0.28.0 with its own server, whose decisions are titled by their whole line, the shorter titles move what stands under them.
+
+## Check 3: what is shown first, and what marks as seen
+
+`two_halves_in` at 1100, 1380, 1616 and 2200 px, `button_alone`, `fold_opened_last`: 3 ok. Red with the newest memory chosen first, with halves of 50 %, with a choice that marks as seen, with the view's own choice in the address, with the next row shown after the button, with a memory that a person had chosen given up after it, with "Mark all 1 seen", with a fold that isn't chosen in the wide form, and with a choice that opens no fold in the narrow one.
+
+## Check 4: the keyboard
+
+`by_keyboard`: 200 new ones, all unfolded; one Tab into the list, Down five times, Tab into the reader, Edit, typed, another one chosen, back to the text, Save, "Next" to the last row, Back to Home. `held_over_200`: 199 presses of Down, 25 ms apart, write the address once, after the last. One step takes 18 ms beside other work, and a held key comes about every 30 ms. Red with each row a stop of Tab, with keys that work in the field, with "Next" still on at the last row, with a text dropped at another choice, with each step written, and with the chosen row left out of sight.
+
+## Check 5: every new one can be reached
+
+`every_new_one`: 12, 13, 51 and 250 new (0 is in `states`, 1 in `button_alone`); "All 13", "All 51" and "All 200" with "and 50 more", in both forms. `next_goes_on`: from the twelfth to the thirteenth. `drawn_in_time`: 200 rows drawn in 13 ms, half of 20 drawings within 15 ms, beside other work; the limit is 200 ms. Red with thirteen at first, without "and n more", with the focus lost at "All n", with "Next" ending at the twelfth, and with a list that takes 250 ms.
+
+## Check 6: the word in the field
+
+`word_in_the_field` in both forms, `moment_late`, `word_narrows`, `a_word_that_narrows_the`: 4 ok. `scripts/walks/paths/memories-narrowed-as-the-page-loads-itself-anew.json` is `R1-4`, moved up: `holds … (4 of 4 steps)`. Red without the word in the address, with a word that holds the reload up, with a reload that doesn't wait for the address (the last 300 ms of a word were lost so in the first build), with a link and with another field that don't, with a decision found by its title alone, and with a chosen one that goes because the word leaves it out.
+
+## Check 7: Back to `?open=`
+
+`back_to_an_open`: a memory, To tidy and what was deleted, from a note, from the Log and from a new tab, at 1380 and at 900 px. Red with the first row shown, and with a fold that stays closed.
+
+## Check 8: when the chosen one goes
+
+`what_goes_gives`: a line that leaves its note, a file that goes, the last row deleted here and brought back by Undo. `account_loses`: the project is taken from the account while somebody types in the field; its decision leaves the list and the reader in one drawing, 1.3 s after the access changed: the page asks once a second, and the machine did other work beside it. `outlives_another`, `keeps_the_caret`: a text being changed over another choice, a word that doesn't fit, another version, the 1100 px both ways and its memory's end. `long_memory_scrolls`, `stays_in_sight_beside`: 40 KB, news, and the next one, as long, from its top; under another machine's strip and over 320 px taken at the foot. Red with the row before chosen, with nothing chosen again after Undo, with a reader that keeps what the list lost, also for one drawing only, with the focus lost with its row, with a lost decision that waits for the typing, with a text of what is gone left out, with the text gone below 1100 px, with a row that says nothing of it, with a row that the word hides, with a place that is kept for the next one (two ways), and with a reader that doesn't stay, goes under the strip or over the foot.
+
+## Check 9: the table "States"
+
+| Row of the table | Check |
+|---|---|
+| loading, nothing at all, no new one, no memory but new ones, one that isn't there, the list couldn't be loaded, not up to date, some left out, what is new couldn't be read | `wide_forms_states` |
+| the word leaves nothing | `word_narrows` |
+| being changed, its memory gone | `outlives_another`, `keeps_the_caret` |
+| To tidy, deleted | `done_in_the_reader`, `what_goes_gives` |
+| an account that may not change it | `reader_says` |
+| an old server | `old_servers` |
+
+Red with the first one shown for one that isn't there, with "gone" said of what can't be read, without the lines over both halves, with a text under To tidy that goes with its group, with a group's memories under each other, without the line of who may change it, and with an address for a decision that has no `id`. `one_memory_in_two` and `two_decisions` hold the rows that look alike: red with both marked, with one key for two, and with a title of as many lines as it needs.
+
+## Check 10: axe, and what is told
+
+`two_halves_look`: axe finds nothing at 1100 px in both appearances with a decision, a memory, To tidy and an edit chosen; the narrow form is in the checks that were there. `told_once`: a click, a key and "Next" are told once each by the title, and news tells nothing. Red with a choice that isn't told, with one told again by news, with a reader without a name, and with a chosen row that is hard to read.

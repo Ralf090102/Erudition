@@ -2821,13 +2821,16 @@ def check_what_an_account_loses_leaves_the_reader_with_the_list(site: Callable[.
     page.locator(".reader").wait_for()
     chooses(page, MENU)
     page.locator(".list input").press_sequentially("e")
-    page.evaluate("""() => { window.together = []; const has = where => document.querySelector(where)?.innerText.includes('menu is written') ?? false;
-        new MutationObserver(() => window.together.push([has('.list'), has('.reader')])).observe(document.getElementById('app'), {childList: true, subtree: true}); }""")
-    began = time.monotonic()
+    seen: list[tuple[bool, bool]] = []
+    page.expose_function("shown", lambda *where: seen.append(where))
+    page.evaluate("""() => { const has = where => document.querySelector(where)?.innerText.includes('menu is written') ?? false;
+        new MutationObserver(() => window.shown(has('.list'), has('.reader'))).observe(document.getElementById('app'), {childList: true, subtree: true}); }""")
     narrows(s.vault)
+    began = time.monotonic()
     soon(page, lambda: "menu is written" not in page.evaluate(HELD))
     took = time.monotonic() - began
-    assert took < WITHIN / 1000 + 1, took
+    assert took < WITHIN / 1000, took
+    assert seen and (False, True) not in seen and (True, False) not in seen, seen
     print(f"  gone after {took:.1f} s")
 
 
