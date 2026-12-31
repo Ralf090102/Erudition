@@ -3228,9 +3228,40 @@ def check_the_window_and_its_line_say_what_the_bar_says(site: Callable[..., Site
     shell.without_a_server(here.s)
 
 
+def check_a_page_that_a_text_holds_blames_no_install_that_is_over(site: Callable[..., Site]) -> None:
+    """The new version's server has answered. When it goes later, the install
+    isn't why, though this page of the old version still awaits its reload."""
+    here = Installed(site(shop, page_world), by_steps)
+    page = here.tab()
+    pressed(page)
+    page.locator("#capture-text").fill("Buy string")
+    here.machine.go("begin", *STEPS)
+    here.in_use(NEXT)
+    doctor_of(here, NEXT)
+    here.comes_back(NEXT)
+    shell.bar(page, shell.UPDATED).wait_for(timeout=7_000)
+    ends(here)
+    until_window(page, f"{NEXT} is in use")
+    tabs = without_an_answer(here, page)
+    for seconds in (5, 88, 91):
+        silent_for(tabs, seconds)
+        shell.bar(page, NOBODY).wait_for(timeout=7_000)
+        window = window_of(page)
+        assert re.fullmatch(rf"{re.escape(NOBODY)}\d and comes back by itself\.", bar_of(page)), (seconds, bar_of(page))
+        assert window and window["title"] == f"{NEXT} is in use" and window["notes"] == [] and "hasn't come back" not in line_of(page), (window, line_of(page))
+    assert page.locator("#capture-text").input_value() == "Buy string"
+    here.s.start(NEXT)
+    shell.bar(page, shell.UPDATED).wait_for(timeout=7_000)
+    shell.without_a_server(here.s)
+
+
+NOTES_THE_BAR = "() => { const bar = document.getElementById('gone'); window.barSaid = []; new MutationObserver(() => window.barSaid.push(bar.textContent)).observe(bar, {childList: true}); }"
+
+
 def check_nothing_about_the_server_stays_once_it_is_back(site: Callable[..., Site]) -> None:
     """04/3: after 5 seconds, after 120, and in the new version. Between them it
-    was back for a moment, from which the 90 seconds count again."""
+    was back for a moment, from which the 90 seconds count again. What was to
+    be said at their end isn't, once it is back."""
     here = Installed(site(shop, page_world), by_steps)
     page, unseen = here.tab("#/"), here.tab("#/health")
     pressed(page)
@@ -3257,5 +3288,11 @@ def check_nothing_about_the_server_stays_once_it_is_back(site: Callable[..., Sit
         for tab in tabs:
             tab.wait_for_selector("#app[aria-busy=false]")
             soon(tab, lambda tab=tab: not ABOUT_THE_SERVER.search(tab.locator("body").inner_text()) and bar_of(tab) == "")
+        if version == NOW and seconds < 90:
+            page.evaluate(NOTES_THE_BAR)
+            for _ in range(seconds, 94, 2):
+                page.clock.run_for(2_000)
+                page.wait_for_timeout(60)
+            assert page.evaluate("window.barSaid") == [], (seconds, page.evaluate("window.barSaid"))
     says_update(unseen, f"{NEXT}, up to date.")
     shell.without_a_server(here.s)

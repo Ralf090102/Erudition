@@ -67,9 +67,10 @@ const UNANSWERED = "Erudition doesn't answer";
 const BACK = "This page comes back by itself.", SAVED = "This page reloads once your text is saved.";
 /* A tab that saw an install begin (installwindow.js keeps the version) knows
    why its server is away, for as long as an install takes that away: counted
-   from the last answer. */
-let answered = performance.now();
-const seenInstall = () => S.key ? kept("installing") : null;
+   from the last answer. Once the new version's server has answered (`running`)
+   the install is no reason any more, however long a typed text holds this page. */
+let answered = performance.now(), running = VERSION;
+const seenInstall = () => S.key && kept("installing") !== running ? kept("installing") : null;
 const installLeft = () => seenInstall() ? answered + INSTALL_MS - performance.now() : 0;
 /* What the page says while nobody answers, here alone: the bar has all of it,
    the lines on Home and in Health what is about an install (`installAway`),
@@ -201,6 +202,7 @@ async function hello() {
   farewell = `${id} ${leaving}`;
   standing = {word: `${id} ${stays}`, proves: says};
   answered = performance.now();
+  running = said.version;
   const wasGone = S.gone;
   if (wasGone) keep("key", key);
   if (said.version !== VERSION) old = "version";
