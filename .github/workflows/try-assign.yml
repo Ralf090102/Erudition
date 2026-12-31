@@ -1,0 +1,21 @@
+name: assign trial (never merged)
+on:
+  push:
+    branches: [try/v24-assign]
+permissions: {}
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tell of yesterday's red trial run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/mac_report.py --repo "$GITHUB_REPOSITORY" --run 52765750449
