@@ -10,8 +10,10 @@ import threading
 import pytest
 
 from conftest import approve
-from erudition import hooks
-from erudition.manifest import host_key
+from erudition import hooks, logline, pending
+from erudition.dailynote import section
+from erudition.interface import load_interface
+from erudition.manifest import Manifest, host_key
 
 _ENV_VARS = (
     "ERUDITION_VAULT_PATH",
@@ -256,6 +258,92 @@ def test_daily_notes_union_merge_keeps_both_machines_lines(machines, capsys):
     merged = (a / "Daily" / "2026-12-04.md").read_text(encoding="utf-8")
     assert "- from a" in merged and "- from b" in merged
     assert "Pulled" in _context(payload)
+
+
+INTERFACE = '[folders]\ndaily = "Daily/{yyyy}-{mm}-{dd}.md"\n\n[log]\nsources = ["manual", "auto:session@*"]\n'
+DAY, DAILY = dt.date(2026, 12, 4), "Daily/2026-12-04.md"
+DRAFT = "- [[Alpha]] {0} (auto:session@win) ^{0}"
+LINE = "- [[Alpha]] {} (manual)"
+
+
+def _both_have(a, b, text):
+    _write(a, "System/note-interface.toml", INTERFACE)
+    _write(a, DAILY, text)
+    _commit_all(a, "the day")
+    git(a, "push", "-q")
+    git(b, "pull", "-q")
+    return load_interface(a, Manifest(notes_interface="System/note-interface.toml"))
+
+
+def _logs(vault, interface, what):
+    assert logline.append_log_line(vault, interface, "Alpha", what, date=DAY.isoformat()).status == "written"
+
+
+def _merged_at(a, b, capsys):
+    _commit_all(b, "b's day")
+    git(b, "push", "-q")
+    _commit_all(a, "a's day")
+    _, payload, _ = _run(capsys, "session-start")
+    assert "Pulled" in _context(payload)
+
+
+def _lines_under(vault, heading):
+    lines = (vault / DAILY).read_text(encoding="utf-8").split("\n")
+    start, end = section(lines, heading)
+    return [line for line in lines[start + 1:end] if line.strip()]
+
+
+@pytest.mark.parametrize("tail", ["", "\n## Notes\nhi\n"])
+@pytest.mark.parametrize("a_discards", [True, False])
+def test_discarded_drafts_stay_gone_when_the_other_machine_logged_a_line(machines, capsys, a_discards, tail):
+    """Both lines are in the Log, whichever machine merges (2026-12-31: the
+    drafts came back and the lines stood among them)."""
+    a, b, _ = machines
+    waiting = [DRAFT.format(id) for id in ("d1", "d2", "d3")]
+    interface = _both_have(a, b, "\n".join(["## Log", LINE.format("early"), "", "## Log (pending)", *waiting, tail]))
+    one, other = (a, b) if a_discards else (b, a)
+
+    assert pending.resolve_pending(one, interface, discard=["all"], today=DAY).discarded == ["d1", "d2", "d3"]
+    _logs(one, interface, "one")
+    _logs(other, interface, "other")
+    _merged_at(a, b, capsys)
+
+    assert sorted(_lines_under(a, "Log")) == [LINE.format(what) for what in ("early", "one", "other")]
+    assert _lines_under(a, "Log (pending)") == []
+
+
+@pytest.mark.parametrize("a_approves", [True, False])
+@pytest.mark.parametrize("edited", [[], ["d1", "d2"]])
+def test_approved_drafts_are_in_the_log_when_the_other_machine_logged_a_line(machines, capsys, a_approves, edited):
+    """One draft as it is, or several with other words. Several as they are
+    come back as drafts (specs/backlog.md)."""
+    a, b, _ = machines
+    ids = edited or ["d1"]
+    interface = _both_have(a, b, "\n".join(["## Log", LINE.format("early"), "", "## Log (pending)", *map(DRAFT.format, ids), ""]))
+    one, other = (a, b) if a_approves else (b, a)
+
+    assert pending.resolve_pending(one, interface, approve=ids, edits={id: f"new {id}" for id in edited}, today=DAY).approved == ids
+    _logs(other, interface, "other")
+    _merged_at(a, b, capsys)
+
+    approved = [DRAFT.format(id).replace("]] ", "]] new ") if edited else DRAFT.format(id) for id in ids]
+    assert sorted(_lines_under(a, "Log")) == sorted([LINE.format("early"), LINE.format("other"), *approved])
+    assert _lines_under(a, "Log (pending)") == []
+
+
+@pytest.mark.parametrize("a_drafts", [True, False])
+def test_a_line_that_was_logged_beside_the_days_first_draft_is_in_the_log_after_the_next_write(machines, capsys, a_drafts):
+    a, b, _ = machines
+    interface = _both_have(a, b, "## Log\n" + LINE.format("early") + "\n")
+    drafts, logs = (a, b) if a_drafts else (b, a)
+
+    pending.add_pending(drafts, interface, logline.Draft("Alpha", "d1", "", "auto:session@win", "d1", DAY.isoformat()))
+    _logs(logs, interface, "beside it")
+    _merged_at(a, b, capsys)
+    _logs(a, interface, "next")
+
+    assert _lines_under(a, "Log") == [LINE.format(what) for what in ("early", "beside it", "next")]
+    assert _lines_under(a, "Log (pending)") == [DRAFT.format("d1")]
 
 
 CONFLICTED = "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> other\n"

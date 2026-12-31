@@ -164,7 +164,7 @@ def test_the_installed_erudition_end_to_end(world):
     assert mcp["resolve"].startswith("Approved 1: smoke-1"), mcp["resolve"]
     daily = (vault / DAILY).read_text(encoding="utf-8")
     log = daily.split("## Log\n", 1)[1]
-    assert "smoke-tested the server" in log and "a seeded draft" in log and "Log (pending)" not in daily
+    assert "smoke-tested the server" in log and "a seeded draft" in log.partition("## Log (pending)")[0]
 
     lint = _run(env, "lint", RESOURCE, DAILY, "--vault", str(vault))
     assert lint.returncode == 0, lint.stdout + lint.stderr

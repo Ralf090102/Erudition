@@ -351,7 +351,8 @@ BAKES, RYE = "- [ ] Bake\n", "  - with rye\n"
 TICKED = "- [x] Bake ✅ 2026-03-10\n"
 MOVED = swapped(NOTE, (BAKES + RYE, ""), ("- [ ] Rest\n", "- [ ] Rest\n" + BAKES + RYE))
 LOGGED = swapped(DAILY, (f"{WAITS}\n", ""), ("^y2\n", f"^y2\n{WAITS}\n"))
-BOTH_LOGGED = "## Goals\n- one\n## Log\n- [[Bakery]] Swept (manual) ^y2\n" + WAITS + "\n- [[Garden]] Counted (auto:session) ^d3\n"
+ALL_LOGGED = "## Goals\n- one\n## Log\n- [[Bakery]] Swept (manual) ^y2\n" + WAITS + "\n"
+ONE_WAITS = swapped(DAILY, ("- [[Garden]] Counted (auto:session) ^d3\n", ""))
 INBOX = "my-vault/00-Inbox/2026-03-10 0900 Buy flour.md"
 CAPTURED = "---\ntype: capture\ncaptured: now\n---\n\nBuy flour\n"
 SHORTER = {LIST: swapped(NAMES, ("- [Names](names.md): who\n", ""))}
@@ -380,11 +381,6 @@ def adds(files: dict[str, str]) -> list[ledger.Right]:
 
 def settles(verb: str) -> Callable:
     return lambda files: ledger.drafts(0, verb, "d4", files)
-
-
-def settles_both(files: dict[str, str]) -> list[ledger.Right]:
-    """One press for two drafts of a day."""
-    return [right for id in ("d4", "d3") for right in ledger.drafts(0, "approve", id, files, {"d4", "d3"})]
 
 
 def captures(files: dict[str, str]) -> list[ledger.Right]:
@@ -473,7 +469,8 @@ def looks_at_what_is_new(files: dict[str, str]) -> list[ledger.Right]:
     ("a draft goes to its own Log", settles("approve"), {DAY: DAILY, EARLIER: "## Log\n"}, {DAY: LOGGED, EARLIER: "## Log\n"}, False),
     ("a draft goes to another day's", settles("approve"), {DAY: DAILY, EARLIER: "## Log\n"}, {DAY: swapped(DAILY, (f"{WAITS}\n", "")), EARLIER: f"## Log\n{WAITS}\n"}, True),
     ("a draft takes the heading of others that wait", settles("approve"), {DAY: DAILY}, {DAY: swapped(LOGGED, ("## Log (pending)\n", ""))}, True),
-    ("two drafts take the heading with them", settles_both, {DAY: DAILY}, {DAY: BOTH_LOGGED}, False),
+    ("the last draft leaves the heading", settles("approve"), {DAY: ONE_WAITS}, {DAY: ALL_LOGGED + "## Log (pending)\n"}, False),
+    ("the last draft takes the heading", settles("approve"), {DAY: ONE_WAITS}, {DAY: ALL_LOGGED}, True),
     ("a draft goes", settles("discard"), {DAY: DAILY}, {DAY: swapped(DAILY, (f"{WAITS}\n", ""))}, False),
     ("a draft that is to go is logged", settles("discard"), {DAY: DAILY}, {DAY: LOGGED}, True),
     ("what a person decided", settles("approve"), {DAY: DAILY}, {DAY: DAILY, VERDICTS: verdict(WAITS, "approved")}, False),

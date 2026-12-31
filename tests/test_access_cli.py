@@ -365,7 +365,7 @@ def test_purge_apply_removes_the_tags_and_keeps_every_note(approved):
     assert {p for p in tree(approved.vault) if p.endswith(".md")} == notes
     daily = (approved.vault / f"Daily/{TODAY.isoformat()}.md").read_text(encoding="utf-8")
     assert not any(line in daily for line in TAGGED)
-    assert "- [[Fitness]] swam (manual)" in daily and "## Log (pending)" not in daily
+    assert "- [[Fitness]] swam (manual)" in daily and daily.endswith("\n\n## Log (pending)\n")
     assert "- [[Tundra]] kickoff (manual)" in (approved.vault / f"Daily/{OLD.isoformat()}.md").read_text(encoding="utf-8")
     assert "touched_by: [personal]" in (approved.vault / "01-Projects/Tundra/Tundra.md").read_text(encoding="utf-8")
     assert "touched_by" not in (approved.vault / "01-Projects/Kestrel/decks.md").read_text(encoding="utf-8")

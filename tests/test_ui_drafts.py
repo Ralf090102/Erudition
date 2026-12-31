@@ -156,5 +156,5 @@ def test_a_write_that_waits_for_the_vault_outlives_the_page(start, vault, monkey
     sending.join(20)
     assert said == [(200, answer(approved=["d1"]))] and server.ends() == 0
     text, _ = dailynote.read(vault / "Daily/2026-03-05.md")
-    assert D1 in text and "## Log (pending)" not in text
+    assert D1 in text.partition("## Log (pending)")[0] and D1 not in text.partition("## Log (pending)")[2]
     assert home.DRAFT_DAYS == 60
