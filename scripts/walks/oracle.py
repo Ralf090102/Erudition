@@ -26,7 +26,7 @@ import socket
 import subprocess
 import time
 import tomllib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Container, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -2543,14 +2543,14 @@ class Judge:
         when the tab goes back."""
         return [one for one in self.typed if not one.is_exact and not one.is_sent]
 
-    def is_unsaved(self, tab: int, look: Look) -> bool:
+    def is_unsaved(self, tab: int, look: Look, but: Container[str] = ()) -> bool:
         """Whether a text waits where this tab was before, or ticks that nobody
         applied: it stood in a field there, and no good answer came for it since. The server may have it
-        all the same, which the page can't know when the answer was lost."""
+        all the same, which the page can't know when the answer was lost. `but`: not at these addresses."""
         saved = "\n".join(change["body"] for change in look.sent if change["end"] == "done")
-        if any(one.tab == tab and one.at != look.at and not one.is_exact and not one.is_left and one.token not in saved for one in self.typed):
+        if any(one.tab == tab and one.at != look.at and one.at not in but and not one.is_exact and not one.is_left and one.token not in saved for one in self.typed):
             return True  # also a draft's text that was refused after the person went on: it stands in its form again
-        left = {value for at, them in self.left.get(tab, {}).items() if at != look.at for value in them}
+        left = {value for at, them in self.left.get(tab, {}).items() if at != look.at and at not in but for value in them}
         return any(json.dumps(value, ensure_ascii=False)[1:-1] not in saved for value in left)
 
     def shows_nothing(self, look: Look) -> bool:

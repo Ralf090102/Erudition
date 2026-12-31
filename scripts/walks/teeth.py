@@ -407,6 +407,10 @@ STALE = [
     Tooth("R4 home, after its day was over", "a page doesn't hear of midnight", [OPEN, wait(3), {"do": "night"}], NO_NEWS),
     Tooth("R4 home/the bar", "a page never comes back to its server", [OPEN, {"do": "server", "what": "is killed", "then": 8}, {"do": "server", "what": "starts"}],
           answers("/api/hello", "(window.asked = (window.asked ?? 0) + 1) > 1 ? Promise.reject(new TypeError('gone')) : null")),
+    Tooth("R4 any, as what was being changed is gone", "a page waits for the text of a memory that is gone",
+          [*MEMORIES, press(f"fold memory {HOSE_ID}"), press(f"edit {HOSE_ID}"), write(f"text memory {HOSE_ID}", "typedx1x"), outside("a memory is deleted", about=HOSE), go("#/objectives")],
+          ON_EACH_CHANGE % """const bar = document.getElementById("gone");
+  if ((window.isGone ||= document.getElementById("app")?.textContent.includes("This is gone")) && bar && !bar.textContent) { bar.hidden = false; bar.textContent = "Erudition was updated. This page reloads once your text is saved."; }"""),
     Tooth("R4 project/the bar", "a page doesn't reload once its text is saved", [*OBJECTIVE[:-1], {"do": "server", "what": "comes back in a new version"}, OBJECTIVE[-1]],
           """addEventListener("DOMContentLoaded", () => document.documentElement.setAttribute("aria-invalid", "true"))"""),
     Tooth("R4 the page/api/roadmap, as it is never answered", "a page waits for ever for an answer", [OPEN, {"do": "net", "tab": 0, "how": "never", "on": "/api/roadmap", "times": 1}, PROJECT[1]],
