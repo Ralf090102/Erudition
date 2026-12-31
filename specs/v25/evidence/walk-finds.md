@@ -105,3 +105,9 @@ ruff check erudition tests scripts/walks                             All checks 
 ```
 
 The server's paths, the new one among them, are played by these tests.
+
+## 5. The release's own random walk
+
+20 minutes with two walkers on `release/0.28.0`, seed 1798727946: 3,323 steps of the page in 81 whole walks and 673 of the server alone in 51, none broke off. 32 known failures, one new:
+
+`R2 | save, as its list leaves out what another program holds`: the owner changes a memory of a work account, another program holds its file, Save is pressed, and that account's access is taken away while the save waits. The page says "This is gone. Your text is still here to copy.", and the memory is there. 0.27.1 fails the same way. Without the loss of access it holds, and a page that only misses a held file says so ("can't be read now"), so the cause is `R2-14`'s, which has this name for a save already. The walker looked at the held file first; now it looks at the access first (`_reason` in `oracle.py`), and the path fails as `R2-14` does, which is known. No path of its own.

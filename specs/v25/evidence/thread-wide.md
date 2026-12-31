@@ -117,4 +117,4 @@ On `release/0.28.0`, with 0.27.0 and 0.27.1 in it, on the Mac.
 | All saved walks, in three parts | 328 paths, 0 failed |
 | `test_ui_static`, `test_code_rules`, `test_ui_check`, `test_walk_map`, `test_walks` | 849 passed |
 
-The random walk of 20 minutes and the speed tests ran beside the pull request's checks and before the merge; their result stands with 0.29.0's.
+The random walk of 20 minutes found one new failure, which 0.27.1 has as well and which is a known one under a wrong name ([walk-finds](walk-finds.md), 5). The speed tests ran beside the pull request's second round of checks and before the merge; their result stands with 0.29.0's. The first round was red with Python 3.11 alone: a page check used a backslash inside an f-string, which 3.11 can't read.
