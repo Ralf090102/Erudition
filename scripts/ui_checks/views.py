@@ -2129,6 +2129,14 @@ def window_of(page: Page) -> dict | None:
     return page.evaluate(WINDOW)
 
 
+def documents(page: Page) -> list[str]:
+    """Every document that the page has read from now on. A request for one
+    (`shell.loads`) goes out while the one before it is still there."""
+    read: list[str] = []
+    page.on("domcontentloaded", lambda page: read.append(page.url))
+    return read
+
+
 def until_window(page: Page, title: str | None) -> None:
     soon(page, lambda: (window_of(page) or {}).get("title") == title)
 
@@ -2480,7 +2488,7 @@ def check_the_window_shows_an_install_step_by_step(site: Callable[..., Site], sh
     window = until_steps(page, "page")
     assert window["title"] == f"Installing {NEXT}" and page.locator("#gone").is_hidden(), "the bar says it too"
     page.screenshot(path=shots / "window-away.png")
-    reloads = shell.loads(page)
+    reloads = documents(page)
     here.comes_back(NEXT)
     until(lambda: page.wait_for_timeout(50) or len(reloads) == 1, 9)
     until_steps(page, "page")
@@ -2983,7 +2991,7 @@ def check_a_login_that_ends_takes_the_window_along(site: Callable[..., Site]) ->
     until_steps(page, "fetched")
     show_steps(theirs).click()
     until_steps(theirs, "fetched")
-    reloads = shell.loads(theirs)
+    reloads = documents(theirs)
     narrows(s.vault)
     soon(theirs, lambda: bool(reloads))
     until_steps(theirs, "fetched")
@@ -3071,7 +3079,7 @@ def check_the_window_says_that_a_typed_text_holds_the_reload(site: Callable[...,
     page.clock.run_for(20_000)
     window = window_of(page)
     assert window and window["notes"] == waits and page.locator("#capture-text").input_value() == "Buy string", window
-    reloads = shell.loads(page)
+    reloads = documents(page)
     page.locator("#capture-text").fill("")
     soon(page, lambda: bool(reloads))
     until_window(page, f"{NEXT} is in use")
