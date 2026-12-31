@@ -964,15 +964,14 @@ def decides(vault, lines: list[str], rel: str = GARDEN) -> None:
 @pytest.mark.parametrize("rel", [GARDEN, "01-Projects/Garden/Garden Decisions.md"])
 def test_what_is_new_and_the_projects_page_say_the_same_of_each_decision(vault, rel):
     """Of every form that a line can have, in the note and in one its
-    decisions spilled to. A line without a day is on the page alone."""
+    decisions spilled to. A line without a day is on the page alone, whole."""
     decides(vault, [])
     decides(vault, [line for line, _ in WRITTEN.values()], rel)
     new = [item for item in new_of(vault, home.Live(marked=ui_world.NOW - dt.timedelta(days=30)))[1] if item["project"] == "Garden"]
     shown = project.decisions(ui_world.config(), GARDEN, None)["items"]
     assert {item["id"]: (item["at"], item["aside"], item["title"], item["why"], item["beat"]) for item in new} == {
         item["id"]: (item["date"], item["aside"], item["decision"], item["why"], item["beat"]) for item in shown if item["date"]}
-    assert sorted(item["line"] for item in shown) == sorted(line for line, _ in WRITTEN.values())
-    assert {item["id"] for item in shown} == {id_of(rel, line) for line, _ in WRITTEN.values()}
+    assert {item["id"]: item["line"] or item["date"] for item in shown} == {id_of(rel, line): parts[0] or line for line, parts in WRITTEN.values()}
     assert {(item["path"], item.get("side", False)) for item in new} == {(rel, rel != GARDEN)}
 
 

@@ -9,6 +9,7 @@
  "name": "Bakery",
  "title": "Bakery",
  "letter": "B",
+ "day": "2026-03-10",
  "counts": {
   "objectives_done": 1,
   "objectives_total": 3,
@@ -34,7 +35,7 @@
     "decision": "prices in one table.",
     "why": null,
     "beat": null,
-    "line": "2026-03-09: prices in one table."
+    "line": null
    },
    {
     "id": "40d2d8d1f73ee4fd",
@@ -43,11 +44,11 @@
     "decision": "one form for all orders, simpler than two.",
     "why": null,
     "beat": null,
-    "line": "2026-03-01: one form for all orders, simpler than two."
+    "line": null
    }
   ],
   "total": 2,
-  "stamp": "6026033a8e45"
+  "stamp": "50177644f0b5"
  },
  "waiting": {
   "items": [
@@ -98,6 +99,7 @@
     "text": "Holiday menu page",
     "before": "- [ ] ",
     "after": "",
+    "due": null,
     "done": false,
     "done_on": null,
     "section": null,
@@ -108,6 +110,7 @@
     "text": "Photos of the cakes",
     "before": "- [ ] ",
     "after": "",
+    "due": null,
     "done": false,
     "done_on": null,
     "section": "Later",
@@ -118,6 +121,7 @@
     "text": "Order form",
     "before": "- [x] ",
     "after": " ✅ 2026-03-10",
+    "due": null,
     "done": true,
     "done_on": "2026-03-10",
     "section": null,
@@ -125,6 +129,7 @@
     "in_thread": false
    }
   ],
+  "next": 0,
   "writable": true,
   "sections": [
    null,
@@ -204,6 +209,36 @@
   ],
   "total": 6,
   "page": 0,
+  "days": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   1,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   1,
+   4
+  ],
   "stamp": "99a9417718a1"
  },
  "links": {

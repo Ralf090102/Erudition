@@ -94,14 +94,10 @@ def test_the_facts_of_a_project(vault):
     assert found["decisions"]["total"] == 5
     assert [{key: value for key, value in item.items() if key != "id"} for item in found["decisions"]["items"]] == [
         {"date": "2026-03-08", "aside": None, "decision": "Email the baker, not the customer.", "why": "the baker knows them.",
-         "beat": "an automatic email.", "line": "2026-03-08: Email the baker, not the customer. Why: the baker knows them. "
-                                                "Beat: an automatic email."},
-        {"date": "2026-03-05", "aside": "user", "decision": "Prices in one table.", "why": "one place to change them.", "beat": None,
-         "line": "2026-03-05 (user): Prices in one table. Why: one place to change them."},
-        {"date": "2026-03-02", "aside": None, "decision": "Retry twice.", "why": None, "beat": "retry until midnight.",
-         "line": "2026-03-02: Retry twice. Beat: retry until midnight."},
-        {"date": "2026-03-01", "aside": None, "decision": "One form for all orders.", "why": "simpler than two.", "beat": "a form per cake.",
-         "line": "2026-03-01: One form for all orders. Why: simpler than two. Beat: a form per cake."},
+         "beat": "an automatic email.", "line": None},
+        {"date": "2026-03-05", "aside": "user", "decision": "Prices in one table.", "why": "one place to change them.", "beat": None, "line": None},
+        {"date": "2026-03-02", "aside": None, "decision": "Retry twice.", "why": None, "beat": "retry until midnight.", "line": None},
+        {"date": "2026-03-01", "aside": None, "decision": "One form for all orders.", "why": "simpler than two.", "beat": "a form per cake.", "line": None},
         {"date": None, "aside": None, "decision": None, "why": None, "beat": None, "line": "Keep the oven page"},
     ]
 
@@ -139,7 +135,7 @@ def test_eighty_decisions_give_the_newest_six_and_their_number(vault):
     found = doc(vault)
     assert {key for key in found["decisions"]} == {"items", "total", "stamp"} and found["decisions"]["total"] == 80
     assert [item["date"] for item in found["decisions"]["items"]] == [f"2026-01-{day}" for day in (28, 28, 27, 27, 26, 26)]
-    assert len(json.dumps(found["decisions"], ensure_ascii=False).encode()) < 6_000
+    assert len(json.dumps(found["decisions"], ensure_ascii=False).encode()) < 3_500, "each text once"
     assert found["activity"]["total"] == 80
     every = decided(vault)
     assert every[:6] == found["decisions"]["items"]

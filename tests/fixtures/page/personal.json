@@ -3856,7 +3856,7 @@
       "decision": "prices in one table.",
       "why": null,
       "beat": null,
-      "line": "2026-03-09: prices in one table."
+      "line": null
      },
      {
       "id": "40d2d8d1f73ee4fd",
@@ -3865,11 +3865,11 @@
       "decision": "one form for all orders, simpler than two.",
       "why": null,
       "beat": null,
-      "line": "2026-03-01: one form for all orders, simpler than two."
+      "line": null
      }
     ],
     "total": 2,
-    "stamp": "6026033a8e45"
+    "stamp": "50177644f0b5"
    },
    "waiting": {
     "items": [
@@ -4414,7 +4414,7 @@
       "decision": "prices in one table.",
       "why": null,
       "beat": null,
-      "line": "2026-03-09: prices in one table."
+      "line": null
      },
      {
       "id": "40d2d8d1f73ee4fd",
@@ -4423,11 +4423,11 @@
       "decision": "one form for all orders, simpler than two.",
       "why": null,
       "beat": null,
-      "line": "2026-03-01: one form for all orders, simpler than two."
+      "line": null
      }
     ],
     "total": 2,
-    "stamp": "6026033a8e45"
+    "stamp": "50177644f0b5"
    },
    "waiting": {
     "items": [
@@ -4658,7 +4658,7 @@
      "decision": "prices in one table.",
      "why": null,
      "beat": null,
-     "line": "2026-03-09: prices in one table."
+     "line": null
     },
     {
      "id": "40d2d8d1f73ee4fd",
@@ -4667,7 +4667,7 @@
      "decision": "one form for all orders, simpler than two.",
      "why": null,
      "beat": null,
-     "line": "2026-03-01: one form for all orders, simpler than two."
+     "line": null
     }
    ]
   }

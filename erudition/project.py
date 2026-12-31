@@ -247,7 +247,8 @@ class _Project:
         """The Decisions' lines and those of the notes they spilled to (notes
         beside this one whose name holds "Decisions", as `home` reads them),
         newest first: dated ones by date, then the ones without a date in
-        the order the notes have them. None without the section."""
+        the order the notes have them. Only one without a date, which has no
+        parts, has its `line`. None without the section."""
         if not _has_section(self.note, "Decisions"):
             return None
         listed = [*decisionline.of_project(self.note)]
@@ -258,8 +259,8 @@ class _Project:
                 continue
             listed += decisionline.of_note(rel, text.split("\n")[lint.parse_frontmatter(text)[1]:])
         listed.sort(key=lambda one: one.day or "", reverse=True)
-        return [{"id": one.id, "date": one.day, "aside": one.aside, "decision": one.decided, "why": one.why, "beat": one.beat, "line": one.line}
-                for one in listed]
+        return [{"id": one.id, "date": one.day, "aside": one.aside, "decision": one.decided, "why": one.why, "beat": one.beat,
+                 "line": None if one.day else one.line} for one in listed]
 
     def spill_notes(self) -> list[str]:
         folder = self.rel.rpartition("/")[0]
