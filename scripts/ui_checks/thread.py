@@ -655,7 +655,7 @@ def check_a_server_that_stops_mid_edit_loses_no_text(site: Callable[..., Site]) 
     s.process.kill()
     s.process.wait(10)
     page.keyboard.press("Enter")
-    page.get_by_text("Not saved: Erudition has stopped.").wait_for()
+    page.get_by_text("Not saved: Erudition doesn't answer.").wait_for()
     assert page.get_by_label("New objective").input_value() == "Write this down"
     assert "comes back by itself." in page.locator("#gone").inner_text()
     s.trouble[:] = [text for text in s.trouble if not re.search("ERR_(CONNECTION|EMPTY)_", text)]
@@ -1646,7 +1646,7 @@ def check_another_thread_without_a_server_says_why(site: Callable[..., Site]) ->
     page.route("**/api/**", lambda route: route.abort())
     page.evaluate("location.hash = '#/thread/thread-garden'")
     page.get_by_text("This thread couldn't be loaded.").wait_for(timeout=3_000)
-    assert "Erudition has stopped." in page.locator("#app").inner_text()
+    assert "Erudition doesn't answer." in page.locator("#app").inner_text()
     page.unroute("**/api/**")
     page.get_by_role("button", name="Try again").click()
     title(page, "Plan the beds")

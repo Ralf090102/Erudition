@@ -380,12 +380,12 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [steps-record](v25/tickets/01-steps-record/prd.md) | ready | 0.26.3 | 1 |
-| 02 | [steps-document](v25/tickets/02-steps-document/prd.md) | ready | 01 | 2 |
-| 03 | [window](v25/tickets/03-window/prd.md) | ready | 02 | 3 |
-| 04 | [server-away](v25/tickets/04-server-away/prd.md) | ready | 03 | 4 |
-| 05 | [release-27](v25/tickets/05-release-27/prd.md) | ready | 01 to 04 | 5 |
-| 06 | [small-fixes](v25/tickets/06-small-fixes/prd.md) | ready | 05 | 6 |
+| 01 | [steps-record](v25/tickets/01-steps-record/prd.md) | done: each run of `erudition upgrade` writes its steps into `steps.json` beside the versions, and nothing depends on that file. The critic's four rules without a test and one fault are cured ([evidence](v25/evidence/steps-record.md)) | 0.26.3 | 1 |
+| 02 | [steps-document](v25/tickets/02-steps-document/prd.md) | done: `/api/install` gives the steps to every account, and a doctor run that an install overtook no longer leaves the old version's result ([evidence](v25/evidence/steps-document.md)) | 01 | 2 |
+| 03 | [window](v25/tickets/03-window/prd.md) | done: the critic found a window that came back for a run nobody had begun there, and six seconds that ran on in a hidden tab; both cured ([evidence](v25/evidence/window.md)) | 02 | 3 |
+| 04 | [server-away](v25/tickets/04-server-away/prd.md) | done: the critic found a page held by a typed text that laid a later silence on an install that was over; cured ([evidence](v25/evidence/server-away.md)) | 03 | 4 |
+| 05 | [release-27](v25/tickets/05-release-27/prd.md) | done: real installs in a browser, forth, back and one that fails; the last of them found a page that came back up to five seconds late, cured ([evidence](v25/evidence/release-27.md)) | 01 to 04 | 5 |
+| 06 | [small-fixes](v25/tickets/06-small-fixes/prd.md) | done: open objectives are counted and no share of done ones is shown; one face for small labels; the header's figures don't touch at any width; a group's name stands whole and its card leads with the thread that waits; the focus comes back; two quick ticks stay; a refusal is said once. The critic found a header that a long vault name widened, cured ([evidence](v25/evidence/06-small-fixes.md)) | 05 | 6 |
 | 07 | [thread-wide](v25/tickets/07-thread-wide/prd.md) | ready | 06 | 7 |
 | 08 | [memories-reader](v25/tickets/08-memories-reader/prd.md) | ready | 07 | 8 |
 | 09 | [project-page](v25/tickets/09-project-page/prd.md) | ready | 08 | 9 |

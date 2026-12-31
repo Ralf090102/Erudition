@@ -8,8 +8,8 @@ import pytest
 
 from erudition import pending, state
 from erudition.interface import load_interface
-from erudition.dailynote import drop_empty_pending, find_heading, insert_pending
-from erudition.logline import Draft
+from erudition.dailynote import find_heading, insert_pending
+from erudition.logline import Draft, append_log_line, existing_line, read_log_lines, upsert_log_line
 from erudition.manifest import Manifest, load_manifest
 
 INTERFACE = """[folders]
@@ -142,14 +142,13 @@ def test_approve_edit_discard(vault, interface):
     assert report.discarded == ["c3"]
     assert report.unknown == ["zz"]
     text = daily(vault)
-    assert "## Log (pending)" not in text
     log = text.split("## Log\n", 1)[1].split("\n## ", 1)[0]
     assert log.strip().split("\n") == [
         "- [[Alpha]] thing a1 → tests pass (auto:session@win) ^a1",
         "- [[Alpha]] Rewrote it → shipped (auto:session@win) ^b2",
         "- [[Beta]] moved project (auto:session@win) ^d4",
     ]
-    assert "\n\n## AI News" in text and "\n\n\n" not in text
+    assert "\n\n## Log (pending)\n\n## AI News" in text and "\n\n\n" not in text
     sessions = state.load(vault)["sessions"]
     assert sessions["c3"]["status"] == "discarded"
     assert sessions["a1"]["status"] == "approved"
@@ -178,13 +177,13 @@ def test_crlf_preserved(vault, interface):
     assert b"\r\n## Log (pending)\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
     pending.resolve_pending(vault, interface, approve=["all"], today=TODAY)
     raw = (vault / DAILY).read_bytes()
-    assert raw == b"# x\r\n\r\n## Log\r\n- [[Alpha]] a (manual)\r\n- [[Alpha]] Fixed login \xe2\x86\x92 tests pass (auto:session@win) ^aaaaaaaaaaaa\r\n\r\n## Notes\r\n"
+    assert raw == b"# x\r\n\r\n## Log\r\n- [[Alpha]] a (manual)\r\n- [[Alpha]] Fixed login \xe2\x86\x92 tests pass (auto:session@win) ^aaaaaaaaaaaa\r\n\r\n## Log (pending)\r\n\r\n## Notes\r\n"
 
 
 @pytest.mark.parametrize(("end", "newline"), [("\n", "\n"), ("\r\n", "\r\n"), ("", "\n"), ("\n\n", "\n")])
 @pytest.mark.parametrize("verb", ["approve", "discard"])
-def test_emptying_a_section_at_the_files_end_keeps_the_trailing_newline(vault, interface, end, newline, verb):
-    """A file that ended without one gets none (v21/05)."""
+def test_emptying_a_section_at_the_files_end_keeps_its_heading_and_what_follows(vault, interface, end, newline, verb):
+    """A file that ended without a line break gets none (v21/05)."""
     logged = "- [[Alpha]] a (manual)"
     waiting = "- [[Alpha]] b (auto:session@win) ^b2"
     before = f"# x\n\n## Log\n{logged}\n\n## Log (pending)\n{waiting}".replace("\n", newline) + end
@@ -192,7 +191,7 @@ def test_emptying_a_section_at_the_files_end_keeps_the_trailing_newline(vault, i
     (vault / DAILY).write_bytes(before.encode())
     pending.resolve_pending(vault, interface, **{verb: ["b2"]}, today=TODAY)
     log = f"{logged}\n{waiting}" if verb == "approve" else logged
-    after = f"# x\n\n## Log\n{log}".replace("\n", newline) + (newline if end else "")
+    after = f"# x\n\n## Log\n{log}\n\n## Log (pending)".replace("\n", newline) + end
     assert (vault / DAILY).read_bytes().decode() == after
 
 
@@ -200,17 +199,8 @@ def test_find_heading_is_exact():
     assert find_heading(["## Log (pending)", "## Log"], "Log") == 1
 
 
-@pytest.mark.parametrize(("change", "before", "after"), [
-    (lambda lines: insert_pending(lines, "- L"), ["## Log", "- a", "## Notes"],
-     ["## Log", "- a", "", "## Log (pending)", "- L", "", "## Notes"]),
-    (drop_empty_pending, ["## Log", "- a", "", "## Log (pending)", "", "## Notes"], ["## Log", "- a", "", "## Notes"]),
-    (drop_empty_pending, ["## Log", "- a", "", "## Log (pending)", ""], ["## Log", "- a", ""]),
-    (drop_empty_pending, ["## Log", "- a", "", "## Log (pending)"], ["## Log", "- a"]),
-    (drop_empty_pending, ["## Log (pending)", ""], []),
-    (drop_empty_pending, ["## Log", "- a", "## Log (pending)", "## Notes"], ["## Log", "- a", "", "## Notes"]),
-])
-def test_the_pending_section_keeps_one_blank_line_before_a_heading(change, before, after):
-    assert change(list(before)) == after
+def test_a_new_pending_section_keeps_one_blank_line_before_a_heading():
+    assert insert_pending(["## Log", "- a", "## Notes"], "- L") == ["## Log", "- a", "", "## Log (pending)", "- L", "", "## Notes"]
 
 
 # --- surfaces -----------------------------------------------------------------
@@ -309,15 +299,119 @@ def test_resolve_keeps_the_draft_for_edits_it_cannot_use_and_reports_an_id_named
         "- [[Beta]] moved project (auto:session@win, tundra) ^b2\n"
         "- [[Alpha]] third (auto:session@win) ^c3\n"
         "- [[Alpha]] fourth, edited (auto:session@win, tundra) ^d4\n"
+        "\n## Log (pending)\n"
     )
 
 
-def test_approving_the_last_line_removes_the_pending_section_cleanly(vault, interface):
+def test_the_next_draft_goes_under_the_heading_that_an_approved_one_left(vault, interface):
     pending.add_pending(vault, interface, draft())
     pending.resolve_pending(vault, interface, approve=["aaaaaaaaaaaa"], today=TODAY)
-    text = daily(vault)
-    assert "## Log (pending)" not in text
-    assert "## Log\n- [[Alpha]] Fixed login → tests pass (auto:session@win) ^aaaaaaaaaaaa\n\n## AI News\n" in text
+    pending.add_pending(vault, interface, draft(id="b2", what="Next"))
+    assert ("## Log\n- [[Alpha]] Fixed login → tests pass (auto:session@win) ^aaaaaaaaaaaa\n\n"
+            "## Log (pending)\n- [[Alpha]] Next → tests pass (auto:session@win) ^b2\n\n## AI News\n") in daily(vault)
+
+
+# --- a union merge can put Log lines under the pending heading, and drafts that were approved back there ---
+
+EARLY, STUCK = "- [[Alpha]] early (manual)", "- [[Alpha]] stuck (manual)"
+COMMITS = "- [[Alpha]] 3 commits → latest: Add x (auto:git) ^git-20261205-alpha"
+FEWER = "- [[Alpha]] 2 commits → latest: Add w (auto:git) ^git-20261205-alpha"
+NEXT = "- [[Alpha]] next (manual)"
+D1, D2 = "- [[Alpha]] one (auto:session@win) ^d1", "- [[Alpha]] two (auto:session@win) ^d2"
+D1_EDITED = "- [[Alpha]] one, edited (auto:session@win) ^d1"
+MIXED_UP = [
+    pytest.param([EARLY], [[STUCK, D1, COMMITS, "a note by hand"]], [EARLY, STUCK, COMMITS], [D1, "a note by hand"], id="log-lines-under-pending"),
+    pytest.param([EARLY, D1_EDITED], [[D1, D2]], [EARLY, D1_EDITED], [D2], id="an-approved-draft-is-back"),
+    pytest.param([EARLY], [[D1], [STUCK, D2, "a note by hand"]], [EARLY, STUCK], [D1, D2, "a note by hand"], id="two-pending-headings"),
+    pytest.param([EARLY], [[D1], []], [EARLY], [D1], id="an-empty-second-heading"),
+    pytest.param(["-"], [[STUCK, D1]], [STUCK], [D1], id="only-a-placeholder-in-the-log"),
+    pytest.param([EARLY], [[STUCK, "  - its detail", D1]], [EARLY, STUCK, "  - its detail"], [D1], id="a-log-line-with-one-below-it"),
+    pytest.param([EARLY, FEWER, D2], [[COMMITS, D1]], [EARLY, COMMITS, D2], [D1], id="more-commits-under-pending"),
+    pytest.param([EARLY, COMMITS], [[FEWER, D1]], [EARLY, COMMITS], [D1], id="fewer-commits-under-pending"),
+    pytest.param([EARLY], [[FEWER, D1, COMMITS]], [EARLY, COMMITS], [D1], id="two-commit-lines-under-pending"),
+    pytest.param([EARLY, STUCK], [[STUCK, D1]], [EARLY, STUCK], [D1], id="a-log-line-that-is-in-the-log-too"),
+]
+
+
+def _day(log, sections):
+    return "\n".join(["# x", "", "## Log", *log, "", *(line for waits in sections for line in ("## Log (pending)", *waits, "")), "## Notes", ""])
+
+
+@pytest.mark.parametrize(("log", "sections", "logged", "waiting"), MIXED_UP)
+def test_what_a_merge_mixed_up_is_read_in_its_place_and_put_there_by_the_next_write(vault, interface, log, sections, logged, waiting):
+    path = _write(vault, DAILY, _day(log, sections))
+    drafts = [line for line in waiting if "^" in line]
+
+    assert [entry.line for entry in read_log_lines(vault, interface, None, 0, "oldest", TODAY)] == [line.strip() for line in logged]
+    assert [item.line for item in pending.list_pending(vault, interface, today=TODAY)[0]] == drafts
+    assert daily(vault) == _day(log, sections)
+
+    append_log_line(vault, interface, "Alpha", "next", date=DAY)
+    assert daily(vault) == _day([*logged, NEXT], [waiting])
+
+    path.write_text(_day(log, sections), encoding="utf-8")
+    pending.add_pending(vault, interface, draft(id="d9", what="nine", outcome=""))
+    assert daily(vault) == _day(logged, [[*waiting, "- [[Alpha]] nine (auto:session@win) ^d9"]])
+
+    path.write_text(_day(log, sections), encoding="utf-8")
+    pending.resolve_pending(vault, interface, discard=["all"], today=TODAY)
+    assert daily(vault) == _day(logged, [[line for line in waiting if line not in drafts]])
+
+
+@pytest.mark.parametrize(("sections", "logged", "left"), [([[STUCK, D1]], [EARLY, STUCK], [[D1]]), ([], [EARLY], [])])
+def test_the_pending_heading_in_an_example_is_only_text(vault, interface, sections, logged, left):
+    example = "```\n## Log (pending)\n- [[Alpha]] an example (manual)\n```\n"
+    _write(vault, DAILY, _day([EARLY], sections) + example)
+    append_log_line(vault, interface, "Alpha", "next", date=DAY)
+    assert daily(vault) == _day([*logged, NEXT], left) + example
+
+
+@pytest.mark.parametrize(("log", "waits"), [
+    ([EARLY], ["- [[Alpha]] a summary that lost its id (auto:session@win)"]),
+    ([EARLY], ["- [[Alpha]] ask why they pay late (soon)"]),
+    ([EARLY], [D1, "  - [[Alpha]] see also (manual)"]),
+    ([EARLY], ["```", STUCK, "```"]),
+    ([EARLY], [STUCK, "  ```", "  its code", "  ```"]),
+    ([EARLY], [STUCK, f"  {D1}"]),
+    ([EARLY], [D1, "```", "## Log (pending)", "```"]),
+    ([EARLY, D1_EDITED], [D1, "  - what a person added"]),
+])
+def test_what_no_merge_put_under_the_pending_heading_stays_there(vault, interface, log, waits):
+    """A line that no writer of the Log wrote, one below another line or in a
+    code block, and a draft that somebody added to."""
+    _write(vault, DAILY, _day(log, [waits]))
+    assert [entry.line for entry in read_log_lines(vault, interface, None, 0, "oldest", TODAY)] == log
+    append_log_line(vault, interface, "Alpha", "next", date=DAY)
+    assert daily(vault) == _day([*log, NEXT], [waits])
+
+
+def test_a_comment_in_the_code_below_a_line_ends_no_section(vault, interface):
+    code = ["  ```sh", "  # install", "  uv sync", "  ```"]
+    later = "- [[Alpha]] later (manual)"
+    _write(vault, DAILY, _day([EARLY, *code, later], [[D1, *code, D2]]))
+    assert [entry.line for entry in read_log_lines(vault, interface, None, 0, "oldest", TODAY)] == [EARLY, later]
+    assert [item.line for item in pending.list_pending(vault, interface, today=TODAY)[0]] == [D1, D2]
+    append_log_line(vault, interface, "Alpha", "next", date=DAY)
+    assert daily(vault) == _day([EARLY, *code, later, NEXT], [[D1, *code, D2]])
+
+
+def test_an_indented_pending_heading_is_one_too(vault, interface):
+    text = _day([EARLY], [[D1]]).replace("## Log (p", " ## Log (p")
+    for merged in (text, text.replace(D1, f"{STUCK}\n ## Log (pending)\n{D1}")):
+        _write(vault, DAILY, merged)
+        append_log_line(vault, interface, "Alpha", "next", date=DAY)
+        assert daily(vault) == text.replace(EARLY, "\n".join([EARLY, *([STUCK] if STUCK in merged else []), NEXT]))
+
+
+def test_the_digest_finds_the_higher_count_under_the_pending_heading(vault, interface):
+    _write(vault, DAILY, _day([EARLY, FEWER], [[COMMITS]]))
+    assert existing_line(vault, interface, DAY, "git-20261205-alpha") == COMMITS
+
+
+def test_a_commit_line_under_the_pending_heading_is_updated_in_the_log(vault, interface):
+    _write(vault, DAILY, _day([EARLY], [[COMMITS, D1]]))
+    upsert_log_line(vault, interface, Draft("Alpha", "4 commits", "latest: Add y", "auto:git", "git-20261205-alpha", DAY))
+    assert daily(vault) == _day([EARLY, "- [[Alpha]] 4 commits → latest: Add y (auto:git) ^git-20261205-alpha"], [[D1]])
 
 
 # --- a union merge of two machines' Dailies can leave one id on two pending lines ---

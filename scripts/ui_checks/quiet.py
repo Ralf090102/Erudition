@@ -494,7 +494,7 @@ def check_a_quiet_page_comes_back_with_its_server(site: Callable[..., Site]) -> 
     left_alone(s.page)
     s.kill()
     passes(s.page, 5)
-    bar(s.page, "Erudition has stopped.").wait_for(timeout=5_000)
+    bar(s.page, "Erudition doesn't answer.").wait_for(timeout=5_000)
     s.start()
     s.page.locator("#gone").wait_for(state="hidden", timeout=7_000)
     log_line(s, "Greased the tins")

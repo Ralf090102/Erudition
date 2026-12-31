@@ -33,6 +33,7 @@ _REPLACE_RETRY_SECONDS = 5.0
 _LEFT_SECONDS = 3600.0
 PENDING = "Log (pending)"
 _HEADING_RE = re.compile(r"^#{1,2}\s")
+FENCE_RE = re.compile(r"^\s*(```|~~~)")
 
 
 class VaultGone(OSError):
@@ -317,7 +318,7 @@ def insert_log_line(text: str, line: str) -> str:
     start = find_heading(lines, "Log")
     if start is None:
         start = _add_log_section(lines)
-    body = _body(lines, start, _end(lines, start))
+    body = _body(lines, start, section_end(lines, start))
     if len(body) == 2 and lines[body[1]].strip() == "-":
         lines[body[1]] = line
     else:
@@ -326,15 +327,36 @@ def insert_log_line(text: str, line: str) -> str:
 
 
 def find_heading(lines: list[str], name: str) -> int | None:
+    return next((i for i, text in enumerate(lines) if text.strip() == f"## {name}"), None)
+
+
+def fenced(lines: list[str]) -> set[int]:
+    """The indexes of the lines in fenced code, fences included."""
+    found: set[int] = set()
+    inside = None
     for i, text in enumerate(lines):
-        if text.strip() == f"## {name}":
-            return i
-    return None
+        mark = FENCE_RE.match(text)
+        if mark and inside in (None, mark[1]):
+            inside = None if inside else mark[1]
+            found.add(i)
+        elif inside:
+            found.add(i)
+    return found
 
 
-def _end(lines: list[str], start: int) -> int:
-    """The index of the first heading after `start`, or len."""
-    return next((i for i in range(start + 1, len(lines)) if _HEADING_RE.match(lines[i])), len(lines))
+def section_end(lines: list[str], start: int) -> int:
+    """The index of the first heading after `start`, or len. An indented one
+    is a comment in some code, but for the two that `find_heading` finds."""
+    ends = ("## Log", f"## {PENDING}")
+    return next((i for i in range(start + 1, len(lines)) if _HEADING_RE.match(lines[i]) or lines[i].strip() in ends), len(lines))
+
+
+def with_blank_lines_above(lines: list[str], at: int) -> range:
+    """The index `at`, and those of the blank lines right above it."""
+    first = at
+    while first > 0 and not lines[first - 1].strip():
+        first -= 1
+    return range(first, at + 1)
 
 
 def _body(lines: list[str], start: int, end: int) -> list[int]:
@@ -346,7 +368,7 @@ def _add_log_section(lines: list[str]) -> int:
     """Add an empty `## Log` to `lines` and return its index: before the
     heading that follows `## Goals` with a blank line between, else at the end."""
     goals = find_heading(lines, "Goals")
-    at = len(lines) if goals is None else _end(lines, goals)
+    at = len(lines) if goals is None else section_end(lines, goals)
     if at < len(lines):
         lines[at:at] = ["## Log", ""]
         return at
@@ -359,7 +381,19 @@ def _add_log_section(lines: list[str]) -> int:
 def section(lines: list[str], name: str) -> tuple[int, int] | None:
     """(heading index, index of the next heading or len) for `## name`."""
     start = find_heading(lines, name)
-    return None if start is None else (start, _end(lines, start))
+    return None if start is None else (start, section_end(lines, start))
+
+
+def pending_headings(lines: list[str], fenced: set[int]) -> list[int]:
+    """The index of the pending heading, and of each that a merge left right
+    behind its section. One further down, or in fenced code, is only text."""
+    found: list[int] = []
+    at = find_heading(lines, PENDING)
+    while at is not None and at not in fenced:
+        found.append(at)
+        end = section_end(lines, at)
+        at = end if end < len(lines) and lines[end].strip() == f"## {PENDING}" else None
+    return found
 
 
 def insert_pending(lines: list[str], line: str) -> list[str]:
@@ -371,26 +405,9 @@ def insert_pending(lines: list[str], line: str) -> list[str]:
     if start is None:
         start = _add_log_section(lines)
         lines.insert(start + 1, "-")
-    after = _body(lines, start, _end(lines, start))[-1] + 1
+    after = _body(lines, start, section_end(lines, start))[-1] + 1
     block = ["", f"## {PENDING}", line]
     if after < len(lines) and _HEADING_RE.match(lines[after]):
         block.append("")
     lines[after:after] = block
     return lines
-
-
-def drop_empty_pending(lines: list[str]) -> list[str]:
-    """`lines` without an empty `## Log (pending)` section; the blank lines
-    left at the join collapse into one (none at the end). A file that ended
-    in a line break still does."""
-    bounds = section(lines, PENDING)
-    if bounds is None or len(_body(lines, *bounds)) > 1:
-        return lines
-    (start, end), ended = bounds, lines[-1] == ""
-    del lines[start:end]
-    while start > 0 and not lines[start - 1].strip() and (start == len(lines) or not lines[start].strip()):
-        del lines[start - 1]
-        start -= 1
-    if start < len(lines) and start > 0 and lines[start - 1].strip() and _HEADING_RE.match(lines[start]):
-        lines.insert(start, "")
-    return [*lines, ""] if ended and lines and lines[-1] != "" else lines

@@ -67,7 +67,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 from erudition import inputs
-from erudition.dailynote import _retrying, read_json, read_text, write_atomic
+from erudition.dailynote import FENCE_RE, PENDING, _retrying, read_json, read_text, write_atomic
 from erudition.logline import split_source
 from erudition.interface import Interface, InterfaceError, NoteType
 from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, folded, host_key, path_under
@@ -114,7 +114,7 @@ _AFTER_ANGLE_RE = re.compile(r">(?:\s++\"[^\"]*+\")?\)")
 _INLINE_CODE_RE = re.compile(r"`+[^`\n]*`+")
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 _HEADING_LINE_RE = re.compile(r"(#{1,6})\s+(.*)")
-_FENCE_RE = re.compile(r"^\s*(```|~~~)")
+_FENCE_RE = FENCE_RE
 _OPEN_TASK_RE = re.compile(r"^\s*[-*+]\s+\[ \]")
 _SOURCE_RE = re.compile(r"\((?P<source>[^()]+)\)(?:\s+\^(?P<id>[A-Za-z0-9-]+))?\s*$")
 _PROVENANCE_RE = re.compile(r"\((?:stated|adopted)\s+\d{4}-\d{2}-\d{2}\)")
@@ -1217,7 +1217,8 @@ def _sections(note: Note, seen: Seen) -> Found:
         yield "warn", "L2", f"sections out of order: {', '.join(required)} (expected {', '.join(present)})"
     if present:
         last_required = max(i for i, t in enumerate(actual) if t in spec.sections)
-        extras = [t for t in actual[:last_required] if t not in spec.sections + spec.optional_sections]
+        known = (*spec.sections, *spec.optional_sections, *([PENDING] if _is_daily(note, seen) else []))
+        extras = [t for t in actual[:last_required] if t not in known]
         if extras:
             yield "warn", "L2", f"unexpected section(s) before {actual[last_required]}: {', '.join(seen.quoted(extras))}"
 
@@ -1273,8 +1274,12 @@ def _tag_account(seen: Seen, tag: re.Match[str], short: str) -> Found:
         yield "error", "L15", f"Log tag names {seen.quoted(account)!r}, an account the manifest doesn't declare: {short}"
 
 
+def _is_daily(note: Note, seen: Seen) -> bool:
+    return seen.types[note.rel][1] == "daily" or seen.interface.daily_date(note.rel) is not None
+
+
 def _daily(note: Note, seen: Seen) -> Found:
-    if seen.types[note.rel][1] == "daily" or seen.interface.daily_date(note.rel) is not None:
+    if _is_daily(note, seen):
         yield from _log_lines(note, seen)
         yield from _pending_lines(note, seen)
 
