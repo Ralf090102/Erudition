@@ -4,11 +4,14 @@ Run by scripts/ui_check.py, which gives every name used here."""
 
 from __future__ import annotations
 
+import itertools
+import math
 import random
 
 from ui_check import *  # noqa: F403
 from ui_checks.home import no_text_over_text
-from ui_checks.shell import ROOM, kilo, settled, with_room
+from ui_checks.machines import DESK, LAPTOP, goes_to, two
+from ui_checks.shell import ROOM, kilo, local, settled, with_room
 from ui_checks.views import peek_of, peeks
 
 
@@ -2782,7 +2785,7 @@ NAMED = """async ([thread, width]) => {
   const boxOf = el => { const {left, top, right, bottom} = el.getBoundingClientRect(); return [left - at.left, top - at.top, right - at.left, bottom - at.top]; };
   return {width: at.width, high: at.height, names: [...plot.querySelectorAll('text.jump')].map(el => [el.textContent, ...boxOf(el)]),
     labels: [...plot.querySelectorAll('.label rect')].map(el => ['label', ...boxOf(el)]), dots: [...plot.querySelectorAll('circle')].map(el => ['dot', ...boxOf(el)]),
-    tips: [...plot.querySelectorAll('.at')].map(el => el.dataset.label), sizes: [...new Set([...plot.querySelectorAll('text')].map(el => parseFloat(getComputedStyle(el).fontSize) * el.getScreenCTM().a))]};
+    spots: [...plot.querySelectorAll('.at')].map(el => { const [left, top, right, bottom] = boxOf(el); return [el.dataset.head, el.dataset.label, (left + right) / 2, (top + bottom) / 2]; }), sizes: [...new Set([...plot.querySelectorAll('text')].map(el => parseFloat(getComputedStyle(el).fontSize) * el.getScreenCTM().a))]};
 }"""
 """Draws the wide panel of a made-up thread with a chart `width` px wide, and
 says where its letters are."""
@@ -2864,36 +2867,48 @@ def check_a_full_window_is_used_from_1100_px(site: Callable[..., Site], shots: P
 
 def check_the_names_at_the_jumps(site: Callable[..., Site], shots: Path) -> None:
     """v25/07, prd 4: in 50 made-up charts at each width no name lies over a
-    label, a dot, another name or the edge, and each says its step's largest
-    item and that item's size. One that has no place is left out, and its
-    dot's tip says it."""
+    label, a dot, another name or the edge, and no label over another. Each
+    name says its step's largest item and that item's size, and stands within
+    20 px of that step's dot, which its tip tells by the time. One that has
+    no place is left out, and its dot's tip says it."""
     s = site(normal)
     page = s.page
     page.set_viewport_size({"width": 1900, "height": 900})
     left_out = 0
+
+    def lie_over(drawn: dict) -> list:
+        """What covers another: names and labels each other, names a dot too."""
+        words = [*drawn["names"], *drawn["labels"]]
+        pairs = [*itertools.combinations(words, 2), *itertools.product(drawn["names"], drawn["dots"])]
+        return [(a, b) for a, b in pairs if a[1] < b[3] and b[1] < a[3] and a[2] < b[4] and b[2] < a[4]]
+
     for room, width in ((1100, 643), (1380, 923), (1616, 1159), (2200, 1183)):
         two = 0
         for seed in range(50):
             made = grown_thread(seed)
             drawn = page.evaluate(NAMED, [made, width])
             assert (drawn["width"], drawn["high"], drawn["sizes"]) == (width, 220, [9]), (seed, drawn)
-            wanted = {}
+            wanted, own = {}, {}
             for step in sorted(made["steps"], key=lambda one: -one["growth"])[:3]:
                 item = step["items"][-1]
                 name = item["target"].rpartition("/")[2]
-                wanted[f"{name if len(name) <= 28 else name[:15] + '\u2026' + name[-12:]} +{kilo(item['tokens']) if item['tokens'] >= 1000 else item['tokens']}"] = name
-            names, boxes = drawn["names"], [*drawn["names"], *drawn["labels"], *drawn["dots"]]
+                said = f"{name if len(name) <= 28 else name[:15] + '\u2026' + name[-12:]} +{kilo(item['tokens']) if item['tokens'] >= 1000 else item['tokens']}"
+                wanted[said] = name
+                own.setdefault(said, []).append(f"{local(step['at'])} \u00b7 {kilo(step['tokens'])}")
+            names = drawn["names"]
             assert {name for name, *_ in names} <= set(wanted), (seed, names, wanted)
-            assert set(wanted.values()) <= set(drawn["tips"]), (seed, drawn["tips"])
-            clash = [(a, b) for i, a in enumerate(names) for b in boxes[i + 1:] if a[1] < b[3] and b[1] < a[3] and a[2] < b[4] and b[2] < a[4]]
-            assert not clash, (room, seed, clash)
+            assert set(wanted.values()) <= {label for _, label, *_ in drawn["spots"]}, (seed, drawn["spots"])
+            for said, left, top, right, bottom in names:
+                far = [math.hypot(max(left - x, x - right, 0), max(top - y, y - bottom, 0)) for head, label, x, y in drawn["spots"] if head in own[said] and label == wanted[said]]
+                assert far and min(far) <= 20, (room, seed, said, own[said], far)
+            assert not lie_over(drawn), (room, seed, lie_over(drawn))
             assert all(left >= -0.5 and right <= width + 0.5 and top >= 0 and bottom <= 220 for _, left, top, right, bottom in names), (room, seed, names)
             two += len(names) >= 2
             left_out += len(names) < min(3, len(made["steps"]))
         assert room != 1380 or two >= 40, f"two names or more in {two} of 50 charts"
     assert left_out, "each name had a place: nothing here shows what becomes of one without"
     drawn = page.evaluate(NAMED, [grown_thread(3, points=120, falls=6), 923])
-    assert len(drawn["labels"]) >= 4 and drawn["names"], drawn
+    assert len(drawn["labels"]) >= 4 and drawn["names"] and not lie_over(drawn), (drawn, lie_over(drawn))
     page.locator("#drawn").screenshot(path=shots / "six-compactions.png")
     turned = grown_thread(2)
     for step in turned["steps"]:
@@ -3025,6 +3040,76 @@ def check_nothing_jumps_while_both_are_scrolled(site: Callable[..., Site]) -> No
     page.go_back()
     page.locator(KNOWN).wait_for()
     stays("Back from a note")
+
+
+def check_a_chart_with_the_focus_is_the_one_of_its_form(site: Callable[..., Site]) -> None:
+    """The dot that has the focus has it in the new chart as well, over 1100 px
+    either way, by the mouse and by the keyboard, and the chart goes on to
+    follow its width and the news."""
+    s, page, said = in_full(site)
+
+    def drawn() -> list:
+        return page.evaluate("""() => { const plot = document.querySelector('.thread-panel .ridge'), svg = plot.querySelector('svg'), {width, height} = svg.getBoundingClientRect();
+            const at = document.activeElement, dot = at.getBoundingClientRect(), box = plot.getBoundingClientRect();
+            return [svg.getAttribute('viewBox'), Math.round(width), Math.round(height), plot.querySelectorAll('text.jump').length > 0,
+                [...new Set([...svg.querySelectorAll('text')].map(el => Math.round(parseFloat(getComputedStyle(el).fontSize) * el.getScreenCTM().a * 100) / 100))],
+                at.dataset.k ?? at.tagName, plot.contains(at) && dot.left >= box.left - 12 && dot.right <= box.right + 12, plot.querySelector('.tip').hidden]; }""")
+
+    dots = page.locator(".thread-panel .ridge .at")
+    for dot in (dots.last, dots.first):
+        with_room(page, 1380)
+        key = dot.get_attribute("data-k")
+        dot.click()
+        for room in (700, 1100, 1380, 1048, 1616, 400, 1380):
+            with_room(page, room)
+            page.wait_for_timeout(100)
+            box, width, height, has_names, letters, focus, is_there, is_quiet = drawn()
+            assert (focus, is_there, is_quiet) == (key, True, False), (room, focus, is_there, is_quiet)
+            if room >= 1100:
+                assert box == f"0 0 {width} 220" and height == 220 and has_names and letters == [9], (room, box, width, height, has_names, letters)
+            else:
+                assert box == "0 0 400 172" and not has_names and len(letters) == 1 and abs(letters[0] - 9 * width / 400) < 0.05, (room, box, width, height, has_names, letters)
+        said["context"]["tokens"] += 1_000
+        said["context"]["growth"] = [*said["context"]["growth"][:-1], [said["context"]["growth"][-1][0], said["context"]["tokens"]]]
+        poll(page)
+        page.get_by_text(f"{kilo(said['context']['tokens'])} of 167k").wait_for(timeout=8_000)
+        assert drawn()[0].endswith(" 220") and drawn()[5] == key, drawn()
+        with_room(page, 1200)
+        page.wait_for_timeout(100)
+        assert drawn()[:3] == [f"0 0 {drawn()[1]} 220", drawn()[1], 220], drawn()
+
+
+def check_the_columns_place_outlives_the_page(site: Callable[..., Site]) -> None:
+    """Left for another address in the same tab, or for another machine's page,
+    and come back to by the browser's Back or by the strip's link: the page and
+    the right column are where they were, in a new document each time. Beside
+    the other machine stands the first one's answer for the thread."""
+    s, page, _ = in_full(site, events=30)
+    with page.expect_response(re.compile(r"/api/thread(\?.*)?$")) as got:
+        poll(page)
+    answer = got.value.json()
+    both = two(site)
+    both.pair()
+    theirs = both.open(DESK)
+    answers(theirs, "/api/thread", lambda document: (document.clear(), document.update(answer)))
+    with_room(theirs, 1380)
+    go(theirs, f"#/thread/{SHOP}")
+
+    def comes_back(page: Page, way: str, leaves: Callable[[], object], returns: Callable[[], object]) -> None:
+        page.locator(KNOWN).wait_for()
+        scrolled(page, 0, 0)
+        was = scrolled(page, 600, 120)
+        assert (was["page"], was["column"]) == (600, 120), (way, was)
+        page.evaluate("window.isTheSame = true")
+        leaves()
+        returns()
+        page.locator(KNOWN).wait_for()
+        soon(page, lambda: (places(page)["page"], places(page)["column"]) == (600, 120))
+        assert not page.evaluate("window.isTheSame"), way
+
+    comes_back(page, "Back from another address", lambda: page.goto("about:blank"), page.go_back)
+    comes_back(theirs, "Back from another machine", lambda: goes_to(theirs, LAPTOP), theirs.go_back)
+    comes_back(theirs, "the strip's link", lambda: goes_to(theirs, LAPTOP), lambda: theirs.locator("#away").get_by_role("link", name=f"Back to {DESK}").click())
 
 
 def check_a_group_that_outgrows_the_story_stays_under_the_pointer(site: Callable[..., Site]) -> None:
