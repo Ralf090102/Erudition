@@ -19,9 +19,11 @@ from erudition import lint
 ID_DIGITS = 16
 
 _ITEM = re.compile(r"(?P<indent>\s*)[-*+]\s+(?!\[[ xX]\])(?P<text>\S.*)")
-_DAY = re.compile(r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})(?=[\s:,;(])")
-_ASIDE = re.compile(r"\s*\((?P<aside>[^()]*)\)(?=[\s:,;])")
-_WORDS = re.compile(r"[^\s:,;]")
+_DAY = re.compile(r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})(?=[\s:,;()/\u2013\u2014]|[.-]\s|\.\.)")
+_ASIDE = re.compile(r"\s*\((?P<aside>[^()]*)\)(?=[\s:,;\u2013\u2014]|[.-]\s)")
+_BETWEEN = re.compile(r"\s*(?:[:,;.)-]+(?=\s|$)|[\u2013\u2014])?[\s:,;]*")
+"""What stands between the day and the words. A sign or a full stop that the
+words begin with is theirs."""
 _WHY, _BEAT = (re.compile(rf"(?<=\s){label}:") for label in ("Why", "Beat"))
 
 
@@ -45,7 +47,7 @@ class Decision:
     def day(self) -> str | None:
         """The day it was decided on, if there is such a day."""
         found = _DAY.match(self.line)
-        return found["day"] if found and _WORDS.search(self.line, found.end()) and is_a_day(found["day"]) else None
+        return found["day"] if found and self._words_after(found.end()) is not None and is_a_day(found["day"]) else None
 
     @property
     def aside(self) -> str | None:
@@ -65,18 +67,22 @@ class Decision:
         """The option it was chosen over."""
         return self._parts[3]
 
+    def _words_after(self, end: int) -> int | None:
+        """Where the words begin after what ended at `end`, if there are any."""
+        between = _BETWEEN.match(self.line, end)
+        return between.end() if between and between.end() < len(self.line) else None
+
     @cached_property
     def _parts(self) -> tuple[str | None, str | None, str | None, str | None]:
         """Each label counts once, where it stands first: what follows a
         second one belongs to the part it stands in."""
         if self.day is None:
             return None, None, None, None
-        begins, aside = _WORDS.search(self.line, len(self.day)), None
+        begins, aside = self._words_after(len(self.day)), None
         bracket = _ASIDE.match(self.line, len(self.day))
-        if bracket and (after := _WORDS.search(self.line, bracket.end())):
+        if bracket and (after := self._words_after(bracket.end())) is not None:
             begins, aside = after, bracket["aside"].strip() or None
-        assert begins
-        said = self.line[begins.start():]
+        said = self.line[begins:]
         labels = sorted((found.start(), found.end(), label) for label in (_WHY, _BEAT) if (found := label.search(said)))
         ends = [start for start, _, _ in labels] + [len(said)]
         parts = {label: said[begins:end].strip() or None for (_, begins, label), end in zip(labels, ends[1:], strict=True)}

@@ -455,6 +455,7 @@ NEXT = {
     "none that is done": ("- [x] 2026-03-01: A\n- [ ] B", "B"),
     "none in a thread": ("- [ ] 2026-03-01: Print the menu\n- [ ] B", "B"),
     "none in a thread that began before it had its day": ("- [ ] 2026-03-01: Bake for the week\n- [ ] B", "B"),
+    "none in a thread that is short beside its day": ("- [ ] 2026-03-01: Buy flour\n- [ ] B", "B"),
     "all in Later": ("### Later\n- [ ] A", None),
     "all done": ("- [x] A", None),
     "no objectives": ("", None),
@@ -463,7 +464,7 @@ NEXT = {
 
 @pytest.mark.parametrize("lines, wanted", NEXT.values(), ids=NEXT)
 def test_the_next_objective(vault, lines, wanted):
-    live = home.Live(rows=[row("2026-03-01: Print the menu, both sides"), row("Bake for the week")])
+    live = home.Live(rows=[row("2026-03-01: Print the menu, both sides"), row("Bake for the week"), row("2026-03-01: Buy flour")])
     assert goals_of(vault, lines, live)[1] == wanted
 
 

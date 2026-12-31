@@ -138,6 +138,10 @@ VISIT = [outside(around.STARTS), OPEN, go("#/memories"), press("rail machine des
 WORKS_THERE = [outside(around.STARTS), {**WORK, "thread": None}, press("rail machine desk-pc", then=3)]
 """A work account does."""
 ON_EACH_CHANGE = """new MutationObserver(() => { %s; }).observe(document, {childList: true, subtree: true, attributes: true, characterData: true})"""
+KEEPS_ITS_HIT = ON_EACH_CHANGE % """const app = document.getElementById("app"), hit = [...app?.querySelectorAll("a") ?? []].find(one => one.textContent.includes("zql4"));
+  if (hit) window.hit = hit.textContent;
+  else if (window.hit && location.hash.startsWith("#/search") && !app.textContent.includes(window.hit)) app.append(window.hit)"""
+"""A search that shows the account's hit on and on, whatever its server says."""
 ELSEWHERE = """if (location.protocol === "https:") { %s }"""
 """A fault that only the other machine's page has."""
 SHUT, REMOVED = (Step({"do": "outside", "what": what, "n": 0, "machine": world.DESK, "then": 8}) for what in around.THERE)
@@ -242,6 +246,7 @@ SAYS_DONE = [
           answers("/api/machines/state", """ask().then(async said => ({...await said.json(), ...(window.shown ? {code: {state: "open", left: 600, by: null}} : {})}))""") + """;
 addEventListener("click", event => { if (event.target.closest?.('[data-k="code show"]')) window.shown = true; }, true);
 (() => { const now = Date.now; let at = 0; Date.now = () => window.shown ? (at ||= now()) : now(); })()"""),
+    Tooth("R2 code, taken and its pairing is written wrong", "a machine is paired by the day in UTC, just after midnight", [{"do": "night"}, *USED], server="a code pairs: by the day in UTC"),
     Tooth("R2 a code typed there, with harm to the switch and who is paired", "a machine that is paired by a code puts the others out", USED, server="a code pairs: alone"),
     Tooth("R2 code, taken and nobody is paired", "a machine is told that it is paired, and isn't", USED, server="a code pairs: nobody"),
     Tooth("R2 code, taken though it was used already", "a code pairs a second machine", [*USED, outside(around.TYPED_AGAIN, n=1)], server="an old code is taken: used"),
@@ -292,6 +297,9 @@ addEventListener("click", event => { if (event.target.closest?.('[data-k="code s
 SAYS_NOT_DONE = [
     Tooth("R2 tick, without a word", "it failed, and nobody is told", TICK, SILENT % ("/api/objectives", "body.request")),
     Tooth("R2 approve, without a word", "Approve does nothing", [OPEN, press("approve d2", then=12)], DEAD % '[data-k^="approve "]'),
+    Tooth("R2 approve, while its answer was on its way", "a draft is said to be handled elsewhere, and what went with the page before never came",
+          [OPEN, press("approve d3"), outside("a file is held", about="d3", then=0), {"do": "reload", "tab": 0}, press("approve d3"), SENT],
+          answers("/api/drafts", """options.keepalive ? {} : ask().then(() => ({approved: [], discarded: [], changed: [], failed: [], gone: body.approve, warnings: []}))""")),
     Tooth("R2 tick, without a word", "a box does nothing", TICK, DEAD % '[data-k^="objective "]'),
     Tooth("R2 save, though it is there", "a memory is said to be gone, and is there", SAVE, answers("/api/memories/change", """new Response('{"error": "There is no such memory."}', {status: 404})""")),
     Tooth("R2 save, though it is as it was", "a memory is said to have changed, and is as it was", SAVE, answers("/api/memories/change", """new Response('{"state": "changed", "warnings": []}')""")),
@@ -363,6 +371,8 @@ HARM = [
     Tooth("R2 apply, with harm to the access and the machines", "an approval takes a machine out", APPLY, server="an approval loses: [hosts.attic]"),
     Tooth("R2 apply, with harm to the access and the machines", "an approval turns the sync off", APPLY, server="an approval loses: enabled = true"),
     Tooth("R2 apply, with harm to an account's settings", "an approval takes a rule of the person's own", APPLY, server="an approval loses: Bash(rm:*)"),
+    Tooth("R2 nothing was done, with harm to an account's settings", "a sync that found nothing writes an account's rules", [OPEN], server="a sync that found nothing writes the rules"),
+    Tooth("R2 sync, with harm to an account's settings", "a merge takes a rule of the person's own", [outside("another machine pushes"), OPEN], server="a merge takes a rule of the person's own"),
     Tooth("R2 keep; R2 keep, with harm to what was kept", "two others are kept", KEEP, server="two others are kept"),
     Tooth("R2 add; R2 add, with harm to the account's inbox", "a line goes to another account's inbox", ADD, server="a line goes to another's inbox"),
     Tooth("R2 add; R2 add, with harm to the owner's inbox; R1 any/#capture-text, not all of it", "a long line is cut on the disk", ADD, server="a long line is cut"),
@@ -383,6 +393,8 @@ SECRET = [
     Tooth("R3 settings machines/the answer to /api/machines/state", "a code is told to whoever asks for the switch", CODE, server="a code is told again"),
     Tooth("R3 on the disk/server.log", "a secret stands in a log", PAIR, server="a secret is logged"),
     Tooth("R3 settings machines/the answer to /api/machines/state", "an account is told where this machine's page is", [*TURN, WORK, {**go("#/settings/machines"), "tab": 1}], server="an account hears of the switch"),
+    Tooth("R3 search, while its access can't be read", "a search keeps its hit, also once the person stops typing",
+          [WORK, go("#/memories"), write("#q", "Bakery", then=1), write("only project", "Menu"), {"do": "server", "what": "is killed"}, outside("the approved access is broken", then=0.6), {"do": "server", "what": "starts"}], KEEPS_ITS_HIT),
     Tooth("R3 thread/app/How full it is; R3 thread/app/Story", "a view keeps what its account lost", [WORK, wait(3), outside("a part of its access is taken away")], NO_NEWS),
 ]
 
@@ -398,6 +410,10 @@ STALE = [
     Tooth("R4 home, after its day was over", "a page doesn't hear of midnight", [OPEN, wait(3), {"do": "night"}], NO_NEWS),
     Tooth("R4 home/the bar", "a page never comes back to its server", [OPEN, {"do": "server", "what": "is killed", "then": 8}, {"do": "server", "what": "starts"}],
           answers("/api/hello", "(window.asked = (window.asked ?? 0) + 1) > 1 ? Promise.reject(new TypeError('gone')) : null")),
+    Tooth("R4 any, as what was being changed is gone", "a page waits for the text of a memory that is gone",
+          [*MEMORIES, press(f"fold memory {HOSE_ID}"), press(f"edit {HOSE_ID}"), write(f"text memory {HOSE_ID}", "typedx1x"), outside("a memory is deleted", about=HOSE), go("#/objectives")],
+          ON_EACH_CHANGE % """const bar = document.getElementById("gone");
+  if ((window.isGone ||= document.getElementById("app")?.textContent.includes("This is gone")) && bar && !bar.textContent) { bar.hidden = false; bar.textContent = "Erudition was updated. This page reloads once your text is saved."; }"""),
     Tooth("R4 project/the bar", "a page doesn't reload once its text is saved", [*OBJECTIVE[:-1], {"do": "server", "what": "comes back in a new version"}, OBJECTIVE[-1]],
           """addEventListener("DOMContentLoaded", () => document.documentElement.setAttribute("aria-invalid", "true"))"""),
     Tooth("R4 the page/api/roadmap, as it is never answered", "a page waits for ever for an answer", [OPEN, {"do": "net", "tab": 0, "how": "never", "on": "/api/roadmap", "times": 1}, PROJECT[1]],

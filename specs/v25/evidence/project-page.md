@@ -29,7 +29,7 @@ What to know when drawing it:
 - **"62 entries in 28 days"** is the sum of `days`. `activity.total` counts all of the list, which goes back further. An entry with a day to come is in the list and in no bar.
 - **Without an entry in 28 days** `days` is 28 zeros: that is "without those too" of `prd.md` 1.
 - **An entry of a ticked objective** has the text with its day, as the note has it: Ticked “2026-12-30: look at it”.
-- **An objective in a thread** is found by its whole text in the thread's title, without the day at its start, which can have come after the thread began.
+- **An objective in a thread** is found by its whole text in the thread's title, without the day at its start, which can have come after the thread began. A text too short to be looked for alone is looked for with its day.
 - **What stands under a ticked objective** stays together where the ticked one's day puts it, with its `depth`, with nothing above it, and with `inset` for how far in it is drawn. So a tick moves no other row, also where the ticked one is still in the note at a later load.
 - **When the day ends** the document is old, and the tab that follows it hears of it at its next question: `day`, `next` and `days` are then of the new day.
 - **An old server** gives no `next`, `due`, `day` or `days`.
@@ -502,3 +502,21 @@ The critic passed the ticket and named what no check saw. On the final code, wit
 | size | 50.1 KB | 54.9 KB | 55.0 KB, 10 % more than before 08 |
 
 Run: the 21 page checks of the project, Home, a thread and Settings that open a cut text or look at the panel, 0 failed; `test_ui_static` and `test_walk_map`, 156 passed; `ruff check erudition tests scripts/walks`, nothing found.
+
+## The release
+
+On `release/0.30.0`, with 0.27.0 to 0.29.0 in it, on the Mac.
+
+**A fresh reviewer of the whole diff** said "ship with fixes". They broke twelve rules on purpose, and each had a check that went red. Their findings:
+
+- **An install's window lay over the end of a project's page, and nobody could scroll it free:** the rule of this ticket's `project.css` for the page's own padding outranked the one with which every view leaves room for the window (v25/03), which this branch hadn't seen. `check_the_end_of_a_project_can_be_read_beside_an_installs_window` holds it at 1380 and 700 px. Red before: Activity and Links ended at 900 px, under a window that begins at 609.
+- **A short objective with a day was "Next" though a thread works on it:** "2026-03-01: Buy flour" and a thread of that very name. Without its day the text is too short to be looked for in titles. With its day it is looked for too, up to the end of a word. `test_the_next_objective` has it, red before.
+- README said that everything under the panel is one line, and what Next is less exactly than the page does it. Both sentences are put right, and its pictures of Home, a thread and a project are new.
+
+**What ran after the cures, on the release's code:**
+
+| | |
+|---|---|
+| All page checks, in three parts | 758, 0 failed |
+| Screenshots of 0.29.0 and 0.30.0 side by side | A project's page is new, with its decisions, roadmap and inputs in it; everything else differs by the version number, or by what had loaded at that moment ("Syncing" and "Synced", "Show steps" under a failed install) |
+| The tests of the modules that changed | 1,017 passed; `ruff`, `mypy` for macOS and for Linux |

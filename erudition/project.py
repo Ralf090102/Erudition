@@ -219,9 +219,12 @@ class _Project:
         """Whether a thread of this project works on the objective: its title
         holds the objective's whole text, case and runs of spaces aside. The
         day at its start may be missing there, since it can have come after
-        the thread. Shorter objectives match too many titles to tell."""
-        wanted = _plain(_due(objective).get("shown") or objective)
-        return len(wanted) >= IN_THREAD_FROM and any(wanted in _plain(row["title"]) for row in self.threads())
+        the thread. Shorter texts match too many titles to tell, but for one
+        that stands there with its day and ends where a word does."""
+        shown = _due(objective).get("shown")
+        text, dated = _plain(shown or objective), re.compile(rf"{re.escape(_plain(objective))}(?!\w)") if shown else None
+        titles = [_plain(row["title"]) for row in self.threads()]
+        return any(len(text) >= IN_THREAD_FROM and text in title or dated and dated.search(title) for title in titles)
 
     def threads(self) -> list[dict[str, Any]]:
         """The listed threads (`/api/active`'s rows) whose project this is."""

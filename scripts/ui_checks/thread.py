@@ -12,7 +12,7 @@ from ui_check import *  # noqa: F403
 from ui_checks import views
 from ui_checks.home import no_text_over_text
 from ui_checks.machines import DESK, LAPTOP, goes_to, two
-from ui_checks.shell import ROOM, kilo, local, settled, with_room
+from ui_checks.shell import ROOM, kilo, local, settled, with_room, without_a_server
 from ui_checks.views import peek_of, peeks
 
 
@@ -659,7 +659,7 @@ def check_a_server_that_stops_mid_edit_loses_no_text(site: Callable[..., Site]) 
     page.get_by_text("Not saved: Erudition doesn't answer.").wait_for()
     assert page.get_by_label("New objective").input_value() == "Write this down"
     assert "comes back by itself." in page.locator("#gone").inner_text()
-    s.trouble[:] = [text for text in s.trouble if not re.search("ERR_(CONNECTION|EMPTY)_", text)]
+    without_a_server(s)
 
 
 def check_a_reword_never_lands_on_another_objective(site: Callable[..., Site]) -> None:
@@ -2893,8 +2893,9 @@ def check_the_names_at_the_jumps(site: Callable[..., Site], shots: Path) -> None
             wanted, own = {}, {}
             for step in sorted(made["steps"], key=lambda one: -one["growth"])[:3]:
                 item = step["items"][-1]
-                name = item["target"].rpartition("/")[2]
-                said = f"{name if len(name) <= 28 else name[:15] + '\u2026' + name[-12:]} +{kilo(item['tokens']) if item['tokens'] >= 1000 else item['tokens']}"
+                name, size = item["target"].rpartition("/")[2], item["tokens"]
+                short = name if len(name) <= 28 else f"{name[:15]}\u2026{name[-12:]}"
+                said = f"{short} +{kilo(size) if size >= 1000 else size}"
                 wanted[said] = name
                 own.setdefault(said, []).append(f"{local(step['at'])} \u00b7 {kilo(step['tokens'])}")
             names = drawn["names"]
@@ -2969,12 +2970,13 @@ def check_the_right_column_stays_in_sight(site: Callable[..., Site], shots: Path
     page.locator("#gone").wait_for(timeout=12_000)
     stands("with the bar of a lost server")
     page.screenshot(path=shots / "column-under-the-bar.png")
-    s.trouble[:] = [text for text in s.trouble if not re.search("ERR_(CONNECTION|EMPTY)_", text)]
+    without_a_server(s)
 
 
 def check_the_right_column_ends_above_an_installs_window(site: Callable[..., Site], shots: Path) -> None:
     """v25/03 and 07 together: the window in the lower right corner stands over
-    the column, whose last row can still be reached above it."""
+    the column, whose last row can still be reached above it. Where it stands
+    clear of the column, that keeps its height."""
     here = views.Installed(site(shop, page_world), views.by_steps)
     page = here.s.beside(SHOP)
     with_room(page, 1380)
@@ -2993,6 +2995,17 @@ def check_the_right_column_ends_above_an_installs_window(site: Callable[..., Sit
         now, top = scrolled(page, to, END), page.locator("#steps").bounding_box()["y"]
         assert now["scrolls"] and now["last"]["bottom"] <= top, (to, now["last"], top)
     page.screenshot(path=shots / "column-above-the-window.png")
+
+    def height() -> float:
+        return page.locator(".beside").bounding_box()["height"]
+
+    page.set_viewport_size({"width": 2560, "height": 800})
+    clear, column = page.locator("#steps").bounding_box(), scrolled(page, 6_000, END)
+    assert column["beside"]["right"] < clear["x"] and column["last"]["bottom"] <= 800, (column, clear)
+    tall = height()
+    page.locator("#steps").get_by_role("button", name="Hide").click()
+    page.locator("#steps").wait_for(state="hidden")
+    assert abs(height() - tall) < 1 and tall > 700, f"a window that stands clear of the column takes {height() - tall} px of its height"
 
 
 def check_the_right_column_begins_under_another_machines_strip(site: Callable[..., Site]) -> None:

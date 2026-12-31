@@ -16,7 +16,7 @@ from itertools import pairwise
 from ui_check import *  # noqa: F403
 from ui_checks.home import baking, folds, group, is_unfolded
 from ui_checks.shell import ALL_VIEWS, from_the_top, labels_of, reloads_once, settled, waits_as_another_version, with_room, without_a_server
-from ui_checks.views import peek_of, peeks, read_on, unaware
+from ui_checks.views import Installed, by_steps, peek_of, peeks, pressed, read_on, unaware
 
 PROJECT = f"#/project/{BAKERY}"
 GARDEN_NOTE, KILN = "01-Projects/Garden/Garden.md", "01-Projects/Kiln/Kiln.md"
@@ -2774,3 +2774,21 @@ def check_a_server_that_went_back_leaves_the_text_in_the_panel(site: Callable[..
     write_objectives(s.vault, "- [ ] Order flour", "- [ ] Order flour\n- [ ] Order sugar")
     exactly(page, "Order sugar").wait_for(timeout=2 * WITHIN)
     assert card.get_by_label("Outcome").input_value() == "Ten cakes" and page.locator(".day-bars").count() == 0
+
+
+def check_the_end_of_a_project_can_be_read_beside_an_installs_window(site: Callable[..., Site]) -> None:
+    """Whatever the view ends with, also in one column, where that is the graph of its links."""
+    here = Installed(site(shop, page_world), by_steps)
+    page = here.tab("#/")
+    pressed(page)
+    page.locator("#steps").wait_for()
+    go(page, f"#/project/{BAKERY}")
+    page.locator("#app .links svg").wait_for()
+    for width in (1380, 700):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(150)
+        page.evaluate("scrollTo(0, 1e6)")
+        page.wait_for_timeout(150)
+        ends, top = page.evaluate("""() => [[...document.querySelectorAll("#app .project-grid > *")].map(el => [el.className, el.getBoundingClientRect().bottom]),
+            document.getElementById("steps").getBoundingClientRect().top]""")
+        assert ends and top < 700 and all(bottom <= top for _, bottom in ends), (width, ends, top)
