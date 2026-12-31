@@ -9,7 +9,7 @@ import pytest
 from erudition import pending, state
 from erudition.interface import load_interface
 from erudition.dailynote import find_heading, insert_pending
-from erudition.logline import Draft, append_log_line, read_log_lines, upsert_log_line
+from erudition.logline import Draft, append_log_line, existing_line, read_log_lines, upsert_log_line
 from erudition.manifest import Manifest, load_manifest
 
 INTERFACE = """[folders]
@@ -315,6 +315,7 @@ def test_the_next_draft_goes_under_the_heading_that_an_approved_one_left(vault, 
 
 EARLY, STUCK = "- [[Alpha]] early (manual)", "- [[Alpha]] stuck (manual)"
 COMMITS = "- [[Alpha]] 3 commits → latest: Add x (auto:git) ^git-20261205-alpha"
+FEWER = "- [[Alpha]] 2 commits → latest: Add w (auto:git) ^git-20261205-alpha"
 NEXT = "- [[Alpha]] next (manual)"
 D1, D2 = "- [[Alpha]] one (auto:session@win) ^d1", "- [[Alpha]] two (auto:session@win) ^d2"
 D1_EDITED = "- [[Alpha]] one, edited (auto:session@win) ^d1"
@@ -324,6 +325,10 @@ MIXED_UP = [
     pytest.param([EARLY], [[D1], [STUCK, D2, "a note by hand"]], [EARLY, STUCK], [D1, D2, "a note by hand"], id="two-pending-headings"),
     pytest.param([EARLY], [[D1], []], [EARLY], [D1], id="an-empty-second-heading"),
     pytest.param(["-"], [[STUCK, D1]], [STUCK], [D1], id="only-a-placeholder-in-the-log"),
+    pytest.param([EARLY], [[STUCK, "  - its detail", D1]], [EARLY, STUCK, "  - its detail"], [D1], id="a-log-line-with-one-below-it"),
+    pytest.param([EARLY, FEWER, D2], [[COMMITS, D1]], [EARLY, COMMITS, D2], [D1], id="more-commits-under-pending"),
+    pytest.param([EARLY, COMMITS], [[FEWER, D1]], [EARLY, COMMITS], [D1], id="fewer-commits-under-pending"),
+    pytest.param([EARLY], [[FEWER, D1, COMMITS]], [EARLY, COMMITS], [D1], id="two-commit-lines-under-pending"),
 ]
 
 
@@ -336,7 +341,7 @@ def test_what_a_merge_mixed_up_is_read_in_its_place_and_put_there_by_the_next_wr
     path = _write(vault, DAILY, _day(log, sections))
     drafts = [line for line in waiting if "^" in line]
 
-    assert [entry.line for entry in read_log_lines(vault, interface, None, 0, "oldest", TODAY)] == logged
+    assert [entry.line for entry in read_log_lines(vault, interface, None, 0, "oldest", TODAY)] == [line.strip() for line in logged]
     assert [item.line for item in pending.list_pending(vault, interface, today=TODAY)[0]] == drafts
     assert daily(vault) == _day(log, sections)
 
@@ -352,11 +357,42 @@ def test_what_a_merge_mixed_up_is_read_in_its_place_and_put_there_by_the_next_wr
     assert daily(vault) == _day(logged, [[line for line in waiting if line not in drafts]])
 
 
-def test_the_pending_heading_in_another_section_is_only_text(vault, interface):
+@pytest.mark.parametrize(("sections", "logged", "left"), [([[STUCK, D1]], [EARLY, STUCK], [[D1]]), ([], [EARLY], [])])
+def test_the_pending_heading_in_an_example_is_only_text(vault, interface, sections, logged, left):
     example = "```\n## Log (pending)\n- [[Alpha]] an example (manual)\n```\n"
-    _write(vault, DAILY, _day([EARLY], [[STUCK, D1]]) + example)
+    _write(vault, DAILY, _day([EARLY], sections) + example)
     append_log_line(vault, interface, "Alpha", "next", date=DAY)
-    assert daily(vault) == _day([EARLY, STUCK, NEXT], [[D1]]) + example
+    assert daily(vault) == _day([*logged, NEXT], left) + example
+
+
+@pytest.mark.parametrize(("log", "waits"), [
+    ([EARLY], ["- [[Alpha]] a summary that lost its id (auto:session@win)"]),
+    ([EARLY], ["- [[Alpha]] ask why they pay late (soon)"]),
+    ([EARLY], [D1, "  - [[Alpha]] see also (manual)"]),
+    ([EARLY], ["```", STUCK, "```"]),
+    ([EARLY], [STUCK, "  ```", "  its code", "  ```"]),
+    ([EARLY, D1_EDITED], [D1, "  - what a person added"]),
+])
+def test_what_no_merge_put_under_the_pending_heading_stays_there(vault, interface, log, waits):
+    """A line that no writer of the Log wrote, one below another line or in a
+    code block, and a draft that somebody added to."""
+    _write(vault, DAILY, _day(log, [waits]))
+    assert [entry.line for entry in read_log_lines(vault, interface, None, 0, "oldest", TODAY)] == log
+    append_log_line(vault, interface, "Alpha", "next", date=DAY)
+    assert daily(vault) == _day([*log, NEXT], [waits])
+
+
+def test_an_indented_pending_heading_is_one_too(vault, interface):
+    text = _day([EARLY], [[D1]]).replace("## Log (p", " ## Log (p")
+    for merged in (text, text.replace(D1, f"{STUCK}\n ## Log (pending)\n{D1}")):
+        _write(vault, DAILY, merged)
+        append_log_line(vault, interface, "Alpha", "next", date=DAY)
+        assert daily(vault) == text.replace(EARLY, "\n".join([EARLY, *([STUCK] if STUCK in merged else []), NEXT]))
+
+
+def test_the_digest_finds_the_higher_count_under_the_pending_heading(vault, interface):
+    _write(vault, DAILY, _day([EARLY, FEWER], [[COMMITS]]))
+    assert existing_line(vault, interface, DAY, "git-20261205-alpha") == COMMITS
 
 
 def test_a_commit_line_under_the_pending_heading_is_updated_in_the_log(vault, interface):

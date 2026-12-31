@@ -122,7 +122,7 @@ def add_pending(vault: Path, interface: Interface, draft: Draft) -> LogResult:
             text, newline = dailynote.read(target)
         else:
             text, newline = logline._from_template(Path(vault), interface, day, target.stem), "\n"
-        lines = logline.put_right(text).split("\n")
+        lines = logline.put_right(text, interface).split("\n")
         copies = _copies(lines, draft.id) if draft.id else []
         if copies:
             at, *extra = copies
@@ -158,7 +158,7 @@ def list_pending(
         except (OSError, UnicodeDecodeError) as exc:
             errors.append(f"⚠️ {rel}: {exc}")
             continue
-        lines = logline.put_right(text).split("\n")
+        lines = logline.put_right(text, interface).split("\n")
         start, end = dailynote.section(lines, PENDING) or (0, 0)
         drafts: dict[str, Pending] = {}
         for line in lines[start + 1 : end]:
@@ -173,7 +173,7 @@ def pending_id(line: str) -> str | None:
     """The `^id` of a line in `## Log (pending)`, or None for a line that
     `list_pending` and `resolve_pending` can't see (lint L14 flags those)."""
     parsed = logline.parse_line(line.strip())
-    return parsed.id if parsed and logline.is_draft(parsed) else None
+    return parsed.id or None if parsed else None
 
 
 def scope_lines(lines: list[Pending], view: AccountView, projects_root: str = "01-Projects") -> list[Pending]:
@@ -381,7 +381,7 @@ def resolve_pending(
                 report.failed |= {i: f"{rel} can't be read ({exc.__class__.__name__})"
                                   for i in wanted if i in by_id and by_id[i].path == rel}
                 continue
-            lines = logline.put_right(text).split("\n")
+            lines = logline.put_right(text, interface).split("\n")
             resolved: list[tuple[str, str, str | None]] = []
             for id in [i for i in wanted if i in by_id and by_id[i].path == rel]:
                 copies = _copies(lines, id)

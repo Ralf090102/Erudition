@@ -183,15 +183,17 @@ def test_a_json_file_with_a_byte_order_mark_is_read(tmp_path):
 def test_a_daily_whose_pending_lines_were_all_purged_still_ends_in_a_line_break(tmp_path):
     """Nor does it get one that it hadn't."""
     world = access_world.build(tmp_path)
-    ends, plain = (world.vault / f"Daily/2026-01-0{day}.md" for day in (5, 6))
+    ends, plain, merged = (world.vault / f"Daily/2026-01-0{day}.md" for day in (5, 6, 7))
     text = "## Log\n- [[Fitness]] swam (manual)\n\n## Log (pending)\n- [[Amber]] draft (auto:session, tundra)"
     ends.write_text(text + "\n", encoding="utf-8")
     plain.write_text(text, encoding="utf-8")
+    merged.write_text(text + "\n\n## Log (pending)\n- [[Amber]] stuck (manual, tundra)\n", encoding="utf-8")
     for args in (("approve",), ("purge", "tundra", "--apply")):
         done = access_world.cli(world, "access", *args, "--yes")
         assert done.returncode == 0, done.stdout + done.stderr
     assert ends.read_text(encoding="utf-8") == "## Log\n- [[Fitness]] swam (manual)\n\n## Log (pending)\n"
     assert plain.read_text(encoding="utf-8") == "## Log\n- [[Fitness]] swam (manual)\n\n## Log (pending)"
+    assert merged.read_text(encoding="utf-8") == ends.read_text(encoding="utf-8")
 
 
 def test_dailynote_read_retries_while_a_rename_is_in_flight(tmp_path, monkeypatch):

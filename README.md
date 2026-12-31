@@ -717,7 +717,7 @@ Run by a work account, or with `--scope acme` by you, it lints as that account: 
 | L11 | the threads file over 5 lines | warn |
 | L12 | `### Now` with more than 5 open items | warn |
 | L13 | a project folder without `<P>.md` | warn |
-| L14 | a `## Log (pending)` line without a draft's `^id`, which `list_pending` can't see | warn |
+| L14 | a `## Log (pending)` line without a `^id`, which `list_pending` can't see | warn |
 | L15 | a `touched_by` entry or a Log tag that names an account the manifest doesn't declare | error |
 | L16 | [declared inputs](#declared-inputs): a line that isn't `always:` or `when <words>:`, a word that can't match, a path or heading that isn't there, more than 8 lines | warn |
 | L17 | a client's name in a note, in its text or its file name, in exempt folders too | error |
@@ -780,7 +780,7 @@ deny_terms = ["ClientCo"]          # words a written line may never contain (cli
 
 Setting `summarizer` replaces the whole command, flags included (its program is a name on the `PATH` or a full path), so a vault that wants the summariser's old environment sets it without `--safe-mode --tools=`. The default prompt and flags were chosen by a private eval of the summariser's drafts. With automation on, `erudition doctor` checks the summarizer against the installed `claude --help`: it fails when the CLI lacks an option the default passes (`--model`, `--no-session-persistence`, `--safe-mode`, `--tools`), because every draft would then fall back to its title, and warns for any other option the help doesn't list (the CLI hides some real ones).
 
-The note interface must allow the sources (`[log] sources = [..., "auto:session@*", "auto:git"]`) and can list `"Log (pending)"` in the daily type's `optional_sections`. Each host section needs `projects_root`.
+The note interface must allow the sources (`[log] sources = [..., "auto:session@*", "auto:git"]`). Lint knows the section `## Log (pending)` of a Daily by itself. Each host section needs `projects_root`.
 
 **When it runs:** the `session-end` hook digests the session that just ended, then runs the backfill; the vault's `session-start` runs the backfill too and adds a line when drafts are waiting or yesterday's Log is empty. The backfill covers every transcript changed since the last run, which catches sessions whose terminal was killed before `SessionEnd` fired. Everything runs detached, logging to `.erudition/digest.log`. By hand:
 

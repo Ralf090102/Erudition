@@ -580,7 +580,7 @@ def purge(vault: Path, account: str, apply: bool = False, yes: bool = False, ask
     lines: dict[str, list[str]] = {}
     untagged = 0
     for day, rel in logline._dailies(vault, interface, None, dt.date.today()):
-        rows = dailynote.read((vault / rel))[0].split("\n")
+        rows = logline.put_right(dailynote.read(vault / rel)[0], interface).split("\n")
         for name in ("Log", dailynote.PENDING):
             span = dailynote.section(rows, name)
             if span is None:
@@ -616,7 +616,7 @@ def purge(vault: Path, account: str, apply: bool = False, yes: bool = False, ask
         for rel in lines:
             target = vault / rel
             text, newline = dailynote.read(target)
-            rows = text.split("\n")
+            rows = logline.put_right(text, interface).split("\n")
             tagged = {i for name in ("Log", dailynote.PENDING) if (span := dailynote.section(rows, name))
                       for i in range(span[0] + 1, span[1]) if _tagged(rows[i], account)}
             kept = [row for i, row in enumerate(rows) if i not in tagged]

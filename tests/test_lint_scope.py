@@ -266,7 +266,7 @@ info 01-Projects/Acme/Acme.md: L7 link [[Diary]] can't be checked from this acco
 info 01-Projects/Acme/Acme.md: L7 link [[Nowhere]] can't be checked from this account
 error 01-Projects/Acme/Plan.md: L6 shares its name with 01-Projects/Acme/more/Plan.md
 error 01-Projects/Acme/more/Plan.md: L6 shares its name with 01-Projects/Acme/Plan.md
-warn 01-Projects/Acme/week.md: L14 pending line list_pending can't see (no draft's ^id): - [[Plan]] drafted (manual)
+warn 01-Projects/Acme/week.md: L14 pending line list_pending can't see (no ^id): - [[Plan]] drafted (manual)
 error 01-Projects/Acme/week.md: L15 Log tag names 'personal', an account the manifest doesn't declare: - [[Plan]] said at home (manual, personal)
 error 01-Projects/Acme/week.md: L15 Log tag names 'skills', an account the manifest doesn't declare: - [[Plan]] learnt (manual, skills)
 warn 01-Projects/Acme/week.md: L4 Log line doesn't start with '- [[': - plain (manual)
