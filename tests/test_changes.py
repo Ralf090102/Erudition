@@ -28,7 +28,8 @@ import pytest
 import pace
 import page_world
 import ui_world
-from erudition import accesspage, changes, dailynote, door, home, lint, memories, memoryuse, syncing, themes, threadgroups, threadpage, ui
+import update_world
+from erudition import accesspage, changes, dailynote, door, home, lint, memories, memoryuse, syncing, themes, threadgroups, threadpage, ui, updates, versions
 from erudition.access import personal_config_dir
 from erudition.manifest import load_manifest
 from test_page_data import ASKED, Page, append, plant_threads
@@ -42,9 +43,15 @@ ACCOUNTS = ("personal", "acme")
 @pytest.fixture
 def vault(tmp_path, monkeypatch) -> Path:
     """`page_world`'s vault, whose Garden note names its repo, so that the
-    personal thread works on that project as acme's works on the Bakery."""
+    personal thread works on that project as acme's works on the Bakery. It is
+    on a machine whose last install is done, with something left to do, and
+    no page looks for a newer version."""
     vault = page_world.build(tmp_path, monkeypatch)
     replaced(vault / GARDEN, "type: project\n", "type: project\nrepo: Garden\n")
+    machine = update_world.Machine(tmp_path, vault)
+    monkeypatch.setattr(sys, "prefix", str(machine.prefix))
+    monkeypatch.setattr(updates.DailyLook, "wanted", lambda self: None)
+    machine.stepped(machine.says())
     return vault
 
 
@@ -124,14 +131,14 @@ class Tab(Page):
         path, body = {"home": ("/api/home?poll=1", None), "active": ("/api/active", {}), "thread": ("/api/thread", {"thread": about}),
                       "project": ("/api/project", {"path": about}), "settings": (f"/api/context-settings?thread={about}", None),
                       "note": ("/api/note", {"path": about}), "objectives": ("/api/objectives", {}), "memories": ("/api/memories", {}),
-                      "memory-tidy": ("/api/memory-tidy", {}), "look": ("/api/look", {})}[kind]
+                      "memory-tidy": ("/api/memory-tidy", {}), "look": ("/api/look", {}), "install": ("/api/install", None)}[kind]
         return self.get(path, body, follows=follows)
 
     def topics(self) -> list[str]:
         """One of each kind, with something in it for the tab's account."""
         thread, project = THREAD[self.account], PROJECT[self.account]
         return ["home", "active", f"thread:{thread}", f"project:{project}", f"settings:{thread}", f"note:{project}", "objectives",
-                "memories", "memory-tidy", "look"]
+                "memories", "memory-tidy", "look", "install"]
 
 
 @pytest.fixture
@@ -227,6 +234,25 @@ def result(vault: Path, account: str) -> None:
     ui_world.doctor_result(vault, [ui_world.check("skills", "ok", "linked")], hours_ago=0, account=account)
 
 
+def installed(vault: Path, done: list[dict] | None = None, by: str | None = None) -> update_world.Machine:
+    """The machine that the vault is on, once its last install has these
+    steps `done` and that version's doctor has looked at the personal account."""
+    machine = update_world.Machine(vault.parent, vault)
+    if done:
+        state = machine.versions.state()
+        assert state is not None
+        machine.stepped(state, done)
+    if by:
+        ui_world.doctor_result(vault, [ui_world.check("notes", "fail", "missing Projects")], account="personal", by=by)
+    return machine
+
+
+def failed(vault: Path) -> None:
+    machine = installed(vault)
+    machine.pins(update_world.NEXT)
+    machine.stepped(machine.says(result="failed", was=update_world.NOW, to=update_world.NEXT, check="server"), done=3)
+
+
 def deleted(vault: Path, title: str = "Deploying the shop") -> None:
     """A memory: this one is acme's, which the personal account sees as well."""
     found = memories.Memories(ui_world.config(), threadpage.config_dirs(vault))
@@ -272,6 +298,10 @@ MOVES = {
     "a theme of the vault": (lambda v: ui_world.write(v, f"{themes.FOLDER}/Oven.json", '{"accent": "#b34700"}'), "look", ""),
     "a page that moves less": (lambda v: threadpage.save_settings(v, "personal", {"motion": "reduced"}), "home look", ""),
     "what is new marked as seen": (marked, "home memories", ""),
+    "a step of an install": (lambda v: installed(v, done=[{"key": "published", "seconds": 1}]), "install", "install"),
+    "an install that failed": (failed, "home install", "home install"),
+    "a newer version pinned": (lambda v: installed(v).pins(update_world.NEXT), "home", "home"),
+    "doctor's result by the version in use": (lambda v: installed(v, by=update_world.NOW), "home install", "home"),
 }
 """Each change, and by hand which of a tab's topics it moves: of the personal
 tab, which shows the Garden's thread, project and note, and of acme's, which
@@ -436,11 +466,14 @@ def unnamed(page: Tab, topic: str, vault: Path) -> list[tuple[str, str]]:
     """What the first build of `topic` reads and lists, and may change
     without the next question building it again. The search index, which says
     what links to a note, goes through every note of the vault to bring
-    itself up to date; one that lies in a dot folder is said to link nowhere."""
+    itself up to date; one that lies in a dot folder is said to link nowhere.
+    A version's folder is never changed: it is there as a whole or not."""
     server = page.server
     view = server.view_of(page.account)
     look = server.documents.look()
     found = opened(lambda: server.ask(topic, view, look), vault.parent)
+    in_use = updates.this_install().home
+    found = {(how, path) for how, path in found if in_use and not path.is_relative_to(versions.Versions(in_use).folder(update_world.NOW))}
     if topic.startswith("note:"):
         found = {(how, path) for how, path in found if how == "read" and path.suffix != ".md"
                  or not any(part.startswith(".") for part in path.relative_to(vault.parent).parts)}
@@ -463,7 +496,8 @@ def unnamed(page: Tab, topic: str, vault: Path) -> list[tuple[str, str]]:
 
 
 BUILDERS = {"home": "_home", "active": "_active", "thread": "_thread", "project": "_project", "settings": "_thread_settings", "note": "_note",
-            "objectives": "_objectives", "memories": "_memories_listed", "memory-tidy": "_to_tidy", "look": "_look"}
+            "objectives": "_objectives", "memories": "_memories_listed", "memory-tidy": "_to_tidy", "look": "_look",
+            "install": "_install"}
 """What builds each kind of topic, in the order of `Tab.topics`."""
 TOPICS = {kind: at for at, kind in enumerate(BUILDERS)}
 
@@ -943,6 +977,7 @@ def test_a_load_that_follows_a_question_finds_the_world_as_the_question_did(vaul
         replaced(vault / PROJECT[account], "## Objectives\n", f"## Objectives\n- [ ] Written after question {n}\n")
         ui_world.write(home_folder, f"projects/-code-new/memory/after-{n}.md", f"# Bread {n}\n\n{BREAD}\n")
         threadpage.save_settings(vault, account, {"idle_hours": n + 1})
+        installed(vault, done=[{"key": "published", "seconds": n}])
         assert (page.load(topic, follows=True)[1], page.server.documents.built) == (told, built), topic
         now = page.load(topic)[1]
         assert now != told and page.load(topic, follows=True)[1] == now, topic
@@ -1181,6 +1216,7 @@ def lived_in(vault) -> Path:
     recipe(".claude-acme/projects/-code-shop")
     deleted(vault, "Recipe")
     synced(vault)
+    installed(vault, by=update_world.NOW).pins(update_world.NOW)
     for path in vault.parent.rglob("*"):
         if path.is_file() and ".git" not in path.parts and time.time() - path.stat().st_mtime < 60:
             os.utime(path, (time.time() - 60,) * 2)

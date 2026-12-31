@@ -251,6 +251,16 @@ def test_l2_extras_after_the_last_required_and_optional_sections_are_fine(vault)
     assert _for(vault, "01-Projects/Beta/Beta.md") == []
 
 
+def test_l2_knows_the_pending_heading_that_erudition_writes_into_a_daily(vault):
+    _write(vault, "System/note-interface.toml", INTERFACE.replace("[types.daily]\n", '[types.daily]\nsections = ["Goals", "Log", "Notes"]\n'))
+    rel, text = "Daily/2026-12/2026-12-05.md", DAILY.format(lines="- [[Alpha]] ok (manual)")
+    _write(vault, rel, text.replace("## Notes", "## Log (pending)\n\n## Notes"))
+    assert _for(vault, rel, "L2") == []
+    _write(vault, rel, text.replace("## Notes", "## Log (pending)\n\n## Random\n\n## Notes"))
+    (finding,) = _for(vault, rel, "L2")
+    assert finding.message.endswith("unexpected section(s) before Notes: Random")
+
+
 def test_l2_ignores_headings_in_code_and_frontmatter(vault):
     text = _project("Beta").replace("## Links", "```\n## Fake\n```\n\n## Links")
     _write(vault, "01-Projects/Beta/Beta.md", text)

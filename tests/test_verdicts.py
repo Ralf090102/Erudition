@@ -92,7 +92,7 @@ def test_a_record_that_cant_be_written_leaves_the_resolve_done(vault, interface)
     report, _ = _one(vault, interface, approve=["aaaaaaaaaaaa"])
 
     assert report.approved == ["aaaaaaaaaaaa"]
-    assert "## Log (pending)" not in daily(vault)
+    assert pending.list_pending(vault, interface, today=TODAY) == ([], [])
     assert "⚠️ Verdict not recorded for aaaaaaaaaaaa" in report.message()
 
 

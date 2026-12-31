@@ -1,6 +1,6 @@
 {
   "places": [
-    {"name": "out", "is": "never", "what": "the page without its view: signed out, login ended, no access, or its server has stopped", "follows": true},
+    {"name": "out", "is": "never", "what": "the page without its view: signed out, login ended, no access, or its server doesn't answer", "follows": true},
     {"name": "unknown", "is": "#/nowhere.*", "at": "#/nowhere", "what": "an address that names nothing", "follows": false}
   ],
   "controls": [

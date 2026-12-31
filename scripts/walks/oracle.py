@@ -342,7 +342,7 @@ OF_OBJECTIVES = ("tick", "move", "reword", "add an objective")
 OF_A_DRAFT = re.compile(r"^“.*(?:”|more)(?: still waits?\. |: )|already handled elsewhere: “", re.IGNORECASE)
 """What the page says at the foot of a draft or an objective whose view was left, by some of its words."""
 UNREAD_DAILY = "Couldn't read a Daily note"
-STOPPED = re.compile(r"has stopped|doesn't answer")
+STOPPED = re.compile(r"hasn't come back|doesn't answer")
 """What the bar says once no server answers: this machine's, or that of the page's own."""
 UNAPPLIED = {"access back"}
 """What is there as long as ticks in "Who may do what" wait to be applied: the page waits for them as for a text."""
@@ -631,7 +631,6 @@ class Judge:
     """Tabs with trouble on their way to the server since they were loaded."""
     names_a_project: set[str] = field(default_factory=set)
     """The drafts whose new text begins with a project's name, which the server refuses."""
-    asked: set[str] = field(default_factory=set)
     """The drafts that somebody approved or discarded and didn't take back."""
     unread_at: float = float("-inf")
     locked_until: float = float("-inf")
@@ -639,7 +638,7 @@ class Judge:
     harmed_at: float = 0
     """When the disk was compared last."""
     stopped: dict[int, float] = field(default_factory=dict)
-    """When each tab said last that its server has stopped."""
+    """When each tab said last that its server doesn't answer."""
     sessions: dict[str, tuple[str, str]] = field(default_factory=dict)
     """Each thread's transcript, and when it was written last."""
     bound: dict[str, str] = field(default_factory=lambda: dict(world.THREADS))
@@ -1097,7 +1096,6 @@ class Judge:
         shown, account, before = self._shown(tab), self.tabs[tab].account, self.before  # type: ignore[union-attr]
         for id in ids:
             self._may_go(tab, draft_line(self.before, id))
-            self.asked.add(id)
             was = draft_stands(self.before, id)
             typed = [self.value(tab, f"{part} draft {id}").replace("→", "->") for part in ("what", "outcome")] if verb == "approve" else []
             if any(part.lstrip().startswith("[[") for part in typed):
@@ -1121,7 +1119,7 @@ class Judge:
                 now = draft_stands(self.disk(), id)
                 return None if now == was else f"the draft stands {now[0]} times in the Log and {now[1]} times among what waits"
 
-            self._claim(tab, verb, id, "(Approved|Discarded)( \\d+ drafts)?\\.", holds, undone, toast=ids[0], row=f"draft {id}", rights=ledger.drafts(tab, verb, id, before, self.asked))
+            self._claim(tab, verb, id, "(Approved|Discarded)( \\d+ drafts)?\\.", holds, undone, toast=ids[0], row=f"draft {id}", rights=ledger.drafts(tab, verb, id, before))
             self.claims[-1].amid = ", as its draft was gone already" if was[1] == 0 else ""
             self.claims[-1].lines = self.drafts.setdefault(id, set())
 
@@ -1823,7 +1821,6 @@ class Judge:
                 continue  # a second line for the inbox sends the first, whose Undo goes with that
             self.claims.remove(claim)
             if claim.toast:  # it is taken back before it was sent
-                self.asked.discard(claim.about)
                 self.ledger.end(lambda right, own=claim.rights: right not in own)
             if claim.is_held:
                 self._claim(tab, f"undo {claim.verb}", claim.about, r"$^", lambda: None, claim.undone)

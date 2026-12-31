@@ -24,7 +24,6 @@ import argparse
 import datetime as dt
 import json
 import os
-import re
 import sys
 import time
 from contextlib import contextmanager, suppress
@@ -307,11 +306,6 @@ def scope_session_filter(project: str, scope: AccountView | None, projects_root:
     return scope.project_named(project, projects_root) is not None
 
 
-def _leading_count(line: str | None) -> int | None:
-    m = re.match(r"^- \[\[[^\]]+\]\] (\d+) commits?\b", line or "")
-    return int(m.group(1)) if m else None
-
-
 def digest_git(ctx: Context, since: dt.datetime, report: Report, owed: Owed) -> None:
     """Commit lines for the window, and from before it those that are owed or
     whose commits were owed and are found now: any other older line may have
@@ -360,8 +354,8 @@ def _put_commits(ctx: Context, draft: Draft, report: Report) -> None:
     """One commit line into its Daily. A line that is there with a higher
     count is kept (two machines, or the pre-v9 count)."""
     existing = logline.existing_line(ctx.vault, ctx.interface, draft.date, draft.id)
-    have = _leading_count(existing)
-    drafted = _leading_count(draft.line())
+    have = logline.commit_count(existing)
+    drafted = logline.commit_count(draft.line())
     if have is not None and drafted is not None and have > drafted:
         report.git_kept += 1
         return

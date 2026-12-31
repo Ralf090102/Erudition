@@ -30,7 +30,7 @@ def check_a_stopped_server_is_said(site: Callable[..., Site], shots: Path) -> No
     without_a_server(s)
 
 
-STOPPED = re.compile(r"^Erudition has stopped\. This page is from 09:\d\d and comes back by itself\.$")
+STOPPED = re.compile(r"^Erudition doesn't answer\. This page is from 09:\d\d and comes back by itself\.$")
 OTHER = "Another program uses Erudition's address. Ask the agent in this thread to open Erudition again."
 UPDATED = "Erudition was updated. This page reloads once your text is saved."
 SOWING = "44444444-2222-4333-8444-555555555555"
@@ -95,7 +95,7 @@ def check_a_hidden_tab_asks_for_its_server_less_often(site: Callable[..., Site])
     asked: list[str] = []
     page.on("request", lambda request: asked.append(request.url.removeprefix(s.origin)))
     come_back(page)
-    bar(page, "Erudition has stopped.").wait_for(timeout=2_000)
+    bar(page, "Erudition doesn't answer.").wait_for(timeout=2_000)
 
     def be(state: str) -> None:
         page.evaluate("""state => { for (const [name, value] of [['visibilityState', state], ['hidden', state === 'hidden']])
@@ -324,7 +324,7 @@ def check_a_program_that_hangs_up_finds_a_key_that_opens_nothing(site: Callable[
     s.kill()
     theirs = StandIn(port, hangs_up=True)
     s.start()
-    bar(page, "Erudition has stopped.").wait_for(timeout=7_000)
+    bar(page, "Erudition doesn't answer.").wait_for(timeout=7_000)
     page.reload()
     page.locator("#theirs").wait_for()
     assert page.evaluate("sessionStorage.getItem('key')") == key and not theirs.got_a_key()
@@ -433,14 +433,15 @@ def pressed_install(page: Page) -> None:
 
 
 def check_a_server_that_an_install_takes_away_has_not_stopped(site: Callable[..., Site], shots: Path) -> None:
-    """The tab that saw the install begin says so in the bar, as calmly as it
-    says that a new version waits, and on Home for as long as it runs. A
-    server that doesn't come back has stopped, though an install took it."""
+    """The tab that saw the install begin and hid its window says so in the
+    bar, as calmly as it says that a new version waits, and on Home for as long as it runs. A
+    server that doesn't come back is told of apart, in the bar and in the line."""
     here = Installed(site(shop, page_world), ready)
     s, page = here.s, here.tab("#/")
     says = page.locator("#needs .installing")
     pressed_install(page)
-    toast(page, INSTALLING).wait_for(state="detached", timeout=20_000)
+    page.locator("#steps").get_by_role("button", name="Hide").click()
+    says.wait_for()
     assert says.inner_text() == INSTALLING and page.locator("#needs").get_by_text("ready to install").count() == 0
     shots_at(page, shots, "installing-home")
     go(page, "#/waiting")
@@ -455,13 +456,44 @@ def check_a_server_that_an_install_takes_away_has_not_stopped(site: Callable[...
     page.locator("#capture-text").fill("Buy string")
     page.locator("#capture-text").press("Enter")
     toast(page, "Not added to the inbox: Erudition is being updated.").wait_for(timeout=12_000)
-    assert page.get_by_text("Erudition has stopped").count() == 0
+    assert page.get_by_text("doesn't answer").count() == 0
 
     s.context.clock.run_for(95_000)
-    bar(page, "Erudition has stopped. This page is from").wait_for(timeout=7_000)
+    late = f"Erudition hasn't come back since the install of {NEXT} began. Run `erudition ui` again."
+    bar(page, late).wait_for(timeout=7_000)
+    page.locator("#app .installing").get_by_text(late).wait_for()
     assert "calm" not in (page.locator("#gone").get_attribute("class") or "")
     here.comes_back(NOW)
     page.locator("#gone").wait_for(state="hidden", timeout=7_000)
+    without_a_server(s)
+
+
+def check_a_tab_whose_server_an_install_took_away_asks_each_second(site: Callable[..., Site]) -> None:
+    """The server is away for a second or two then. After the 90 seconds, and
+    while the tab is hidden, it asks as seldom as any other."""
+    here = Installed(site(shop, page_world), ready)
+    s, page, asked = here.s, here.tab("#/"), list[str]()
+    pressed_install(page)
+    page.locator("#steps").get_by_role("button", name="Hide").wait_for()
+    s.kill()
+    page.on("request", lambda request: asked.append(request.url.removeprefix(s.origin)))
+    come_back(page)
+    page.locator("#steps").get_by_text("This page comes back by itself.").wait_for()
+
+    def asks_in(seconds: int) -> int:
+        asked.clear()
+        for _ in range(seconds):
+            s.context.clock.run_for(1_000)
+            page.wait_for_timeout(60)
+        return asked.count("/api/hello")
+
+    assert 18 <= asks_in(20) <= 22
+    page.evaluate(SEE, False)
+    assert asks_in(30) <= 2, "a hidden tab asks each second"
+    page.evaluate(SEE, True)
+    s.context.clock.run_for(60_000)
+    bar(page, f"Erudition hasn't come back since the install of {NEXT} began. Run `erudition ui` again.").wait_for()
+    assert 3 <= asks_in(20) <= 5, "it asks each second for good"
     without_a_server(s)
 
 
@@ -471,7 +503,7 @@ def check_no_answer_to_the_install_button_is_said_until_the_server_is_back(site:
     page.get_by_role("button", name="Install", exact=True).click()
     here.s.kill()
     page.get_by_role("button", name=f"Install {NEXT}", exact=True).click()
-    said = page.locator("#app .update").get_by_text("Erudition has stopped.")
+    said = page.locator("#app .update").get_by_text("Erudition doesn't answer.")
     said.wait_for()
     here.comes_back(NOW)
     page.locator("#gone").wait_for(state="hidden", timeout=7_000)
@@ -4025,7 +4057,7 @@ def check_the_browser_asks_before_something_is_lost_and_not_else(site: Callable[
     toast(page, "Discarded.").get_by_role("button", name="Undo").click()
     page.route("**/api/**", lambda route: route.abort())
     come_back(page)
-    page.locator("#gone").get_by_text("Erudition has stopped.").wait_for()
+    page.locator("#gone").get_by_text("Erudition doesn't answer.").wait_for()
     draft(s, "Planned").get_by_role("button", name="Discard").click()
     assert is_asked_as_it_goes(s, page), "the page knows that nobody answers"
     toast(page, "Discarded.").get_by_role("button", name="Undo").click()
