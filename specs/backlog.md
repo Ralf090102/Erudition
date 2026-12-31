@@ -56,6 +56,10 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 - A T3 Code that is gone for good, or too old to know of groups, is asked for as many lists as a good one, up to 136 an hour at about a second of processor time each. Cure: ask less often once a silence has lasted ten minutes, until the first answer.
 - Groups can be gone for a moment when a tab comes back after more than ten minutes, if the last list asked for before it was hidden is one that is never given. Cure: count a silence only while lists are asked for.
 
+## The page, wishes
+
+- **An install shows how far it is** (the owner, 2026-12-31, after installing 0.26.2 on both machines): a window with the steps of the install. Today the page says "Installing 0.26.2. This page comes back by itself.", then nothing until the new version's page says that it is in use. The window has to outlive the server, which is replaced halfway: the tab keeps the steps while none answers, and the new version's page goes on with them. The run tells its steps nowhere yet but in its log (`.erudition/upgrade.log`), so it needs a place for them that both versions read; a failed step stays on the screen with its reason.
+
 ## The page, by the walker
 
 Each has its path in `scripts/walks/paths/open/`, and why it waits stands in v22's `09-walks/cures.md`.
