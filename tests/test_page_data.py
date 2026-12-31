@@ -1053,7 +1053,7 @@ def test_a_memory_created_on_a_day_alone_is_seen_once_marked(vault, saved_after)
 
 def test_a_day_alone_ends_in_the_servers_own_zone(vault):
     """West of UTC, a memory saved in the evening with `created:` that day,
-    after Mark seen was pressed earlier that evening, is still new: the
+    after all was marked as seen earlier that evening, is still new: the
     day ends at the server's local midnight, not UTC's."""
     west = dt.timezone(dt.timedelta(hours=-8))
     marked = dt.datetime(2026, 3, 10, 19, 0, tzinfo=west)
