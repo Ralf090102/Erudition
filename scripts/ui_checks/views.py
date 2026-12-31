@@ -2125,7 +2125,14 @@ WINDOW = """() => {
 
 
 def window_of(page: Page) -> dict | None:
-    """What the install's window shows, None while there is none."""
+    """What the install's window shows, None while there is none. A page that
+    loads itself anew at that moment is asked once it is there."""
+    try:
+        return page.evaluate(WINDOW)
+    except PlaywrightError as error:
+        if "because of a navigation" not in str(error):
+            raise
+    page.locator("#steps").wait_for(state="attached")
     return page.evaluate(WINDOW)
 
 
