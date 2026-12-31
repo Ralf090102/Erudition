@@ -1397,14 +1397,19 @@ def test_the_door_comes_back_at_its_address(start, machines, ends):
 
 @pytest.mark.parametrize("argv", [(), ("--background", "--no-open")], ids=["in a terminal", "in the background"])
 def test_a_server_stays_while_other_machines_may_open_its_page(start, machines, argv):
+    """The switch is on before a server begins that would end so soon: a busy
+    machine can need longer than that to press it."""
+    vault = machines.vaults["my-laptop"]
+    before = start(env=machines.environment("my-laptop")).login()
+    of_machine(before, "switch", on=True)
+    quits(before, vault)
     host = start(*argv, env=machines.environment("my-laptop"), bye=0.3, unused=1)
     if argv:
-        ui_world.until(lambda: (machines.vaults["my-laptop"] / ".erudition/ui.json").exists())
-        host.port = state(machines.vaults["my-laptop"])["port"]
-        host.key = tab(host, machines.vaults["my-laptop"], "personal").key
+        ui_world.until(lambda: (vault / ".erudition/ui.json").exists())
+        host.port = state(vault)["port"]
+        host.key = tab(host, vault, "personal").key
     else:
         host.login()
-    of_machine(host, "switch", on=True)
     host.ask("POST", "/api/bye", {"page": "a"})
     time.sleep(2)
     assert host.process.poll() is None and of_machine(host, "switch", on=False)["on"] is False

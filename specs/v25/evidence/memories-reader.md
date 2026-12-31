@@ -264,3 +264,13 @@ On `release/0.29.0`, with 0.28.0 in it, on the Mac.
 - **Days written in another way were no longer new on Home:** "2026-03-08. One menu.", "2026-03-08—One menu.", "2026-03-08) …", "2026-03-08/09: …" and "2026-03-08..2026-03-09: …" counted in 0.28.0 and didn't here, and "2026-03-08 - One menu." had the hyphen in its title. All have their day again, and what stands between the day and the words isn't part of the title. Fourteen lines more in the table, nine of them red before. What begins with a day and goes on as a name ("2026-03-08.md", "2026-03-08-ovens", "2026-03-08's menu") is no dated decision, on purpose.
 - **The word in brackets after the day was gone from the project's page:** "2026-03-08 (user): …" stood there whole in 0.28.0, and without "(user)" here. It stands in the muted line under the decision now, and beside the day in 0.30.0's page.
 - In the backlog: the rail's "Memories" leaves the word in the field behind, and `untell` in the wide form has no check of its own.
+
+**All page checks**, in two parts side by side: 728 checks, 2 failed.
+
+- `the_reader_stays_in_sight`, as the reviewer said (above).
+- `another_machines_page_opens_and_back`: a word that is typed in the field, or a row that is chosen, was lost on the way back when the tab went to another machine's page within 0.3 seconds. What was chosen is written into the address a moment after the last move, or at once by a press on a link, and a machine in the rail is a button. It counts as a link now. The check types and presses in one step of the page: red without the cure, `a word that was typed right before the tab left`. A page that a person loads anew within those 0.3 seconds still begins without the last choice.
+
+**Two tests that `Daily Mac` found red on 0.27.1**, both by a Mac that had too much to do, and neither by a fault of Erudition's:
+
+- `test_a_server_that_crashed_was_not_running`: the test went on once what had started the server was gone, and the server itself could still answer. `kill` waits for the server's own end now. With a kill that takes hold half a second later: two tests red before, none now. In 0.28.0 already.
+- `test_a_server_stays_while_other_machines_may_open_its_page`: a server that ends one second after its last use had to hear the switch within that second (in use it's eight hours). The switch is on before that server begins now. With a second and a half before the press: red before, passed now; three seeds of `stalls` pass.
