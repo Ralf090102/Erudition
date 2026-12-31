@@ -3159,6 +3159,45 @@ def check_what_is_to_tidy_is_done_in_the_reader(site: Callable[..., Site]) -> No
     assert page.locator(".reader #chosen").count() == 1 and "Compost" in listed_rows(page)
 
 
+def check_a_text_under_to_tidy_whose_memory_goes_stands_over_it(site: Callable[..., Site]) -> None:
+    """What was chosen is To tidy, and that is still there."""
+    s, page = in_halves(site, untidy)
+    page.locator(".list [data-k='row tidy']").click()
+    candidate(page, "Frost in april").get_by_role("button", name="Edit").click()
+    text = page.get_by_label("The text of frost_in_april")
+    text.fill("In my words")
+    (s.vault.parent / OWN_FOLDER / "frost_in_april.md").unlink()
+    page.locator(".reader").get_by_text("This is gone. Your text is still here to copy.").wait_for()
+    assert chosen(page) == "To tidy" and marked(page) == ["TO TIDY"] and named(page) == "tidy", (chosen(page), marked(page))
+    assert text.count() == 1 and text.input_value() == "In my words" and focused(page).startswith("text memory ")
+    assert page.locator(".reader .candidate", has_text="Watering").count() == 3
+
+
+def check_a_fold_whose_memory_is_gone_isnt_what_is_chosen(site: Callable[..., Site]) -> None:
+    """Over the 1100 px after it went: another fold that is open, else what the view chooses by itself. What was deleted and is back has a fold too."""
+    s, page = in_halves(site)
+
+    def wide() -> None:
+        shell.with_room(page, 1380)
+        page.locator(".reader").wait_for()
+
+    shell.with_room(page, 1000)
+    memory(page, "Garden tools").locator("summary").click()
+    memory(page, "Writing style").locator("summary").click()
+    (s.vault / "Memory/style.md").unlink()
+    memory(page, "Writing style").wait_for(state="detached")
+    wide()
+    assert chosen(page) == "Garden tools" and marked(page) == ["Garden tools"], (chosen(page), marked(page))
+    shell.with_room(page, 1000)
+    memory(page, "Garden tools").get_by_role("button", name="Edit").click()
+    text = page.get_by_label("The text of Garden tools")
+    text.fill("In my words")
+    (s.vault.parent / OWN_FOLDER / "tools.md").unlink()
+    page.get_by_text("This is gone. Your text is still here to copy.").wait_for()
+    wide()
+    assert "isn't there" not in chosen(page) and len(marked(page)) == 1 and text.input_value() == "In my words", (chosen(page), marked(page))
+
+
 def check_a_work_accounts_reader_says_what_it_may_do(site: Callable[..., Site]) -> None:
     s = site(lately(13), page_world)
     page = s.beside("thread-bakery", "acme")

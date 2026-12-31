@@ -1,0 +1,12 @@
+{
+  "name": "a memory is changed under To tidy, beside the list, and its file is deleted: its text stands over To tidy, which stays chosen",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null},
+    {"do": "window", "tab": 0, "width": 1500},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "k": "row tidy", "tab": 0, "how": "click"},
+    {"do": "press", "tab": 0, "k": "same edit 7557c8072128c68bee439a78d30780ae", "how": "click"},
+    {"do": "outside", "what": "a memory is deleted", "n": 63606, "about": "home/.claude/projects/-code-garden/memory/hose.md"}
+  ]
+}

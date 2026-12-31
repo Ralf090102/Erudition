@@ -109,7 +109,8 @@ addEventListener("focusout", ({target, relatedTarget}) => { if (relatedTarget &&
 /* What an address names is a fold in the narrow form, but for a decision. */
 const foldOf = name => ({tidy: "to tidy", trash: "trash"})[name] ?? (name.startsWith("decision-") ? null : `memory ${name}`);
 const nameOfFold = key => ({"to tidy": "tidy", trash: "trash"})[key] ?? key.replace(/^memory /, "");
-const lastFold = () => [...S.open].filter(key => /^(memory .+|to tidy|trash)$/.test(key)).at(-1) ?? null;
+const openFolds = () => [...S.open].filter(key => /^(memory .+|to tidy|trash)$/.test(key));
+const lastFold = () => openFolds().at(-1) ?? null;
 function openLast(key) {
   S.open.delete(key);
   S.open.add(key);
@@ -381,14 +382,15 @@ function tidySection(tidy) {
   return section(tidyError(), inside.length ? fold("to tidy", head, inside) : h("p", {}, head));
 }
 /* A text being changed in a group that is no longer shown goes on in the
-   list, or in the wide form as what is chosen when that group was. */
+   list, or in the wide form as what is chosen when that group was. One whose
+   memory is gone stands over what is chosen (`orphans`). */
 function handOver(same) {
   const shown = new Set(same.flatMap(({memories}) => memories.map(memory => memory.id)));
   for (const edit of edits.values()) {
     if (edit.kind !== "memory" || !edit.at || shown.has(edit.id)) continue;
     edit.at = "";
     S.open.add(edit.key);
-    if (C.name === "tidy") Object.assign(C, {row: null, name: edit.id, own: true});
+    if (C.name === "tidy" && M.list.some(({id}) => id === edit.id)) Object.assign(C, {row: null, name: edit.id, own: true});
   }
 }
 
@@ -462,21 +464,24 @@ const ofMemory = memory => ({key: `row memory ${memory.id}`, name: memory.id, me
 
 /* The form that is drawn, true for the wide one. What a person chose is an
    open fold in the narrow form, and the fold that was opened last is what is
-   chosen in the wide one, unless somebody types in another. */
+   chosen in the wide one, unless somebody types in another. One whose memory
+   went meanwhile is still said to be open, and is passed over. */
 function takesForm(wide) {
   const was = C.wide;
   C.wide = wide;
   if (was === null || was === wide) return wide;
-  const chosen = C.name && foldOf(C.name), begun = [...edits.values()].filter(edit => edit.kind === "memory" && !edit.at).map(edit => edit.key);
   if (!wide) {
+    const chosen = C.name && foldOf(C.name), begun = [...edits.values()].filter(edit => edit.kind === "memory" && !edit.at).map(edit => edit.key);
     for (const key of begun) S.open.add(key);
     if (chosen && (C.own || begun.includes(chosen) || M.asking === `delete ${C.name}`)) openLast(chosen);
     C.fold = C.own ? lastFold() : null;
     return wide;
   }
-  const typed = edits.get(document.activeElement?.dataset.k?.replace(/^\S+ /, "")), last = typed?.kind === "memory" ? typed.at ? "to tidy" : typed.key : lastFold();
-  if (last && (typed || last !== C.fold) && nameOfFold(last) !== C.name) {
-    Object.assign(C, {row: null, name: nameOfFold(last), own: true, instead: null, isAnew: false});
+  const there = new Set(rowsNow().map(({name}) => name)), isThere = key => there.has(nameOfFold(key));
+  const edit = edits.get(document.activeElement?.dataset.k?.replace(/^\S+ /, "")), typed = edit?.kind === "memory" ? edit.at ? "to tidy" : edit.key : null;
+  const chosen = typed && isThere(typed) ? typed : lastFold() === C.fold ? null : openFolds().findLast(isThere);
+  if (chosen && nameOfFold(chosen) !== C.name) {
+    Object.assign(C, {row: null, name: nameOfFold(chosen), own: true, instead: null, isAnew: false});
     writeSoon();
   }
   return wide;
