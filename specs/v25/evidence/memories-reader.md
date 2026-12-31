@@ -148,7 +148,8 @@ What a page check draws in under 200 ms is the page's half.
 What the next build has to know:
 
 - The reader is `room.js`'s second column (`beside`). It stands after the list in the page, since Tab reaches the list first, so it says `data-stays="always"`: it stays in sight beside a list of any length. The thread's column behaves as before.
-- The address is written 300 ms after the last choice or letter, and at once when the view is left. A load of the page asks for the address as it was, whatever `pagehide` writes, so the page's own reload waits until it is written (`settles` in `holds`; `isSettling` in `state.js` is what the reload asks).
+- The address is written 300 ms after the last choice or letter, and at once when the view is left. A load of the page asks for the address as it was when it began, so the page's own reload waits until it is written (`settles` in `holds`; `isSettling` in `state.js` is what the reload asks). Whoever presses the browser's reload within those 300 ms loses the last letter or choice.
+- Only `app.js` listens for `pagehide`. Chromium ends the page's questions after the first listener, and while `memories.js`, which loads earlier, had one of its own, a line for the inbox that waited was lost as its tab was reloaded. A saved walk found it; `test_only_one_script_hears_that_the_page_goes` holds it now.
 - A view may say with `S.focus`, while it is drawn, where the focus of a control that went is to go (`app.js`).
 
 Each check was red once against a copy of the page with one thing broken, 58 breaks in all; they stand below what they broke.
