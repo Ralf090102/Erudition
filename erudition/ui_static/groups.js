@@ -1,8 +1,9 @@
 /* The threads that T3 Code has in one group, on Home and on a project's page
    (v22/07). `grouped` of `/api/active` and `/api/project` says which threads
    a group has among the rows, how many count, and who else is open; here a
-   group is one card among the threads' cards, and once it is open a wide one
-   with its threads' cards in it. A group of which nothing is known but one
+   group is one card among the threads' cards, which names its fullest thread
+   or, when it waits on the person, the fullest that does, and once it is open
+   a wide one with its threads' cards in it. A group of which nothing is known but one
    thread is that thread's card, with the group's name in its first line.
 
    Whether a group is open is remembered for the account by the server. What
@@ -55,13 +56,17 @@ function turn(id, open) {
   });
   draw();
 }
-/* Who else is open is shown only while the view stays. */
-const othersKey = id => `others ${id}`;
+/* Who else is open is shown while the view stays, and once more when Back
+   leads to where it was shown: `unfolded` holds that by history entry. */
+const othersKey = id => `others ${id}`, unfolded = new Map();
+const shownOthers = () => [...S.open].filter(key => key.startsWith(othersKey("")));
 export function foldOthers() {
-  for (const key of [...S.open]) if (key.startsWith(othersKey(""))) S.open.delete(key);
+  shownOthers().forEach(key => S.open.delete(key));
+  unfolded.get(S.entry?.id)?.forEach(key => S.open.add(key));
 }
 function turnOthers(key) {
   S.open.has(key) ? S.open.delete(key) : S.open.add(key);
+  unfolded.set(S.entry.id, shownOthers());
   draw();
 }
 
@@ -106,7 +111,10 @@ function groupCard(group, rows, at, above) {
   const head = [h("p", {class: "where mono muted"}, group.projects.length > 1 ? group.projects.map(tile) : null, h("span", {}, counts.filter(Boolean).join(" \u00b7 "))),
     h("h3", {class: "card-title"}, h("button", {type: "button", class: "group-name", "data-k": `group ${group.id}`, "aria-expanded": String(open), title: name,
       onclick: event => turn(group.id, event.currentTarget.getAttribute("aria-expanded") !== "true")}, h("span", {class: "chevron", "aria-hidden": "true"}), h("bdi", {}, name)))];
-  if (!open) return h("article", {class: "thread-card on-canvas group"}, head, h("p", {class: "fullest"}, h("bdi", {}, rows[0].title || "Untitled")), fullness(rows[0], "canvas"), state);
+  if (!open) {
+    const named = rows.find(row => row.state === "waiting") ?? rows[0];
+    return h("article", {class: "thread-card on-canvas group"}, head, h("p", {class: "fullest"}, h("bdi", {}, named.title || "Untitled")), fullness(named, "canvas"), state);
+  }
   const cards = rows.filter(row => row.thread !== above).map(row => threadCard(row, {level: 4}));
   return h("article", {class: "thread-card on-canvas group open"}, h("div", {class: "group-head"}, head, state),
     rows.filter(row => row.thread === above).map(shownAbove), cards.length ? h("div", {class: "cards"}, cards) : null,

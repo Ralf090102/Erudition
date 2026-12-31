@@ -2073,6 +2073,32 @@ def check_what_there_is_to_tidy_is_asked_again_after_a_change_in_the_list(site: 
     page.locator("#tidy summary", has_text="To tidy, 5").wait_for()
 
 
+def check_why_an_objective_failed_is_said_once_when_its_group_opens(site: Callable[..., Site]) -> None:
+    """In the thread's list, whose group for later is closed: at the foot, and
+    beside the objective as soon as the group is open."""
+    s, page = working(site)
+    busy = "Not saved: Another program is writing to the vault. Try again."
+    held: list[Route] = []
+    page.route("**/api/objectives", lambda route: held.append(route) if "request" in route.request.post_data_json else route.continue_())
+    later, row = page.locator("summary", has_text="Later"), objective(page, "Photos of the cakes")
+    reasons = page.locator("#app").get_by_text(busy).locator("visible=true")
+    later.click()
+    row.get_by_role("checkbox").click()
+    soon(page, lambda: len(held) == 1)
+    later.click()
+    held[0].fulfill(status=503, json={"error": "Another program is writing to the vault. Try again."})
+    reasons.first.wait_for()
+    for is_open in (False, True, False, True):
+        if is_open != row.is_visible():
+            later.click()
+        page.wait_for_timeout(50)
+        assert (row.is_visible(), inner_texts(reasons)) == (is_open, [busy if is_open else f"“Photos of the cakes”: {busy}"]), (is_open, inner_texts(reasons))
+        poll(page)
+        page.wait_for_timeout(100)
+        assert reasons.count() == 1, inner_texts(reasons)
+    s.trouble[:] = [text for text in s.trouble if "503" not in text]
+
+
 # --- installing a version that is ready (v21/10) -----------------------------
 
 

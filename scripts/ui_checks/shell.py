@@ -1441,7 +1441,7 @@ def check_the_rail_draws_its_names_without_its_data(site: Callable[..., Site]) -
     assert rail.locator(".places .count.accent").count() == 0
     assert rail.locator(".places a", has_text="Health").locator(".count .dot.accent").count() == 1
     projects = said(rail.locator(".projects li"))
-    assert projects == ["b bakery 1 thread working 2/5", "g garden 1 thread idle 4/5"], projects
+    assert projects == ["b bakery 1 thread working 3 open", "g garden 1 thread idle 1 open"], projects
     machines = said(rail.locator(".machines li"))
     assert machines == ["this mac 2", "laptop, silent"], machines
     railed(page, log_today=0)
@@ -1857,6 +1857,55 @@ square before a section label, the newest timeline dot, the project's tile."""
 ONE_ACTION = "#app button.main, #app a.main, #app a.button.filled"
 RED_VIEWS = ("#/", "#/thread", f"#/project/{BAKERY}", *(f"#/settings/{tab}" for tab in ("appearance", "home", "context", "access", "machines", "about")),
              "#/memories", "#/search/oven", f"#/note/{OVEN}", "#/log", "#/health")
+
+
+ALL_VIEWS = (*RED_VIEWS, "#/waiting", "#/objectives")
+LABELS = """() => {
+  const all = [...document.querySelectorAll('.mono')].filter(el => el.textContent.trim());
+  const isPressed = el => el.matches('button, a');
+  return {
+    pressed: all.filter(isPressed).map(el => el.textContent.trim()),
+    wrong: [...new Set(all.filter(el => !getComputedStyle(el).fontFamily.startsWith('"DM Mono"')).map(el => `${el.localName}.${el.className}: ${el.textContent.trim().slice(0, 40)}`))],
+  };
+}"""
+
+
+def labels_of(page: Page) -> dict[str, list[str]]:
+    """What of the page's mono labels can be `pressed`, and which of all of
+    them have another face."""
+    return page.evaluate(LABELS)
+
+
+def check_a_small_label_has_one_face_whatever_it_is(site: Callable[..., Site]) -> None:
+    """Text, a button or a link, in every view. The lists of a long project
+    have a check of their own."""
+    s = site(shop, page_world)
+    railed(s.context)
+    page = s.beside(SHOP)
+    page.locator(KNOWN).wait_for(timeout=12_000)
+    events = [{"kind": "logged", "at": f"2026-03-09T10:{59 - n}:00Z", "project": "Bakery", "what": f"Line {n}", "outcome": ""} for n in range(40)]
+    ran = [{"kind": "command", "at": "2026-03-09T10:59:30Z", "said": "make bread", "failed": False}]
+    answers(page, "/api/thread", lambda said: said.update(story={"events": events, "more": False, "commands": ran, "commands_more": 0}))
+    wrong, pressed = {}, set[str]()
+
+    def look(at: str) -> None:
+        said = labels_of(page)
+        pressed.update(said["pressed"])
+        if said["wrong"]:
+            wrong[at] = said["wrong"]
+
+    for at in ALL_VIEWS:
+        go(page, at)
+        page.wait_for_timeout(150)
+        look(at)
+    go(page, "#/thread")
+    for name in ("Show commands", "How it got here"):
+        page.get_by_role("button", name=name).click()
+        page.wait_for_timeout(300)
+        look(name)
+    assert {"All 40", "Hide commands", "How it got here", "What fills it", "Whole log"} <= pressed, pressed
+    assert not wrong, "\n".join(f"{at}: {', '.join(labels)}" for at, labels in wrong.items())
+    not_found(s)
 
 
 def check_red_marks_only_what_direction_lets_it(site: Callable[..., Site]) -> None:
