@@ -140,3 +140,16 @@ What a page check draws in under 200 ms is the page's half.
 `uv run pytest -q -n 2 tests/test_canary_v6.py`: 152 passed in 361.15s, beside other work.
 
 `plant_threads` now writes a decision of today with every part into each project's note, so all routes are asked for them in every broken state of the vault. An `id` is a hash and holds no marker: `page_leaks` looks for the ids of the other accounts' decisions, and `test_the_id_of_a_hidden_decision_is_caught` shows that it finds one. `test_a_work_account_counts_and_lists_only_its_own_new_items` holds the ids that an account gets to its own.
+
+# The page
+
+`erudition/ui_static/memories.js` and `memories.css`. The checks are in `scripts/ui_checks/views.py` under "Memories in two halves (v25/08)", run with `ui_check.py --only <words>`. Their vault has so many new things as each needs (`lately(n)`): decisions with and without a reason, one of them with "(user)", and three memories; the newest memory by its file isn't new.
+
+What the next build has to know:
+
+- The reader is `room.js`'s second column (`beside`). It stands after the list in the page, since Tab reaches the list first, so it says `data-stays="always"`: it stays in sight beside a list of any length. The thread's column behaves as before.
+- The address is written 300 ms after the last choice or letter, and at once when the view is left. A load of the page asks for the address as it was, whatever `pagehide` writes, so the page's own reload waits until it is written (`settles` in `holds`; `isSettling` in `state.js` is what the reload asks).
+- A view may say with `S.focus`, while it is drawn, where the focus of a control that went is to go (`app.js`).
+
+Each check was red once against a copy of the page with one thing broken, 54 breaks in all; they stand below what they broke.
+

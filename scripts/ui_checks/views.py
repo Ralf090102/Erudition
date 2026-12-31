@@ -2481,8 +2481,9 @@ def check_the_button_alone_marks_what_is_new_as_seen(site: Callable[..., Site]) 
     assert chosen(page) == "The rolls" and marked(page) == ["The rolls"] and named(page) == "", (chosen(page), page.url)
     assert focused(page) == page.locator(".list [aria-current]").get_attribute("data-k"), focused(page)
     ui_world.write(s.vault, LATER, "---\nname: Later\ncreated: 2026-03-10T09:01:00+01:00\n---\n\nSaved after it.\n")
+    page.locator("#new").get_by_role("button", name="Mark 1 seen").wait_for()
     ui_world.write(s.vault, SIDE, "# Bakery decisions\n\n- 2026-03-11: Doors open at six.\n")
-    row(page, "Later").first.wait_for()
+    page.locator("#new").get_by_role("button", name="Mark all 2 seen").wait_for()
     chooses(page, "Writing style")
     page.locator("#new").get_by_role("button", name=re.compile("^Mark ")).click()
     page.locator("#new").wait_for(state="detached")
@@ -2697,7 +2698,7 @@ def check_a_word_that_is_written_a_moment_late_isnt_lost(site: Callable[..., Sit
     page.locator(".reader").wait_for()
     assert page.locator(".list input").input_value() == "in the shed." and page.url.endswith("?with=in+the+shed."), page.url
     assert listed_rows(page) == ["Garden tools"] * 2
-    ways = {"Garden tools": "document.querySelector('#rail a[href=\"#/log\"]').click()", "Writing style": "document.getElementById('q').focus(); location.hash = '#/log'"}
+    ways = {"Writing style": "document.querySelector('#rail a[href=\"#/log\"]').click()", "Deploying the shop": "document.getElementById('q').focus(); location.hash = '#/log'"}
     page.locator(".list input").fill("")
     for name, leaves in ways.items():
         page.evaluate("""([name, leaves]) => { [...document.querySelectorAll(".list .one")].find(el => el.innerText.includes(name)).click(); new Function(leaves)(); }""", [name, leaves])
@@ -2862,6 +2863,11 @@ def check_a_text_being_changed_outlives_another_choice(site: Callable[..., Site]
         page.locator(".memory" if room == 900 else ".reader").first.wait_for()
         assert caret(page) == before and text.count() == 1, (room, caret(page))
     chooses(page, MENU)
+    shell.with_room(page, 900)
+    text.wait_for()
+    shell.with_room(page, 1380)
+    page.locator(".reader").wait_for()
+    assert chosen(page) == MENU and text.count() == 0
     (folder / "tools.md").unlink()
     page.locator(".reader .gone").wait_for()
     assert chosen(page) == MENU and text.input_value() == "In my words" and row(page, "Garden tools").count() == 0
@@ -3046,9 +3052,11 @@ def check_two_decisions_of_the_same_words_are_two_rows(site: Callable[..., Site]
 
 
 def check_a_long_memory_scrolls_beside_the_list(site: Callable[..., Site]) -> None:
-    """A memory of 40 KB: it scrolls by itself, news leaves it where it is, the keyboard reaches its end, and the next one begins at its top."""
+    """A memory of 40 KB: it scrolls by itself, news leaves it where it is, the keyboard reaches its end, and the next one, as long, begins at its top."""
     s, page = in_halves(site)
-    ui_world.write(s.vault, "Memory/long.md", "---\nname: The long one\n---\n\n" + "\n\n".join(f"Line {n} of what is known about the dough and how it rises." for n in range(650)))
+    for name in ("The longest", "The long one"):
+        ui_world.write(s.vault, f"Memory/{name.split()[-1]}.md", f"---\nname: {name}\n---\n\n" + "\n\n".join(f"Line {n} of what is known about the dough and how it rises." for n in range(650)))
+        row(page, name).first.wait_for()
     row(page, "The long one").first.wait_for()
     chooses(page, "The long one")
     reader, top = page.locator(".reader"), lambda: page.locator(".reader").evaluate("el => el.scrollTop")
@@ -3064,12 +3072,37 @@ def check_a_long_memory_scrolls_beside_the_list(site: Callable[..., Site]) -> No
     soon(page, lambda: reader.evaluate("el => el.scrollTop + el.clientHeight >= el.scrollHeight - 2"))
     assert page.get_by_role("button", name="Next").is_visible()
     page.get_by_role("button", name="Next").click()
-    assert top() == 0
+    assert chosen(page) == "The longest" and top() == 0, top()
     chooses(page, "The long one")
     page.evaluate("import('/room.js').then(room => room.besideTo(2000))")
-    (s.vault / "Memory/long.md").unlink()
-    soon(page, lambda: chosen(page) != "The long one")
+    (s.vault / "Memory/one.md").unlink()
+    soon(page, lambda: chosen(page) == "The longest")
     assert top() == 0, "what came in its place begins in the middle"
+
+
+def check_the_reader_stays_in_sight_beside_a_long_list(site: Callable[..., Site]) -> None:
+    """Also under the strip of another machine's page, and over what stands at the window's foot."""
+    long = "---\nname: The long one\n---\n\n" + "\n\n".join(f"Line {n} of what is known about the dough." for n in range(200))
+    s, page = in_halves(site, lambda vault: (lately(200)(vault), ui_world.write(vault, "Memory/long.md", long)))
+    for host in (None, "my-laptop"):
+        if host:
+            answers(page, "/api/look", lambda look: look.update(elsewhere={"host": host, "visitor": "desk-pc"}))
+            page.reload()
+            page.locator(".reader").wait_for()
+        chooses(page, "The long one")
+        page.get_by_role("button", name="All 200", exact=True).click()
+        for foot in (0, 320):
+            page.evaluate("foot => document.documentElement.style.setProperty('--foot', `${foot}px`)", foot)
+            for to in (600, 6_000, 1_000_000):
+                page.evaluate("to => scrollTo(0, to)", to)
+                page.wait_for_timeout(150)
+                box, strip = page.locator(".reader").bounding_box(), page.locator("#away").bounding_box()
+                above = strip["height"] if strip else 0
+                assert box and (above > 20) is bool(host) and above <= box["y"] <= above + 40, (host, foot, to, box, strip)
+                assert 900 - foot - 40 <= box["y"] + box["height"] <= 900 - foot, (host, foot, to, box)
+        foot_of_page = page.locator("#app > footer, footer").last.bounding_box() if page.locator("footer").count() else None
+        assert foot_of_page is None or foot_of_page["y"] + foot_of_page["height"] <= 900
+    page.unroute_all(behavior="ignoreErrors")
 
 
 def check_what_is_to_tidy_is_done_in_the_reader(site: Callable[..., Site]) -> None:
@@ -3079,6 +3112,9 @@ def check_what_is_to_tidy_is_done_in_the_reader(site: Callable[..., Site]) -> No
     reader = page.locator(".reader")
     assert reader.locator(".candidate").count() == 8 and reader.get_by_text(OLD, exact=True).count() == 1 and reader.get_by_text(UNSEEN, exact=True).count() == 1
     assert named(page) == "tidy"
+    shell.with_room(page, 1100)
+    first, second = (reader.locator(".candidate").nth(n).bounding_box() for n in range(2))
+    assert first and second and first["y"] == second["y"] and first["x"] + first["width"] < second["x"], "a group stands side by side"
     candidate(page, "Seed list").get_by_role("button", name="Keep").click()
     page.locator(".list [data-k='row tidy']", has_text="4").wait_for()
     reader.get_by_text("1 kept").wait_for()
