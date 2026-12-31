@@ -34,14 +34,14 @@ The user, 2026-12-31, after installing 0.26.2 on both machines: "installed (thou
 | Ticket | What |
 |---|---|
 | 01 steps-record | The run writes down which steps it has done and how long each took |
-| 02 steps-document | The page's server gives those steps to whoever may see them |
+| 02 steps-document | The page's server gives those steps to whoever may see them, and what is left to do is known at the end |
 | 03 window | The window, where it opens, how it ends, and its place in `DESIGN.md` |
 | 04 server-away | What the page says while its server is away is true in every tab, and the same in every place |
 | 05 release-27 | The proof with a real install, 0.27.0, and the first install that shows the window |
 
 ## Order
 
-01 to 05, one at a time: 02 reads what 01 writes, 03 shows what 02 gives, and 03 and 04 share files. One pull request holds 01 to 04 and `release/0.27.0` holds 05. 0.26.3 is released first, by the thread that built it (the user, 2026-12-31), and v25 is built on top of it.
+01 to 05, one at a time: 02 reads what 01 writes, 03 shows what 02 gives, and 03 and 04 share files. One pull request holds 01 to 04 and `release/0.27.0` holds 05. 0.26.3 went out first (#248, 2026-12-31), and v25 is built on top of it.
 
 ## Decisions
 

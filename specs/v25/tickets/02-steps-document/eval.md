@@ -11,6 +11,8 @@
 7. **Claude-runs, measured.** Making the document takes under 5 ms on the Mac's built vault of `tests/test_page_speed.py`, in a run and without one. What `Run.goes_on` asks of the system on macOS is left out of the time and told beside it: Home pays it today.
 8. **Claude-runs.** A page asks for no more than eight topics at once (`TOPICS_A_QUESTION`) in any view with this one added.
 
+9. **Claude-runs.** The fault of 11 is brought about first, on 0.26.3: a run of doctor by the old version that ends after the new version's check. Then `left` names what the check found, for both accounts, and the session's line has no "version". The same with a run that began before the install.
+
 ## Done when
 
-All eight are written down with their output.
+All nine are written down with their output.

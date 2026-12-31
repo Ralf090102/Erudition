@@ -36,6 +36,11 @@ The page's server gives the steps of the last install to whoever may see them.
 9. **`details`** is plain text: the versions, the system, when it began, each step with its seconds, the step that failed, and the reason as Home's line has it for this viewer. It has no line of the log: people paste such a text in public places, and the log names folders and accounts. A work account's has no path and no other account's name.
 10. **A failure is told for as long as Home's line tells it:** until the next run begins or the vault pins another version, and after going back for as long as today (`GOING_BACK_SAID_FOR`).
 
+11. **What is left to do can be named.** The page's old server can run doctor again in the seconds of an install, and so write over the result of the new version's check (seen on Windows with 0.26.2, 2026-12-31). `left` then says only "ask doctor", and a session is told "version" as a failed check. The cure:
+    - the page's server begins no run of doctor while an install goes on
+    - a run of doctor that began before the install, or in a session of an older version, doesn't replace a result that a newer version wrote since that run began
+    - the line about doctor that a session gets leaves out "version" when the result is of another version than the one in use, as Home does (`_with_the_version_in_use`)
+
 ## Non-goals
 
 A push from the server; the steps of runs before the last; a way to stop a run.
@@ -46,8 +51,8 @@ A record from a version that knows more steps; one from a run of 0.26.x before i
 
 ## Files
 
-**May touch:** `erudition/updates.py`, `erudition/upgrade.py` (`left_to_do`), `erudition/installsteps.py`, `erudition/ui.py`, `erudition/changes.py` (only if a topic has to be named there), `tests/test_updates.py`, `tests/test_installsteps.py`, `tests/test_changes.py`, `tests/test_canary_v6.py`, `tests/test_ui_server.py`, `tests/test_ui_static.py`, `tests/update_world.py`, `tests/fixtures/page/`, `CLAUDE.md`, `specs/`.
-**Must not touch:** `erudition/home.py`, `erudition/door.py`, `erudition/ui_static/`, `erudition/hooks.py`, `erudition/hook_*.py`.
+**May touch:** `erudition/updates.py`, `erudition/upgrade.py` (`left_to_do`), `erudition/installsteps.py`, `erudition/ui.py`, `erudition/doctor.py` (keeping a result, and the line for a session), `erudition/hook_start.py` (that line alone), `erudition/changes.py` (only if a topic has to be named there), `tests/test_updates.py`, `tests/test_installsteps.py`, `tests/test_changes.py`, `tests/test_canary_v6.py`, `tests/test_ui_server.py`, `tests/test_ui_static.py`, `tests/test_doctor.py`, the test file of the start's lines, `tests/update_world.py`, `tests/fixtures/page/`, `CLAUDE.md`, `specs/`.
+**Must not touch:** `erudition/home.py`, `erudition/door.py`, `erudition/ui_static/`, `erudition/hooks.py`, every other `erudition/hook_*.py`.
 
 ## Depends on
 
