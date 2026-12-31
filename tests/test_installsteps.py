@@ -311,7 +311,7 @@ def held_lock(machine: Machine) -> Iterator[None]:  # noqa: F811
 
 LEAVES_IT = {
     "nothing to do": ([], 0, "matches the pin"),
-    "above the pin": (["--check"], 0, "matches the pin"),
+    "--check": (["--check"], 0, "matches the pin"),
     "--check of a newer one": (["--to", NEW, "--check"], 0, f"would install {NEW}"),
     "--back --check": (["--back", "--check"], 0, "would go back"),
     "an older one without --older": (["--to", "0.10.5"], 1, "add --older"),
