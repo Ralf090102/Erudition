@@ -214,3 +214,33 @@ Red with the first one shown for one that isn't there, with "gone" said of what 
 - **The saved walks** in two halves: the second `all played in 707 s, as it should be`. The first reached its 15 minutes with 146 held and none failed, and what was left was played one by one. Together all 302 paths hold and the 23 in `open/` fail by their names. The 40 that touch Memories were played again after the last cure: all hold.
 - **Random walks at Memories** (`run.py --at memories`): the first found a memory that the reader lost at 1100 px (cured, `memory-edited-as-what-is-new-is-marked-and-the-window-gets-wide.json`), and that the judge took a row's "Being changed", which is this tab's alone, for a fault; the second a gap in the judge, which looked for the form of a memory that isn't the chosen one. The third found that a memory whose file went while it was changed under To tidy was then the chosen one, and "isn't there any more" (cured, `memory-gone-while-it-is-changed-under-to-tidy.json`, red on the page as it was). The fourth found nothing in the view, and one write into an account's settings that 0.26.4 makes too (`specs/backlog.md`, under v25/07's walk).
 - **Tests**: `test_ui_static`, `test_code_rules`, `test_walk_map`, `test_page_data`, `test_decisionline`: all passed; `-m texts`: 11 passed; ruff and mypy (here and `--platform linux`) find nothing. The whole suite wasn't run here.
+
+## After the critic's round
+
+Each cure has a check that was red without it; 11 breaks more, all red once.
+
+| What the critic found | Check | What it said when red |
+|---|---|---|
+| The reader left a form when what was chosen before came back | `edit_makes_the_views` | `Garden tools` for `Writing style` |
+| The button took the form begun on the view's own choice | `edit_makes_the_views` | `Later` for `The rolls` |
+| Tab into the list landed on "Mark all 13 seen" | `tab_goes_to_a_row`: with a word, and with an address that names nothing | `mark seen` |
+| Nothing saw a view that chooses anew as news arrives | `news_above_the_views`, before and after the button | `Doors open at six.` for `The menu is written in one file.` |
+| "All n" may count what the word leaves out | `every_new_one` | `as many as the word leaves` |
+| The arrow keys may scroll the page | `by_keyboard` | `the page scrolls under rows that are in sight` |
+| The narrow form may lose a description | `fold_opened_last` | the summary without "Where they are." |
+| A press on a half-shown row moved the page | `half_shown_row` | `(162, 128)`: 34 px |
+
+- **An edit is a person's choice** from the moment the focus is in its form, so also in one that was begun before and is shown again. A text whose memory is gone, over what is chosen, isn't: once its memory is back, that is chosen again (`keeps_the_caret`, red with the exception left out).
+- **The saved walk** `memory-edited-beside-the-list-while-another-is-chosen.json` left the text only by "Next", so a page that drops it at a press on another row held 12 of 12 steps. It now presses another row too, and fails there at step 13 of 14. A text dropped in `choose` itself it found before as well, at step 11.
+- **The walks' judge** pressed the chosen row in the new tab also where the address names one, so an address that names another memory was never found. It now presses there only the other row of the same memory. A page broken so is among the teeth (`run.py --teeth --only "names another memory"`): `nothing found` before, `R4 memories/app/In your notes` now.
+- **A lost title in the page's hidden `status`** (`eval.md` 8): an account chooses a decision, which is told by its title, and loses the project. The status keeps a title now only while its row is what the reader shows. `no_word_of_a_lost` searches the whole document, its fields, its title and the tab's storage for the title's words, in the page as it was (not loaded anew):
+
+  | How | Without the cure | With it |
+  |---|---|---|
+  | nothing at all is left | the title | empty |
+  | the window got narrow after the choice, and a fold is open | the title, though other rows are left | empty |
+  | the word in the field leaves no row | "Nothing to tidy", the next row, told in its place | the same |
+
+  The words are gone 1.3 to 1.4 s after the access changed: the page asks once a second, and the check allows 2 s, as `account_loses` does. Whoever goes to another view leaves no title there either: `leaveSearch` in `app.js` empties the status.
+
+Runs: Memories' checks 58 ok, in two halves; those of the thread and the shell that share the code 51 ok; the 40 saved walks that touch Memories hold; a random walk there of seven minutes with the changed judge, `new failures: 0`; `test_ui_static`, `test_walk_map` and `test_code_rules` 197 passed, `-m texts` 11 passed, ruff finds nothing. The other views' page checks weren't run again.

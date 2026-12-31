@@ -116,6 +116,7 @@ REWORD = [*OBJECTIVES, press(f"menu {OVEN}"), press(f"do reword {OVEN}"), write(
 OBJECTIVE = [*PROJECT, press(f"add {world.BAKERY}"), write(f"text add {world.BAKERY}", "Order typedx1x flour"), press(f"save add {world.BAKERY}")]
 SAVE = [*MEMORIES, press("fold memory *"), press("edit *"), write("text memory *", "typedx1x"), press("save memory *")]
 DELETE = [*MEMORIES, press("fold memory *"), press("delete *"), press("sure *")]
+CHOOSE = [OPEN, {"do": "window", "tab": 0, "width": 1500}, MEMORIES[1], press("row memory *")]
 KEEP = [*MEMORIES, press("fold to tidy"), press("same keep *")]
 SWITCH = [outside("an account's settings change", then=0), WORK, press("open fills/servers"), press("switch server weather")]
 SKILL = [SHOP, wait(4), press("open fills/memory/Skills"), press("setting skill tidy name-only")]
@@ -387,6 +388,8 @@ SECRET = [
 
 STALE = [
     Tooth("R4 home/rail/Erudition", "a view stays old", [OPEN, wait(3), outside("a Log line is added")], NO_NEWS),
+    Tooth("R4 memories/app/In your notes", "the address names another memory than the one that is chosen", CHOOSE,
+          f"""(() => {{ const real = history.replaceState; history.replaceState = function (state, title, url) {{ real.call(this, state, title, url?.replace(/open=[0-9a-f]{{32}}/, "open={HOSE_ID}")); }}; }})()"""),
     Tooth("R4 settings machines/app/Machines", "another tab doesn't hear that the switch turned", [*MACHINES, *({**step, "tab": 1} if "tab" in step else step for step in TURN)], NO_NEWS),
     Tooth("R4 home/rail/Erudition", "what changed is told every twenty seconds only", [OPEN, wait(3), outside("a Log line is added")],
           answers("/api/changes", "Date.now() - (window.began ??= Date.now()) < 4000 || Date.now() - (window.told ??= Date.now()) > 20000 && (window.told = Date.now()) ? null : {tags: body.have}")),
