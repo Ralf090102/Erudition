@@ -23,13 +23,18 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+from erudition.dailynote import read_json
+from erudition.pins import is_version
 
 if TYPE_CHECKING:
     from erudition.versions import State, Versions
@@ -41,6 +46,63 @@ ENDS = {"swept": "published", "fetched": "fetched", "compared": "installed", "ch
 that ends it. `erudition` runs the new version only from `launcher` on: where
 that can't be put in its place, `switched` is taken back."""
 BACK = ("checked", "in use", "page", "tidied")
+Step = dict[str, Any]
+"""One for a page: its `key`, whether it is `done`, and the `seconds` it took,
+None while it isn't or where nobody knows."""
+
+
+def plan_of(goes_back: bool) -> tuple[str, ...]:
+    return BACK if goes_back else tuple(ENDS.values())
+
+
+def as_steps(plan: Iterable[str], done: Mapping[str, float]) -> list[Step]:
+    return [{"key": key, "done": key in done, "seconds": done.get(key)} for key in plan]
+
+
+@dataclass(frozen=True)
+class Record:
+    """What `steps.json` says, `from` as `was`, with the steps alone that this
+    version knows."""
+
+    states: tuple[str, ...]
+    was: str | None
+    to: str
+    back: bool
+    at: datetime
+    plan: tuple[str, ...]
+    done: dict[str, float]
+    again: bool
+
+    def steps(self) -> list[Step]:
+        return as_steps(self.plan, self.done)
+
+
+def read(home: Path) -> Record | None:
+    """The record beside the versions in `home`. None when there is none, and
+    for one that is cut off or has a value of another form: they are shown on
+    a page. What a later version has written beside them is left out."""
+    said = read_json(home / NAME)
+    known = frozenset(ENDS.values())
+    try:
+        states, plan = ([_of(str, one) for one in _of(list, said[name])] for name in ("states", "plan"))
+        done = {one["key"]: _seconds(one["seconds"]) for one in _of(list, said["done"]) if _of(str, one["key"]) in known}
+        record = Record(tuple(states), said["from"], said["to"], _of(bool, said["back"]), datetime.fromisoformat(said["at"]),
+                        tuple(dict.fromkeys(key for key in plan if key in known)), done, _of(bool, said["again"]))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    return record if is_version(record.to) and (record.was is None or is_version(record.was)) and record.at.tzinfo else None
+
+
+def _of(kind: type, said: Any) -> Any:
+    if type(said) is not kind:
+        raise TypeError
+    return said
+
+
+def _seconds(said: object) -> float:
+    if type(said) not in (int, float) or not math.isfinite(said) or said < 0:  # type: ignore[arg-type,operator]
+        raise ValueError
+    return said  # type: ignore[return-value]
 
 
 class Steps:
@@ -62,7 +124,7 @@ class Steps:
         """The run is the one that `begun` tells of. With `is_here` its version
         needs no install, as far as anybody knows yet."""
         self.versions, self.begun = versions, begun
-        self.plan = [key for key in (BACK if begun.goes_back else ENDS.values()) if key != "installed" or not is_here]
+        self.plan = [key for key in plan_of(begun.goes_back) if key != "installed" or not is_here]
         if not is_published:
             self.ended.clear()
 

@@ -9,6 +9,7 @@ import datetime as dt
 import io
 import json
 import os
+import platform
 import signal
 import subprocess
 import sys
@@ -26,11 +27,12 @@ from erudition import access, changes, home, launch, logline, pins, refusals, th
 from erudition.access import AccountView
 from erudition.dailynote import WORKDIR, read_json
 from erudition.manifest import DEFAULT_MANIFEST_PATH
+from erudition.vault import Vault
 from test_changes import Clock, Tab, unnamed
 from test_page_data import Page
 from test_pins import StandIn
 from test_ui_accounts import approved_without_acme
-from update_world import LATER, NEXT, NOW, OLD, SITE, until
+from update_world import BEGAN, LATER, NEXT, NOW, OLD, SITE, until
 
 CANNOT_BEGIN = f"another run has put {OLD} in use meanwhile; run it again"
 """What `erudition upgrade` can refuse with before it has written anything."""
@@ -602,6 +604,362 @@ def test_a_run_from_hours_ago_got_stuck(machine, began):
     ui_world.write(machine.vault, ".erudition/upgrade-run.json", json.dumps(
         {"pid": os.getpid(), "began": updates.process_began(os.getpid()) if began == "known" else None, "to": NEXT, "at": at.isoformat(), "before": None}))
     assert machine.update()["state"] == "failed"
+
+
+# --- the document of an install's steps (v25/02) -----------------------------
+
+NOTHING = {"state": "none", "to": None, "from": None, "back": False, "at": None, "steps": None, "again": False, "why": None, "left": [], "details": None}
+AT = "2026-03-10T09:00:05+01:00"
+"""When a run wrote `state.json`, to the second."""
+
+
+def steps(plan: list[str], done: int | None, **seconds: float | None) -> list[dict]:
+    """The first `done` of them are done, all without a number."""
+    done = len(plan) if done is None else done
+    took = {**update_world.SECONDS, **seconds}
+    return [{"key": key, "done": at < done, "seconds": took[key] if at < done else None} for at, key in enumerate(plan)]
+
+
+def told(machine: Machine, account: str = "personal", now: dt.datetime | None = None) -> dict:
+    """The document of now. What Home's line says at the same moment is the
+    same, whatever lies on the disk (eval 2)."""
+    pin = Vault.of(ui_world.config()).pin.version
+    said = updates.install(machine.vault, pin, account, changes.Sources(now=now))
+    line = updates.row(machine.vault, pin, account == "personal", changes.Sources(now=now))
+    if line["state"] in ("installing", "failed", "not back"):
+        assert said["state"] == line["state"]
+    else:
+        assert said["state"] in ("done", "none")
+    what = {"failed": "wasn't installed", "not back": "isn't in use again"}.get(said["state"])
+    assert what is None or line["line"] == f"{said['to']} {what}: {said['why']}. {line['installed']} is still in use."
+    assert [name for name in ("why", "details") if said[name] is not None] == (["why", "details"] if what else [])
+    json.dumps(said, allow_nan=False)
+    return said
+
+
+def in_use(machine: Machine, version: str) -> None:
+    machine.has(version)
+    machine.uses(version)
+    machine.pins(version)
+
+
+def a_click_that_wrote_nothing_yet(machine: Machine) -> dict:
+    return {"state": "installing", "to": NEXT, "from": NOW, "at": machine.clicked(NEXT), "steps": steps(update_world.INSTALL, 0)}
+
+
+def a_click_that_goes_back_and_wrote_nothing_yet(machine: Machine) -> dict:
+    machine.pins(NOW)
+    before = machine.says()
+    return {"state": "installing", "to": OLD, "from": NOW, "back": True, "at": machine.clicked(OLD, before), "steps": steps(update_world.BACK, 0)}
+
+
+def a_click_at_work(machine: Machine) -> dict:
+    machine.clicked(NEXT, before=machine.says())
+    machine.stepped(machine.says(result="installing", was=NOW, to=NEXT, at=AT), done=2)
+    return {"state": "installing", "to": NEXT, "from": NOW, "at": BEGAN, "steps": steps(update_world.INSTALL, 2)}
+
+
+def a_click_that_tidies_up(machine: Machine) -> dict:
+    """The new version is in use, and its page is there again."""
+    machine.clicked(NEXT, before=machine.says())
+    in_use(machine, NEXT)
+    machine.stepped(machine.says(was=NOW, to=NEXT, previous=NOW, at=AT), done=6)
+    return {"state": "installing", "to": NEXT, "from": NOW, "at": BEGAN, "steps": steps(update_world.INSTALL, 6)}
+
+
+def a_second_try_that_wrote_nothing_yet(machine: Machine) -> dict:
+    """The record is that of the first, for the same version."""
+    failed = machine.says(result="failed", was=NOW, to=NEXT, check="server", at=AT)
+    machine.stepped(failed, done=3)
+    return {"state": "installing", "to": NEXT, "from": NOW, "at": machine.clicked(NEXT, before=failed), "steps": steps(update_world.INSTALL, 0)}
+
+
+def a_click_that_first_tidies_up_after_another(machine: Machine) -> dict:
+    """It said in the same second that the run before was cut short, whose
+    record is there until its own begins."""
+    began = machine.says(result="installing", was=NOW, to=NEXT, at=AT)
+    machine.stepped(began, done=3)
+    machine.says(result="failed", was=NOW, to=NEXT, check=None, at=AT)
+    return {"state": "installing", "to": NEXT, "from": NOW, "at": machine.clicked(NEXT, before=began), "steps": steps(update_world.INSTALL, 0)}
+
+
+def a_click_behind_a_terminals_run(machine: Machine) -> dict:
+    """That one is for another version, and has the lock."""
+    at = machine.clicked(NEXT, before=machine.says())
+    machine.stepped(machine.says(result="installing", was=NOW, to=LATER, at=AT), done=4)
+    return {"state": "installing", "to": NEXT, "from": NOW, "at": at, "steps": steps(update_world.INSTALL, 0)}
+
+
+def a_click_whose_record_is_cut_off(machine: Machine) -> dict:
+    at = machine.clicked(NEXT, before=machine.says())
+    machine.stepped(machine.says(result="installing", was=NOW, to=NEXT, at=AT), done=2)
+    record = machine.home / "steps.json"
+    record.write_bytes(record.read_bytes()[:90])
+    return {"state": "installing", "to": NEXT, "from": NOW, "at": at, "steps": steps(update_world.INSTALL, 0)}
+
+
+def a_second_time_without_uvs_cache(machine: Machine) -> dict:
+    machine.clicked(NEXT)
+    machine.stepped(machine.says(result="installing", was=NOW, to=NEXT, at=AT), done=2, again=True)
+    return {"state": "installing", "to": NEXT, "from": NOW, "at": BEGAN, "steps": steps(update_world.INSTALL, 2), "again": True}
+
+
+def one_that_failed(machine: Machine) -> dict:
+    machine.stepped(machine.says(result="failed", was=NOW, to=NEXT, check="server", at=AT), done=3)
+    return {"state": "failed", "to": NEXT, "from": NOW, "at": BEGAN, "steps": steps(update_world.INSTALL, 3), "why": "its MCP server doesn't answer"}
+
+
+def one_that_failed_and_left_no_record(machine: Machine) -> dict:
+    """An older one lies there."""
+    machine.stepped(versions.State("failed", NOW, NEXT, "server", at="2026-03-09T21:00:00+01:00"), done=3)
+    machine.says(result="failed", was=NOW, to=NEXT, check="files", at=AT)
+    return {"state": "failed", "to": NEXT, "from": NOW, "why": "its files aren't what was judged"}
+
+
+def one_that_failed_in_the_second_of_another(machine: Machine) -> dict:
+    """Two runs that share the moment to the second, and the second couldn't
+    write its record: the first was for another version."""
+    machine.stepped(versions.State("failed", NOW, LATER, "server", at=AT), done=3)
+    machine.says(result="failed", was=NOW, to=NEXT, check="published", at=AT)
+    return {"state": "failed", "to": NEXT, "from": NOW, "why": "PyPI didn't prove who published it"}
+
+
+def one_that_was_killed(machine: Machine) -> dict:
+    machine.stepped(machine.says(result="installing", was=NOW, to=NEXT, at=AT), done=1)
+    return {"state": "failed", "to": NEXT, "from": NOW, "at": BEGAN, "steps": steps(update_world.INSTALL, 1), "why": "the run was cut short"}
+
+
+def a_click_that_refused_after_one_that_failed(machine: Machine) -> dict:
+    """The steps are those of the first try, and this one has none."""
+    failed = machine.says(result="failed", was=NOW, to=NEXT, check="server", at=AT)
+    machine.stepped(failed, done=3)
+    ui_world.write(machine.vault, ".erudition/upgrade.log", f"❌ upgrade: {CANNOT_BEGIN}\n")
+    return {"state": "failed", "to": NEXT, "from": NOW, "at": machine.clicked(NEXT, before=failed, goes_on=False), "why": CANNOT_BEGIN}
+
+
+def one_that_isnt_back(machine: Machine) -> dict:
+    machine.pins(NOW)
+    machine.stepped(machine.says(result="failed", was=NOW, to=OLD, previous=OLD, check="doctor", at=dt.datetime.now().astimezone().isoformat(timespec="seconds")), done=0)
+    return {"state": "not back", "to": OLD, "from": NOW, "back": True, "at": BEGAN, "steps": steps(update_world.BACK, 0),
+            "why": "its doctor fails what the version before didn't"}
+
+
+def one_that_wasnt_back_yesterday(machine: Machine) -> dict:
+    one_that_isnt_back(machine)
+    yesterday = (dt.datetime.now().astimezone() - dt.timedelta(hours=25)).isoformat(timespec="seconds")
+    machine.stepped(machine.says(result="failed", was=NOW, to=OLD, previous=OLD, check="doctor", at=yesterday), done=0)
+    return {}
+
+
+def one_that_worked(machine: Machine) -> dict:
+    in_use(machine, NEXT)
+    machine.stepped(machine.says(was=NOW, to=NEXT, previous=NOW, at=AT))
+    return {"state": "done", "to": NEXT, "from": NOW, "at": BEGAN, "steps": steps(update_world.INSTALL, None)}
+
+
+def one_that_worked_and_didnt_write_its_last_step(machine: Machine) -> dict:
+    one_that_worked(machine)
+    state = machine.versions.state()
+    assert state is not None
+    machine.stepped(state, done=6)
+    return {"state": "done", "to": NEXT, "from": NOW, "at": BEGAN, "steps": steps(update_world.INSTALL, None, tidied=None)}
+
+
+def one_that_was_killed_after_the_switch(machine: Machine) -> dict:
+    in_use(machine, NEXT)
+    machine.stepped(machine.says(result="installing", was=NOW, to=NEXT, at=AT), done=5)
+    done = steps(update_world.INSTALL, 5)
+    return {"state": "done", "to": NEXT, "from": NOW, "at": BEGAN, "steps": [*done[:-1], {"key": "tidied", "done": True, "seconds": None}]}
+
+
+def one_that_went_back(machine: Machine) -> dict:
+    """The version that it left is pinned still."""
+    machine.has(NEXT)
+    machine.pins(NEXT)
+    machine.stepped(machine.says(result="back", was=NEXT, to=NOW, previous=NEXT, held=NEXT, at=AT))
+    return {"state": "done", "to": NOW, "from": NEXT, "back": True, "at": BEGAN, "steps": steps(update_world.BACK, None)}
+
+
+def one_that_worked_while_another_is_pinned(machine: Machine) -> dict:
+    said = one_that_worked(machine)
+    machine.pins(LATER)
+    return said
+
+
+def one_whose_version_is_no_longer_in_use(machine: Machine) -> dict:
+    """Somebody changed `current` by hand."""
+    one_that_worked(machine)
+    machine.uses(NOW)
+    return {}
+
+
+def one_of_a_version_that_writes_no_steps(machine: Machine) -> dict:
+    """An older record lies there, of the same version."""
+    in_use(machine, NEXT)
+    machine.says(was=NOW, to=NEXT, previous=NOW, at=AT)
+    machine.stepped(versions.State("installed", NOW, NEXT, at="2026-03-09T21:00:00+01:00"))
+    return {}
+
+
+def one_that_failed_before_another_was_pinned(machine: Machine) -> dict:
+    one_that_failed(machine)
+    machine.pins(LATER)
+    return {}
+
+
+def one_that_didnt_make_the_version_in_use_anew(machine: Machine) -> dict:
+    """It stays in use, and Home says that it is: nothing was installed."""
+    machine.pins(NOW)
+    machine.stepped(machine.says(result="failed", was=NOW, to=NOW, check="install", at=AT), done=2)
+    return {}
+
+
+def one_by_a_version_that_knows_more(machine: Machine) -> dict:
+    said = one_that_failed(machine)
+    state = machine.versions.state()
+    assert state is not None
+    plan = ["published", "scanned", "fetched", "installed", "checked", "in use", "page", "tidied", "told"]
+    machine.stepped(state, plan=plan, done=[{"key": key, "seconds": update_world.SECONDS.get(key, 9)} for key in plan[:4]], by="0.99.0")
+    return said
+
+
+def nothing_at_all(machine: Machine) -> dict:
+    return {}
+
+
+ON_THE_DISK = {build.__name__.replace("_", " "): build for build in (
+    a_click_that_wrote_nothing_yet, a_click_that_goes_back_and_wrote_nothing_yet, a_click_at_work, a_click_that_tidies_up,
+    a_second_try_that_wrote_nothing_yet, a_click_that_first_tidies_up_after_another, a_click_behind_a_terminals_run, a_click_whose_record_is_cut_off,
+    a_second_time_without_uvs_cache, one_that_failed, one_that_failed_and_left_no_record, one_that_failed_in_the_second_of_another, one_that_was_killed,
+    a_click_that_refused_after_one_that_failed, one_that_isnt_back, one_that_wasnt_back_yesterday, one_that_worked,
+    one_that_worked_and_didnt_write_its_last_step, one_that_was_killed_after_the_switch, one_that_went_back, one_that_worked_while_another_is_pinned,
+    one_whose_version_is_no_longer_in_use, one_of_a_version_that_writes_no_steps, one_that_failed_before_another_was_pinned, one_that_didnt_make_the_version_in_use_anew,
+    one_by_a_version_that_knows_more, nothing_at_all)}
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+@pytest.mark.parametrize("row", ON_THE_DISK)
+def test_the_document_says_what_the_last_install_did(machine, row, account):
+    """What lies on the disk against the document (eval 1). A refusal's own
+    words are the personal account's."""
+    machine.pins(NEXT)
+    expected = {**NOTHING, **ON_THE_DISK[row](machine)}
+    if expected["why"] == CANNOT_BEGIN and account == "acme":
+        expected["why"] = "it couldn't begin"
+    said = told(machine, account)
+    assert {**said, "details": None, "left": []} == expected
+
+
+@pytest.mark.parametrize("record", ["there", "not there"])
+def test_a_run_in_a_terminal_is_told_as_long_as_it_has_the_lock(machine, record):
+    """It leaves no note of a click. Without a record nobody knows its steps:
+    it can be of another version than this server."""
+    machine.pins(NEXT)
+    began = machine.says(result="installing", was=NOW, to=NEXT, at=AT)
+    if record == "there":
+        machine.stepped(began, done=2)
+    with machine.versions.locked():
+        said = told(machine)
+    has = record == "there"
+    assert said == {**NOTHING, "state": "installing", "to": NEXT, "from": NOW, "at": BEGAN if has else AT.replace("+", ".000+"), "steps": steps(update_world.INSTALL, 2) if has else None}
+
+
+def test_a_terminal_that_begins_after_a_killed_run_and_a_click_that_refused_has_told_nothing(machine):
+    """It has the lock, and `state.json` and the record are the killed run's."""
+    machine.pins(NEXT)
+    killed = machine.says(result="installing", was=NOW, to=NEXT, at=AT)
+    machine.stepped(killed, done=3)
+    machine.clicked(NEXT, before=killed, goes_on=False)
+    with machine.versions.locked():
+        assert told(machine) == {**NOTHING, "state": "installing", "to": NEXT, "from": NOW}
+
+
+HOOKS = ui_world.check("hooks", "warn", "settings.json lacks thread-filter (erudition bootstrap --scope acme adds it)")
+GUARD = ui_world.check("powershell_guard", "warn", "settings.json lacks git-guard on PowerShell", "erudition bootstrap")
+NOTES = ui_world.check("notes", "fail", "missing Projects")
+BOOTSTRAP = {"command": "erudition bootstrap", "line": f"erudition bootstrap, since {NEXT}'s doctor asks for it (PowerShell guard)"}
+FOR_ACME = [{"command": "erudition bootstrap --scope acme", "line": f"erudition bootstrap --scope acme, since {NEXT}'s doctor asks for it (hooks)"},
+            {"command": "erudition doctor --scope acme", "line": "see erudition doctor --scope acme, which fails notes"}]
+
+
+def to_ask(scope: str) -> list[dict]:
+    return [{"command": f"erudition doctor{scope}", "line": f"erudition doctor{scope}, which says whether {NEXT} needs erudition bootstrap there"}]
+
+
+@pytest.mark.parametrize("personal, acme, by, left", [
+    ([], [], NEXT, {}),
+    ([GUARD], [], NEXT, {"personal": [BOOTSTRAP]}),
+    ([GUARD], [HOOKS, NOTES, ui_world.check("version", "fail", "another is pinned", "erudition bootstrap")], NEXT, {"personal": [BOOTSTRAP], "acme": FOR_ACME}),
+    ([GUARD], [HOOKS], NOW, {"personal": to_ask(""), "acme": to_ask(" --scope acme")}),
+], ids=["nothing", "in one account", "in both", "nobody has looked"])
+def test_what_is_left_to_do_is_told_for_each_account_and_to_each_its_own(machine, tmp_path, personal, acme, by, left):
+    (tmp_path / "home/.claude-acme").mkdir()
+    one_that_worked(machine)
+    for account, checks in (("personal", personal), ("acme", acme)):
+        ui_world.doctor_result(machine.vault, checks, account=account, by=by)
+    assert told(machine)["left"] == [{"account": name, "to_do": to_do} for name, to_do in left.items()]
+    assert told(machine, "acme")["left"] == [{"account": "acme", "to_do": to_do} for name, to_do in left.items() if name == "acme"]
+
+
+def test_only_an_install_that_worked_leaves_something_to_do(machine):
+    machine.pins(NEXT)
+    ui_world.doctor_result(machine.vault, [GUARD], by=NOW)
+    for build in (one_that_failed, a_click_at_work, nothing_at_all):
+        build(machine)
+        assert told(machine)["left"] == []
+
+
+SYSTEM = f"System: {platform.platform()}, Python {platform.python_version()}"
+
+
+def test_what_is_copied_of_a_failure_says_all_but_where_things_lie(machine):
+    """To hand on, also in public: no folder and nothing of a log."""
+    machine.pins(NEXT)
+    one_that_failed(machine)
+    assert told(machine, "acme")["details"] == f"""\
+Erudition {NEXT} wasn't installed: its MCP server doesn't answer. {NOW} is still in use.
+Before: {NOW}
+Began: 2026-03-10 08:59:58 +01:00
+{SYSTEM}
+
+published: 0.4 s
+fetched: 1.1 s
+installed: 2.3 s
+checked: failed
+in use: not begun
+page: not begun
+tidied: not begun
+"""
+
+
+def test_what_is_copied_says_as_much_as_is_known(machine):
+    machine.pins(NEXT)
+    one_that_failed_and_left_no_record(machine)
+    line = f"Erudition {NEXT} wasn't installed: its files aren't what was judged. {NOW} is still in use."
+    assert told(machine)["details"] == f"{line}\nBefore: {NOW}\n{SYSTEM}\n"
+    state = machine.versions.state()
+    assert state is not None
+    machine.stepped(state, done=2, again=True)
+    assert told(machine)["details"].splitlines()[5:9] == ["published: 0.4 s", "fetched: 1.1 s", "installed, once more without uv's cache: failed", "checked: not begun"]
+
+
+def test_the_reason_that_is_copied_is_the_one_that_the_viewer_is_told(machine):
+    """A refusal's own words can name a folder: the owner reads them on the
+    page too."""
+    machine.pins(NEXT)
+    where = f"nothing can be written in {machine.home}"
+    machine.clicked(NEXT, goes_on=False)
+    ui_world.write(machine.vault, ".erudition/upgrade.log", f"a line of the log\n❌ upgrade: {where}\n")
+    assert told(machine)["details"].startswith(f"Erudition {NEXT} wasn't installed: {where}. {NOW} is still in use.\n")
+    theirs = told(machine, "acme")
+    assert theirs["details"].startswith(f"Erudition {NEXT} wasn't installed: it couldn't begin. {NOW} is still in use.\n")
+    assert str(machine.home) not in json.dumps(theirs) and "a line of the log" not in json.dumps([theirs, told(machine)])
+
+
+def test_an_erudition_that_the_page_cannot_update_has_no_install_to_show(machine, monkeypatch):
+    one_that_worked(machine)
+    monkeypatch.setattr(sys, "prefix", str(machine.home / "a checkout"))
+    assert told(machine) == NOTHING
 
 
 # --- doctor keeps out of an install (v25/02) --------------------------------

@@ -652,3 +652,72 @@ def test_of_two_processes_at_once_the_record_is_the_one_that_the_state_tells_of(
     assert 0 in codes and set(codes) <= {0, 1}
     assert state["at"] in said["states"] and (said["from"], said["to"]) == (state["from"], state["to"])
     assert said["plan"][:len(said["done"])] == done(said) and set(INSTALL) - set(done(said)) <= {"tidied"}
+
+
+# --- read again, by any version (v25/02) ------------------------------------
+
+SAID = {"states": ["2026-03-10T09:00:01+01:00", "2026-03-10T09:00:07+01:00"], "from": OLD, "to": NEW, "back": False, "at": "2026-03-10T09:00:00.250+01:00",
+        "plan": ["published", "fetched", "checked"], "done": [{"key": "published", "seconds": 0.4}, {"key": "fetched", "seconds": 1}], "again": True}
+
+
+def read(home: Path, said: object) -> installsteps.Record | None:
+    (home / "steps.json").write_text(said if isinstance(said, str) else json.dumps(said), encoding="utf-8")
+    return installsteps.read(home)
+
+
+def test_a_record_is_read_as_it_was_written(tmp_path):
+    said = read(tmp_path, SAID)
+    assert said is not None
+    assert (said.states, said.was, said.to, said.back, said.again) == (tuple(SAID["states"]), OLD, NEW, False, True)
+    assert said.at == datetime.fromisoformat("2026-03-10T09:00:00.250+01:00")
+    assert said.steps() == [{"key": "published", "done": True, "seconds": 0.4}, {"key": "fetched", "done": True, "seconds": 1},
+                            {"key": "checked", "done": False, "seconds": None}]
+
+
+def test_what_a_run_writes_can_be_read(tmp_path):
+    steps, versions_here = installsteps.Steps(lambda name: None), Versions(tmp_path)
+    begun = State("installing", OLD, NEW)
+    steps.begin(versions_here, begun)
+    steps.tells(begun)
+    steps.step("swept")
+    said = installsteps.read(tmp_path)
+    assert said is not None and said.states == (begun.at,) and [one["key"] for one in said.steps()] == INSTALL
+    assert [one["done"] for one in said.steps()] == [True, *[False] * 6]
+
+
+def test_a_later_versions_steps_and_keys_are_left_out(tmp_path):
+    more = {**SAID, "plan": ["published", "scanned for luck", "fetched", "checked", "fetched"], "words": {"any": ["thing"]},
+            "done": [*SAID["done"], {"key": "scanned for luck", "seconds": "a moment"}, {"key": "checked", "seconds": 2, "by": "whom"}]}
+    said = read(tmp_path, more)
+    assert said is not None
+    assert [(one["key"], one["done"], one["seconds"]) for one in said.steps()] == [("published", True, 0.4), ("fetched", True, 1), ("checked", True, 2)]
+
+
+def without(name: str) -> dict:
+    return {key: value for key, value in SAID.items() if key != name}
+
+
+OF_ANOTHER_FORM: dict[str, object] = {
+    "nothing": "", "cut off": json.dumps(SAID)[:90], "a list": [SAID], "too deep": "[" * 200_000, "a text": '"steps"',
+    **{f"no {name}": without(name) for name in SAID},
+    "states of one text": {**SAID, "states": SAID["states"][0]}, "a state that is a number": {**SAID, "states": [1]},
+    "from a path": {**SAID, "from": "/somewhere"}, "to a word": {**SAID, "to": "<b>"}, "to nothing": {**SAID, "to": None},
+    "back in words": {**SAID, "back": "no"}, "again by number": {**SAID, "again": 1},
+    "a day for a moment": {**SAID, "at": "yesterday"}, "a moment without a zone": {**SAID, "at": "2026-03-10T09:00:00"},
+    "a plan of numbers": {**SAID, "plan": [1, 2]}, "a plan in one text": {**SAID, "plan": "published"},
+    "done by name": {**SAID, "done": ["published"]}, "done without seconds": {**SAID, "done": [{"key": "published"}]},
+    **{f"{seconds} seconds": {**SAID, "done": [{"key": "published", "seconds": seconds}]} for seconds in ("0.4", True, None, -1, math.nan, math.inf)},
+    "more seconds than a number holds": json.dumps(SAID).replace("0.4", "1" + "0" * 400),
+}
+
+
+@pytest.mark.parametrize("case", OF_ANOTHER_FORM)
+def test_a_record_with_a_value_of_another_form_counts_as_none(tmp_path, case):
+    assert read(tmp_path, SAID) is not None
+    assert read(tmp_path, OF_ANOTHER_FORM[case]) is None
+
+
+def test_no_record_and_a_folder_in_its_place_count_as_none(tmp_path):
+    assert installsteps.read(tmp_path) is None
+    (tmp_path / "steps.json").mkdir()
+    assert installsteps.read(tmp_path) is None

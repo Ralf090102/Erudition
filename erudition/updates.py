@@ -7,6 +7,10 @@ in use here (erudition/versions.py) and how the last upgrade ended. What it
 says names no path and no account, but for the reason of a run that refused,
 which only the personal account gets.
 
+`install` tells the last install step by step, as far as its record says
+(erudition/installsteps.py), or the one that goes on. How that stands, it takes
+from what `row` says of the same moment.
+
 `begin` starts the command in a process that outlives the server, since the
 command stops the server and starts the new version's. It writes down which
 process that is (`upgrade-run.json`), so that any server of the vault can tell
@@ -26,6 +30,7 @@ import datetime as dt
 import functools
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -37,7 +42,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import erudition
-from erudition import access, dailynote, doctor, launch, logline, pins, threadpage, versions
+from erudition import access, dailynote, doctor, installsteps, launch, logline, pins, threadpage, versions
 from erudition.changes import Sources
 from erudition.dailynote import WORKDIR, json_to_change, read_json
 from erudition.pins import is_version, older
@@ -272,17 +277,23 @@ class Here:
             sources.file(path)
         self.state, self.run = self.versions.state(), Run.read(vault)
         self.installed = doctor.in_use(home)
+        self.is_a_click = self._click_goes_on()
+        """Whether the install that goes on is one that a click began."""
         self.installing = self._installing()
         self.before = sources.value("version before", self._version_before)
         self.looked = Looked() if looks_are_off(vault, sources) else Looked.read(vault, sources)
 
+    def _click_goes_on(self) -> bool:
+        if self.run is None:
+            return False
+        self.sources.changes_at(self.run.last)
+        return self.sources.now < self.run.last and self.sources.value(("upgrade runs", self.run.pid), self.run.goes_on)
+
     def _installing(self) -> str | None:
         """The version that is being installed now: by a click, or by the
         command in a terminal, which holds the lock."""
-        if self.run is not None:
-            self.sources.changes_at(self.run.last)
-            if self.sources.now < self.run.last and self.sources.value(("upgrade runs", self.run.pid), self.run.goes_on):
-                return self.run.to
+        if self.run is not None and self.is_a_click:
+            return self.run.to
         begun = self.state is not None and self.state.result == "installing"
         if self.state and begun and self.sources.value("an upgrade has the lock", self.versions.is_busy):
             return self.state.to
@@ -302,8 +313,26 @@ class Here:
         """The pin, when it is above what is in use."""
         return self.pin if self.pin is not None and older(self.installed, self.pin) else None
 
+    @property
+    def is_silent(self) -> bool:
+        """Whether the last click's run has written nothing of its own: what
+        `state.json` says is then of a run before it, as is any record."""
+        return self.run is not None and self.run.told_nothing(self.state)
+
+    @property
+    def what_was_written(self) -> versions.State | None:
+        """`state.json`, as far as the run that `row` tells of can have written it."""
+        return None if self.is_silent else self.state
+
+    @property
+    def began(self) -> dt.datetime | None:
+        """When the click's run began that `row` tells of, None for another run."""
+        is_told = self.is_a_click or (self.is_silent and not self.installing)
+        return self.run.at if self.run is not None and is_told else None
+
+    @functools.cached_property
     def failure(self) -> Failure | None:
-        if self.run is not None and self.run.told_nothing(self.state):
+        if self.run is not None and self.is_silent:
             return Failure(self.run.to, self._last_word(), self.run.at)
         if self.state is None or self.state.result not in ("failed", "installing"):
             return None
@@ -341,12 +370,16 @@ def row(vault: Path, pin: str | None, personal: bool, sources: Sources) -> dict[
     install = this_install()
     if install.home is None:
         return _row("source", install.why_not, erudition.__version__)
-    here = Here(vault, install.home, pin, personal, sources)
+    return _line_of(Here(vault, install.home, pin, personal, sources))
+
+
+def _line_of(here: Here) -> dict[str, Any]:
+    pin, personal, sources = here.pin, here.personal, here.sources
     said = functools.partial(_row, installed=here.installed, looked=here.looked)
     kept = "Running sessions keep the version they began with until they end."
     if here.installing:
         return said("installing", f"Installing {here.installing}. This page comes back by itself.", to=here.installing)
-    failed = here.failure()
+    failed = here.failure
     if to := here.wanted:
         if failed and failed.to == to:
             return said("failed", f"{to} wasn't installed: {failed.why}. {here.installed} is still in use.", to=to,
@@ -375,6 +408,107 @@ def _row(state: str, line: str, installed: str, to: str | None = None, button: t
     return {"state": state, "line": line, "installed": installed, "to": to,
             "button": {"label": button[0], "to": to, "ask": button[1]} if button else None,
             "looked": {"at": looked.at.isoformat() if looked.at else None} if looked and looked.failed else None}
+
+
+def install(vault: Path, pin: str | None, account: str, sources: Sources) -> dict[str, Any]:
+    """The last install here, or the one that goes on, as `account` may see it:
+
+    state           `installing`, `failed` or `not back` as the line of `row`
+                    has it, `done` once its version is in use, and `none`
+                    where there is nothing to show
+    to, from, back  its version, the one before, and whether it goes back
+    at              when it began, None where nobody knows
+    steps           each step in its order with its `key`, whether it is
+                    `done` and the `seconds` it took. The first that isn't
+                    done is the one at work, or the one that failed. None
+                    where nobody knows them
+    again           whether the version is made a second time, without uv's cache
+    why, details    of one that failed: the reason in the words of the line,
+                    and a text to hand on, which quotes nothing of the log but
+                    that reason
+    left            of one that is `done`: what is left `to_do` for each
+                    account that has something"""
+    place = this_install()
+    if place.home is None:
+        return _shown("none")
+    here = Here(vault, place.home, pin, account == access.PERSONAL, sources)
+    line = _line_of(here)
+    sources.file(place.home / installsteps.NAME)
+    record = installsteps.read(place.home)
+    if here.installing:
+        return _shown("installing", **_told(here, here.installing, here.what_was_written, record))
+    if line["state"] in ("failed", "not back") and (failed := here.failure):
+        said = _shown(line["state"], **_told(here, failed.to, here.what_was_written, record), why=failed.why)
+        return {**said, "details": _details(line["line"], said)}
+    if here.state is None or here.state.result == "failed" or here.state.to != here.installed or not _is_of(record, here.state):
+        return _shown("none")
+    said = _shown("done", **_told(here, here.installed, here.state, record), left=_left(vault, here.installed, account, sources))
+    return {**said, "steps": [{**step, "done": step["done"] or step["key"] == LAST} for step in said["steps"]]}
+
+
+LAST = "tidied"
+"""The step that a run writes down once it has let go of its lock, where no
+other run has that. So it can be missing, and it is done once the run is over."""
+
+
+def _shown(state: str, **said: Any) -> dict[str, Any]:
+    return {"state": state, "to": None, "from": None, "back": False, "at": None, "steps": None, "again": False, "why": None, "left": [],
+            "details": None, **said}
+
+
+def _is_of(record: installsteps.Record | None, state: versions.State) -> bool:
+    """Whether the record is that of the run which wrote this `state`. Two runs
+    can have the same second, so the version counts too."""
+    return record is not None and state.at in record.states and record.to == state.to
+
+
+def _told(here: Here, to: str, state: versions.State | None, record: installsteps.Record | None) -> dict[str, Any]:
+    """What is known of the run for `to`, which wrote this `state` if that is
+    for the same version. A click's run is made by the version that this
+    server is of, so its steps are known before it has written any."""
+    state = state if state and state.to == to else None
+    if record and state and _is_of(record, state):
+        return {"to": to, "from": record.was, "back": record.back, "at": _written(record.at), "steps": record.steps(), "again": record.again}
+    was = state.was if state else here.installed
+    back = bool(state and state.goes_back) or (was is not None and older(to, was))
+    began = here.began or (dt.datetime.fromisoformat(state.at) if state and state.result == "installing" else None)
+    steps = installsteps.as_steps(installsteps.plan_of(back), {}) if here.is_a_click else None
+    return {"to": to, "from": was, "back": back, "at": _written(began) if began else None, "steps": steps}
+
+
+def _written(at: dt.datetime) -> str:
+    return at.isoformat(timespec="milliseconds")
+
+
+def _left(vault: Path, version: str, account: str, sources: Sources) -> list[dict[str, Any]]:
+    """What the command says at its end, from what the doctor of the `version`
+    in use found. The owner is told of each account, another one of itself."""
+    from erudition import upgrade
+
+    for one in sources.value("accounts here", lambda: tuple(upgrade._accounts(vault))):
+        sources.file(doctor.cache_path(vault, one or access.PERSONAL))
+    to_do: dict[str, list[dict[str, str]]] = {}
+    for left in upgrade.left_to_do(version, vault):
+        to_do.setdefault(left.account or access.PERSONAL, []).append({"line": left.line, "command": left.command})
+    return [{"account": name, "to_do": those} for name, those in to_do.items() if account in (access.PERSONAL, name)]
+
+
+def _details(line: str, said: dict[str, Any]) -> str:
+    """The failure as a text that a person can paste anywhere."""
+    steps = said["steps"] or []
+    failed = next((step["key"] for step in steps if not step["done"]), None)
+
+    def came_to(step: installsteps.Step) -> str:
+        again = ", once more without uv's cache" if said["again"] and step["key"] == "installed" else ""
+        how = f"{step['seconds']:.1f} s" if step["done"] else "failed" if step["key"] == failed else "not begun"
+        return f"{step['key']}{again}: {how}"
+
+    lines = [f"Erudition {line}", f"Before: {said['from']}"]
+    if said["at"]:
+        began = dt.datetime.fromisoformat(said["at"]).isoformat(" ", "seconds")
+        lines.append(f"Began: {began[:19]} {began[19:]}")
+    lines.append(f"System: {platform.platform()}, Python {platform.python_version()}")
+    return "\n".join([*lines, *(["", *map(came_to, steps)] if steps else [])]) + "\n"
 
 
 def begin(vault: Path, pin: str | None, to: str, personal: bool, env: Mapping[str, str], look_again: Callable[[], object]) -> None:

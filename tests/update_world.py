@@ -15,11 +15,17 @@ from pathlib import Path
 
 import own_temp
 import ui_world
-from erudition import versions
+from erudition import updates, versions
 from erudition.versions import State
 
 SITE = "Lib/site-packages" if versions.WINDOWS else "lib/python3.12/site-packages"
 OLD, NOW, NEXT, LATER = "0.21.0", "0.22.0", "0.23.0", "0.24.0"
+BEGAN = "2026-03-10T08:59:58.250+01:00"
+"""When the command of a recorded run began."""
+
+SECONDS = {"published": 0.412, "fetched": 1.103, "installed": 2.31, "checked": 1.908, "in use": 0.067, "page": 1.64, "tidied": 0.204}
+INSTALL, BACK = list(SECONDS), ["checked", "in use", "page", "tidied"]
+"""The steps that `steps.json` has, by the version that wrote it (tests/test_installsteps.py says what the real command writes)."""
 
 STAND_IN = '''\
 """Stands in for `erudition upgrade`; `plan.json` says what it comes to."""
@@ -110,6 +116,25 @@ class Machine:
         state = State(**{"result": "installed", "was": OLD, "to": NOW, "previous": OLD, **said})  # type: ignore[arg-type]
         assert self.versions.tell(state)
         return state
+
+    def stepped(self, state: State, done: int | list[dict] | None = None, **said: object) -> dict:
+        """The record of the run that wrote `state`, with this many steps done
+        or these, all without either; `said` in place of what it would say."""
+        back = state.result == "back" or state.goes_back or state.result == "failed" and state.previous == state.to
+        plan = BACK if back else INSTALL
+        record = {"states": [state.at], "from": state.was, "to": state.to, "back": back, "at": BEGAN, "plan": plan, "again": False,
+                  "done": done if isinstance(done, list) else [{"key": key, "seconds": SECONDS[key]} for key in plan[:done]], **said}
+        (self.home / "steps.json").write_text(json.dumps(record) + "\n", encoding="utf-8")
+        return record
+
+    def clicked(self, to: str, before: State | None = None, goes_on: bool = True, at: str | None = None) -> str:
+        """What a click left: its run is this process while it `goes_on`, and
+        found the state `before`. When it began."""
+        at = at or dt.datetime.now().astimezone().isoformat(timespec="milliseconds")
+        pid = os.getpid() if goes_on else 2**31 - 1
+        note = {"pid": pid, "began": updates.process_began(pid) if goes_on else None, "to": to, "at": at, "before": before and before.text()}
+        ui_world.write(self.vault, ".erudition/upgrade-run.json", json.dumps(note))
+        return at
 
     def looked(self, version: str | None, hours_ago: float = 1, **more: object) -> None:
         at = (dt.datetime.now().astimezone() - dt.timedelta(hours=hours_ago)).isoformat(timespec="seconds")

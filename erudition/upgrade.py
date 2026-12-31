@@ -109,7 +109,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 if TYPE_CHECKING:
     from erudition.installsteps import Steps
@@ -888,7 +888,16 @@ def _its_doctor_says(version: str, account: str | None) -> str:
     return f"{_for('doctor', account)}, which says whether {version} needs erudition bootstrap there"
 
 
-def left_to_do(version: str, vault: Path | None) -> list[str]:
+class Left(NamedTuple):
+    """Something left to do in an `account`, None for the personal one: the
+    `command` to run there, and the `line` that says why, with that in it."""
+
+    account: str | None
+    line: str
+    command: str
+
+
+def left_to_do(version: str, vault: Path | None) -> list[Left]:
     """What the person has to do in each account now that this version is in
     use, by what its own doctor found when it was checked: `erudition
     bootstrap` where a check names it, and what else fails there. Without such
@@ -899,18 +908,19 @@ def left_to_do(version: str, vault: Path | None) -> list[str]:
 
     left = []
     for account in _accounts(vault):
+        ask, mend = _for("doctor", account), _for("bootstrap", account)
         found = doctor.read_cached(vault, host_key(), account or access.PERSONAL) if vault is not None else "missing"
         if not isinstance(found, dict) or found.get("erudition") != version:
-            left.append(_its_doctor_says(version, account))
+            left.append(Left(account, _its_doctor_says(version, account), ask))
             continue
         broken = [check for check in found["checks"] if check["status"] in ("warn", "fail") and check["id"] != "version"]
         asks = [check for check in broken if doctor.BOOTSTRAP in f"{check.get('detail')} {check.get('fix')}"]
         fails = [check for check in broken if check["status"] == "fail" and check not in asks]
         names, others = (", ".join(dict.fromkeys(doctor.CHECK_IDS[check["id"]] for check in checks)) for checks in (asks, fails))
         if names:
-            left.append(f"{_for('bootstrap', account)}, since {version}'s doctor asks for it ({names})")
+            left.append(Left(account, f"{mend}, since {version}'s doctor asks for it ({names})", mend))
         if others:
-            left.append(f"see {_for('doctor', account)}, which fails {others}")
+            left.append(Left(account, f"see {ask}, which fails {others}", ask))
     return left
 
 
@@ -1580,7 +1590,7 @@ class _Beside:
             print(f"⚠️ upgrade: the erudition on the PATH ({found}) runs {said or 'another program'} and not {current}; "
                   "with uv on the PATH, erudition upgrade puts the launcher there")
         if installed:
-            left = [f"to do: {one}" for one in left_to_do(installed, self.vault)]
+            left = [f"to do: {one.line}" for one in left_to_do(installed, self.vault)]
             for line in left or [f"nothing to do for any account: {installed} needs no erudition bootstrap"]:
                 print(f"↷ upgrade: {line}")
         if there == "bridge" and current:
