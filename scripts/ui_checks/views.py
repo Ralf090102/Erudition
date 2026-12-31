@@ -2757,6 +2757,7 @@ def check_an_open_window_shows_the_last_install_and_the_next_one_opens_none(site
     run.kill()
     run.wait(20)
     until_window(page, f"{NEXT} wasn't installed")
+    page.locator("#app .update .line", has_text=f"{NEXT} wasn't installed").wait_for()
     machine.pins(AFTERWARDS)
     until_window(page, None)
     says_update(page, f"Erudition {AFTERWARDS} is ready to install.")
@@ -3136,6 +3137,28 @@ def check_the_window_draws_the_steps_that_the_document_has(site: Callable[..., S
     taken_out.clear()
     here.machine.go("fetched")
     until_steps(page, "installed")
+
+
+def check_the_window_leaves_out_a_step_that_a_later_version_added(site: Callable[..., Site]) -> None:
+    """A typed text holds this page while a later version's server answers.
+    None of its own steps is shown as another one's."""
+    here = Installed(site(shop, page_world), by_steps)
+    page = here.tab()
+
+    def scans(doc: dict) -> None:
+        at = [step["key"] for step in doc["steps"]].index("fetched") + 1
+        doc["steps"].insert(at, {"key": "scanned", "done": doc["steps"][at]["done"], "seconds": 1.0 if doc["steps"][at]["done"] else None})
+
+    answers(page, "/api/install", scans)
+    pressed(page)
+    here.machine.go("begin", "published")
+    until_steps(page, "fetched")
+    here.machine.go("fetched")
+    nothing_at_work = [(state if state == "done" else "to-come", name if state == "done" else f"{STEPS['installed'][1]}, to come" if state == "at-work" else name)
+                       for state, name in lines_at("installed")]
+    soon(page, lambda: [tuple(line[:2]) for line in (window_of(page) or {}).get("steps", [])] == nothing_at_work)
+    go(page, "#/log")
+    assert window_of(page) and here.s.trouble == [], here.s.trouble
 
 
 # --- what the page says while its server is away (v25/04) --------------------

@@ -64,6 +64,8 @@ from test_pins import PROVENANCE_ANSWER, RELEASE_ANSWER  # noqa: E402
 BEFORE, AFTER, BROKEN = "0.90.1", "0.90.2", "0.90.3"
 STEPS = {"published": "Publisher checked", "fetched": "Downloaded", "installed": "Installed", "checked": "Checked that it works",
          "in use": "In use", "page": "Page restarted", "tidied": "Tidied up"}
+AT_WORK = {"published": "Checking who published it", "fetched": "Downloading", "installed": "Installing", "checked": "Checking that it works",
+           "in use": "Putting it in use", "page": "Restarting this page", "tidied": "Tidying up"}
 LATE_AT_MOST, MARKS_AGREE = 2.5, 1.0
 
 MARKS = r"""
@@ -346,8 +348,10 @@ class Machine:
         return self._run([str(self.program), *args, "--vault", str(self.vault)], ends_with)
 
     def link(self) -> str:
+        """To the page, which has the asked port only when that is one of Erudition's and free."""
         said = self._run([str(self.program), "ui", "--link"]).stdout
-        [link] = re.findall(r"http://127\.0\.0\.1:\d+/\S*", said)
+        [(link, port)] = re.findall(r"(http://127\.0\.0\.1:(\d+)/\S*)", said)
+        self.port = int(port)
         return link
 
     def in_use(self) -> str:
@@ -422,6 +426,12 @@ def ticked(told: Told, begun: float) -> dict[str, float]:
     return first
 
 
+def last_steps(told: Told, begun: float) -> dict[str, str]:
+    """Each step with the state in which the window left it."""
+    lines = next((said["steps"] for at, said in reversed(told) if at >= begun and said["steps"]), [])
+    return {next(key for key, words in STEPS.items() if name.startswith((words, AT_WORK[key]))): state for name, state in lines}
+
+
 def late(marks: dict[str, float], record: dict[str, float], window: dict[str, float]) -> dict[str, float]:
     """How long after the record the window ticked a step. The time in which
     no server answered doesn't count: nobody could tell the page then."""
@@ -494,6 +504,16 @@ def one_round(what: str, machine: Machine, browser: Browser, shots: Path | None,
     if what in ("back", "released"):
         installs(f"{what}, going back", machine, page, told, before, shots, number)
     page.close()
+    if what == "breaks":
+        said = machine.erudition("upgrade", "--to", to, ends_with=(1,)).stdout
+        assert f"{to} wasn't installed" in said and machine.in_use() == before, said
+        print("from a terminal: exit 1")
+    if what == "back":
+        machine.erudition("upgrade", "--to", to)
+        assert machine.in_use() == to
+        machine.erudition("upgrade", "--back")
+        assert machine.in_use() == before
+        print("from a terminal, there and back: exit 0 and exit 0")
 
 
 def installs(what: str, machine: Machine, page: Page, told: Told, to: str, shots: Path | None, number: int) -> None:
@@ -501,7 +521,7 @@ def installs(what: str, machine: Machine, page: Page, told: Told, to: str, shots
     came of it is said and held to the ticket."""
     if page.locator(f'[data-k^="install {to} "]').count() == 0:
         page.locator("nav").get_by_text("Health", exact=True).first.click()
-    has_window, fails = page.locator("#steps").count() == 1, what == "breaks"
+    has_window, fails, goes_back = page.locator("#steps").count() == 1, what == "breaks", what.endswith("going back")
     with machine.watched(to) as out:
         begun = pressed(page, to)
         if shots:
@@ -516,7 +536,7 @@ def installs(what: str, machine: Machine, page: Page, told: Told, to: str, shots
         if has_window and not fails:
             until(lambda: told[-1][1]["title"] is None, 15, page)
         marks, record = marks_of(out, "mark"), marks_of(out, "record")
-    window = ticked(told, begun)
+    window, left_at = ticked(told, begun), last_steps(told, begun)
     titles = [title for title in dict.fromkeys(said["title"] for at, said in told if at >= begun) if title]
     stood = next((said["message"] for at, said in reversed(told) if at < begun), None)
     messages = [said for said in dict.fromkeys(said["message"] for at, said in told if at >= begun) if said and said != stood]
@@ -524,21 +544,29 @@ def installs(what: str, machine: Machine, page: Page, told: Told, to: str, shots
     behind = late(marks, record, window)
     print(f"\n{what}, {number + 1}: {machine.in_use()} in use, the launcher runs {machine.runs()}, the run ended as {state['result']!r}")
     print(table(begun, {"mark": marks, "record": record, "window": window}, ["listed", *STEPS, "away"]))
-    print(f"window's titles: {titles}; messages: {messages}")
+    print(f"window's titles: {titles}; messages: {messages}; its last state: {left_at}")
     if window:
         closed = "" if fails else f"; the window closed {told[-1][0] - over:.1f} s after the run's end"
         print(f"behind the record by {', '.join(f'{key} {seconds:.2f}' for key, seconds in behind.items())}{closed}", flush=True)
-    assert machine.runs() == machine.in_use() == (BEFORE if fails else to)
+    assert machine.runs() == machine.in_use() == (BEFORE if fails else to) and state["result"] == ("failed" if fails else "back" if goes_back else "installed"), state
+    # Outside nothing tells who published it, nor that a folder which was there was checked again.
+    # One that never gets its name has only the list of what was installed.
+    awaited = {"listed" if fails and key == "installed" else key for key in record} - {"published", *(["checked"] if goes_back else [])}
+    assert marks.keys() >= {*awaited, "over"} and (record or not has_window), ("a mark never came", marks, record)
     for key in STEPS.keys() & marks.keys() & record.keys():
         assert abs(marks[key] - record[key]) <= MARKS_AGREE, (key, marks[key] - record[key])
     assert all(-0.05 <= seconds <= LATE_AT_MOST for seconds in behind.values()), behind
-    if page.locator("#steps").count() == 0:
-        assert messages[-1] == f"Erudition {to} is in use now.", messages
-        assert len(messages) == (1 if has_window else 2), messages
-    elif has_window:
+    if not has_window or page.locator("#steps").count() == 0:
+        # One of the two versions has no window, and its page tells the end by a message.
+        assert messages[-1] == f"Erudition {to} is in use now." and len(messages) == (1 if has_window else 2), messages
+        assert bool(titles) == has_window, titles
+    else:
         assert messages == [], messages
         assert titles[-1] == (f"{to} wasn't installed" if fails else f"{to} is in use"), titles
         assert set(window) == set(record), (window, record)
+        failed_at = next(key for key in left_at if key not in record) if fails else None
+        assert left_at == {key: "done" if key in record else "failed" if key == failed_at else "to-come" for key in left_at}, (left_at, record)
+        assert set(left_at) == (set(STEPS) if to == AFTER or fails else set(record)), left_at
 
 
 if __name__ == "__main__":

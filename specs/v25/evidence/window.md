@@ -143,3 +143,5 @@ Each against a page that breaks its rule, in a copy of the repo:
 ## After the critic's round
 
 Three cures, each with a check that was red without it: the two above, and what a hidden window keeps for its run, which is gone with the run's end. `two_tabs_that_both_press_install_show_one_run` counted the runs before the stand-in had written its own down, and could fail on a busy machine: it waits for that now. Left as it is: on a touch screen the browser takes the last tap for a pointer that rests there, so a finished window that was tapped stays until something else is.
+
+The release's reviewer found that a step which a later version adds would have broken this page: a page that a typed text holds gets that version's list, and drawing a step without a name threw at each look. It is left out now, and what comes after it isn't shown as at work (`the_window_leaves_out_a_step_that_a_later_version_added`; without the cure the check finds no window at all). And the check of the window that doesn't come back held its rule only by chance, 3 times of 6: it waits for Home's line about the failure first now.

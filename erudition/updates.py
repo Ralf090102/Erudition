@@ -468,15 +468,16 @@ def _is_of(record: installsteps.Record | None, state: versions.State) -> bool:
 
 def _told(here: Here, to: str, state: versions.State | None, record: installsteps.Record | None) -> dict[str, Any]:
     """What is known of the run for `to`, which wrote this `state` if that is
-    for the same version. A click's run is made by the version that this
-    server is of, so its steps are known before it has written any."""
+    for the same version. A click's run is made by the version that was in
+    use then, which is this server's until the switch: so far its steps are
+    known before it has written any."""
     state = state if state and state.to == to else None
     if record and state and _is_of(record, state):
         return {"to": to, "from": record.was, "back": record.back, "at": _written(record.at), "steps": record.steps(), "again": record.again}
     was = state.was if state else here.installed
     back = bool(state and state.goes_back) or (was is not None and older(to, was))
     began = here.began or (dt.datetime.fromisoformat(state.at) if state and state.result == "installing" else None)
-    steps = installsteps.as_steps(installsteps.plan_of(back), {}) if here.is_a_click else None
+    steps = installsteps.as_steps(installsteps.plan_of(back), {}) if here.is_a_click and here.installed != to else None
     return {"to": to, "from": was, "back": back, "at": _written(began) if began else None, "steps": steps}
 
 

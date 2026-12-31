@@ -29,7 +29,7 @@ The page's server gives the steps of the last install to whoever may see them.
    - its `states` name the `at` that `state.json` has
    - its `to` is the document's
    - while the click's run goes on, `state.json` isn't what it was before the click (`Run.before`): else the record is that of an earlier try
-5. **Without a record** a click's run that goes on has the plan of its kind with nothing done, since the server is of the version that runs it. In every other case `steps` is null. The step that failed is the first one that isn't done.
+5. **Without a record** a click's run that goes on has the plan of its kind with nothing done, since the server is of the version that runs it. That ends with the switch: the new version's server answers then, and a run of 0.26.x writes no steps, so `steps` is null (amended 2026-12-31, by the release's reviewer). In every other case it is null too. The step that failed is the first one that isn't done.
 6. **What it doesn't know, it leaves out:** a step whose key it doesn't have, a key of the record it doesn't have. Every value is checked for its form before it is given on, as `State.of` does it.
 7. **`tidied` counts as done** once the run is over and the version is in use, whatever the record says.
 8. **`left`** comes from `upgrade.left_to_do`, asked by the version that is in use now. That function gives pairs of the account and its line, and the command's own output stays the same letter for letter. The owner gets each account's line. A work account gets its own alone.

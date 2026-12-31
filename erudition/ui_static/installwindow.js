@@ -211,9 +211,11 @@ function lineOf(step, state, doc) {
   P.lines.set(step.key, {shows, el});
   return el;
 }
+/* While the reload waits, the server of a later version answers this page: a
+   step of its own that has no name here is left out. */
 function drawSteps(doc) {
   const steps = doc.steps ?? [], at = steps.findIndex(step => !step.done);
-  const lines = steps.map((step, i) => lineOf(step, step.done ? "done" : i > at ? "to come" : hasFailed(doc) ? "failed" : "at work", doc));
+  const lines = steps.map((step, i) => STEPS[step.key] ? lineOf(step, step.done ? "done" : i > at ? "to come" : hasFailed(doc) ? "failed" : "at work", doc) : null).filter(Boolean);
   if (lines.length !== P.list.children.length || lines.some((line, i) => line !== P.list.children[i])) P.list.replaceChildren(...lines);
 }
 /* The one command to copy stands beside "Close", several beside their lines. */

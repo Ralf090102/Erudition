@@ -200,3 +200,7 @@ It can't cure the doctor of 0.26.x: at the install of this version by one of tho
 ## All tests
 
 `test_updates.py`, `test_code_rules.py`, `test_hook_loads.py` 267 passed; `test_changes.py` 244; `test_doctor.py`, `test_doctor_json.py`, `test_doctor_brief.py`, `test_installsteps.py`, `test_ui_static.py` 405, and `test_installsteps.py` once more after its cure 116; `test_canary_v6.py` 165; `test_ui_server.py` 257, 2 skipped (for Windows alone); `test_upgrade.py` and `test_ui_live.py` 173, 1 skipped; `test_versions.py` 567, 20 skipped, and its tests with real wheels 13, 1 skipped, among them the upgrade from the newest release on PyPI to this code. The new tests that wait passed with the seeds 251, 252 and 253 of `stalls`. `ruff check erudition tests`, `mypy erudition` and `mypy --platform linux erudition` are clean.
+
+## After the release's reviewer
+
+They read 01 to 04 as one piece and found one false statement here: a click's run without a record had "its steps, none done" also after the switch. 0.26.x writes none, and the server of 0.27.0 already answers while that run ends, so its page could offer "Show steps" with "Checking who published it" at work. The steps are known only until the switch now: two rows more in `ON_THE_DISK` (after the switch, and tidying up), red before. `tests/test_updates.py`: 197 passed.

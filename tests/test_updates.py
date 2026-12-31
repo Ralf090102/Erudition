@@ -668,6 +668,21 @@ def a_click_that_tidies_up(machine: Machine) -> dict:
     return {"state": "installing", "to": NEXT, "from": NOW, "at": BEGAN, "steps": steps(update_world.INSTALL, 6)}
 
 
+def a_click_by_a_version_that_writes_no_steps_after_its_switch(machine: Machine) -> dict:
+    """0.26.x installs this one, whose server answers already."""
+    at = machine.clicked(NEXT, before=machine.says())
+    in_use(machine, NEXT)
+    machine.says(result="installing", was=NOW, to=NEXT, at=AT)
+    return {"state": "installing", "to": NEXT, "from": NOW, "at": at}
+
+
+def a_click_by_a_version_that_writes_no_steps_which_tidies_up(machine: Machine) -> dict:
+    at = machine.clicked(NEXT, before=machine.says())
+    in_use(machine, NEXT)
+    machine.says(was=NOW, to=NEXT, previous=NOW, at=AT)
+    return {"state": "installing", "to": NEXT, "from": NOW, "at": at}
+
+
 def a_second_try_that_wrote_nothing_yet(machine: Machine) -> dict:
     """The record is that of the first, for the same version."""
     failed = machine.says(result="failed", was=NOW, to=NEXT, check="server", at=AT)
@@ -830,6 +845,7 @@ def nothing_at_all(machine: Machine) -> dict:
 
 ON_THE_DISK = {build.__name__.replace("_", " "): build for build in (
     a_click_that_wrote_nothing_yet, a_click_that_goes_back_and_wrote_nothing_yet, a_click_at_work, a_click_that_tidies_up,
+    a_click_by_a_version_that_writes_no_steps_after_its_switch, a_click_by_a_version_that_writes_no_steps_which_tidies_up,
     a_second_try_that_wrote_nothing_yet, a_click_that_first_tidies_up_after_another, a_click_behind_a_terminals_run, a_click_whose_record_is_cut_off,
     a_second_time_without_uvs_cache, one_that_failed, one_that_failed_and_left_no_record, one_that_failed_in_the_second_of_another, one_that_was_killed,
     a_click_that_refused_after_one_that_failed, one_that_isnt_back, one_that_wasnt_back_yesterday, one_that_worked,
