@@ -1,0 +1,16 @@
+{
+  "name": ["R1", "any/#capture-text, as Sign out was pressed", ""],
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "", "thread": null, "then": 0},
+    {"do": "net", "tab": 0, "on": "write", "how": "refused", "times": 2, "status": 500, "then": 0},
+    {"do": "go", "tab": 0, "at": "#/settings/about", "then": 0},
+    {"do": "press", "tab": 0, "k": "sign out", "how": "click", "then": 9.0},
+    {"do": "type", "tab": 0, "k": "#capture-text", "text": "Buy typedx2n21x flour", "send": true, "then": 1.2},
+    {"do": "server", "what": "is killed", "then": 7.0},
+    {"do": "press", "tab": 0, "k": "sign out", "how": "click", "then": 9.0},
+    {"do": "close", "tab": 0, "then": 0}
+  ],
+  "expected": "the browser asks before “typedx2n21x” goes with the page",
+  "seen": "the page leaves without asking: `startOver` in `server.js` empties the field and says that the page is out, and `allArrived` in `capture.js` counts only what fails from then on"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "Just after midnight a machine is paired: the day that is written down is the one here, while it is still the day before in UTC",
+  "walker": "page",
+  "steps": [
+    {"do": "night"},
+    {"do": "open", "account": "", "thread": null},
+    {"do": "go", "tab": 0, "at": "#/settings/machines"},
+    {"do": "press", "k": "machine pages", "tab": 0, "how": "click"},
+    {"do": "press", "tab": 0, "k": "code show", "how": "click"},
+    {"do": "outside", "what": "this machine's code is typed at another one", "n": 5500}
+  ]
+}

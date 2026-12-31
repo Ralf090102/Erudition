@@ -26,14 +26,14 @@ import socket
 import subprocess
 import time
 import tomllib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Container, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 from walks import around, ledger, tailnet, world
-from walks.child import REFUSED
+from walks.child import REFUSED, SETTLED
 from walks.finding import Finding
 from walks.ground import BROWSERS_OWN, Lost
 from walks.ledger import memory_places, plain
@@ -712,6 +712,7 @@ class Judge:
 
     def begins(self) -> None:
         """The world stands, and nobody did anything yet."""
+        self.ledger.heeds_syncs(self.stage.vault, str(self.stage.vault.parent.resolve()), world.ACCOUNT, lambda: self._access(world.APPROVED).get(world.ACCOUNT, {}))
         self.ledger.others(now := self.disk())
         self.goes_on(now)
         self.wanted = [(float("-inf"), self._access(world.WANTED))]
@@ -896,7 +897,7 @@ class Judge:
 
         for one in [one for one in self.typed if one.tab == tab and (not one.is_sent or is_its_persons(one))]:
             if not is_asked and not one.is_exact and not is_out:
-                self._say("R1", f"{one.where}/{one.key.split(' ')[0]}", f"the browser asks before “{one.token}” goes with the page", "the tab closed without asking")
+                self._say("R1", f"{one.where}/{one.key.split(' ')[0]}{self._signed_out_with(one, look)}", f"the browser asks before “{one.token}” goes with the page", "the tab closed without asking")
             self.typed.remove(one)
         why_out = self.shut_out(tab)
         """The server refuses the tab from now on. A page that wasn't told so yet sends its last words, and they are refused."""
@@ -908,6 +909,13 @@ class Judge:
             self.late += [right for claim in self.claims if claim not in stays and gone for right in claim.rights]
             self.claims = stays
         self._goes_with_its_page(tab, gone, look)
+
+    def _signed_out_with(self, one: Typed, look: Look | None) -> str:
+        """Whether the page went by itself as "Sign out" was pressed, while this
+        stood in one of its fields. No server told the tab since that it signed out."""
+        pressed = [claim.since for claim in self.claims if claim.tab == one.tab and claim.verb == "sign out" and claim.since]
+        has_left = look is not None and look.at == BROWSERS_OWN
+        return ", as Sign out was pressed" if has_left and any(one.token in value for was in pressed for _, value, _ in was.fields) else ""
 
     def _goes_with_its_page(self, tab: int, gone: str, look: Look | None) -> None:
         self.asked_empty = {one for one in self.asked_empty if one[0] != tab}
@@ -1002,7 +1010,7 @@ class Judge:
             self.visits[tab] = machine, self._clock_of(tab)
             self.ledger.rights += ledger.paired(tab, machine, "open")
         elif key == "look for pages":
-            self._syncs(tab)
+            self.syncs[tab] = False
         elif word == "approve":
             self._claim_drafts(tab, "approve", [rest], look)
         elif word == "discard":
@@ -1041,7 +1049,7 @@ class Judge:
         elif key == "access apply":
             self._claim_access(tab)
         elif key in ("sync", "access sync") or key.startswith("sync "):
-            self._syncs(tab)
+            self.syncs[tab] = False
         elif key == "access look":
             self.planned[tab] = [], tab not in self.ticks
         elif re.match(r"tick \S+ \S+ \S+$", key):
@@ -1554,7 +1562,7 @@ class Judge:
             seen = f"it is at port {held['port']}, and the page says {door['address']}"
         if seen:
             self._say("R2", f"the switch, shown as {how}{self._as_it_was_held(seen)}", f"this machine's page is {'open' if door['on'] else 'shut'} to others", seen)
-        since = (around.now(self.stage).date() - dt.timedelta(days=UNUSED_FOR)).isoformat()
+        since = (around.now(self.stage).astimezone().date() - dt.timedelta(days=UNUSED_FOR)).isoformat()
         paired = [one["name"] for one in held.get("pairings", []) if one["used"] > since]
         if door["paired"] != paired if door["may_change"] else not {*door["paired"]} <= {*paired}:
             self._say("R2", "who is paired", f"the page names who is paired: {', '.join(paired) or 'nobody'}", ", ".join(door["paired"]) or "nobody")
@@ -1697,8 +1705,9 @@ class Judge:
 
     def _is_written(self, machine: str, one: tailnet.Tried) -> None:
         """The file that says who may open this page has the machine that was
-        let in once, by the hash of the secret that it made up, since today."""
-        now = around.now(self.stage).astimezone(dt.timezone.utc)
+        let in once, by the hash of the secret that it made up, since today:
+        the day that it is here, as the page tells it."""
+        now = around.now(self.stage).astimezone()
         days = {(now - dt.timedelta(seconds=ago)).date().isoformat() for ago in (0, self._date() - one.at)}
         rows = [each for each in self._held(ledger.SWITCH).get("pairings", []) if each["name"] == machine]
         if not rows:
@@ -1795,10 +1804,6 @@ class Judge:
             return f"{approved} is approved, and the page showed what would come of {planned[-1]}" if planned and approved not in planned else None
 
         self._claim(tab, "apply", "access", r"^Applied", holds, lambda: None if self._access(world.APPROVED) == was else "the approved access changed", rights=ledger.access(tab, here))
-
-    def _syncs(self, tab: int) -> None:
-        self.syncs[tab] = False
-        self.ledger.may(ledger.synced(tab, str(self.stage.vault.parent.resolve()), world.ACCOUNT, lambda: self._access(world.APPROVED).get(world.ACCOUNT, {})))
 
     def _unsynced(self) -> str:
         """What the remote doesn't have, as git tells it."""
@@ -1939,7 +1944,7 @@ class Judge:
         if is_quiet:
             self._harms(self.disk())  # a claim is judged by the disk as it is by then, and what it did is its right
             busy = {claim.tab for claim in self.claims} | {number for number, look in looks.items() if look.open or look.toasts}
-            self.ledger.end(lambda right: right.tab in busy or right in self.late or right.verb == "sync" and right.tab in self.syncs)
+            self.ledger.end(lambda right: right.tab in busy or right in self.late)
         for number, look in looks.items():
             self.refusals.setdefault(number, set()).update(text for _, _, text in look.said if text.startswith("Not "))
             (set.add if IS_GONE in look.text else set.discard)(self.no_more.setdefault(number, set()), look.at)
@@ -1972,7 +1977,7 @@ class Judge:
         never = bool(self.tabs[tab] and self.tabs[tab].account)  # type: ignore[union-attr]
         shown = [] if self.tabs[tab] and self.tabs[tab].hidden else [*look.held, *(one for one in look.flashed if one not in look.held and _is_hidden(one[1]))]  # type: ignore[union-attr]
         is_untold = self.is_unread and "Not up to date: " in look.text
-        says: list[str] | None = None
+        at_rest: tuple[list[str], set[str]] | None = None
         at = "out" if look.at == BROWSERS_OWN or self.shows_nothing(look) else self.view(look)
         for how, marks in (("the answer", look.leaks), ("shown", [one for one in shown if _is_hidden(one[1]) or not is_untold])):
             for where, mark in marks:
@@ -1981,8 +1986,8 @@ class Judge:
                 if never and _is_hidden(mark) or how == "the answer" or is_quiet and look.told and self.stage.pid and not look.open:
                     place = f"{at}/{where}"
                     if how == "shown" and self.is_unread and not _is_hidden(mark):
-                        says = self._says_at_rest(tab, look) if says is None else says
-                        if any("Not up to date: " in text for text in says):
+                        says, stays = at_rest = at_rest or self._at_rest(tab, look)
+                        if any("Not up to date: " in text for text in says) or mark not in stays:
                             continue
                     if how == "shown" and not _is_hidden(mark):
                         place = f"any/{where}, until it is closed" if where == BESIDE else "any/the way back, which names the view before" if self._names_the_one_before(tab, where, mark) else f"{'any' if waits.endswith(LOOKED_ONCE) else at}{waits}" if (waits := self._until(tab, look, mark)) else place + self.is_kept(tab, where, look, mark)
@@ -2152,7 +2157,7 @@ class Judge:
                 is_named = not of_some or any(claim.about in (one.get("gone") or []) for one in self.requests(claim, look))
                 if is_named and re.search(f"handled elsewhere|{IS_GONE}", failed[-1]) and draft_stands(now, claim.about)[1]:
                     self._is_mistaken(claim, f"the page says “{failed[-1]}”")
-                elif IS_GONE not in failed[-1] and not claim.others and not of_some and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
+                elif IS_GONE not in failed[-1] and not claim.others and not of_some and not self._was_settled(claim, failed[-1]) and not any(one is not claim and one.tab == claim.tab and one.row in ("", claim.row) and one.failed.search(failed[-1]) for one in them):
                     self._hold(claim, claim.undone(), f"the page says “{failed[-1][:80]}”", "nothing of it was done", self._cause(claim, look))
                 if not of_some:
                     self._reason(claim, look, failed[-1], now)
@@ -2247,18 +2252,23 @@ class Judge:
     def _is_told_later(self, claim: Claim, look: Look) -> bool:
         return any(claim.failed.search(text) for text in self._says_at_rest(claim.tab, look))
 
-    def _says_at_rest(self, number: int, look: Look) -> list[str]:
-        """What the page says is wrong as soon as the person stops writing about
-        something else: until then nothing of the view is drawn anew."""
+    def _at_rest(self, number: int, look: Look) -> tuple[list[str], set[str]]:
+        """What the page says is wrong, and the marks that it still has, as soon
+        as the person stops writing about something else: until then nothing of
+        the view is drawn anew."""
         tab = self.tabs[number]
         if tab is None or not look.writes:
-            return []
+            return [], {mark for _, mark in look.held}
         was_in = tab.run("() => __walk.rest()")
         self.stage.settle(QUIET)
         says = tab.run("() => [...document.querySelectorAll('.bad')].map(one => one.innerText)")
+        stays = {mark for _, mark in tab.run("() => __walk.held()") or []}
         if was_in:
             tab.run("k => __walk.focus(k, 0)", was_in)
-        return says or []
+        return says or [], stays
+
+    def _says_at_rest(self, number: int, look: Look) -> list[str]:
+        return self._at_rest(number, look)[0]
 
     def _stands_refused(self, claim: Claim, look: Look) -> bool:
         """Whether the page goes on saying that this very thing was refused, or
@@ -2451,13 +2461,22 @@ class Judge:
         if seen is not None and not (claim.was_so and expected in (IS_SO, AS_IT_WAS)):
             self._say("R2", f"{claim.verb}{when}", f"{said}, so {expected}", seen)
 
+    def _is_noted(self, name: str, about: str) -> bool:
+        """Whether the server's own list of this name has the draft."""
+        noted = self.stage.vault.parent / name
+        return noted.exists() and about in noted.read_text(encoding="utf-8").split("\n")
+
+    def _was_settled(self, claim: Claim, says: str) -> bool:
+        """Whether a draft was handled elsewhere as the page says: by what a
+        page sent as it went, of which its person was never told."""
+        return "handled elsewhere" in says and self._is_noted(SETTLED, claim.about)
+
     def _refused(self, about: str) -> str:
         """A page that goes sends what waits for its Undo, and hears of no
         answer. The server has a reason to refuse a draft whose words are other
         ones by now, that is gone or held, whose project has no note any more,
         or whose new text names a project, and any while another session writes."""
-        noted = self.stage.vault.parent / REFUSED
-        if not noted.exists() or about not in noted.read_text(encoding="utf-8").split("\n"):
+        if not self._is_noted(REFUSED, about):
             return ""
         now, line = self.disk(), re.compile(rf"(?m)^- \[\[(.+?)\]\].* \^{about}$")
         is_orphan = any(f"my-vault/01-Projects/{name}/{name}.md" not in now for text in now.values() for name in line.findall(text))
@@ -2521,14 +2540,14 @@ class Judge:
         when the tab goes back."""
         return [one for one in self.typed if not one.is_exact and not one.is_sent]
 
-    def is_unsaved(self, tab: int, look: Look) -> bool:
+    def is_unsaved(self, tab: int, look: Look, but: Container[str] = ()) -> bool:
         """Whether a text waits where this tab was before, or ticks that nobody
         applied: it stood in a field there, and no good answer came for it since. The server may have it
-        all the same, which the page can't know when the answer was lost."""
+        all the same, which the page can't know when the answer was lost. `but`: not at these addresses."""
         saved = "\n".join(change["body"] for change in look.sent if change["end"] == "done")
-        if any(one.tab == tab and one.at != look.at and not one.is_exact and not one.is_left and one.token not in saved for one in self.typed):
+        if any(one.tab == tab and one.at != look.at and one.at not in but and not one.is_exact and not one.is_left and one.token not in saved for one in self.typed):
             return True  # also a draft's text that was refused after the person went on: it stands in its form again
-        left = {value for at, them in self.left.get(tab, {}).items() if at != look.at for value in them}
+        left = {value for at, them in self.left.get(tab, {}).items() if at != look.at and at not in but for value in them}
         return any(json.dumps(value, ensure_ascii=False)[1:-1] not in saved for value in left)
 
     def shows_nothing(self, look: Look) -> bool:

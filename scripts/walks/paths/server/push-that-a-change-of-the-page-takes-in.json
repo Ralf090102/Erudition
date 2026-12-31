@@ -1,0 +1,10 @@
+{
+  "name": "Another machine has pushed, and a line is added: the server syncs by itself after it, and the rules of a work account follow what came in",
+  "walker": "server",
+  "steps": [
+    {"do": "open", "account": "", "thread": "thread-garden"},
+    {"do": "outside", "what": "another machine pushes", "n": 5},
+    {"do": "write", "tab": 0, "what": "capture", "text": "typedx1x"},
+    {"do": "wait", "then": 5}
+  ]
+}
