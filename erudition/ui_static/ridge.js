@@ -199,7 +199,8 @@ function plotted(points, marks, limit, frame, isNamed) {
    at every one. A new one is made for the width of the one before, and again,
    before it is painted, when it gets another. A drawing whose dot has the
    focus stays in the page and takes in the parts of the next one (live.js), so
-   what is drawn is kept here and not with it. */
+   what is drawn is kept here and not with it. The id tells it from the small
+   one, which it never stands in for: only this one is watched. */
 const broad = {width: 900, plot: null};
 const watcher = new ResizeObserver(entries => {
   for (const {target, contentRect: {width}} of entries) {
@@ -220,7 +221,7 @@ function refit(el) {
 
 export function ridge(points, marks, limit, {ground = "canvas", interactive = false, wide = false} = {}) {
   const anew = () => plotted(points, marks, limit, wide ? {w: broad.width, h: WIDE_H} : SMALL, wide), {svg, spots} = anew();
-  const plot = h("div", {class: `ridge on-${ground}`}, svg);
+  const plot = h("div", {class: `ridge on-${ground}`, id: wide ? "wide-ridge" : null}, svg);
   if (interactive && points.length) tips(plot, spots);
   if (wide) {
     broad.plot = anew;

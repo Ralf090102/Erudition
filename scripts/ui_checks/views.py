@@ -2490,6 +2490,18 @@ def check_the_button_alone_marks_what_is_new_as_seen(site: Callable[..., Site]) 
     assert chosen(page) == "Writing style" and marked(page) == ["Writing style"]
 
 
+def check_what_was_opened_before_the_button_was_pressed_is_chosen(site: Callable[..., Site]) -> None:
+    """Below 1100 px, where nothing was chosen yet; the reader said that it isn't there any more."""
+    s, page = in_halves(site)
+    shell.with_room(page, 1000)
+    memory(page, "Garden tools").locator("summary").click()
+    page.locator("#new").get_by_role("button", name="Mark all 13 seen").click()
+    page.locator("#new").wait_for(state="detached")
+    shell.with_room(page, 1380)
+    page.locator(".reader").wait_for()
+    assert chosen(page) == "Garden tools" and marked(page) == ["Garden tools"]
+
+
 def check_the_fold_opened_last_is_what_is_chosen(site: Callable[..., Site]) -> None:
     """Eval 3 and 2: over the 1100 px and back."""
     s, page = in_halves(site)

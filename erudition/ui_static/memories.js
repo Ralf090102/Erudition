@@ -477,7 +477,7 @@ function takesForm(wide) {
   }
   const typed = edits.get(document.activeElement?.dataset.k?.replace(/^\S+ /, "")), last = typed?.kind === "memory" ? typed.at ? "to tidy" : typed.key : lastFold();
   if (last && (typed || last !== C.fold) && nameOfFold(last) !== C.name) {
-    Object.assign(C, {row: null, name: nameOfFold(last), own: true, instead: null});
+    Object.assign(C, {row: null, name: nameOfFold(last), own: true, instead: null, isAnew: false});
     writeSoon();
   }
   return wide;

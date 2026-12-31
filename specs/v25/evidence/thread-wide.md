@@ -24,13 +24,15 @@ Since that commit the file also keeps the second column. An element of the class
 
 All are in `scripts/ui_checks/thread.py` under "a full window (v25/07)", run with `ui_check.py --only <words>`. The made-up threads: a story of 1, 5 or 300 Log lines ten minutes apart, put over the page's own answers (`made_up_thread`), and a context made from a seed (`grown_thread`): 20 to 160 steps, one in eight of 8k to 30k tokens and the others of up to 2.5k, a limit of 167k or 367k, compacted where it is full, and in three threads of five up to four times more at any place; each step's largest item is a file with a short or a long name.
 
-Each check was red once against a copy of the page with one line broken, 21 breaks in all; below, what was broken.
+Each check was red once against a copy of the page with one line broken, 32 breaks in all; below, what was broken.
 
 ### 1. Below 1100 px nothing moved
 
 A script took every box in the band and the view (place, size, letters, colour, border) and a picture of the whole page, from 0.27.1 (ticket 06's build, with the critic's line for Settings) and from this one, in turn: the thread at 400, 699, 700, 900, 1048 and 1099 px, unfolded at 400, 900 and 1048, "How it got here" at 400 and 1048, with 100 % and 1,000 turns and without a chart at 400, 700 and 1048, and Home in windows of 400, 900, 1280 and 1920 px.
 
 `thread-1048: 418 and 418 boxes, 0 other; pixels that differ: None`, and so for all 18, but for Home at 1920: no box, 31 pixels by one step of grey, which two runs of the old build differ in as well. One run of three met the line "Syncing…" at one width in the old build.
+
+`with_less_room` keeps the numbers: the small chart's width, height and letters and the panel's letter sizes, at 700 and 1048 px of room, on Home and on the thread. It passes on 0.27.1's page too. Red with a chart 4 px higher and with another letter size in the panel.
 
 ### 2. The panel over both columns
 
@@ -46,15 +48,21 @@ A script took every box in the band and the view (place, size, letters, colour, 
 
 ### 5. The chart's letters and names
 
-`names_at`: 50 charts (seeds 0 to 49) at each of four widths, 200 in all: letters of 9 px, 220 px high, no name over a label, a dot, another name or the edge; each name is the step's largest item and that item's size, and every dot's tip says it. Two names or more at 1100, 1380, 1616 and 2200 px of room: 40, 42, 43 and 43 of 50. A name that has no place is left out (in some of the 200 it is, and the check wants that). One with six compactions, one with a name that turns the direction of writing. Red with names over labels, and with the name's direction let out.
+`names_at`: 50 charts (seeds 0 to 49) at each of four widths, 200 in all: letters of 9 px, 220 px high, no name over a label, a dot, another name or the edge; no label over another; each name is the step's largest item and that item's size, stands within 20 px of that step's own dot, and every dot's tip says it. Two names or more at 1100, 1380, 1616 and 2200 px of room: 40, 42, 43 and 43 of 50. A name that has no place is left out (in some of the 200 it is, and the check wants that). One with six compactions, one with a name that turns the direction of writing. Red with names over labels, with labels over each other, with a name beside another step's dot, and with the name's direction let out.
+
+`one_of_its_form`: a dot has the focus while the window goes over 1100 px both ways. The chart is each time the one of its form, with letters of 9 px in the wide one, the focus is on the same dot, and the chart follows its width and the news. Red as it was built first: the wide chart stayed in the narrow form (`0 0 304 220` at 700 px).
 
 ### 6. An account
 
-`account_sees_at`: each name at a jump is a tip's. Red with one more letter in the name. `pytest tests/test_canary_v6.py`: see the end.
+`account_sees_at`: the thread took in a note that its account may know of, one that it may not, and a file of another repo. The account reads "Oven.md", "a vault note" and "a file" at the jumps and in the tips, and the garden's name stands nowhere in the panel; the personal account reads all three names. Red with one more letter in the name, and with the items given to the page as they are. `pytest tests/test_canary_v6.py`: see the end.
 
 ### 7. Nothing jumps
 
 `nothing_jumps`: page at 5,000 px, column at 200: news, a group unfolded with the mouse and folded with the keyboard, news with the focus in the column, an objective ticked, a note and Back. `outgrows`: a group that makes the column the longer one moves nothing under the pointer, nor does a story that becomes the longer one. Red without each of the four lines that keep the places.
+
+`goes_to_a_place`: news take away the switch that has the focus, the last of 30. The focus goes to the head of its group, which is brought into sight, in a column that scrolls by itself and in one that goes with the page. Whoever had scrolled away from the switch stays where they look (at first the column went back to the focus). Red without the line that brings it into sight, with the page's place put back after the focus and not before, and for one who had scrolled away.
+
+`columns_place`: Back from another address in the same tab, Back from another machine's page, and that page's link back: a new document each time, with the page and the column where they were. Red without the column in what the page writes down as it leaves, for each of the two ways. **A reload begins at the top**, in 0.27.1 as well and in every view (in the backlog).
 
 ### 8. Tab, a half-typed text, axe
 

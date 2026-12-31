@@ -398,6 +398,7 @@
   /* What Memories' reader shows stays while a word narrows the list to others: a new tab, which knows only the word, shows the first of those. */
   const READER = ".reader", isNarrowedAway = () => !!document.querySelector(READER) && !document.querySelector(".list [aria-current]") && !!document.querySelector(".list [data-k=filter]")?.value.trim();
   const openForms = () => [...[...document.querySelectorAll("form.edit [data-k^='cancel '], form.edit [data-k^='keep ']")].map(el => el.dataset.k.replace(/^\S+ /, "")),
+    ...[...document.querySelectorAll(".list [data-k^='row memory ']")].filter(el => el.textContent.endsWith("Being changed")).map(el => el.dataset.k.slice("row ".length)),  // its form is drawn once it is chosen
     ...document.querySelector(`${FIRST} form.edit`) ? [FIRST] : [], ...isNarrowedAway() ? [READER] : []];
   /* An objective whose words are being changed stays where it is, also once another program ticked it. */
   const inHand = () => [...document.querySelectorAll(".objective form.edit")].map(el => squeeze(el.closest(".objective").querySelector("label span")?.textContent));

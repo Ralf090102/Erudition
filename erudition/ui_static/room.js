@@ -46,7 +46,12 @@ function moved() {
   draw();
   if (typed && $("app").contains(document.activeElement)) document.activeElement.scrollIntoView({block: "nearest"});
 }
-const isInSight = el => el.getBoundingClientRect().bottom > 0 && el.getBoundingClientRect().top < innerHeight;
+/* Whether anything of it shows, in the window and in the column that scrolls
+   by itself. app.js asks before it brings the focus back into sight. */
+export function isInSight(el) {
+  const {top, bottom} = el.getBoundingClientRect(), column = el.closest(".beside.stays")?.getBoundingClientRect();
+  return bottom > Math.max(0, column?.top ?? 0) && top < Math.min(innerHeight, column?.bottom ?? innerHeight);
+}
 
 /* --- the column beside --- */
 

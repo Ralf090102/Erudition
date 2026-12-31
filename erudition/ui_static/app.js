@@ -17,7 +17,7 @@ import memories from "./memories.js";
 import * as look from "./look.js";
 import * as live from "./live.js";
 import * as rail from "./rail.js";
-import {besideNow, besideTo, putBeside} from "./room.js";
+import {besideNow, besideTo, isInSight, putBeside} from "./room.js";
 import * as log from "./log.js";
 import * as health from "./health.js";
 import * as waiting from "./waiting.js";
@@ -98,7 +98,7 @@ function draw() {
   waits = null;
   const view = VIEWS[S.route.name], at = document.activeElement, top = scrollY, wanted = S.focus, typing = typedIn;
   const had = $("app").contains(at) ? at.dataset.k : null, order = had ? [...$("app").querySelectorAll("[data-k]")].map(el => el.dataset.k) : [];
-  const caret = [at?.selectionStart, at?.selectionEnd], beside = besideNow();
+  const caret = [at?.selectionStart, at?.selectionEnd], beside = besideNow(), isSeen = !!wanted || !had || isInSight(at);
   S.focus = null;
   $("page").className = `on-${S.route.name}`;
   /* A field that goes says that it changed, and a button that it lost the
@@ -122,7 +122,7 @@ function draw() {
   toasts();
   if (scrollY !== top) scrollTo(scrollX, top);
   putBeside(isOther ? null : beside);
-  if (wanted || had) refocus(wanted, had, given, order, caret);
+  if (wanted || had) refocus(wanted, had, given, order, caret, isSeen);
   typedIn = typing;
   if (view.ready()) settle();
   drawWaiting();
@@ -130,9 +130,10 @@ function draw() {
 /* The focus goes to what is asked for, else stays where it was, else goes to
    what the view gave the place of the one that is gone, by `S.focus` as it was
    drawn, else to the nearest control before it that leads somewhere: a press
-   meant for the one that is gone does nothing there. In a column that scrolls
-   by itself it is brought into sight, unless it stayed where it was. */
-function refocus(wanted, had, given, order, caret) {
+   meant for the one that is gone does nothing there. Where it comes to in the
+   column beside is brought into sight, unless the person had scrolled away
+   from it. */
+function refocus(wanted, had, given, order, caret, isSeen) {
   const at = document.activeElement;
   if (!wanted && at.dataset.k === had && $("app").contains(at)) return;
   const now = keys(), before = order.slice(0, order.indexOf(had)).reverse().filter(key => now.get(key)?.matches(live.LEADS));
@@ -141,7 +142,7 @@ function refocus(wanted, had, given, order, caret) {
     el?.focus({preventScroll: true});
     if (!el || document.activeElement !== el) continue;
     if (key === had && !wanted && caret[0] != null && el.setSelectionRange) el.setSelectionRange(...caret);
-    if (key !== had && el.closest(".beside")) el.scrollIntoView({block: "nearest"});
+    if (key !== had && isSeen && el.closest(".beside")) el.scrollIntoView({block: "nearest"});
     return;
   }
 }
@@ -346,8 +347,9 @@ const load = refresh => { if (S.entry && !S.out) VIEWS[S.route.name].load(refres
 onDraw(draw, drawSoon, load);
 /* A field keeps what is typed in it until it is left, and is saved a moment
    later, or marked when that is refused. The search field's text is in the
-   address, and so is the word that the memories are narrowed by. A field is known by its name, as a view drawn again has a new one;
-   Chrome says of the old one that it changed, so `draw` puts the name back. */
+   address, and so is the word that the memories are narrowed by. A field is
+   known by its name, as a view drawn again has a new one; Chrome says of the
+   old one that it changed, so `draw` puts the name back. */
 let leftAt = -Infinity, typedIn = null;
 const nameOf = field => field.dataset.k ?? field.id, IN_ADDRESS = ["q", "filter"];
 addEventListener("input", event => { typedIn = nameOf(event.target); }, true);
