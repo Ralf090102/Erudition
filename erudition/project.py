@@ -217,9 +217,10 @@ class _Project:
 
     def in_thread(self, objective: str) -> bool:
         """Whether a thread of this project works on the objective: its title
-        holds the objective's whole text, case and runs of spaces aside.
-        Shorter objectives match too many titles to tell."""
-        wanted = _plain(objective)
+        holds the objective's whole text, case and runs of spaces aside. The
+        day at its start may be missing there, since it can have come after
+        the thread. Shorter objectives match too many titles to tell."""
+        wanted = _plain(_due(objective).get("shown") or objective)
         return len(wanted) >= IN_THREAD_FROM and any(wanted in _plain(row["title"]) for row in self.threads())
 
     def threads(self) -> list[dict[str, Any]]:
@@ -539,20 +540,15 @@ def _due(text: str) -> dict[str, str | None]:
 
 def _by_due(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """A section's open objectives, those with a day first, the earliest at
-    the top, then the others as the note has them. One goes with the open
-    one that it stands under, whatever its own day."""
+    the top, then the others as the note has them. One goes with those it
+    stands under, whatever its own day, and also where they are done: so a
+    tick moves no other one."""
     blocks: list[list[dict[str, Any]]] = []
-    above: list[dict[str, Any]] = []
     for item in items:
-        while above and above[-1]["depth"] >= item["depth"]:
-            above.pop()
-        if not item["done"]:
-            if any(not one["done"] for one in above):
-                blocks[-1].append(item)
-            else:
-                blocks.append([item])
-        above.append(item)
-    return [item for block in sorted(blocks, key=lambda block: block[0]["due"] or "9999-99-99") for item in block]
+        if not blocks or item["depth"] <= blocks[-1][0]["depth"]:
+            blocks.append([])
+        blocks[-1].append(item)
+    return [item for block in sorted(blocks, key=lambda block: block[0]["due"] or "9999-99-99") for item in block if not item["done"]]
 
 
 def _done_on(line: str) -> str | None:

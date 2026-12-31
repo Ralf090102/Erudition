@@ -409,8 +409,10 @@ ORDERED = {
     "one day in the note's order": ("- [ ] 2026-04-02: B\n- [ ] 2026-04-02: A", ["2026-04-02: B", "2026-04-02: A"]),
     "what stands under one goes with it": ("- [ ] A\n  - [ ] 2026-03-01: Under A\n- [ ] 2026-04-02: B\n  - [ ] Under B\n    - [ ] Under that\n- [ ] C",
                                            ["2026-04-02: B", "Under B", "Under that", "A", "2026-03-01: Under A", "C"]),
-    "one under a done one stands alone": ("- [ ] A\n- [x] P\n  - [ ] Under P\n  - [ ] 2026-04-02: Under P too\n- [ ] 2026-05-01: B",
-                                          ["2026-04-02: Under P too", "2026-05-01: B", "A", "Under P", "P"]),
+    "those under a done one stay together": ("- [ ] A\n- [x] P\n  - [ ] Under P\n  - [ ] 2026-04-02: Under P too\n- [ ] 2026-05-01: B",
+                                             ["2026-05-01: B", "A", "Under P", "2026-04-02: Under P too", "P"]),
+    "those under a done one stand where its day has them": ("- [ ] A\n- [x] 2026-04-02: P\n  - [ ] Under P\n- [ ] 2026-05-01: B",
+                                                            ["Under P", "2026-05-01: B", "A", "2026-04-02: P"]),
     "one under a done one under an open one": ("- [ ] A\n  - [x] P\n    - [ ] Under P\n- [ ] 2026-05-01: B", ["2026-05-01: B", "A", "Under P", "P"]),
     "done ones last, the newest first": ("- [x] A ✅ 2026-03-01\n- [x] 2026-01-01: B ✅ 2026-03-05\n- [ ] C", ["C", "2026-01-01: B", "A"]),
     "the same twice": ("- [ ] A\n- [ ] 2026-04-02: B\n- [ ] A\n- [ ] 2026-04-02: B", ["2026-04-02: B", "2026-04-02: B", "A", "A"]),
@@ -420,6 +422,14 @@ ORDERED = {
 @pytest.mark.parametrize("lines, texts", ORDERED.values(), ids=ORDERED)
 def test_objectives_stand_in_the_notes_groups_by_their_day(vault, lines, texts):
     assert goals_of(vault, lines)[0] == texts
+
+
+@pytest.mark.parametrize("ticked", ["A", "2026-04-02: P", "Under P", "2026-03-01: Under P too", "B"])
+def test_a_tick_moves_no_other_objective(vault, ticked):
+    lines = "- [ ] A\n- [ ] 2026-04-02: P\n  - [ ] Under P\n  - [ ] 2026-03-01: Under P too\n- [ ] B"
+    before = goals_of(vault, lines)[0]
+    after = goals_of(vault, lines.replace(f"[ ] {ticked}\n", f"[x] {ticked}\n") if ticked != "B" else lines[:-5] + "[x] B")[0]
+    assert after == [text for text in before if text != ticked] + [ticked]
 
 
 NEXT = {
@@ -433,6 +443,7 @@ NEXT = {
     "none under a done one": ("- [x] A\n  - [ ] Under A", None),
     "none that is done": ("- [x] 2026-03-01: A\n- [ ] B", "B"),
     "none in a thread": ("- [ ] 2026-03-01: Print the menu\n- [ ] B", "B"),
+    "none in a thread that began before it had its day": ("- [ ] 2026-03-01: Bake for the week\n- [ ] B", "B"),
     "all in Later": ("### Later\n- [ ] A", None),
     "all done": ("- [x] A", None),
     "no objectives": ("", None),
@@ -441,7 +452,7 @@ NEXT = {
 
 @pytest.mark.parametrize("lines, wanted", NEXT.values(), ids=NEXT)
 def test_the_next_objective(vault, lines, wanted):
-    live = home.Live(rows=[row("2026-03-01: Print the menu, both sides")])
+    live = home.Live(rows=[row("2026-03-01: Print the menu, both sides"), row("Bake for the week")])
     assert goals_of(vault, lines, live)[1] == wanted
 
 

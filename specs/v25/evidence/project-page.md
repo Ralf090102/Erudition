@@ -28,7 +28,8 @@ What to know when drawing it:
 - **"62 entries in 28 days"** is the sum of `days`. `activity.total` counts all of the list, which goes back further. An entry with a day to come is in the list and in no bar.
 - **Without an entry in 28 days** `days` is 28 zeros: that is "without those too" of `prd.md` 1.
 - **An entry of a ticked objective** has the text with its day, as the note has it: Ticked “2026-12-30: look at it”.
-- **An objective in a thread** is found by its whole text in the thread's title, day and all. One that gets a day after its thread began is no longer found.
+- **An objective in a thread** is found by its whole text in the thread's title, without the day at its start, which can have come after the thread began.
+- **What stands under a ticked objective** stays together where the ticked one's day puts it, indented, with nothing above it. So a tick moves no other row, also where the ticked one is still in the note at a later load.
 - **When the day ends** the document is old, and the tab that follows it hears of it at its next question: `day`, `next` and `days` are then of the new day.
 - **An old server** gives no `next`, `due`, `day` or `days`.
 
@@ -353,7 +354,7 @@ The answer of the test vault, held to the fixtures by `tests/test_project.py::te
 
 ## Today's page with this server
 
-0.27.1's `project.js` reads each key that it read. It draws up to 6 decisions, since it draws all that it is given, and says "All 5" beside five that are all there; a day at the start of an objective is part of its text; "Next" can be on another row than `next`. The page checks that count three decisions (`scripts/ui_checks/project.py`: `check_all_decisions_are_asked_for_when_a_person_opens_them`, `check_decisions_that_cant_be_read_leave_the_newest`) want six from here on. They are the page's half's to change; no page check was run here.
+0.27.1's `project.js` reads each key that it read. It draws up to 6 decisions, since it draws all that it is given, and says "All 5" beside five that are all there; a day at the start of an objective is part of its text; "Next" can be on another row than `next`. The page checks that count three decisions (`scripts/ui_checks/project.py`: `check_all_decisions_are_asked_for_when_a_person_opens_them`, `check_decisions_that_cant_be_read_leave_the_newest`, `check_an_answer_that_comes_late_changes_no_list_of_decisions`) want six from here on. They are the page's half's to change; no page check was run here.
 
 ## Check 1: `due`, `shown`, `next`
 
