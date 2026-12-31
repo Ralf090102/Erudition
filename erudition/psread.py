@@ -6,6 +6,10 @@ told as pipelines of the same list, before the one that holds it, and
 `Command.depth` says how deep. `LIVE` stands for what only the shell knows. A
 value (`'a', $x`, `[X]::f('a')`) is a `Command` with `is_value`: its words are
 the strings in it, its text what it hands on when all of it is written out.
+
+After a change here compare it with PowerShell's own parser, and what it gives
+`cmd` or a program with what `cmd` echoes. Only a PowerShell command imports it,
+since each import is paid on every Bash call.
 """
 
 from __future__ import annotations

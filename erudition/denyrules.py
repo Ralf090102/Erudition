@@ -443,7 +443,9 @@ class _Live:
 
 
 def survey(root: Path | None) -> Survey:
-    """Every folder under `root` with its `origin` URL."""
+    """Every folder under `root` with its `origin` URL: how many repos are
+    judged at once (`_origins_of`). Its threads see the context variables of
+    whoever asks."""
     folders = repo_folders(root)
     return list(zip(folders, _origins_of(folders), strict=True))
 

@@ -271,7 +271,9 @@ class Failure(NamedTuple):
 
 class Here:
     """This machine's versions as they are now, for one viewer. Each file that
-    tells it is named on `sources`."""
+    tells it is named on `sources`. All that the server says of an install is
+    made from one of these, Home's line (`row`) and the steps (`install`): a new
+    state or reason is added here, and shows in both."""
 
     def __init__(self, vault: Path, home: Path, pin: str | None, personal: bool, sources: Sources):
         self.vault, self.pin, self.personal, self.sources = vault, pin, personal, sources

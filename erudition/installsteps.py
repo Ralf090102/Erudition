@@ -17,6 +17,8 @@ only shown, so writing it never stops an install or holds one up: each write is
 tried once, and one that fails is left out in silence, since the next step
 writes all that it would have said. What it says is read by later versions too,
 and by an older one after going back: keys and steps are added, never changed.
+The window that a person sees during an install is that of the version they had
+before it.
 """
 
 from __future__ import annotations

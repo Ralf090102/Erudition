@@ -39,9 +39,10 @@ def document(config: EruditionConfig, session: KeptSession, view: AccountView | 
 
 class _Shown(threadpage.Shown):
     """Items with what brought them in, as one viewer may see them. A file
-    in the session's own checkout has its path there, after `./`. A skill is
-    named where its call's text is, and what named a file is left out when it
-    is a file or note the viewer may not know of."""
+    in the session's own checkout has its path there, after `./`; a path
+    without that is the vault's. A skill is named where its call's text is, and
+    what named a file is left out when it is a file or note the viewer may not
+    know of."""
 
     def __init__(self, config: EruditionConfig, session: KeptSession, view: AccountView | None, project: _Project) -> None:
         self.files, self.checkout = filesight.FileSight(Vault.of(config), view, str(session.bound.config_dir), project.roots), project.checkout

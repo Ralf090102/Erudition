@@ -1079,7 +1079,9 @@ def write_cache(vault: Path, account: str, doc: dict, found: Written | None = No
     result that lay there when this one's run began. One that came since stays
     when it is of the version that counts here (`_counts_more`): an upgrade
     checks the new version with its own doctor, while a run of the one before
-    can still go on."""
+    can still go on. It stays also when that version didn't come in use: what is
+    left to do after an upgrade is read from it. So the page begins no run
+    while `updates.at_work`."""
     path = Path(os.path.realpath(cache_path(vault, account)))
 
     def may_go() -> bool:

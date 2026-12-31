@@ -5,8 +5,8 @@ file or knows an account.
 `Groups` keeps what T3 Code said of each thread. It says it in two answers,
 `t3 thread show` for a thread and `t3 thread list` for a project, and the one
 that was asked for later counts. `known` gives of that only the threads which
-the caller names: a viewer learns of a group by the threads it may see, and by
-nothing else.
+the caller names, which are those of `Threads.bound_to(view)` alone: a viewer
+learns of a group by the threads it may see, and by nothing else.
 
 `shown` makes the viewer's rows of it: which threads of a group count, how
 many, what the most urgent one does, and who else is open.

@@ -198,8 +198,9 @@ class Held:
 class SubagentCall(NamedTuple):
     """A call that started a subagent: its tool, the words it gave, and `at`,
     when it was made or a message last resumed the subagent. It `is_open`
-    until the subagent's end is known; `agent` is the subagent's id once a
-    result said it. `turn` is the index of its turn in `Record.turns` as long
+    until the subagent's end is known: its result, or, for one in the background
+    or one that a message resumed, the report whose `task-id` is its `agent`.
+    `agent` is the subagent's id once a result said it. `turn` is the index of its turn in `Record.turns` as long
     as the context holds no result of it, then None. `is_compacted`: that
     result went with a compaction. A skill that ran as a subagent has here
     from when to when it `ran`: that one's own file names no call."""

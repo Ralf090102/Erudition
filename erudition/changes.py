@@ -72,7 +72,8 @@ class _Values:
 class Look:
     """The world as it was found from one moment on: the vault's `scan`, the
     `disk`, and beside them each viewer's own values. One that is `kept` was
-    begun before its asker came, and one that is `spent` had a document built
+    begun before its asker came, so it says only whether something changed: what
+    is built takes a look of its own. One that is `spent` had a document built
     on it, which takes a while."""
 
     def __init__(self, number: int, began: float, scan: Scan, disk: Disk | None = None):
