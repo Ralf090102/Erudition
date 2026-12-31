@@ -11,6 +11,8 @@ import sys
 
 import pytest
 
+import erudition
+import update_world
 from erudition import brief as brief_module, doctor, hook_start
 from erudition.config import from_project_folder
 from erudition.manifest import host_key
@@ -182,6 +184,45 @@ def test_personal_line(env):
     assert hook_start._session_lines(config, {}) == []
     _cache(env, "personal", [("ok", "vault", None)], age_days=9)
     assert hook_start._session_lines(config, {}) == ["doctor (9d ago, stale): no problems then → rerun erudition doctor"]
+
+
+def _both(env, capsys) -> list[str | None]:
+    """What a session of the personal account and one of tundra's are told."""
+    lines = hook_start._session_lines(from_project_folder(), {})
+    assert len(lines) <= 1
+    return [lines[0] if lines else None, _line(env, capsys)]
+
+
+ENDS = ("→ run erudition doctor", f"→ run erudition doctor --scope tundra {TAIL}")
+
+
+@pytest.mark.parametrize("by, said", [(erudition.__version__, "❌ version, ❌ skills"), ("0.0.1", "❌ skills")])
+def test_what_another_version_said_of_the_version_is_left_out(env, capsys, by, said):
+    """It is about an Erudition that isn't in use any more, as Home has it."""
+    for account in ("personal", "tundra"):
+        _cache(env, account, [("fail", "version", None), ("fail", "skills", None)], mutate=lambda d: d.update(erudition=by))
+    assert _both(env, capsys) == [f"doctor (today): {said} {end}" for end in ENDS]
+    for account in ("personal", "tundra"):
+        _cache(env, account, [("warn", "version", None)], mutate=lambda d: d.update(erudition=by))
+    assert _both(env, capsys) == ([None, None] if by == "0.0.1" else [f"doctor (today): ⚠️ version {end}" for end in ENDS])
+
+
+@pytest.mark.parametrize("current, by, is_said", [
+    (update_world.NEXT, update_world.NOW, False), (update_world.NEXT, update_world.NEXT, True), (None, update_world.NOW, True), ("a folder", update_world.NOW, True)])
+def test_the_version_in_use_is_the_one_a_new_start_gets(env, capsys, monkeypatch, current, by, is_said):
+    """A session can run an older one still. Where none can be told, it is
+    the one that runs."""
+    here = update_world.Machine(env["tmp"], env["vault"], kept=(update_world.NOW, update_world.NEXT))
+    monkeypatch.setattr(sys, "prefix", str(here.prefix))
+    monkeypatch.setattr(erudition, "__version__", update_world.NOW)
+    (here.home / "current").unlink()
+    if current == "a folder":
+        (here.home / "current").mkdir()
+    elif current:
+        here.uses(current)
+    for account in ("personal", "tundra"):
+        _cache(env, account, [("fail", "version", None)], mutate=lambda d: d.update(erudition=by))
+    assert [bool(line) for line in _both(env, capsys)] == [is_said, is_said]
 
 
 def test_personal_missing_and_unreadable(env):

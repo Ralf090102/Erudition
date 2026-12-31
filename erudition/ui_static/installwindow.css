@@ -1,0 +1,40 @@
+/* The install's window (installwindow.js): in the lower right corner, over the
+   view and below the rail's sheet, the peek and the messages. */
+#steps { position: fixed; right: 16px; bottom: 16px; z-index: 1; width: 320px; max-height: calc(100vh - 32px - var(--strip, 0px) - var(--kept-free, 0px)); overflow-y: auto;
+  overscroll-behavior: contain; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: var(--spacing-lg); background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--rounded-card); }
+#steps header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+#steps h2 { font-size: inherit; }
+#steps h2:focus:not(:focus-visible) { outline: none; }
+#steps ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+#steps li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 6px; align-items: baseline; }
+#steps :is(ol, .notes):empty { display: none; }
+#steps .mark { text-align: center; }
+/* Drawn by its edge, which stays where a system replaces the colours. */
+#steps .mark i { display: inline-block; width: 7px; height: 7px; border: 1.5px solid currentColor; border-radius: 50%; }
+#steps .at-work .mark i { background: currentColor; }
+#steps .took { font: 11px/1.45 var(--mono); color: var(--text-muted); white-space: nowrap; }
+#steps .to-come { color: var(--text-muted); }
+#steps .at-work { font-weight: 600; }
+#steps :is(.failed, .why) { color: var(--error); }
+#steps .notes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: start; }
+#steps .notes > .acts { justify-content: flex-start; }
+#steps code { background: var(--code-bg); border-radius: var(--r-small); padding: 1px 4px; }
+#steps > .acts { justify-content: flex-end; }
+#steps .more { display: contents; }
+
+/* A message that would lie over it stands above it, and the end of every view
+   can be scrolled above it. */
+#toasts.above { bottom: calc(var(--foot) + 8px); }
+#app { padding-bottom: max(90px, calc(var(--foot, 0px) + 16px)); }
+.on-project #app { padding-bottom: var(--foot, 0px); }
+
+/* Beside a line about an install: "Show steps". */
+.with-steps { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+
+@media (max-width: 599.98px) {
+  #steps { left: 0; right: 0; bottom: 0; width: auto; max-height: calc(100vh - var(--strip, 0px) - var(--kept-free, 0px)); border-width: 1px 0 0; border-radius: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduced"]) #steps.comes { animation: rise var(--calm) var(--ease) both; }
+}

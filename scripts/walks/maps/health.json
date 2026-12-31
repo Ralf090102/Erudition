@@ -9,7 +9,12 @@
     {"k": "update *", "why": "a line that only holds the focus"},
     {"k": "install *", "why": "stands only where Erudition was installed as a program that can replace itself: the walk runs it from the repo, and an install would ask PyPI. tests/test_updates.py and scripts/ui_checks/home.py go through it"},
     {"k": "install yes *", "why": "as `install *`"},
-    {"k": "install no *", "why": "as `install *`"}
+    {"k": "install no *", "why": "as `install *`"},
+    {"k": "steps show", "why": "opens the install's window (installwindow.js), which stands only while an install goes on or has failed: as `install *`. scripts/ui_checks/views.py goes through the whole window"},
+    {"k": "steps leave", "why": "hides or closes that window: as `steps show`"},
+    {"k": "steps details", "why": "copies why an install failed, in that window: as `steps show`"},
+    {"k": "steps copy *", "why": "copies what an install left to do, in that window: as `steps show`"},
+    {"k": "steps title", "why": "that window's heading, which only holds the focus"}
   ],
   "named": [
   ]

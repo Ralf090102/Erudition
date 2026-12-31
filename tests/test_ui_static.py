@@ -162,7 +162,7 @@ def _dead_exports(scripts: dict[str, str]) -> list[str]:
 
 
 def test_a_page_waits_for_an_install_as_long_as_that_may_keep_its_server_away():
-    """After that it says that Erudition has stopped, which is wrong before."""
+    """After that it says that Erudition hasn't come back, which is wrong before."""
     said = re.search(r"const INSTALL_MS = ([\d_]+);", (FOLDER / "server.js").read_text(encoding="utf-8"))
     assert said and 0 < int(said[1]) / 1000 - (upgrade.PAGE_STOP_SECONDS + upgrade.PAGE_START_TIMEOUT) <= 30
 
@@ -188,6 +188,15 @@ def test_a_new_route_is_a_change_or_a_look():
     changes = set(re.findall(r'"([^"]+)"', changing[1]))
     asked = {*ui._ROUTES, *ui._MACHINES, *ui.accesspage.ROUTES}
     assert sorted(changes ^ asked - LOOKED_AT) == [] and not changes & LOOKED_AT
+
+
+def test_a_page_asks_for_all_that_a_view_follows_in_one_question():
+    """What the view names beside what every view follows, and the last
+    install, which one more of them may follow (v25/02)."""
+    named = {path.name: set(re.findall(r"\{name: ([^,]+), held:", path.read_text(encoding="utf-8"))) for path in FOLDER.glob("*.js")}
+    everywhere = named.pop("rail.js") | named.pop("settings.js") | {'"install"'}
+    assert everywhere >= {'"home"', '"look"'} and named["thread.js"] and named["memories.js"] == {'"memories"', '"memory-tidy"'}
+    assert {file: len(topics | everywhere) for file, topics in named.items() if len(topics | everywhere) > ui.TOPICS_A_QUESTION} == {}
 
 
 def test_no_script_exports_what_nothing_uses():

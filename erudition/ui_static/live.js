@@ -17,7 +17,9 @@ let shown = () => [], timer = 0, asking = false, atOnce = false, wake = null, ri
 
 /* `topics()` gives what the page shows now, each `{name, held(),
    load(limit), lost()}`: the document it has, how to load it and wait for it
-   no longer than `limit` ms, and what to do when there is none any more. */
+   no longer than `limit` ms, and what to do when there is none any more. One
+   that `isPrompt` is small and changes every second: no pause between two of
+   its loads. */
 export const follow = topics => { shown = topics; };
 /* What `held` gives for a document that something was done to here since it
    was loaded: it is loaded again whatever the server's tag is, which can be the
@@ -190,7 +192,7 @@ function refused(topic, {status, error}) {
 const isUnderWay = load => load.under > 0 && performance.now() - load.at < load.limit;
 function again(topic, load, note) {
   const since = performance.now() - load.at;
-  if (since < LOAD_MS) return LOAD_MS - since;
+  if (since < LOAD_MS && !topic.isPrompt) return LOAD_MS - since;
   note();
   topic.load(load.limit);
   return EVERY_MS;
