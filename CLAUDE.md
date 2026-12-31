@@ -113,6 +113,8 @@ Originally "Mnemos", renamed to "Erudition" on 2026-08-01 after a name check fou
 
 ## Releasing
 
+- A finished part of a version is a release of its own, once its own checks are green. CI runs neither the page checks, nor the walks, nor the speed on a Mac, so these come first, with their output in `specs/vN/evidence/`: the ticket's Claude-runs checks; on the Mac the tests of the changed modules, the speed, and three seeds of `stalls` for a new test that waits; all page checks, with a look at the screenshots; `run.py --saved`, and a new walk of 20 minutes when a view changed; and a fresh reviewer who gets the diff and the ticket. The version's `plan.md` says what else.
+- A release that changes how a version is installed also has the whole suite run on the Mac and `scripts/install_proof.py` (`press`, `back`, `breaks`, `released`, `times`): the button, a real browser and the real `erudition upgrade`, held against marks taken from outside. The window that a person sees during an install is that of the version they had before.
 - A release waits for no whole run on macOS: its pull request runs `upgrade` there and nothing else, and `Daily Mac` starts by itself on the tag. `pytest -m speed -n 0` runs on the Mac beside the pull request's checks (CI holds no time on macOS) and passes before the merge, and main's last `Speed` run has been looked at.
 - A release is a PR from `release/<x>` that sets `__version__` to `<x>`, which must be greater than the current version. Other PRs never change `__version__`: `release-check` rejects that.
 - Merging is the release. After Tests passes on `main`, the Release workflow publishes `<x>` to PyPI and creates the tag `v<x>`.
