@@ -415,6 +415,8 @@ How a few things were settled, where the ticket left them open:
 
 Found on the way: in 0.29.0 no objective of a project's page is indented under its parent (`.goal-list .objective` took the padding of `.in1` away). It is now.
 
+And a project's page without its note ("Nothing is at this address", with a text in hand under it) was pulled apart over the whole height of the window, in 0.29.0 too: the rule that gives the columns their full height held without columns. `check_a_text_stays_when_its_projects_note_is_deleted` holds the parts together now; it was red before.
+
 What was already so: of two objectives that are the same to the letter the server changes none, and the page says that it wasn't saved.
 
 A page that holds its reload back for a text in hand can be given an older version's document, when the server went back: it has no `day` and no `days`, and the page broke over that. It now takes its own day and draws no bars (`check_a_server_that_went_back_leaves_the_text_in_the_panel`, red before).
@@ -461,3 +463,23 @@ It goes by how long the texts are. These have 119 characters on average, of 13 t
 ## The walks
 
 `maps/project.json` has the new controls (the bars, a decision, an entry, "More" of an objective, of Why and of State, "n more" of a group), and `maps/around.json` a new event: another program adds a long objective with a day. Once something was ticked on a project's page, the judge leaves out of the comparison with a new tab what is this tab's own by then: "Next", what each group counts, and which of the done ones are shown.
+
+Two random walks of ten minutes on the project's page (`run.py --at project --minutes 10 --walkers 2 --page`) found three things:
+
+- A project whose note was deleted never said so: a fault of this ticket, as the page copied the document it was given and so lost its tag. Cured; two page checks of the shell found it as well.
+- An entry that was opened while the window was wide, and whose text has room on one line once it is narrow, stays open and can be closed. The judge took that for a difference from a new tab. It was the judge's mistake; the path is `entry-opened-while-wide-and-the-window-gets-narrow.json`.
+- The bar says "This page reloads once your text is saved." beside a text whose project is gone, while a line for the inbox that didn't arrive stands in its field. The bar is right, since that line can be saved. The judge asks about the line now; the path is `line-comes-back-to-its-field-beside-a-text-of-a-renamed-project.json`, and it failed on `v25/08-page` as well.
+
+What they met beside these is known (`R2-6`, `R2-8`, `R2-9`).
+
+## The page's runs
+
+On 2026-12-31, on the branch with `v25/07-thread-wide` and `v25/08-page` merged in:
+
+- **Page checks of the project, Home, a thread and the shell**, in two halves: 480 checks, 2 failed, both "a note that is gone stays gone", from the fault named above. After its cure, those that had run before it, all of the project's, and all others that open a project's page: 246, 0 failed. After the last change to `project.css`, all 93 of the project's: 0 failed.
+- **Tests:** `test_ui_static`, `test_code_rules`, `test_walk_map`, `test_ui_check` and `test_walks`: 840 passed, on the last state of the code. Before the last two merges and cures: `test_project` with three of these, 312 passed; `test_changes`, `test_page_data`, `test_ui_routes`, `test_canary_v6` with two of them, 1311 passed. No file of the server changed since.
+- **The saved walks**, on the last state of the code: all 305 that have to hold do, and the 23 known faults fail as they are written down. The two parts ran beside the tests above and met the command's own time limit ("it took too long") after 290 of them; the 38 that were left were then played one by one with `--path`. An earlier run of both parts, before the last change, ended by itself: "as it should be".
+- **The broken pages of the walks** (`run.py --teeth`), in two parts, since the judge changed: all 199 are found, each by its own rule.
+- `ruff check erudition tests` and `mypy erudition` (also with `--platform linux`): nothing found.
+
+Not run: the whole suite and all page checks in one go, which is CI's and the coordinator's (check 11).
