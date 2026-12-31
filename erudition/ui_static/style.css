@@ -72,7 +72,8 @@ button:active, .button:active { background: var(--press); }
 button.main { background: var(--accent-fill); color: var(--accent-fill-fg); border-color: var(--accent-fill); }
 button.main:hover { background: color-mix(in oklab, var(--accent-fill), var(--text) 14%); }
 button.text { border: 0; background: none; padding: 2px 0; min-height: 0; text-decoration: underline; text-decoration-color: var(--input);
-  text-underline-offset: 3px; white-space: normal; text-align: left; display: inline; font: inherit; border-radius: var(--rounded-key); }
+  text-underline-offset: 3px; white-space: normal; text-align: left; display: inline; border-radius: var(--rounded-key); }
+button.text:not(.mono) { font: inherit; }
 button.text:hover { text-decoration-color: var(--accent); color: var(--accent); background: none; }
 input:not([type="checkbox"], [type="radio"], [type="color"]), textarea { width: 100%; min-height: 30px; background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--rounded-control); padding: 6px 9px; }
@@ -186,9 +187,6 @@ td:first-child { min-width: 88px; }
 .rail-label h2 { font: inherit; letter-spacing: inherit; }
 .projects .what { display: grid; min-width: 0; }
 .projects small { display: block; text-transform: none; letter-spacing: 0.04em; font-weight: 400; }
-.projects .done { display: grid; justify-items: end; gap: 3px; }
-.mini { display: block; width: 34px; height: 4px; border-radius: var(--rounded-bar); overflow: hidden; background: color-mix(in oklab, var(--text) 14%, transparent); }
-.mini b { display: block; height: 100%; background: var(--text); }
 .machines li { display: flex; align-items: center; gap: 0; min-height: 26px; }
 .machines .name { flex: 1 1 auto; }
 .machines li .mono { margin-left: 8px; }
@@ -197,13 +195,13 @@ td:first-child { min-width: 88px; }
 .switch button { border: 0; border-radius: 0; padding: 5px 0; font: inherit; color: var(--text-muted); }
 .switch button[aria-pressed="true"] { background: var(--press); color: var(--text); }
 
-#bar { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding: 0 var(--spacing-page); }
+#bar { container: bar / inline-size; display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding: 0 var(--spacing-page); }
 #bar .where { flex: 2 1 260px; display: flex; align-items: center; gap: 12px; padding: 18px 18px 16px 0; min-width: 0; }
 #bar .where > div { display: grid; gap: 6px; min-width: 0; }
 #bar .crumbs { overflow-wrap: anywhere; }
 /* The way back is a link inside a line of text: an underline says so, not its colour alone (WCAG 1.4.1). */
 #bar .crumbs a { color: var(--text); text-decoration: underline; text-decoration-color: var(--text-muted); text-underline-offset: 3px; }
-.counts { flex: 4 1 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; min-width: 0; }
+.counts { flex: 4 1 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; min-width: max-content; }
 .counts > div { padding: 18px 18px 16px; border-left: 1px solid var(--border); min-width: 0; }
 .counts dd { margin: 6px 0 0; }
 .menu { display: none; }
@@ -227,6 +225,12 @@ td:first-child { min-width: 88px; }
 @media (min-width: 900px) {
   #page:has(> #rail:not([hidden])) { grid-template-columns: var(--rail-width) minmax(0, 1fr); }
   #rail { display: flex; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+  /* Beside the sidebar a small window has no room for the title and its counts in one row. */
+  @container bar (max-width: 759.98px) {
+    #bar:has(.counts > :nth-child(3)) > * { flex-basis: 100%; }
+    .counts:has(> :nth-child(3)) { border-top: 1px solid var(--border); }
+    .counts:has(> :nth-child(3)) > :first-child { border-left: 0; padding-left: 0; }
+  }
 }
 @media (max-width: 899.98px) {
   #rail.open { display: flex; position: fixed; inset: 0 auto 0 0; z-index: 3; width: min(300px, 88vw); overflow-y: auto; }
@@ -234,7 +238,7 @@ td:first-child { min-width: 88px; }
   #peek { width: 100%; border-left: 0; }
   #bar { padding: 0 var(--spacing-page-narrow); }
   #bar .where { flex-basis: 100%; padding: 12px 0; }
-  .counts { flex-basis: 100%; grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--border); }
+  .counts { flex-basis: 100%; min-width: 0; grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--border); }
   .counts > div { padding: 12px 12px 10px; }
   .counts > div:nth-child(odd) { border-left: 0; padding-left: 0; }
   .counts > div:nth-child(n + 3) { border-top: 1px solid var(--border); }
@@ -381,7 +385,7 @@ h2 + .item { border-top: 0; padding-top: 0; }
 .others li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; }
 
 @media (forced-colors: active) {
-  .part, .swatch, .preview span, .dot, .bar > i, .mini b, .tile, .brand .mark { forced-color-adjust: none; }
+  .part, .swatch, .preview span, .dot, .bar > i, .tile, .brand .mark { forced-color-adjust: none; }
   #rail a[aria-current="page"] { outline: 2px solid CanvasText; }
 }
 
@@ -399,6 +403,8 @@ h2 + .item { border-top: 0; padding-top: 0; }
 .dots { border-color: transparent; background: none; padding: 0 8px; line-height: 1.4; color: var(--text-muted); }
 .dots:hover { background: var(--hover); border-color: transparent; }
 .decided { border-top: 1px solid var(--hairline); padding-top: 8px; display: grid; gap: 4px; }
+/* Why one failed stands beside it once its closed group is opened, and until then at the foot. */
+.objectives:has(details[open] .objective > .bad) > .bad { display: none; }
 details details, .objectives details > div { padding-top: 4px; }
 .objectives details > div { display: grid; gap: 8px; }
 

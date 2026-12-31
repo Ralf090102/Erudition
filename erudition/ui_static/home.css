@@ -33,8 +33,9 @@
 .feature .card-title { margin: 2px 0 6px; }
 .feature .numeral.big { font-size: var(--typography-numeral-panel-font-size); line-height: var(--typography-numeral-panel-line-height); }
 .feature .numeral.accent, .feature .accent { color: var(--panel-accent); }
-.feature .where { display: flex; align-items: center; }
-.feature .lead .where { flex-wrap: wrap; }
+.feature .where { display: flex; flex-wrap: wrap; align-items: center; }
+/* As wide as the panel, so that a name goes on in a second line and not in five. */
+.feature .where > .in-group { flex: 0 1 auto; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; }
 .feature .tile { background: var(--panel-text); color: var(--panel); margin-right: 8px; }
 .feature .ridge { min-width: 0; }
 .feature .filled-by { display: grid; gap: 10px; }

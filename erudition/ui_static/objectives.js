@@ -171,7 +171,6 @@ export function block(path, openOnly = false) {
     if (!own.length) return openOnly || name === null ? null : [h("h3", {}, name), h("p", {class: "small muted"}, "Nothing here.")];
     if (later) {
       if (own.some(isEdited)) S.open.add(`later ${keys[part]}`);
-      if (S.open.has(`later ${keys[part]}`)) inView.push(...own);
       return fold(`later ${keys[part]}`, `${name}, ${own.length}`, own.map(show));
     }
     const [first, more] = openOnly ? limited(`objectives ${keys[part]}`, own, MAX_ITEMS, isEdited) : [own, null];

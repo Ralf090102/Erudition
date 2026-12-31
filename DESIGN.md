@@ -488,13 +488,13 @@ Three faces, bundled with the page (`erudition/ui_static/fonts/`, SIL Open Font 
 - Section label: Anton 20 px, capitals, 0.03em, after a 7 px accent square.
 - Numerals: Anton at 84 px (the thread page), 76 px (the panel on Home), 40 px (a setting's value), 34 px (a card), 30 px (a count in the header band), line height 0.95.
 - View title 22/600; card title 15/600; body 13 with tabular figures; small 12; button 12/600.
-- Mono label: DM Mono 10.5 px, capitals, 0.12em.
+- Mono label: DM Mono 10.5 px, capitals, 0.12em, also where it is a button or a link.
 
 No sentence headline: the top of a view is its name at text size and up to four counts.
 
 ## Layout
 
-Spacing steps are 2, 4, 8, 12, 16, 22 and 28 px; a page has 36 px sides in a full window and 16 px at 400 px. The ground is plain, and the **ruler** is the one divider between areas: a 1 px edge in the rule role with ticks every 10 px (7 px deep, faint) and every 50 px (14 px deep), the ridge chart's axis reused. Settings uses tabs across the full width and no rulers. The page works from 400 px to a full window with no sideways scrolling.
+Spacing steps are 2, 4, 8, 12, 16, 22 and 28 px; a page has 36 px sides in a full window and 16 px at 400 px. The ground is plain, and the **ruler** is the one divider between areas: a 1 px edge in the rule role with ticks every 10 px (7 px deep, faint) and every 50 px (14 px deep), the ridge chart's axis reused. Settings uses tabs across the full width and no rulers. The page works from 400 px to a full window with no sideways scrolling. The header band sets three or more counts beside the name; with less than 760 px of room they have a row of their own under it, and under 900 px of window two rows.
 
 ## Elevation & Depth
 

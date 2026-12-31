@@ -20,7 +20,7 @@
 .project .aside { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; }
 .project .aside a, .head-link { color: var(--text-muted); text-decoration: none; }
 .project .aside a:is(:hover, :focus-visible), .head-link:is(:hover, :focus-visible) { color: var(--accent); text-decoration: underline; }
-button.head-link { border: 0; background: none; padding: 2px 0; min-height: 24px; font: inherit; letter-spacing: inherit; }
+button.head-link { border: 0; background: none; padding: 2px 0; min-height: 24px; }
 button.head-link:hover { background: none; }
 
 /* Facts: Why, State and Decisions, hairlines between them. */
@@ -40,8 +40,6 @@ button.head-link:hover { background: none; }
 .first-wait .kind { margin: 0; gap: 0; }
 .first-wait .kind .n { min-width: 0; }
 .goals { margin-bottom: var(--spacing-xl); }
-.progress { height: 6px; border-radius: var(--rounded-bar); overflow: hidden; background: color-mix(in oklab, var(--text) 12%, transparent); margin: 0 0 6px; }
-.progress b { display: block; height: 100%; background: var(--text); }
 .goal-list { list-style: none; margin: 0; padding: 0; }
 .goal-list .objective { padding: 10px 0; border-top: 1px solid var(--hairline); grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .goal-list .objective:first-child { border-top: 0; }

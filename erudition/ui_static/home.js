@@ -99,11 +99,11 @@ document.addEventListener("focusout", () => setTimeout(() => { if (S.route.name 
 function feature(row, question) {
   const of = row.tokens == null ? null : row.compacts_at ? `${size(row.tokens)} of ${size(row.compacts_at)}` : `${size(row.tokens)} tokens`;
   const reserve = row.reserve > 0 ? row.reserve : 0;
-  const name = row.title || "Untitled";
+  const name = row.title || "Untitled", group = loneIn(grouped(), row.thread), where = whereLine(row, group);
   return h("article", {class: "feature thread-card on-panel", "aria-label": isFullest(row) ? `The fullest thread: ${name}` : name},
+    group ? where : null,
     h("div", {class: "top"},
-      h("div", {class: "lead"},
-        whereLine(row, loneIn(grouped(), row.thread)),
+      h("div", {class: "lead"}, group ? null : where,
         h("h3", {class: "card-title"}, h("a", {href: address("thread", row.thread), "data-k": `card ${row.thread}`}, row.title || "Untitled")),
         row.share == null ? h("p", {class: "small muted"}, "Size not known yet")
           : h("p", {class: row.near ? "numeral big accent" : "numeral big"}, percent(row.share)),
