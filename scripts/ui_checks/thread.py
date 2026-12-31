@@ -3042,6 +3042,52 @@ def check_nothing_jumps_while_both_are_scrolled(site: Callable[..., Site]) -> No
     stays("Back from a note")
 
 
+IS_SEEN = """el => { const {top, bottom} = el.getBoundingClientRect(), box = el.closest('.beside').getBoundingClientRect(); return top >= Math.max(box.top, 0) - 1 && bottom <= Math.min(box.bottom, innerHeight) + 1; }"""
+"""Whether a control of the right column is in sight, whole."""
+
+
+def check_the_focus_of_what_is_gone_goes_to_a_place_in_sight(site: Callable[..., Site]) -> None:
+    """News take the last of 30 servers away while its switch has the focus,
+    which goes to the head of the group, a window's height above: that is
+    brought into sight, in a column that scrolls by itself and in one that
+    goes with the page. Whoever had scrolled away from the switch stays where
+    they look."""
+    for events in (300, 5):
+        s, page, said = in_full(site, events=events)
+        page.set_viewport_size({"width": page.viewport_size["width"], "height": 520})
+        with page.expect_response(re.compile(r"/api/thread(\?.*)?$")) as got:
+            poll(page)
+        split = got.value.json()["context"]["split"]
+
+        def servers(count: int, split: dict = split, page: Page = page, said: dict = said) -> None:
+            items = [{"name": f"server-{n}", "key": f"server-{n}", "tokens": 400 - n, "source": "reported", "fill_group": "servers"} for n in range(count)]
+            said["context"]["split"] = {**split, "parts": [{**part, "items": items} if part["name"] == "MCP tools" else part for part in split["parts"]]}
+            poll(page)
+
+        servers(30)
+        opens(page, "Connected servers")
+        page.locator("#fills").get_by_role("button", name="22 more").click()
+        last, head = page.get_by_role("switch", name="server-29, server"), page.locator("#fills .twisty", has_text="Connected servers")
+        for is_away in (False, True):
+            servers(30)
+            last.wait_for()
+            scrolled(page, 700 if events == 300 else 0, 0)
+            last.focus()
+            if is_away:
+                scrolled(page, 700 if events == 300 else END, END)
+            assert places(page)["scrolls"] == (events == 300) and last.evaluate(IS_SEEN) != is_away, (events, is_away, places(page))
+            was = places(page)
+            servers(3)
+            last.wait_for(state="detached")
+            now = places(page)
+            assert focused(page) == "open fills/servers", focused(page)
+            if events == 300:
+                assert now["page"] == was["page"], (is_away, was["page"], now["page"])
+            assert head.evaluate(IS_SEEN) != is_away, (events, is_away, was, now)
+            if is_away:
+                assert now == scrolled(page, now["page"] if events == 300 else END, END), (events, now)
+
+
 def check_a_chart_with_the_focus_is_the_one_of_its_form(site: Callable[..., Site]) -> None:
     """The dot that has the focus has it in the new chart as well, over 1100 px
     either way, by the mouse and by the keyboard, and the chart goes on to
