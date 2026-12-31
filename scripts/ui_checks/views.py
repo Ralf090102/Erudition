@@ -2908,6 +2908,7 @@ def check_the_window_is_used_with_the_keyboard_alone(site: Callable[..., Site]) 
     here.machine.go("checked")
     until_steps(page, "checked", "failed")
     assert run.wait(20) == 1 and focused(page) == "steps leave", "the focus is lost as the window changes"
+    until_buttons(page, "Try again", "Copy details", "Close")
     tabs_to(page, f"install {NEXT} window", back=True)
     page.keyboard.press("Enter")
     soon(page, lambda: focused(page) == f"install no {NEXT} window")

@@ -137,8 +137,15 @@ while True:
         with open(f"{home}/steps.json") as file:
             record = json.load(file)
         if record["to"] == version:
-            for one in record["done"]:
-                tell("record", one["key"])
+            done = [one["key"] for one in record["done"]]
+            for who, what in list(said):
+                # A version whose check fails is installed once more, and the step stands undone again.
+                if who == "record" and what not in done:
+                    del said[who, what]
+                    with writes, open(out, "a") as file:
+                        file.write(json.dumps([who, what, None]) + "\n")
+            for what in done:
+                tell("record", what)
     except (OSError, ValueError, KeyError):
         pass
     time.sleep(0.004)
@@ -382,7 +389,8 @@ class Machine:
 
 
 def marks_of(path: Path, who: str) -> dict[str, float]:
-    return {what: at for one, what, at in map(json.loads, path.read_text(encoding="utf-8").splitlines()) if one == who}
+    last = {what: at for one, what, at in map(json.loads, path.read_text(encoding="utf-8").splitlines()) if one == who}
+    return {what: at for what, at in last.items() if at is not None}
 
 
 def until(holds: Callable[[], object], within: float, page: Page | None = None) -> None:
@@ -417,14 +425,13 @@ def pressed(page: Page, version: str) -> float:
 
 
 def ticked(told: Told, begun: float) -> dict[str, float]:
-    """When the window first showed each step as done."""
-    first: dict[str, float] = {}
+    """Since when the window shows each step as done."""
+    since: dict[str, float] = {}
     for at, said in told:
-        for name, state in said["steps"] if at >= begun else ():
-            key = next(key for key, words in STEPS.items() if name.startswith(words) or state != "done")
-            if state == "done":
-                first.setdefault(key, at)
-    return first
+        steps = said["steps"] if at >= begun else []
+        done = [next(key for key, words in STEPS.items() if name.startswith(words)) for name, state in steps if state == "done"]
+        since = {key: since.get(key, at) for key in done} if steps else since
+    return since
 
 
 def last_steps(told: Told, begun: float) -> dict[str, str]:
@@ -436,10 +443,10 @@ def last_steps(told: Told, begun: float) -> dict[str, str]:
 def late(marks: dict[str, float], record: dict[str, float], window: dict[str, float]) -> dict[str, float]:
     """How long after the record the window ticked a step. The time in which
     no server answered doesn't count: nobody could tell the page then."""
-    def could_be_told(at: float) -> float:
-        return marks["page"] if "page" in marks and marks.get("away", at + 1) <= at <= marks["page"] else at
+    def unanswered(since: float, until: float) -> float:
+        return max(0.0, min(until, marks["page"]) - max(since, marks["away"])) if marks.keys() >= {"page", "away"} else 0.0
 
-    return {key: at - could_be_told(record[key]) for key, at in window.items() if key in record}
+    return {key: at - record[key] - unanswered(record[key], at) for key, at in window.items() if key in record}
 
 
 def table(begun: float, columns: dict[str, dict[str, float]], keys: list[str]) -> str:
