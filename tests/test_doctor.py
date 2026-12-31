@@ -6,6 +6,7 @@ import fnmatch
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -15,7 +16,9 @@ from pathlib import Path
 import pytest
 
 import erudition
-from erudition import bootstrap, doctor
+import ui_world
+from erudition import bootstrap, doctor, versions
+from erudition.manifest import DEFAULT_MANIFEST_PATH
 from test_bootstrap import _snapshot, setup  # noqa: F401  (setup is a fixture)
 
 # A fake `claude` whose `mcp get` only reads, like the real one.
@@ -611,3 +614,67 @@ def test_doctor_prefers_obsidian_vault_in_current_folder(tmp_path, monkeypatch):
     write(home / ".config/erudition/erudition.toml", f"vault_path = '{(tmp_path / 'other').as_posix()}'\n")
     monkeypatch.chdir(vault)
     assert doctor._find_vault(None, home) == vault.resolve()
+
+
+# --- a result that another version left while a run went on (v25/02) --------
+
+RUNS, NEWER, OLDER = "0.23.0", "0.24.0", "0.22.0"
+MEANWHILE = """\
+import os, shutil
+if os.path.exists(os.environ["OTHER"]):
+    shutil.copy(os.environ["OTHER"], os.environ["KEPT"] + ".new")
+    os.replace(os.environ["KEPT"] + ".new", os.environ["KEPT"])
+"""
+"""A `claude` that doctor asks, and while which another version's doctor ends."""
+
+
+@pytest.fixture
+def overtaken(tmp_path, monkeypatch, capsys):
+    """Runs doctor as the version RUNS and says whose result is kept in the
+    end. `before` it one of that version lies there, and while it runs one of
+    `meanwhile` comes."""
+    vault = ui_world.build(tmp_path, monkeypatch)
+    manifest = vault / DEFAULT_MANIFEST_PATH
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace("[git_sync]", "[automation]\nenabled = true\n\n[git_sync]"), encoding="utf-8")
+    (tmp_path / "home/.claude-acme").mkdir()
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "claude.py").write_text(MEANWHILE, encoding="utf-8")
+    _executable(tmp_path / "bin", "claude", tmp_path / "claude.py")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin") + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("ERUDITION_HOME", str(tmp_path / "versions of this machine"))
+    monkeypatch.setattr(erudition, "__version__", RUNS)
+
+    def run(account: str, before: str, meanwhile: str | None) -> str:
+        kept, other = doctor.cache_path(vault, account), tmp_path / "other.json"
+        monkeypatch.setenv("KEPT", str(kept))
+        monkeypatch.setenv("OTHER", str(other))
+        if meanwhile:
+            ui_world.doctor_result(vault, [], account=account, by=meanwhile)
+            shutil.copy(kept, other)
+        ui_world.doctor_result(vault, [], account=account, by=before)
+        assert doctor.run(["--vault", str(vault), *([] if account == "personal" else ["--scope", account])]) in (0, 1)
+        assert capsys.readouterr().err == ""
+        return json.loads(kept.read_text(encoding="utf-8"))["erudition"]
+
+    return run
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+@pytest.mark.parametrize("before, meanwhile, kept", [
+    (RUNS, NEWER, NEWER), (RUNS, OLDER, RUNS), (NEWER, None, RUNS), (NEWER, NEWER, NEWER), (RUNS, "a word", RUNS)],
+    ids=["the newer one's stays", "an older one's goes", "one from before the run goes", "one that is written again stays", "of no version"])
+def test_a_run_leaves_what_a_newer_version_found_while_it_ran(overtaken, account, before, meanwhile, kept):
+    """An install checks the new version with its own doctor, while a run that
+    the page began before still goes on in the old one. A result from before
+    the run is another matter: the installer asks the old version last where
+    it doesn't take the new one, and that has to replace the new one's."""
+    assert overtaken(account, before, meanwhile) == kept
+
+
+@pytest.mark.parametrize("result, kept", [("installing", OLDER), ("back", OLDER), ("failed", RUNS)])
+def test_a_run_leaves_what_the_version_found_that_the_machine_goes_back_to(overtaken, tmp_path, result, kept):
+    home = tmp_path / "versions of this machine"
+    home.mkdir()
+    check = "server" if result == "failed" else None
+    (home / "state.json").write_text(versions.State(result, RUNS, OLDER, check, previous=RUNS).text(), encoding="utf-8")
+    assert overtaken("personal", RUNS, OLDER) == kept

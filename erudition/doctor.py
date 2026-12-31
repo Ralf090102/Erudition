@@ -29,7 +29,7 @@ from typing import Callable, Literal
 
 import erudition
 from erudition import access, bootstrap, pins, programs, refusals, summarise, versions
-from erudition.dailynote import WORKDIR, write_atomic
+from erudition.dailynote import WORKDIR, replace_while
 from erudition.git_utils import git_output, run_git
 from erudition.manifest import ( DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, ManifestError, host_key, not_utf8, )
 from erudition.pins import Pin, older
@@ -1073,12 +1073,46 @@ def cache_account(vault: Path, scope: str | None) -> str | None:
     return scope if isinstance(lock, access.AccessTable) and scope in lock.accounts else None
 
 
-def write_cache(vault: Path, account: str, doc: dict) -> Path:
+def write_cache(vault: Path, account: str, doc: dict, found: Written | None = None) -> Path:
     """Replace the account's cached result in one rename; `.erudition/`
-    gets its `.gitignore` first, so git sync never commits it."""
-    path = cache_path(vault, account)
-    write_atomic(vault, path, _dumps(doc))
+    gets its `.gitignore` first, so git sync never commits it. `found`: the
+    result that lay there when this one's run began. One that came since stays
+    when it is of the version that counts here (`_counts_more`): an upgrade
+    checks the new version with its own doctor, while a run of the one before
+    can still go on."""
+    path = Path(os.path.realpath(cache_path(vault, account)))
+
+    def may_go() -> bool:
+        return found is None or Written.of(path) == found or not _counts_more(read_cached(vault, host_key(), account), doc)
+
+    replace_while(vault, path, _dumps(doc).replace("\n", os.linesep).encode(), may_go)
     return path
+
+
+@dataclasses.dataclass(frozen=True)
+class Written:
+    """Which file lay at a path: each result comes as a new one."""
+
+    at: int = 0
+    number: int = 0
+
+    @classmethod
+    def of(cls, path: Path) -> Written:
+        try:
+            found = os.stat(path)
+        except (OSError, ValueError):
+            return cls()
+        return cls(found.st_mtime_ns, found.st_ino)
+
+
+def _counts_more(kept: dict | Literal["missing", "unreadable"], doc: dict) -> bool:
+    """Whether the result that is `kept` says more of this machine than `doc`
+    would: that of a newer version, or of the one it goes back to now."""
+    by, own = str(kept.get("erudition")) if isinstance(kept, dict) else "", doc["erudition"]
+    if not pins.is_version(by) or by == own:
+        return False
+    state = versions.Versions(versions.home_of(Path(sys.prefix)) or versions.home_folder()).state()
+    return older(own, by) or (state is not None and state.result != "failed" and state.to == by)
 
 
 CACHE_TIME = "%Y-%m-%dT%H:%M:%SZ"
@@ -1156,13 +1190,14 @@ def run(argv: list[str]) -> int:
     home = Path(args.home).resolve() if args.home else Path.home()
     r = Report(home, bool(args.home), echo=not args.json)
     vault = _find_vault(args.vault, home, bool(args.home))
+    found = Written.of(cache_path(vault, args.scope or access.PERSONAL)) if vault is not None else None
     checked = _check(r, vault, home, args.scope)
     doc = document(r, args.scope, vault)
     if args.json:
         print(_dumps(doc), end="")
     if checked and vault is not None and not args.home and (account := cache_account(vault, args.scope)) is not None:
         try:
-            write_cache(vault, account, doc)
+            write_cache(vault, account, doc, found)
         except OSError as exc:
             print(f"erudition doctor: couldn't cache the result in {cache_path(vault, account)} ({exc})", file=sys.stderr)
         _publish(vault, bootstrap.configured_manifest_path(home))
@@ -1214,10 +1249,25 @@ def doctor_line(result, account: str | None, now: dt.datetime | None = None) -> 
 def doctor_line_for(vault: Path, account: str | None, quiet_when_missing: bool = False) -> str | None:
     """`doctor_line` for `account`'s cache on this host (None is the
     personal account); no line for a missing file when `quiet_when_missing`.
-    Fails open: no line and one fixed stderr string."""
+    What the doctor of another version than the one in use said of the version
+    is left out: it asked for what has happened since, or is of one that this
+    machine went back from. Fails open: no line and one fixed stderr string."""
     try:
         result = read_cached(vault, host_key(), account or "personal")
+        if isinstance(result, dict) and result.get("erudition") != in_use(versions.home_of(Path(sys.prefix))):
+            result = {**result, "checks": [check for check in result["checks"] if check["id"] != "version"]}
         return None if result == "missing" and quiet_when_missing else doctor_line(result, account)
     except Exception:  # noqa: BLE001
         print("doctor line skipped", file=sys.stderr)
         return None
+
+
+def in_use(home: Path | None) -> str:
+    """The version that a new start on this machine gets, whose versions are
+    in `home`; the one that runs where none can be told."""
+    from erudition.upgrade import Refusal
+
+    try:
+        return (versions.Versions(home).current() if home else None) or erudition.__version__
+    except Refusal:
+        return erudition.__version__

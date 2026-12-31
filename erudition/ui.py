@@ -223,7 +223,9 @@ class Doctor:
     """Runs doctor beside the server, one run at a time, for the personal
     account and each approved account set up on this machine. Only a personal
     page starts it; the shell that started the server may be another
-    account's, so the runs don't inherit which account that is."""
+    account's, so the runs don't inherit which account that is. None begins
+    while an install goes on: that has the new version's doctor look at this
+    machine, and what this server's finds is of a version that is about to go."""
 
     def __init__(self, config: EruditionConfig, limits: Limits, command: tuple[str, ...]):
         self.config, self.limits, self.command = config, limits, command
@@ -266,7 +268,7 @@ class Doctor:
             self._start()
 
     def _start(self) -> None:
-        if not (self.config.vault_path / self.config.manifest_path).is_file():
+        if not (self.config.vault_path / self.config.manifest_path).is_file() or updates.at_work(self.config.vault_path):
             return
         with self.lock:
             if self.running:
@@ -276,7 +278,7 @@ class Doctor:
 
     def _run_all(self) -> None:
         try:
-            problems = [self._run(), *(self._run(account) for account in self._accounts_here())]
+            problems = [self._run(account) for account in (None, *self._accounts_here()) if not updates.at_work(self.config.vault_path)]
             self.problem = next(filter(None, problems), None)
         finally:
             self.running = False
@@ -288,7 +290,7 @@ class Doctor:
         folders = {name: access.account_config_dir(lock, name, host_key()) for name in lock.accounts}
         return [name for name, folder in folders.items() if name != access.PERSONAL and folder and folder.is_dir()]
 
-    def _run(self, account: str | None = None) -> str | None:
+    def _run(self, account: str | None) -> str | None:
         """One run; why it gave no result, else None. Exit 1 with a result
         means a check failed, which is an answer."""
         argv = [*self.command, "--json", "--vault", str(self.config.vault_path), *(["--scope", account] if account else [])]

@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import erudition
-from erudition import access, dailynote, launch, logline, pins, threadpage, versions
+from erudition import access, dailynote, doctor, launch, logline, pins, threadpage, versions
 from erudition.changes import Sources
 from erudition.dailynote import WORKDIR, json_to_change, read_json
 from erudition.pins import is_version, older
@@ -123,6 +123,11 @@ class Run:
     def write(self, vault: Path) -> None:
         said = {"pid": self.pid, "began": self.began, "to": self.to, "at": self.at.isoformat(), "before": self.before}
         dailynote.write_atomic(vault, vault / WORKDIR / RUN, json.dumps(said) + "\n")
+
+    @property
+    def last(self) -> dt.datetime:
+        """From then on it counts as stuck, whatever its process does."""
+        return self.at + RUNS_AT_MOST
 
     def goes_on(self) -> bool:
         """The system gives the number of a process that ended to another one,
@@ -239,6 +244,15 @@ def _now() -> dt.datetime:
     return dt.datetime.now().astimezone()
 
 
+def at_work(vault: Path) -> bool:
+    """Whether an install goes on here now: one that a click in this vault's
+    page began, or any other that holds the lock of the versions."""
+    if (home := this_install().home) is None:
+        return False
+    run = Run.read(vault)
+    return (run is not None and _now() < run.last and run.goes_on()) or versions.Versions(home).is_busy()
+
+
 class Failure(NamedTuple):
     """The last run didn't come to the version `to`."""
 
@@ -257,26 +271,17 @@ class Here:
         for path in (home / "current", home / "state.json", vault / WORKDIR / RUN):
             sources.file(path)
         self.state, self.run = self.versions.state(), Run.read(vault)
-        self.installed = self._in_use()
+        self.installed = doctor.in_use(home)
         self.installing = self._installing()
         self.before = sources.value("version before", self._version_before)
         self.looked = Looked() if looks_are_off(vault, sources) else Looked.read(vault, sources)
-
-    def _in_use(self) -> str:
-        from erudition.upgrade import Refusal
-
-        try:
-            return self.versions.current() or erudition.__version__
-        except Refusal:
-            return erudition.__version__
 
     def _installing(self) -> str | None:
         """The version that is being installed now: by a click, or by the
         command in a terminal, which holds the lock."""
         if self.run is not None:
-            last = self.run.at + RUNS_AT_MOST
-            self.sources.changes_at(last)
-            if self.sources.now < last and self.sources.value(("upgrade runs", self.run.pid), self.run.goes_on):
+            self.sources.changes_at(self.run.last)
+            if self.sources.now < self.run.last and self.sources.value(("upgrade runs", self.run.pid), self.run.goes_on):
                 return self.run.to
         begun = self.state is not None and self.state.result == "installing"
         if self.state and begun and self.sources.value("an upgrade has the lock", self.versions.is_busy):

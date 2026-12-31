@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -601,6 +602,62 @@ def test_a_run_from_hours_ago_got_stuck(machine, began):
     ui_world.write(machine.vault, ".erudition/upgrade-run.json", json.dumps(
         {"pid": os.getpid(), "began": updates.process_began(os.getpid()) if began == "known" else None, "to": NEXT, "at": at.isoformat(), "before": None}))
     assert machine.update()["state"] == "failed"
+
+
+# --- doctor keeps out of an install (v25/02) --------------------------------
+
+
+def runs_of_doctor(page: Page, log: Path) -> Callable[[], list[str]]:
+    """Has the page's doctor note each run, and end once no file `held` lies
+    beside the `log`; what was noted."""
+    code = (f"import os, sys, time\nopen({str(log)!r}, 'a', encoding='utf-8').write(' '.join(sys.argv[1:]) + chr(10))\n"
+            f"while os.path.exists({str(log.with_name('held'))!r}): time.sleep(0.02)\nprint('{{}}')")
+    page.server.doctor.command = (sys.executable, "-c", code)
+    return lambda: log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+
+@pytest.mark.parametrize("by", ["a click", "a terminal"])
+def test_the_page_begins_no_doctor_while_an_install_goes_on(machine, tab, tmp_path, by):
+    """Its results are old, so it would: the install has the new version look
+    at the same machine meanwhile, and this one would write over that."""
+    machine.pins(NEXT)
+    page = tab()
+    runs = runs_of_doctor(page, tmp_path / "doctor.txt")
+    if by == "a click":
+        machine.upgrades(waits=("begin",), check="server")
+        assert page.ask("/api/upgrade", {"to": NEXT})[0] == 200
+        until(machine.ran)
+        installs: contextlib.AbstractContextManager = contextlib.nullcontext()
+    else:
+        installs = machine.versions.locked()
+    with installs:
+        for path, body in (("/api/home", None), ("/api/refresh", {}), ("/api/home?poll=1", None)):
+            assert page.ask(path, body)[1]["doctor_running"] is False
+        time.sleep(0.5)
+        assert runs() == []
+    if by == "a click":
+        machine.go("begin")
+        until(lambda: row_of(page)["state"] != "installing")
+    assert page.ask("/api/refresh", {})[1]["doctor_running"] is True
+    until(runs)
+
+
+def test_a_round_of_doctors_ends_where_an_install_begins(machine, tab, tmp_path):
+    """One run is left to its end, which finds the newer result
+    (tests/test_doctor.py), and the next account's isn't begun."""
+    (tmp_path / "home/.claude-acme").mkdir()
+    page, held = tab(), tmp_path / "held"
+    runs = runs_of_doctor(page, tmp_path / "doctor.txt")
+    held.touch()
+    page.ask("/api/refresh", {})
+    until(runs)
+    with machine.versions.locked():
+        held.unlink()
+        until(lambda: not page.server.doctor.running)
+        assert len(runs()) == 1
+    page.ask("/api/refresh", {})
+    until(lambda: not page.server.doctor.running)
+    assert [run.partition("--scope ")[2] for run in runs()] == ["", "", "acme"]
 
 
 # --- the real command's account check ---------------------------------------
