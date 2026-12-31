@@ -75,13 +75,18 @@ class Answer(NamedTuple):
     relied_on: str = ""
 
 
+RULES = {f"{folder}/CLAUDE.md" for folder in ("erudition", "erudition/ui_static", "tests", "scripts", ".github")}
+"""The rules of each folder. No program is made of them, and the wheel holds none."""
+
+
 class Change(NamedTuple):
     path: str
     modes: frozenset[str]
 
     def is_text(self) -> bool:
-        """One of the repo's own texts, which no program of it is made of: `specs/**/*.md`, and the `.md` files at its root."""
-        return self.path.endswith(".md") and ("/" not in self.path or self.path.startswith("specs/")) and self.modes <= PLAIN_FILE
+        """One of the repo's own texts, which no program of it is made of: `specs/**/*.md`, the `.md` files at its root, and `RULES`."""
+        is_there = "/" not in self.path or self.path.startswith("specs/") or self.path in RULES
+        return self.path.endswith(".md") and is_there and self.modes <= PLAIN_FILE
 
 
 class Tested(NamedTuple):

@@ -26,6 +26,9 @@ and the first of a process waited 35 s for that on GitHub's Macs, where nobody
 answers it (v23).
 
 A failure names the rule, file:line and the fix.
+
+The `CLAUDE.md` files are held to a length here too: every session that works on
+the repo pays for them, and the one there was had grown to 6,609 words (v25/12).
 """
 
 from __future__ import annotations
@@ -40,6 +43,7 @@ from pathlib import Path
 import pytest
 
 PACKAGE = Path(__file__).resolve().parent.parent / "erudition"
+REPO = PACKAGE.parent
 
 SUBPROCESS_CALLS = {"run", "check_output", "Popen"}
 POPEN_ALLOWED = {"denyrules.py", "launch.py", "summarise.py", "installed.py", "launcher/windows.py"}
@@ -442,6 +446,29 @@ def test_r11_no_server_asks_for_its_name_as_it_begins():
     modules = [(f"{folder}/{name}", tree) for folder in ("erudition", "tests", "scripts") for name, tree in _modules(PACKAGE.parent / folder)]
     problems = r11_no_server_asks_for_its_name(modules)
     assert not problems, _report(problems)
+
+
+
+MOST_WORDS = {"CLAUDE.md": 3000, "erudition/CLAUDE.md": 2000}
+MOST_IN_ANOTHER, MOST_IN_ALL = 1500, 4800
+
+
+def too_long(words: dict[str, int]) -> list[str]:
+    """What is wrong with the lengths of the `CLAUDE.md` files, by their paths in the repo."""
+    fix = "Shorten or join other rules there; what concerns one module goes into its docstring, what a test can hold into its message."
+    over = [f"{name} has {count} words, {most} at most. {fix}" for name, count in words.items() if count > (most := MOST_WORDS.get(name, MOST_IN_ANOTHER))]
+    if (count := sum(words.values())) > MOST_IN_ALL:
+        over.append(f"The CLAUDE.md files have {count} words together, {MOST_IN_ALL} at most, so a new rule needs a shorter old one. {fix}")
+    return over
+
+
+@pytest.mark.texts
+def test_the_rules_for_agents_stay_short():
+    folders = ("erudition", "tests", "scripts", ".github", "specs")
+    files = [REPO / "CLAUDE.md", *(file for folder in folders for file in sorted((REPO / folder).rglob("CLAUDE.md")))]
+    words = {file.relative_to(REPO).as_posix(): len(file.read_text(encoding="utf-8").split()) for file in files}
+    assert len(words) == 6, f"The root's CLAUDE.md names those of five folders; there are {', '.join(words)}."
+    assert not too_long(words), _report(too_long(words))
 
 
 CLOCKS = {f"{name}{unit}" for name in ("perf_counter", "process_time", "monotonic", "time") for unit in ("", "_ns")}
@@ -894,3 +921,16 @@ def test_r11_flags_a_server_that_asks_for_its_name():
     for made in ("class Quick(ThreadingHTTPServer):\n    def server_bind(self):\n        TCPServer.server_bind(self)", 'server = Quick(("127.0.0.1", 0), Answers)',
                  "from http.server import ThreadingHTTPServer"):
         assert r11_no_server_asks_for_its_name(_parsed(f"{made}\n")) == [], made
+
+
+@pytest.mark.texts
+@pytest.mark.parametrize("name, most", {"CLAUDE.md": 3000, "erudition/CLAUDE.md": 2000, "erudition/ui_static/CLAUDE.md": 1500, "tests/CLAUDE.md": 1500,
+                                        "scripts/CLAUDE.md": 1500, ".github/CLAUDE.md": 1500}.items())
+def test_one_word_too_many_is_flagged_in_each_file_and_in_all_together(name, most):
+    assert too_long({name: most}) == []
+    [said] = too_long({name: most + 1})
+    assert said.startswith(f"{name} has {most + 1} words, {most} at most. Shorten")
+    rest = {f"{folder}/CLAUDE.md": (4800 - most) // 4 for folder in "abcd"}
+    assert too_long({name: most, **rest}) == []
+    [said] = too_long({name: most, **rest, "e/CLAUDE.md": 1})
+    assert said.startswith("The CLAUDE.md files have 4801 words together, 4800 at most")
