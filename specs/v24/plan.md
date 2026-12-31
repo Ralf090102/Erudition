@@ -1,6 +1,6 @@
 ---
 version: v24
-status: building
+status: done
 signed_off: 2026-12-30
 build: sequential
 ---
@@ -83,3 +83,7 @@ A fresh critic read the plan on 2026-12-30: fifteen findings, all taken. What wo
 - 2026-12-30, 05: `erudition/bootstrap.py` changed too, which the ticket doesn't list: it holds the one question whether it would write a machine's section, which `doctor` asks now, and nothing that it does is another.
 - 2026-12-30, 05: two page checks had passed by luck and were red once here (`a thread that stopped to ask shows the question first`, `a list read beside a change loses neither of the two`). Both are cured at the cause.
 - 2026-12-30, 06: the reviewer read the release before it was pushed, and not while its checks ran. Their findings were cured in between, so the checks ran once, on what was released.
+
+## Post-release
+
+- 2026-12-31, 04: the issue about a red macOS run is assigned to the repo's owner. GitHub's mail about the trial issue never came, since it tells nobody who neither watches the repo nor is assigned; the mail about the next one did ([evidence](evidence/mac-after.md)).

@@ -4,6 +4,7 @@
   mac_report.py --repo <owner>/<name> --run <the number of the run that it is a job of>
 
   red     opens an issue with the names of the failed tests, the version and a link. While one is open, it comments there.
+          It is assigned to the repo's owner: GitHub tells an assignee, and else only those who watch the repo.
   green   closes the open issue and names the run, unless that issue tells of a later run, or of a commit that isn't in this one.
   neither GitHub only lost a Mac, or somebody ended the run: nobody is told, since it says nothing of a test.
 
@@ -105,7 +106,7 @@ class Repo:
     def get(self, path: str) -> Any:
         return json.loads(self.ask(f"repos/{self.name}/{path}"))
 
-    def write(self, method: str, path: str, **fields: str) -> Any:
+    def write(self, method: str, path: str, **fields: str | list[str]) -> Any:
         return json.loads(self.ask(f"repos/{self.name}/{path}", method, fields))
 
     def link(self, run: int) -> str:
@@ -235,7 +236,8 @@ def body_of(repo: Repo, run: int, judged: Run, version: str) -> str:
 def tell_red(repo: Repo, run: int, judged: Run, version: str) -> str:
     body, issue = body_of(repo, run, judged, version), repo.open_issue()
     if issue is None:
-        return f"Red, which issue {repo.write('POST', 'issues', title=TITLE, body=body)['number']} tells now."
+        opened = repo.write("POST", "issues", title=TITLE, body=body, assignees=[repo.name.split("/")[0]])
+        return f"Red, which issue {opened['number']} tells now."
     if body in repo.told(issue):
         return f"Red, which issue {issue['number']} tells already."
     repo.write("POST", f"issues/{issue['number']}/comments", body=body)

@@ -165,10 +165,11 @@ BROKEN, ANOTHER = "tests/test_versions.py::test_an_upgrade[runs-launcher-runs]",
 
 
 def test_a_red_run_opens_an_issue_with_the_tests_the_version_and_a_link(tell, github):
+    """It is the owner's: GitHub tells an assignee, and nobody else who doesn't watch the repo (#241 reached nobody)."""
     github.ended(third=RED).handed_in(2, BROKEN, ANOTHER)
     assert tell() == "Red, which issue 1 tells now."
     [issue] = github.issues
-    assert (issue["title"], issue["state"], issue["comments"]) == (TITLE, "open", [])
+    assert (issue["title"], issue["state"], issue["comments"], issue["assignees"]) == (TITLE, "open", [], ["o"])
     assert issue["body"] == (f"The whole suite ran on macOS and was red: version 0.26.2 at ddc7afda.\n\n{URL}/100\n\n"
                              f"Failed:\n\n- `{ANOTHER}`\n- `{BROKEN}`")
 
