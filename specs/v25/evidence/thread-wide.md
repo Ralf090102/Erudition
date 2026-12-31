@@ -87,7 +87,9 @@ Entering the view from the Log, 30 turns: `ratio of medians 1.015`.
 ## The runs
 
 - Page checks of the thread, Home and the shell, 382 in two halves side by side: 379 passed. Three measured in several looks and met a redraw between two of them while the machine was at a load of 130; they measure in one look now and pass (`today_s_lines`, `subagents_rows_at`, `room_says`).
-- `run.py --saved`: the second half `all played in 896 s, as it should be`. The first reached its limit of 15 minutes beside other work; the 11 paths it hadn't come to were played alone, `all played in 54 s, as it should be`. Of 322 paths, 298 hold and 24 fail as known.
+- After the critic's round, all of them once more, 386 in two halves: 385 passed. The other one, `a_refusal_moves_no_focus_in_another_thread`, stands in for a thread that the server doesn't know, and a question for news that came in time under load said so. It answers that question too now, and passes with one asked on purpose.
+- `run.py --saved` (before that round; no saved path has a window that gives the wide form): the second half `all played in 896 s, as it should be`. The first reached its limit of 15 minutes beside other work; the 11 paths it hadn't come to were played alone, `all played in 54 s, as it should be`. Of 322 paths, 298 hold and 24 fail as known.
 - A random walk of five minutes on the thread's page in windows of 1300 to 1920 px, in a copy: one new failure, which 0.27.1 has as well, three times of three (in the backlog: a line for the inbox that goes unasked with a second Sign out).
+- Five minutes more after the critic's round: one new failure, three times of three on 0.27.1 too (in the backlog: a discarded draft and an account's settings).
 - `pytest tests/test_canary_v6.py tests/test_walks.py`: 780 passed. `tests/test_ui_static.py tests/test_code_rules.py tests/test_walk_map.py tests/test_ui_check.py`: passed.
 - Not run: check 12 (the release and its walk of 20 minutes) and check 13 (the user's), which aren't this ticket's builder's.
