@@ -29,6 +29,7 @@ WRITTEN = {
                                ("2026-03-08", "user", "One menu.", "it is shorter.", None)),
     "several words in brackets": ("2026-03-08 (user, after a council): One menu.", ("2026-03-08", "user, after a council", "One menu.", None, None)),
     "brackets later on": ("2026-03-08: One menu (user). Why: shorter.", ("2026-03-08", None, "One menu (user).", "shorter.", None)),
+    "brackets in the middle": ("2026-03-08: One menu (user) and two.", ("2026-03-08", None, "One menu (user) and two.", None, None)),
     "brackets in brackets": ("2026-03-08 (user (both)): One menu.", ("2026-03-08", None, "(user (both)): One menu.", None, None)),
     "empty brackets": ("2026-03-08 ( ): One menu.", ("2026-03-08", None, "One menu.", None, None)),
     "brackets and nothing after": ("2026-03-08 (user):", ("2026-03-08", None, "(user):", None, None)),
@@ -78,6 +79,13 @@ def test_an_id_stays_when_the_line_moves_and_two_of_the_same_line_have_two():
     assert twice[1].id == once.id
     assert len({found.id for found in twice}) == 3 and [found.line for found in twice[1:]] == [once.line] * 2
     assert [found.id for found in twice] == [found.id for found in read(*(f"- {found.line}" for found in twice))]
+
+
+def test_one_line_has_one_id_whether_nested_ones_are_asked_for_or_not():
+    """Home asks for them and the project's page doesn't."""
+    lines = ["- 2026-03-08: One menu.", "  - 2026-03-08: One menu.", "- 2026-03-08: One menu."]
+    all_three, top = ([one.id for one in decisionline.of_note("menu.md", lines, nested)] for nested in (True, False))
+    assert len(set(all_three)) == 3 and top == [all_three[0], all_three[2]]
 
 
 @pytest.mark.speed
