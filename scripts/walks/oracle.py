@@ -2484,8 +2484,8 @@ class Judge:
                 continue
             is_waiting = any(claim.tab == one.tab and claim.is_held for claim in self.claims)
             where = [value for key, value, _ in look.fields if key == one.key]
-            if not where and look.writes:
-                continue  # the view draws its form again once the person is done with another
+            if not where and (look.writes or one.edit in look.behind):
+                continue  # the view draws its form again once the person is done with another, or chooses its row
             if held := [value for _, value, _ in look.fields if one.token in value]:
                 if not any(map(one.is_whole_in, held)):
                     self._in_part(one, "its field", held[0])

@@ -54,6 +54,8 @@ class Look:
     text: str
     rows: list[tuple[str, str]] = field(default_factory=list)
     """What each row of the settings says of itself now."""
+    behind: list[str] = field(default_factory=list)
+    """The memories in hand whose form isn't drawn, since another one is chosen beside the list."""
     busy: bool = False
     forms: int = 0
     """How many forms are open, also behind what lies over the view."""

@@ -397,8 +397,10 @@
   const FIRST = ".first-wait";
   /* What Memories' reader shows stays while a word narrows the list to others: a new tab, which knows only the word, shows the first of those. */
   const READER = ".reader", isNarrowedAway = () => !!document.querySelector(READER) && !document.querySelector(".list [aria-current]") && !!document.querySelector(".list [data-k=filter]")?.value.trim();
+  /* The memories in hand whose form isn't drawn, since another one is chosen beside the list: their rows say so. */
+  const behind = (but = ":not([aria-current])") => [...document.querySelectorAll(`.list [data-k^='row memory ']${but}`)].filter(el => el.textContent.endsWith("Being changed")).map(el => el.dataset.k.slice("row ".length));
   const openForms = () => [...[...document.querySelectorAll("form.edit [data-k^='cancel '], form.edit [data-k^='keep ']")].map(el => el.dataset.k.replace(/^\S+ /, "")),
-    ...[...document.querySelectorAll(".list [data-k^='row memory ']")].filter(el => el.textContent.endsWith("Being changed")).map(el => el.dataset.k.slice("row ".length)),  // its form is drawn once it is chosen
+    ...behind(""),
     ...document.querySelector(`${FIRST} form.edit`) ? [FIRST] : [], ...isNarrowedAway() ? [READER] : []];
   /* An objective whose words are being changed stays where it is, also once another program ticked it. */
   const inHand = () => [...document.querySelectorAll(".objective form.edit")].map(el => squeeze(el.closest(".objective").querySelector("label span")?.textContent));
@@ -535,7 +537,7 @@
 
   function look() {
     const gone = document.getElementById("gone"), app = document.getElementById("app");
-    const taken = {at: isNobodys() ? "the browser's own page" : location.hash, born: performance.timeOrigin, title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), stopped: stoppedAt, open, sent, known, missed, passed, waits: [...waits.values()], mute: [...mute], told, barrier: barrier(), rows: [...document.querySelectorAll(".set .said")].map(el => [el.closest(".set").id, squeeze(el.textContent)]), writes: isWriting(),
+    const taken = {at: isNobodys() ? "the browser's own page" : location.hash, born: performance.timeOrigin, title: document.title, busy: app?.getAttribute("aria-busy") !== "false", now: Math.round(now), stopped: stoppedAt, open, sent, known, missed, passed, waits: [...waits.values()], mute: [...mute], told, barrier: barrier(), behind: behind(), rows: [...document.querySelectorAll(".set .said")].map(el => [el.closest(".set").id, squeeze(el.textContent)]), writes: isWriting(),
       out: gone && !gone.hidden ? squeeze(gone.textContent) : "", controls: controls(), fields: fields(), forms: forms(), entered: entered(), door: door(), whose: whose(),
       toasts: [...document.querySelectorAll("#toasts .toast")].map(el => squeeze(el.textContent)),
       said: said.splice(0), answers: answers.splice(0), trouble: trouble.splice(0), leaks: leaks.splice(0), flashed: flashed.splice(0),
