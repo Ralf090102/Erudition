@@ -161,6 +161,15 @@ def _dead_exports(scripts: dict[str, str]) -> list[str]:
             and not any(re.search(rf"\.{name}\b", other) for at, other in scripts.items() if at != file)]
 
 
+def test_only_one_script_hears_that_the_page_goes():
+    """Chromium ends the page's questions after the first listener for
+    "pagehide", so that one has to be the one that sends what waits (app.js):
+    a line for the inbox was lost while memories.js, which loads earlier, had
+    one of its own."""
+    found = re.findall(r'(\S+): addEventListener\("pagehide"', "\n".join(f"{name}: {line}" for name in SCRIPTS for line in (FOLDER / name).read_text(encoding="utf-8").splitlines()))
+    assert found == ["app.js"]
+
+
 def test_a_page_waits_for_an_install_as_long_as_that_may_keep_its_server_away():
     """After that it says that Erudition has stopped, which is wrong before."""
     said = re.search(r"const INSTALL_MS = ([\d_]+);", (FOLDER / "server.js").read_text(encoding="utf-8"))

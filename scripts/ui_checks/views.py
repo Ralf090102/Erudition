@@ -2914,6 +2914,7 @@ def check_the_wide_forms_states(site: Callable[..., Site], shots: Path) -> None:
     page.route("**/api/memories", held.append)
     go_without_waiting(page, "#/memories")
     page.locator("#app").get_by_text("Loading", exact=True).wait_for()
+    soon(page, lambda: bool(held))
     assert page.locator(".list, .reader").count() == 0
     held[0].fulfill(status=500, json={"error": "The disk is gone."})
     page.get_by_text("The memories couldn't be loaded.").wait_for()

@@ -82,8 +82,8 @@ function enter() {
 
 /* It takes the entry's place, so Back leaves the view at once. A browser
    refuses many of these in a row, so it waits for the last move, unless the
-   view is about to go. The page loads itself anew only once it is written: a
-   load asks for the address as it was, whatever "pagehide" writes. */
+   view is about to go. The page loads itself anew only once it is written, and
+   nothing here listens for "pagehide", which is app.js's alone. */
 const SETTLED_MS = 300;
 let writing = 0;
 function writeSoon() {
@@ -102,7 +102,6 @@ function writeNow() {
   writing = clearTimeout(writing);
   if (S.route.name === "memories") write();
 }
-addEventListener("pagehide", writeNow);
 holds({settles: () => writing > 0});
 addEventListener("click", event => { if (event.target.closest?.("a")) writeNow(); }, true);
 addEventListener("focusout", ({target, relatedTarget}) => { if (relatedTarget && target.closest(".list") && !relatedTarget.closest(".list")) writeNow(); }, true);
