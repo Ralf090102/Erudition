@@ -1,8 +1,8 @@
 # 01: the record of an upgrade's steps
 
-Measured and run on the Mac on 2026-12-31, beside other work. The tests of the record are `tests/test_installsteps.py` (74, 59 s in one process). They run the real uv with small wheels that stand in for the releases. Only check 6 has wheels of this repo.
+Measured and run on the Mac on 2026-12-31, beside other work. The tests of the record are `tests/test_installsteps.py` (79 of its tests; the others are ticket 02's). They run the real uv with small wheels that stand in for the releases. Only check 6 has wheels of this repo.
 
-`pytest tests/test_installsteps.py`: 74 passed. With the seeds 251, 252 and 253 of `stalls`: 74 passed each time.
+`pytest tests/test_installsteps.py`: 74 passed, and with the seeds 251, 252 and 253 of `stalls` 74 passed each time. A critic then found four rules without a test and one fault (checks 2, 4 and 5 below): after the cure 116 passed, 37 of them ticket 02's, and the new and changed ones with the three seeds too.
 
 ## Check 1: the record after each step
 
@@ -31,6 +31,8 @@ Red once each:
 
 Red once: `sweep` without the record's name.
 
+`test_the_steps_with_which_a_run_finishes_a_killed_one_are_none_of_its_own`: a run finishes a killed one, which puts the launcher and the page in place, and then installs a newer version. As it begins, its record has `published` alone. Red once: without the `clear` at `swept`, where it had `in use` and `page` too.
+
 ## Check 3: it can't be written
 
 `test_a_record_that_cannot_be_written_changes_nothing_of_the_install`: a full disk (a stand-in that makes the file and then raises), an error that isn't the system's, a folder with something in it, a read-only file, a link. Each for an install that works and one that fails: the exit code, every line, the versions, `current` and `state.json` are those of a run without it. What a link leads to stays as it was. All 10 passed.
@@ -41,9 +43,11 @@ A folder in which nothing at all can be written stops a run before it begins, as
 
 ## Check 4: held for the whole run
 
-`test_a_record_that_another_program_holds_is_tried_once_at_each_write` holds the file with a handle that shares it with nobody. **Not run on Windows here: that is CI's part.** On the Mac a stand-in refuses each replacement: 8 tries for the 8 writes of an install, no line more, and the old record stays byte for byte.
+`test_a_record_that_another_program_holds_is_tried_once_at_each_write` holds the file with a handle that shares it with nobody. **Not run on Windows here: that is CI's part.** On the Mac a stand-in refuses each replacement: 15 tries, one for each of the 13 steps and 2 states, no line more, and the old record stays byte for byte.
 
-`test_a_write_waits_neither_for_a_program_that_holds_the_file_nor_for_the_disk` plays Windows' branch of the writer on any system. Red once: with `versions.put`, which tries 200 times and waits for the disk.
+A step that has nothing new to say tries what the one before it couldn't write: `test_a_state_that_a_held_file_couldnt_name_is_named_at_the_next_step`. Without that, a file that was held only as the last state was told would name it at `ended`, and until then a page would show no steps. Red once: with the text taken for written before it was (8 tries then).
+
+`test_a_write_waits_neither_for_a_program_that_holds_the_file_nor_for_the_disk` plays Windows' branch of the writer on any system, and writes down each wait. Red once each: with `versions.put`, which tries for 2 seconds and waits for the disk; with `time.sleep(1.0)` before it gives up; and with `versions._patiently`.
 
 ## Check 5: whose record it is
 
@@ -62,6 +66,8 @@ Two runs at once:
 
 The last step comes after the run let go of the lock. So it takes the lock once more, without waiting, and looks whether `state.json` is still its own. Red once each: written without a look (2 tests), and with the look but without the lock (1).
 
+Its own is a state that has both, a second of this run and its version. A row for each half: back and forward again to the same version, and another version in the same second. Red once each, with the other half alone. A lock that can't be opened at that moment, a folder in its place, costs the last step and nothing else (`test_a_lock_that_cannot_be_opened_for_the_last_step_costs_that_step_alone`). Red once: with only `Busy` let pass.
+
 ## Check 6: with a real wheel
 
 `test_versions.py::TestReleases::test_the_steps_of_an_install_add_up_to_the_time_it_took`: passed. Two installs, measured once more by hand:
@@ -78,6 +84,51 @@ All tests with wheels: 13 passed, 1 skipped (Windows). Among them the published 
 ## Check 7: what the writes cost
 
 All writes of one install together, over 20 runs: median 3.9 ms, most 6.3 ms, the slowest single one 1.3 ms. Allowed are 50 ms.
+
+Measured again after the change to check 4, beside a whole test suite of other work with 12 processes (load 23): `PYTHONPATH=. python writes.py`, three times.
+
+```
+one install: median 6.2 ms, most 11.1 ms; one write at most 3.8 ms
+one install: median 9.2 ms, most 17.2 ms; one write at most 6.0 ms
+one install: median 8.8 ms, most 31.3 ms; one write at most 18.1 ms
+```
+
+`writes.py`:
+
+```python
+import statistics, tempfile, time
+from pathlib import Path
+from erudition.installsteps import Steps
+from erudition.versions import State, Versions
+
+NAMES = ["begun", "fetched", "venv", "installed", "compared", "checked", "renamed", "switched", "launcher", "page stopped", "page started"]
+runs, each = [], []
+
+
+def timed(do, *args):
+    began = time.perf_counter()
+    do(*args)
+    each.append((time.perf_counter() - began) * 1000)
+
+
+with tempfile.TemporaryDirectory() as home:
+    here = Versions(Path(home))
+    for _ in range(20):
+        before, steps, begun = len(each), Steps(lambda name: None), State("installing", "0.11.0", "0.11.1")
+        steps.step("swept")
+        steps.begin(here, begun)
+        timed(steps.tells, begun)
+        here.tell(begun)
+        for name in NAMES:
+            timed(steps.step, name)
+        done = begun.done("0.11.0")
+        timed(steps.tells, done)
+        here.tell(done)
+        timed(steps.step, "told")
+        timed(steps.step, "ended")
+        runs.append(sum(each[before:]))
+print(f"one install: median {statistics.median(runs):.1f} ms, most {max(runs):.1f} ms; one write at most {max(each):.1f} ms")
+```
 
 ## The tests that were there
 

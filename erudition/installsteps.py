@@ -14,9 +14,9 @@ show: `steps.json`, beside `state.json` in the folder of the versions
 
 `state.json` alone decides what is in use and how a run ended. This file is
 only shown, so writing it never stops an install or holds one up: each write is
-tried once, and one that fails is left out in silence, since the next one says
-all that it would have said. What it says is read by later versions too, and
-by an older one after going back: keys and steps are added, never changed.
+tried once, and one that fails is left out in silence, since the next step
+writes all that it would have said. What it says is read by later versions too,
+and by an older one after going back: keys and steps are added, never changed.
 """
 
 from __future__ import annotations
@@ -162,7 +162,9 @@ class Steps:
                 self._write()
 
     def _write(self) -> None:
-        """Try it once, when there is anything new to say."""
+        """Try it once, when there is anything that the file doesn't say yet:
+        what a write couldn't is tried by the next step, also by one that has
+        nothing new."""
         if self.versions is None or self.begun is None:
             return
         with contextlib.suppress(Exception):
@@ -170,8 +172,8 @@ class Steps:
                 "states": self.states, "from": self.begun.was, "to": self.begun.to, "back": self.begun.goes_back,
                 "at": self.at.isoformat(timespec="milliseconds"), "plan": self.plan, "done": self._done(), "again": self.again}) + "\n"
             if text != self.said:
-                self.said = text
                 _put_once(self.versions.home / NAME, text.encode())
+                self.said = text
 
     def _done(self) -> list[dict[str, str | float]]:
         done: list[dict[str, str | float]] = []

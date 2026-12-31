@@ -12,8 +12,10 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -168,7 +170,7 @@ class Played:
 
     def __init__(self, tmp_path: Path, monkeypatch) -> None:
         self.clock, self.home = 100.0, tmp_path
-        monkeypatch.setattr(installsteps, "time", SimpleNamespace(monotonic=lambda: self.clock))
+        monkeypatch.setattr(installsteps, "time", SimpleNamespace(monotonic=lambda: self.clock, sleep=lambda seconds: time.sleep(seconds)))
         self.versions, self.steps = Versions(tmp_path), installsteps.Steps(lambda name: None)
 
     def at(self, second: float, *names: str) -> None:
@@ -398,6 +400,23 @@ def test_a_run_that_only_finishes_a_killed_one_writes_no_record(machine, capsys,
     assert (machine.home / "steps.json").read_bytes() == before and done(json.loads(before)) == (BACK[:1] if asked else INSTALL[:4])
 
 
+@pytest.mark.timeout(300)
+def test_the_steps_with_which_a_run_finishes_a_killed_one_are_none_of_its_own(machine, capsys):  # noqa: F811
+    """It puts the launcher and the page in place for that one, and then
+    installs a newer version."""
+    moved_on(machine, capsys, "0.10.5", OLD)
+    machine.release(NEW)
+    ended_at(machine, "switched", "--to", NEW)
+    machine.release(ABOVE)
+    seen: dict[str, dict | None] = {}
+
+    code, out = machine.upgrade(capsys, "--to", ABOVE, step=lambda name: seen.__setitem__(name, record(machine)))
+
+    assert code == 0 and out[0] == f"↷ upgrade: finished an earlier run, which had installed {NEW}", out
+    assert (seen["begun"]["from"], seen["begun"]["to"], done(seen["begun"])) == (NEW, ABOVE, INSTALL[:1])
+    assert done(record(machine)) == INSTALL and all(one["seconds"] >= 0 for one in record(machine)["done"])
+
+
 KILLED_AS_IT_WRITES = """
 import os, sys
 from pathlib import Path
@@ -524,13 +543,13 @@ def test_a_record_that_another_program_holds_is_tried_once_at_each_write(machine
 
     assert (code, out) == (0, [f"↷ upgrade: installing {NEW} beside {OLD}", f"✅ upgrade: {NEW} installed; a session that is open keeps {OLD} until it ends",
                                nothing_left(NEW)])
-    assert len(tries) == len(set(tries)) == 8, "both states, and each step after the first, which the first state has"
+    assert len(tries) == len(set(tries)) == 2 + len(RUNS["an install"][1]), "both states, and each step since the first of them"
     assert (machine.home / "steps.json").read_bytes() == before and machine.says() == f"erudition {NEW}"
     assert sorted(os.listdir(machine.home)) == ["current", "state.json", "steps.json", "upgrade.lock", "versions"]
 
 
 def test_a_write_waits_neither_for_a_program_that_holds_the_file_nor_for_the_disk(tmp_path, monkeypatch):
-    """As on Windows, where `state.json` is tried 200 times and is on the disk before it has its name."""
+    """As on Windows, where `state.json` is tried for 2 seconds and is on the disk before it has its name."""
     run, begun, tries = Played(tmp_path, monkeypatch), State("installing", OLD, NEW), []
 
     def refused(source, target):
@@ -538,7 +557,8 @@ def test_a_write_waits_neither_for_a_program_that_holds_the_file_nor_for_the_dis
         raise PermissionError(13, "in use")
 
     monkeypatch.setattr(versions, "WINDOWS", True)
-    monkeypatch.setattr(versions, "HELD_SECONDS", 0)
+    monkeypatch.setattr(versions, "HELD_SECONDS", 0.05)
+    monkeypatch.setattr(time, "sleep", lambda seconds: tries.append("waits"))
     monkeypatch.setattr(os, "fsync", lambda fd: tries.append("waits for the disk"))
     run.steps.begin(run.versions, begun)
     with monkeypatch.context() as held:
@@ -547,6 +567,28 @@ def test_a_write_waits_neither_for_a_program_that_holds_the_file_nor_for_the_dis
     assert tries == ["steps.json"] and os.listdir(tmp_path) == []
     run.at(2, "fetched")
     assert tries == ["steps.json"] and run.record()["states"] == [begun.at]
+
+
+def test_a_state_that_a_held_file_couldnt_name_is_named_at_the_next_step(tmp_path, monkeypatch):
+    """That step is nothing new to say by itself. Until the record names the
+    state's `at` it counts as another run's, and a page shows no steps."""
+    run, begun = Played(tmp_path, monkeypatch), State("installing", OLD, NEW, at="2026-03-10T09:00:00+01:00")
+    ended = replace(begun, result="installed", at="2026-03-10T09:00:07+01:00")
+
+    def refused(source, target):
+        raise PermissionError(13, "in use")
+
+    run.at(0.5, "swept")
+    run.steps.begin(run.versions, begun)
+    run.tells(begun)
+    run.at(6, "page started")
+    with monkeypatch.context() as held:
+        held.setattr(os, "replace", refused)
+        run.steps.tells(ended)
+    run.versions.tell(ended)
+    assert run.record()["states"] == [begun.at]
+    run.at(7, "told")
+    assert run.record()["states"] == [begun.at, ended.at]
 
 
 @pytest.mark.timeout(300)
@@ -598,6 +640,44 @@ def test_a_run_that_says_its_last_lines_leaves_the_record_of_the_one_after_it(ma
     said = json.loads(others[0])
     assert (said["from"], said["to"], done(said)) == (NEW, ABOVE, INSTALL)
     assert (machine.home / "steps.json").read_bytes() == others[0] and machine.state()["at"] in said["states"]
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("to, seconds", [(NEW, 1), (ABOVE, 0)], ids=["back and forward again to the same version", "another version in the same second"])
+def test_a_run_that_says_its_last_lines_knows_its_own_state_by_its_second_and_its_version(machine, capsys, monkeypatch, to, seconds):  # noqa: F811
+    """What the run after it has written is its own, whichever of the two is the same."""
+    an_install(machine)
+    others: list[bytes] = []
+
+    def another() -> None:
+        at = datetime.fromisoformat(machine.state()["at"]) + timedelta(seconds=seconds)
+        steps, begun = installsteps.Steps(lambda name: None), State("installing", OLD, to, at=at.isoformat())
+        with machine.versions.locked():
+            steps.begin(machine.versions, begun)
+            steps.tells(begun)
+            machine.versions.tell(replace(begun, result="installed"))
+        others.append((machine.home / "steps.json").read_bytes())
+
+    as_the_last_lines_are_said(monkeypatch, another)
+    assert machine.upgrade(capsys)[0] == 0
+
+    assert done(json.loads(others[0])) == [] and (machine.home / "steps.json").read_bytes() == others[0]
+
+
+@pytest.mark.timeout(300)
+def test_a_lock_that_cannot_be_opened_for_the_last_step_costs_that_step_alone(machine, capsys, monkeypatch):  # noqa: F811
+    an_install(machine)
+    lock = machine.home / "upgrade.lock"
+
+    def in_the_way() -> None:
+        lock.unlink()
+        lock.mkdir()
+
+    as_the_last_lines_are_said(monkeypatch, in_the_way)
+    code, out = machine.upgrade(capsys)
+
+    assert (code, out[-1]) == (0, nothing_left(NEW)) and lock.is_dir()
+    assert done(record(machine)) == INSTALL[:6]
 
 
 @pytest.mark.timeout(300)
