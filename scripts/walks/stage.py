@@ -61,7 +61,7 @@ class Look:
     """Those that Enter sends though they show no Save."""
     now: int = 0
     stopped: int | None = None
-    """When it said last that its server has stopped."""
+    """When it said last that its server doesn't answer."""
     open: int = 0
     """How many questions the page still waits for."""
     sent: list[dict[str, Any]] = field(default_factory=list)

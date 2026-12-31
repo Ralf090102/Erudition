@@ -370,8 +370,8 @@ addEventListener("pagehide", () => {
 });
 addEventListener("resize", fit);
 /* Home gone back to is a visit, which its own load records. The ping is what
-   a person asked for: without an answer the page says at once that its server
-   has stopped, where live.js waits for its third question. */
+   a person asked for: without an answer the page says so at once,
+   where live.js waits for its third question. */
 function shownAgain() {
   if (S.route.name === "home") load();
   else readAgain();

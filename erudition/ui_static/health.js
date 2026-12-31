@@ -5,7 +5,7 @@
 import {S, address, draw, drawSoon, here, holds, passFocus} from "./state.js";
 import {h, btn, muted, table, stateText, tag, failed, copyButton, doItThere} from "./dom.js";
 import {plural, moment, ago} from "./format.js";
-import {VERSION, call} from "./server.js";
+import {VERSION, call, installAway} from "./server.js";
 import {homeDoc, homeFailed, notUpToDate, refresh} from "./rail.js";
 import {notify} from "./toasts.js";
 import {began, isPersonal, onRetry, showSteps} from "./installwindow.js";
@@ -45,13 +45,22 @@ const yesTo = button => button.ask.split("?")[0];
 /* `place` tells Health's row from the item among what waits: both can stand
    on one page. On another machine's page nothing is installed: what waits to
    be is said there, and going back to the version before isn't offered. */
-export function updatePart(update, place) {
-  if (!update?.line) return null;
-  const {looked} = update, {button, asks, told} = offer(update, place);
+export function updatePart(said, place) {
+  if (!said?.line) return null;
+  const update = asItIs(said), {looked} = update, {button, asks, told} = offer(update, place);
   return h("div", {class: "update"}, withSteps(h("p", {class: "line", tabindex: -1, "data-k": `update ${place}`}, here(update.line))),
     looked && place === "health" ? muted(looked.at ? `Last looked for new versions ${since(looked.at)}.` : "Couldn't look for new versions yet.") : null,
     S.elsewhere && update.button && update.state !== "level" ? doItThere() : button ? h("div", {class: "acts"}, button) : asks, told);
 }
+/* While the server that an install took is away, the line says what the bar
+   says, which the last document can't know. */
+const asItIs = update => installAway() ? {...update, state: "installing", line: installAway(), button: null} : update;
+let saidAway = "";
+addEventListener("away-told", () => {
+  if (saidAway === installAway()) return;
+  saidAway = installAway();
+  drawSoon();
+});
 /* The `button` of a line at one `place`, or what it `asks` once it is pressed,
    and why the last press came to nothing (`told`). Escape there closes the
    question, and not the window that it stands in. */
@@ -67,7 +76,7 @@ function offer(update, place) {
 onRetry(() => offer(homeDoc().update, "window"));
 const withSteps = line => h("div", {class: "with-steps"}, line, showSteps());
 /* That an install runs, beside what waits: nobody has to do anything. */
-export const installing = home => home?.update?.state === "installing" ? withSteps(h("p", {class: "installing"}, here(home.update.line))) : null;
+export const installing = home => home?.update?.state === "installing" ? withSteps(h("p", {class: "installing"}, here(asItIs(home.update).line))) : null;
 function askFor(place) {
   const button = homeDoc()?.update?.button;
   if (!button || U.sending) return;

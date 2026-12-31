@@ -23,7 +23,7 @@ What a walk goes through (ticket 03, R1): every place of the page, every control
 | settings access | `#/settings/access` | Settings: who may do what | when its tab is shown again |
 | settings machines | `#/settings/machines` | Settings: every machine, whether this one's page is open to the others, and who is paired | the owner's while it is open, a work account's when its tab is shown again |
 | settings about | `#/settings/about` | Settings: version and sign out | when its tab is shown again |
-| out |  | the page without its view: signed out, login ended, no access, or its server has stopped | while it is open |
+| out |  | the page without its view: signed out, login ended, no access, or its server doesn't answer | while it is open |
 | unknown | `#/nowhere` | an address that names nothing | when its tab is shown again |
 | thread | `#/thread/{thread}` | a thread: how full it is, what fills it, its story, its project | while it is open |
 

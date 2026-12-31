@@ -324,7 +324,7 @@
       try { next.run(); } catch (error) { trouble.push(`an error: ${error.message}${whereOf(error)}`); }
       await quiet(patience);
       const bar = document.getElementById("gone");
-      if (bar && !bar.hidden && /has stopped|doesn't answer/.test(bar.textContent)) stoppedAt = Math.round(now);
+      if (bar && !bar.hidden && /hasn't come back|doesn't answer/.test(bar.textContent)) stoppedAt = Math.round(now);
     }
   }
 

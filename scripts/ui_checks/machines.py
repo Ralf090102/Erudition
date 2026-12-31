@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 import update_world
 from playwright.sync_api import Dialog
 from ui_check import *  # noqa: F403
-from ui_checks.views import LOOKS, by_steps, show_steps, until_steps, until_window, window_of
+from ui_checks.views import INSTALLING, LOOKS, bar_of, by_steps, line_of, show_steps, until_steps, until_window, window_of
 from update_world import NEXT, NOW
 
 from erudition import door
@@ -423,7 +423,7 @@ def check_that_this_machines_server_was_gone_isnt_said_of_another_one(site: Call
         machine_link(page, LAPTOP).click()
         said = of_row(page, LAPTOP).locator(".bad")
         said.wait_for()
-        assert squeeze(said.inner_text()) == "Erudition has stopped."
+        assert squeeze(said.inner_text()) == "Erudition doesn't answer."
         if version:
             page.get_by_role("button", name="Add an objective").first.click()
             page.keyboard.type("half a line")
@@ -1425,4 +1425,25 @@ def check_an_install_shows_its_steps_on_another_machine_too(site: Callable[..., 
     until_window(page, f"{NEXT} is in use")
     window = window_of(page)
     assert window and window["notes"] == ["To do: erudition bootstrap, since it asks for it.", f"Do this at {LAPTOP}."] and window["buttons"] == ["Close"], window
+    s.expects_no_answers()
+
+
+def check_an_install_that_keeps_another_machines_server_says_the_way_back(site: Callable[..., Site]) -> None:
+    """v25/04: the words of the bar and of the line there, 90 seconds after the last answer."""
+    s = two(site)
+    machine = installs_at_the_laptop(s)
+    s.pair()
+    page = s.open(DESK)
+    goes_to(page, LAPTOP)
+    run = subprocess.Popen([*update_world.versions.command(machine.prefix), "upgrade", "--to", NEXT], cwd=s.vaults[LAPTOP],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    machine.go("begin")
+    show_steps(page).wait_for()
+    s.kill(LAPTOP)
+    soon(page, lambda: bar_of(page) == line_of(page) == INSTALLING)
+    page.clock.run_for(95_000)
+    late = f"Erudition hasn't come back since the install of {NEXT} began. Go back to {DESK} and open {LAPTOP} again."
+    soon(page, lambda: bar_of(page) == line_of(page) == late)
+    run.kill()
+    run.wait(20)
     s.expects_no_answers()
