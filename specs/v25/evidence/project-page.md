@@ -29,7 +29,7 @@ What to know when drawing it:
 - **"62 entries in 28 days"** is the sum of `days`. `activity.total` counts all of the list, which goes back further. An entry with a day to come is in the list and in no bar.
 - **Without an entry in 28 days** `days` is 28 zeros: that is "without those too" of `prd.md` 1.
 - **An entry of a ticked objective** has the text with its day, as the note has it: Ticked “2026-12-30: look at it”.
-- **An objective in a thread** is found by its whole text in the thread's title, without the day at its start, which can have come after the thread began.
+- **An objective in a thread** is found by its whole text in the thread's title, without the day at its start, which can have come after the thread began. A text too short to be looked for alone is looked for with its day.
 - **What stands under a ticked objective** stays together where the ticked one's day puts it, with its `depth`, with nothing above it, and with `inset` for how far in it is drawn. So a tick moves no other row, also where the ticked one is still in the note at a later load.
 - **When the day ends** the document is old, and the tab that follows it hears of it at its next question: `day`, `next` and `days` are then of the new day.
 - **An old server** gives no `next`, `due`, `day` or `days`.

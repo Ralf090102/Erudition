@@ -844,7 +844,7 @@ A part your vault isn't set up for says `Off.` and why: Today and the projects n
 
 In T3 Code, each new thread you start with Claude Code opens its own page in the thread's browser.
 
-![The page of a thread: how full its context is, how it grew, Compact, and what fills it in five groups](https://raw.githubusercontent.com/Ralf090102/Erudition/main/docs/thread.png)
+![The page of a thread: how full its context is, Compact and how it grew in one panel, then its story and what fills it in five groups](https://raw.githubusercontent.com/Ralf090102/Erudition/main/docs/thread.png)
 
 From top to bottom (in a window of about 1,400 px or more, the first three share a panel over the whole width, and what fills it, the drafts and the project stand at the right: that column stays in sight while the Story scrolls, and scrolls by itself when it is higher than the window):
 
@@ -915,7 +915,7 @@ A project on the rail, on Home or on a thread's page opens as a view of its part
 
 **Objectives** stand in the groups of the note (`### Now`, `### Later`), six of each at first. Only the box ticks one; a press on its text opens it. A date and a colon at the very start of an objective are its day, as in `- [ ] 2026-12-30: look at the hints`: the row shows it at the right, "due 30 Dec" from that day on, and those with a day come first in their group. Next is the one with the earliest day that has come. If no day has, it is the first without a day, and else the one whose day comes first. It is never one that is in a thread, under another objective, or in Later or Someday.
 
-![A project: Why, State and Decisions, Objectives and Threads, Activity, and its Links as a graph](https://raw.githubusercontent.com/Ralf090102/Erudition/main/docs/project.png)
+![A project: what is next and the last 28 days, then State, Why and Decisions, the Objectives in their groups, and Activity](https://raw.githubusercontent.com/Ralf090102/Erudition/main/docs/project.png)
 
 **Roadmap** shows what the project's repo plans, when the note's `repo:` names a [folder under `projects_root`](#rendered-views) that holds a `specs/` folder in the `/ticket` layout. It reads two kinds of file there, each time the view opens, and stores nothing:
 
