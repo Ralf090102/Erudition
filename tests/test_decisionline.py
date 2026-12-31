@@ -42,6 +42,20 @@ WRITTEN = {
     "no colon after the day": ("2026-03-08 one menu. Why: shorter.", ("2026-03-08", None, "one menu.", "shorter.", None)),
     "spaces that don't break after the day": ("2026-03-08:\u00a0One menu. Why:\u00a0shorter.", ("2026-03-08", None, "One menu.", "shorter.", None)),
     "a comma after the day": ("2026-03-08, one menu.", ("2026-03-08", None, "one menu.", None, None)),
+    "a full stop after the day": ("2026-03-08. One menu. Why: shorter.", ("2026-03-08", None, "One menu.", "shorter.", None)),
+    "a hyphen after the day": ("2026-03-08 - One menu.", ("2026-03-08", None, "One menu.", None, None)),
+    "a hyphen without a space before it": ("2026-03-08- One menu.", ("2026-03-08", None, "One menu.", None, None)),
+    "a dash without spaces": ("2026-03-08\u2014One menu.", ("2026-03-08", None, "One menu.", None, None)),
+    "a dash after the brackets": ("2026-03-08 (user) \u2013 One menu.", ("2026-03-08", "user", "One menu.", None, None)),
+    "a full stop after the brackets": ("2026-03-08 (user). One menu.", ("2026-03-08", "user", "One menu.", None, None)),
+    "a bracket that closes after the day": ("2026-03-08) One menu.", ("2026-03-08", None, "One menu.", None, None)),
+    "two days": ("2026-03-08/09: One menu.", ("2026-03-08", None, "/09: One menu.", None, None)),
+    "from one day to another": ("2026-03-08..2026-03-09: One menu.", ("2026-03-08", None, "..2026-03-09: One menu.", None, None)),
+    "a sign that belongs to what was decided": ("2026-03-08: -5 degrees is the limit.", ("2026-03-08", None, "-5 degrees is the limit.", None, None)),
+    "a name that begins with a full stop": ("2026-03-08 .env stays.", ("2026-03-08", None, ".env stays.", None, None)),
+    "a day and a full stop": ("2026-03-08.", (None, None, None, None, None)),
+    "a file named by its day": ("2026-03-08.md is split.", (None, None, None, None, None)),
+    "a note named by its day": ("2026-03-08-ovens is split.", (None, None, None, None, None)),
     "no day": ("Keep the oven page. Why: it is read.", (None, None, None, None, None)),
     "a day there isn't": ("2026-02-31: One menu. Why: shorter.", (None, None, None, None, None)),
     "a day further on": ("On 2026-03-08: one menu.", (None, None, None, None, None)),
@@ -95,7 +109,8 @@ def test_one_line_has_one_id_whether_nested_ones_are_asked_for_or_not():
     ("2026-03-08 " + "(" * 800_000 + "end.", "(" * 800_000 + "end."),
     ("2026-03-08 (" + " " * 800_000 + "end.", "(" + " " * 800_000 + "end."),
     ("2026-03-08" + " " * 800_000 + "(end.", "(end."),
-], ids=["words", "spaces", "brackets", "spaces in brackets", "spaces after the day"])
+    ("2026-03-08 " + "-" * 800_000 + "end.", "-" * 800_000 + "end."),
+], ids=["words", "spaces", "brackets", "spaces in brackets", "spaces after the day", "hyphens"])
 def test_a_line_of_any_length_is_taken_apart_in_no_time(within, line, decided):
     def taken_apart() -> tuple[str, str | None]:
         found, = read(f"- {line}")

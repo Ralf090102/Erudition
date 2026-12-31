@@ -4297,25 +4297,34 @@ def check_a_long_memory_scrolls_beside_the_list(site: Callable[..., Site]) -> No
 
 
 def check_the_reader_stays_in_sight_beside_a_long_list(site: Callable[..., Site]) -> None:
-    """Also under the strip of another machine's page, and over what stands at the window's foot."""
+    """Also under the strip of another machine's page, and above an install's window."""
     long = "---\nname: The long one\n---\n\n" + "\n\n".join(f"Line {n} of what is known about the dough." for n in range(200))
-    s, page = in_halves(site, lambda vault: (lately(200)(vault), ui_world.write(vault, "Memory/long.md", long)))
-    for host in (None, "my-laptop"):
-        if host:
+    here = Installed(site(lambda vault: (lately(200)(vault), ui_world.write(vault, "Memory/long.md", long)), page_world), by_steps)
+    page = here.s.beside(SHOP)
+    shell.with_room(page, 1380)
+    for host, has_window in ((None, False), (None, True), ("my-laptop", True), ("my-laptop", False)):
+        if host and has_window:
             answers(page, "/api/look", lambda look: look.update(elsewhere={"host": host, "visitor": "desk-pc"}))
             page.reload()
-            page.locator(".reader").wait_for()
+        elif has_window:
+            go(page, "#/")
+            pressed(page)
+        elif host:
+            page.locator("#steps").get_by_role("button", name="Hide").click()
+        page.locator("#steps").wait_for(state="visible" if has_window else "hidden")
+        go(page, "#/memories")
+        page.locator(".reader").wait_for()
         chooses(page, "The long one")
-        page.get_by_role("button", name="All 200", exact=True).click()
-        for foot in (0, 320):
-            page.evaluate("foot => document.documentElement.style.setProperty('--foot', `${foot}px`)", foot)
-            for to in (600, 6_000, 1_000_000):
-                page.evaluate("to => scrollTo(0, to)", to)
-                page.wait_for_timeout(150)
-                box, strip = boxes(page, ".reader", "#away")
-                above = strip["height"] if strip else 0
-                assert box and (above > 20) is bool(host) and above <= box["y"] <= above + 40, (host, foot, to, box, strip)
-                assert 900 - foot - 40 <= box["y"] + box["height"] <= 900 - foot, (host, foot, to, box)
+        everything = page.get_by_role("button", name="All 200", exact=True)
+        if everything.count():
+            everything.click()
+        for to in (600, 6_000, 1_000_000):
+            page.evaluate("to => scrollTo(0, to)", to)
+            page.wait_for_timeout(150)
+            box, strip, window = boxes(page, ".reader", "#away", "#steps")
+            above, foot = strip["height"] if strip else 0, window["y"] if window else 900
+            assert box and (above > 20) is bool(host) and above <= box["y"] <= above + 40, (host, to, box, strip)
+            assert (foot < 700) is has_window and foot - 40 <= box["y"] + box["height"] <= foot, (host, to, box, window)
     page.unroute_all(behavior="ignoreErrors")
 
 
