@@ -2496,6 +2496,83 @@ def check_the_button_alone_marks_what_is_new_as_seen(site: Callable[..., Site]) 
     assert chosen(page) == "Writing style" and marked(page) == ["Writing style"]
 
 
+def check_news_above_the_views_own_choice_leaves_it_chosen(site: Callable[..., Site]) -> None:
+    """Prd 6: the view chooses as it opens and as the button was pressed, and not again as something newer arrives."""
+    s, page = in_halves(site)
+    note = s.vault / SIDE
+    ui_world.write(s.vault, SIDE, note.read_text(encoding="utf-8").replace("- 2026-03-10 (user)", "- 2026-03-11: Doors open at six.\n- 2026-03-10 (user)", 1))
+    soon(page, lambda: listed_rows(page)[0] == "Doors open at six.")
+    assert chosen(page) == MENU and marked(page) == [MENU] and named(page) == "", (chosen(page), page.url)
+    page.locator("#new").get_by_role("button", name="Mark all 14 seen").click()
+    page.locator("#new").wait_for(state="detached")
+    assert chosen(page) == "The rolls"
+    ui_world.write(s.vault, LATER, "---\nname: Later\ncreated: 2026-03-12T09:01:00+01:00\n---\n\nSaved after it.\n")
+    row(page, "Later").first.wait_for()
+    assert chosen(page) == "The rolls" and marked(page) == ["The rolls"] and named(page) == "", (chosen(page), page.url)
+
+
+def check_an_edit_makes_the_views_own_choice_the_persons(site: Callable[..., Site]) -> None:
+    """Prd 6 and 8: from the press on Edit on. What was chosen before and is back, and the button, leave the form where somebody types."""
+    s, page = in_halves(site)
+    tools, reader = s.vault.parent / OWN_FOLDER / "tools.md", page.locator(".reader")
+    was, day = tools.read_text(encoding="utf-8"), tools.stat().st_mtime
+
+    def goes_and_is_back(begin: Callable[[], None], name: str) -> None:
+        chooses(page, "Garden tools")
+        tools.unlink()
+        soon(page, lambda: chosen(page) == name)
+        begin()
+        page.keyboard.type("Mine. ")
+        os.utime(ui_world.write(tools.parent, tools.name, was), (day, day))
+        page.locator("#rail").get_by_role("link", name="Log").focus()
+        row(page, "Garden tools").first.wait_for()
+        assert chosen(page) == name and "Mine. " in page.locator(".reader textarea").input_value(), chosen(page)
+
+    goes_and_is_back(lambda: reader.get_by_role("button", name="Edit").click(), "Writing style")
+    assert marked(page) == ["Writing style"] and len(named(page)) == 32
+    goes_and_is_back(lambda: reader.locator("textarea").focus(), "Writing style")
+    reader.get_by_role("button", name="Cancel").click()
+    chooses(page, MENU)
+    page.locator("#new").get_by_role("button", name=re.compile("^Mark ")).click()
+    page.locator("#new").wait_for(state="detached")
+    assert chosen(page) == "The rolls" and named(page) == ""
+    reader.get_by_role("button", name="Edit").click()
+    page.keyboard.type("Mine. ")
+    ui_world.write(s.vault, LATER, "---\nname: Later\ncreated: 2026-03-12T09:01:00+01:00\n---\n\nSaved after it.\n")
+    page.locator("#rail").get_by_role("link", name="Log").focus()
+    page.locator("#new").get_by_role("button", name="Mark 1 seen").click()
+    page.locator("#new").wait_for(state="detached")
+    assert chosen(page) == "The rolls" and "Mine. " in page.locator(".reader textarea").input_value(), chosen(page)
+
+
+def check_tab_goes_to_a_row_where_the_chosen_one_has_none(site: Callable[..., Site]) -> None:
+    """Prd's "Keyboard": the word leaves the chosen one out, and an address names what isn't there. Not to the button, which is a press from marking all as seen."""
+    s, page = in_halves(site)
+    only, at = page.get_by_label("Show only memories with this text"), "() => document.activeElement.querySelector('.title')?.innerText ?? document.activeElement.innerText"
+    only.fill("shed")
+    assert marked(page) == []
+    only.press("Tab")
+    assert page.evaluate(at) == "Garden tools", focused(page)
+    go(page, "#/log")
+    go(page, "#/memories?open=" + "0" * 32)
+    page.locator(".reader").get_by_text("This one isn't there any more.").wait_for()
+    only.press("Tab")
+    assert page.evaluate(at) == MENU, focused(page)
+    page.keyboard.press("ArrowUp")
+    assert focused(page) == "mark seen", "it is still a row for the keys"
+
+
+def check_a_press_on_a_half_shown_row_leaves_the_page_where_it_is(site: Callable[..., Site]) -> None:
+    s, page = in_halves(site)
+    foot = page.evaluate("""() => { const row = [...document.querySelectorAll('.list .one')].find(el => el.getBoundingClientRect().top > innerHeight);
+        scrollTo(0, row.getBoundingClientRect().top - innerHeight + 20); return row.querySelector('.title, .section-label').innerText; }""")
+    was = page.evaluate("scrollY")
+    page.mouse.click(400, 900 - 5)
+    soon(page, lambda: foot in marked(page))
+    page.wait_for_timeout(200)
+    assert page.evaluate("scrollY") == was > 0, (page.evaluate("scrollY"), was)
+
+
 def check_what_was_opened_before_the_button_was_pressed_is_chosen(site: Callable[..., Site]) -> None:
     """Below 1100 px, where nothing was chosen yet; the reader said that it isn't there any more."""
     s, page = in_halves(site)
@@ -2514,6 +2591,7 @@ def check_the_fold_opened_last_is_what_is_chosen(site: Callable[..., Site]) -> N
     shell.with_room(page, 1000)
     page.locator(".memory").first.wait_for()
     assert page.locator("#app details[open]").count() == 0 and page.locator(".list, .reader").count() == 0
+    assert memory(page, "Garden tools").locator("summary").inner_text() == "Garden tools Where they are."
     memory(page, "Garden tools").locator("summary").click()
     memory(page, "Writing style").locator("summary").click()
     shell.with_room(page, 1380)
@@ -2549,8 +2627,12 @@ def check_memories_are_read_and_corrected_by_keyboard(site: Callable[..., Site])
     assert focused(page) == "filter" and chosen(page) == MENU
     press("Tab")
     assert page.evaluate("document.activeElement.closest('.list [aria-current]') !== null"), focused(page)
+    page.wait_for_timeout(500)  # End and Home in a field scroll the page on a Mac, and it glides
+    page.evaluate("scrollTo(0, 0)")
     for _ in range(5):
         press("ArrowDown")
+    page.wait_for_timeout(200)
+    assert page.evaluate("scrollY") == 0, "the page scrolls under rows that are in sight"
     assert chosen(page) == "Writing style" and page.evaluate("document.activeElement.querySelector('.title').innerText") == "Writing style"
     press("Tab")
     assert focused(page) == "reader"
@@ -2634,6 +2716,10 @@ def check_every_new_one_can_be_reached(site: Callable[..., Site]) -> None:
         if all_of_them:
             thirteenth = row(page, "Step 6 ").first
             assert part.locator("[data-k='all new']").text_content() == all_of_them
+            if new == 51:
+                page.locator(".list input").fill("is done by hand")
+                assert part.locator("[data-k='all new']").text_content() == "All 45", "as many as the word leaves"
+                page.locator(".list input").fill("")
             part.locator("[data-k='all new']").click()
             soon(page, lambda all_of_them=all_of_them: len(listed_rows(page, "#new")) == int(all_of_them.split()[1]))
             assert chosen(page) == MENU and thirteenth.count(), "All chooses nothing"
@@ -2904,10 +2990,16 @@ def check_a_text_typed_as_its_memory_goes_keeps_the_caret(site: Callable[..., Si
     chooses(page, "Garden tools")
     page.locator(".reader").get_by_role("button", name="Edit").click()
     page.keyboard.type("Mine. ")
-    before = caret(page)
-    (s.vault.parent / OWN_FOLDER / "tools.md").unlink()
+    before, tools = caret(page), s.vault.parent / OWN_FOLDER / "tools.md"
+    was = tools.read_text(encoding="utf-8")
+    tools.unlink()
     page.locator(".reader .gone").wait_for()
     assert caret(page) == before and chosen(page) != "Garden tools", caret(page)
+    page.keyboard.type("More. ")
+    ui_world.write(tools.parent, tools.name, was)
+    page.locator("#rail").get_by_role("link", name="Log").focus()
+    soon(page, lambda: page.locator(".reader .gone").count() == 0)
+    assert chosen(page) == "Garden tools" and "Mine. More. " in page.locator(".reader textarea").input_value(), "it is back under its text"
 
 
 def check_the_wide_forms_states(site: Callable[..., Site], shots: Path) -> None:
