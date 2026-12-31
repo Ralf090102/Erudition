@@ -2545,6 +2545,61 @@ def check_an_edit_makes_the_views_own_choice_the_persons(site: Callable[..., Sit
     assert chosen(page) == "The rolls" and "Mine. " in page.locator(".reader textarea").input_value(), chosen(page)
 
 
+def check_an_edit_that_was_left_is_chosen_again_where_the_view_shows_it(site: Callable[..., Site]) -> None:
+    """Prd 6 and 8: without a focus in the form, neither the button nor what was chosen before and is back takes the text away."""
+    s, page = in_halves(site)
+    tools, text = s.vault.parent / OWN_FOLDER / "tools.md", page.locator(".reader textarea")
+
+    def is_shown() -> bool:
+        return text.count() == 1 and "Mine. " in text.input_value()
+
+    def goes_away_and_back() -> None:
+        go(page, "#/log")
+        go(page, "#/memories")
+        page.locator(".reader").wait_for()
+
+    page.locator("#new").get_by_role("button", name="Mark all 13 seen").click()
+    page.locator("#new").wait_for(state="detached")
+    changed = time.time()
+    for name, minute, late in (("Later", 5, 0), ("Changed last", 1, 60)):  # the first is the newest of what is new, the second the newest memory
+        note = ui_world.write(s.vault, f"Memory/{name.replace(' ', '-').lower()}.md", f"---\nname: {name}\ncreated: 2026-03-12T09:0{minute}:00+01:00\n---\n\nSaved.\n")
+        os.utime(note, (changed + late, changed + late))
+    page.locator("#new").wait_for()
+    goes_away_and_back()
+    assert chosen(page) == "Later"
+    page.locator(".reader").get_by_role("button", name="Edit").click()
+    page.keyboard.type("Mine. ")
+    goes_away_and_back()
+    assert chosen(page) == "Later" and is_shown() and named(page), (chosen(page), page.url)
+    page.locator("#new").get_by_role("button", name=re.compile("^Mark ")).click()
+    page.locator("#new").wait_for(state="detached")
+    assert chosen(page) == "Later" and is_shown(), chosen(page)
+    chooses(page, "Garden tools")
+    page.locator(".reader").get_by_role("button", name="Next").click()
+    after = chosen(page)
+    page.locator(".reader").get_by_role("button", name="Edit").click()
+    page.keyboard.type("Mine. ")
+    was, day = tools.read_text(encoding="utf-8"), tools.stat().st_mtime
+    chooses(page, "Garden tools")
+    tools.unlink()
+    soon(page, lambda: chosen(page) == after)
+    os.utime(ui_world.write(tools.parent, tools.name, was), (day, day))
+    row(page, "Garden tools").first.wait_for()
+    assert chosen(page) == after and is_shown(), chosen(page)
+
+
+def check_a_row_that_the_keys_choose_is_in_sight_whole(site: Callable[..., Site]) -> None:
+    s, page = in_halves(site)
+    page.locator(".list [aria-current]").focus()
+    foot, lowest = 0, 0
+    for key in ["ArrowDown"] * 24 + ["ArrowUp"] * 24:
+        page.keyboard.press(key)
+        top, foot = page.locator(".list [aria-current]").evaluate("el => { const box = el.getBoundingClientRect(); return [box.top, box.bottom]; }")
+        assert top >= 0 and foot <= 900, (key, chosen(page), top, foot)
+        lowest = max(lowest, page.evaluate("scrollY"))
+    assert lowest > 0, "no row was out of sight"
+
+
 def check_tab_goes_to_a_row_where_the_chosen_one_has_none(site: Callable[..., Site]) -> None:
     """Prd's "Keyboard": the word leaves the chosen one out, and an address names what isn't there. Not to the button, which is a press from marking all as seen."""
     s, page = in_halves(site)
