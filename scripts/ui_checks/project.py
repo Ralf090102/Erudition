@@ -1,5 +1,5 @@
-"""The project view's checks (v17/11): a project note as its facts, its
-work, its activity and its links, from `/api/project`.
+"""The project view's checks (v17/11, v25/09): a project note as its panel,
+its facts, its work, its activity and its links, from `/api/project`.
 
 Run by scripts/ui_check.py, which gives every name used here. The worlds are
 `page_world`'s Bakery (a project the personal account and acme may both
@@ -9,11 +9,12 @@ vault in that state."""
 
 from __future__ import annotations
 
+import datetime as dt
 import shutil
 
 from ui_check import *  # noqa: F403
 from ui_checks.home import baking, folds, group, is_unfolded
-from ui_checks.shell import ALL_VIEWS, from_the_top, labels_of, settled
+from ui_checks.shell import ALL_VIEWS, from_the_top, labels_of, reloads_once, settled, waits_as_another_version, with_room, without_a_server
 from ui_checks.views import peek_of, peeks, read_on, unaware
 
 PROJECT = f"#/project/{BAKERY}"
@@ -37,7 +38,7 @@ def exactly(page: Page, words: str) -> Locator:
 
 
 def said(rows: Locator) -> list[str]:
-    return [squeeze(row.inner_text()) for row in rows.all()]
+    return [squeeze(text) for text in inner_texts(rows)]
 
 
 def check_the_rails_project_row_opens_the_project_view(site: Callable[..., Site]) -> None:
@@ -63,15 +64,15 @@ def check_open_the_note_lands_on_the_note_reader(site: Callable[..., Site]) -> N
 
 
 def check_two_waiting_items_show_the_first_and_one_more(site: Callable[..., Site]) -> None:
-    """The Bakery waits on two things (blocked, a draft): the card is the
-    first, and "and 1 more" opens Waiting on you for the Bakery alone."""
+    """The Bakery waits on two things (blocked, a draft): the panel leads with
+    the first, and "and 1 more" opens Waiting on you for the Bakery alone."""
     s = site(normal, page_world)
     go(s.page, PROJECT)
     card = view_of(s.page).locator(".first-wait")
     assert squeeze(card.locator(".kind").text_content()) == "01 · Blocked"
     assert "Bakery is blocked" in squeeze(card.text_content()) and "Planned the holiday menu" not in squeeze(card.text_content())
-    first_in_work = s.page.evaluate("document.querySelector('#app .work').firstElementChild.className")
-    assert first_in_work == "first-wait", first_in_work
+    first = s.page.evaluate("[document.querySelector('#app .project').firstElementChild.className, document.querySelector('#app .leads').firstElementChild.className]")
+    assert first == ["project-panel on-panel both", "first-wait"], first
     card.get_by_role("link", name="and 1 more").click()
     s.page.get_by_text("Only Bakery.").wait_for()
     assert s.page.url.endswith("#/waiting?project=Bakery"), s.page.url
@@ -96,7 +97,7 @@ def check_a_waiting_question_leads_with_the_open_in_t3_button(site: Callable[...
     assert s.page.locator("#app .filled, #app button.main").count() == 1
 
 
-def check_nothing_waiting_starts_the_work_with_objectives(site: Callable[..., Site]) -> None:
+def check_nothing_waiting_leads_with_what_is_next(site: Callable[..., Site]) -> None:
     """The Garden waits on one draft; once it is put out of the answer
     nothing waits, as when the draft is approved elsewhere."""
     s = site(normal, page_world)
@@ -104,6 +105,7 @@ def check_nothing_waiting_starts_the_work_with_objectives(site: Callable[..., Si
     go(s.page, f"#/project/{GARDEN_NOTE}")
     view_of(s.page).wait_for()
     assert s.page.locator("#app .first-wait").count() == 0
+    assert said(view_of(s.page).locator(".next-up")) == ["NEXT Check the two beds"]
     first = s.page.evaluate("document.querySelector('#app .work').firstElementChild.getAttribute('aria-label')")
     assert first == "Objectives", first
     count = s.page.locator("#bar .counts div", has=s.page.locator("dt [aria-hidden=true]", has_text=re.compile("^Waiting$", re.IGNORECASE))).locator("dd")
@@ -120,7 +122,7 @@ def check_a_ticked_objective_is_done_at_once_and_among_the_done_ones_on_the_next
     toast(page, "Ticked.")
     today = ui_world.NOW.date().isoformat()
     soon(page, lambda: f"- [x] Holiday menu page ✅ {today}\n" in note_of(s))
-    soon(page, lambda: said(rows) == ["Holiday menu page TODAY", "Photos of the cakes NEXT", "Order form TODAY"])
+    soon(page, lambda: said(rows) == ["Holiday menu page TODAY", "Photos of the cakes", "Order form TODAY"])
     holiday = objective(page, "Holiday menu page")
     soon(page, lambda: squeeze(holiday.inner_text()) == "Holiday menu page TODAY")
     assert holiday.get_by_role("checkbox").is_checked()
@@ -134,7 +136,7 @@ def check_a_ticked_objective_is_done_at_once_and_among_the_done_ones_on_the_next
     soon(page, lambda: f"- [x] Holiday menu page ✅ {today}\n" in note_of(s))
     go(page, "#/")
     go(page, PROJECT)
-    soon(page, lambda: said(rows)[0] == "Photos of the cakes NEXT" and "Holiday menu page TODAY" in said(rows)[1:])
+    soon(page, lambda: said(rows)[0] == "Photos of the cakes" and "Holiday menu page TODAY" in said(rows)[1:])
 
 
 def check_only_what_was_ticked_here_keeps_its_place(site: Callable[..., Site]) -> None:
@@ -175,13 +177,13 @@ def check_a_tick_after_opening_earlier_lines_keeps_every_line_once(site: Callabl
     go(page, PROJECT)
     activity = view_of(page).locator(".activity")
     activity.locator(".earlier button").click()
-    soon(page, lambda: activity.locator(".timeline li").count() > 20)
+    soon(page, lambda: activity.locator(".entries li").count() > 20)
     objective(page, "Holiday menu page").get_by_role("checkbox").check()
     toast(page, "Ticked.")
-    soon(page, lambda: activity.locator(".timeline li", has_text="Ticked \u201cHoliday menu page\u201d").count() == 1)
+    soon(page, lambda: activity.locator(".entries li", has_text="Ticked \u201cHoliday menu page\u201d").count() == 1)
     total = int(activity.get_by_text(re.compile(r"^\d+ in all$")).inner_text().split()[0])
-    soon(page, lambda: activity.locator(".timeline li").count() == total)
-    lines = said(activity.locator(".timeline li"))
+    soon(page, lambda: activity.locator(".entries li").count() == total)
+    lines = said(activity.locator(".entries li"))
     assert len(lines) == len(set(lines)) == total <= 40, (len(lines), len(set(lines)), total)
 
 
@@ -448,30 +450,32 @@ def decisions_say(page: Page) -> tuple[int, list[str]]:
     """How many decisions are listed, and what the button beside them reads,
     which the page sets in capitals."""
     part = decisions_of(page)
-    return len(inner_texts(part.locator(".decisions li"))), [words.capitalize() for words in inner_texts(part.get_by_role("button"))]
+    return len(inner_texts(part.locator(".decisions li"))), [words.capitalize() for words in inner_texts(part.locator(".head").get_by_role("button"))]
 
 
 def check_all_decisions_are_asked_for_when_a_person_opens_them(site: Callable[..., Site]) -> None:
-    """The project brings the newest three. While the others load the button
+    """The project brings the newest six. While the others load the button
     says so and they stay; it keeps the focus all the way."""
     s = site(decided, page_world)
     page = s.page
     asked: list[Route] = []
     page.route("**/api/decisions", asked.append)
     go(page, PROJECT)
-    soon(page, lambda: decisions_say(page) == (3, ["All 82"]))
+    soon(page, lambda: decisions_say(page) == (6, ["All 82"]))
     assert not asked
-    decisions_of(page).get_by_role("button").click()
-    soon(page, lambda: decisions_say(page) == (3, ["Loading"]) and len(asked) == 1)
-    decisions_of(page).get_by_role("button").click()
+    decisions_of(page).get_by_role("button", name="All 82").click()
+    soon(page, lambda: decisions_say(page) == (6, ["Loading"]) and len(asked) == 1)
+    decisions_of(page).get_by_role("button", name="Loading").click()
     page.wait_for_timeout(200)
-    assert len(asked) == 1 and decisions_say(page) == (3, ["Loading"])
+    assert len(asked) == 1 and decisions_say(page) == (6, ["Loading"])
     asked[0].continue_()
     soon(page, lambda: decisions_say(page) == (82, ["Close"]))
     assert focused(page) == f"decisions {BAKERY}"
-    assert squeeze(inner_texts(decisions_of(page).locator(".decisions li"))[-1]) == "old way number 0. it was at hand."
-    decisions_of(page).get_by_role("button").click()
-    soon(page, lambda: decisions_say(page) == (3, ["All 82"]))
+    oldest = decisions_of(page).locator(".decisions li").last
+    oldest.get_by_role("button").click()
+    soon(page, lambda: squeeze(oldest.inner_text()) == "1 JAN 2025 old way number 0. Why: it was at hand.")
+    decisions_of(page).get_by_role("button", name="Close").click()
+    soon(page, lambda: decisions_say(page) == (6, ["All 82"]))
 
 
 def check_decisions_that_cant_be_read_leave_the_newest(site: Callable[..., Site]) -> None:
@@ -486,7 +490,7 @@ def check_decisions_that_cant_be_read_leave_the_newest(site: Callable[..., Site]
         said = decisions_of(page).get_by_text("The decisions couldn't be read: ")
         said.wait_for()
         soon(page, lambda said=said, words=words: words in inner_texts(said)[0])
-        assert decisions_say(page) == (3, ["All 82"])
+        assert decisions_say(page) == (6, ["All 82"])
         page.unroute("**/api/decisions")
     decisions_of(page).get_by_role("button", name="All 82").click()
     soon(page, lambda: decisions_say(page) == (82, ["Close"]))
@@ -495,7 +499,7 @@ def check_decisions_that_cant_be_read_leave_the_newest(site: Callable[..., Site]
 
 
 def check_an_old_decision_that_is_reworded_shows_in_the_list_that_is_open(site: Callable[..., Site]) -> None:
-    """Another program rewords one of last year's: the newest three, which the
+    """Another program rewords one of last year's: the newest six, which the
     project brings, stay as they were, and so do the places of all others.
     The same for a line of the activity on a page that a person opened."""
     s = site(decided, page_world)
@@ -505,11 +509,13 @@ def check_an_old_decision_that_is_reworded_shows_in_the_list_that_is_open(site: 
     soon(page, lambda: decisions_say(page) == (82, ["Close"]))
     activity = view_of(page).locator(".activity")
     while (more := activity.locator(".earlier button")).count():
-        shown = activity.locator(".timeline li").count()
+        shown = activity.locator(".entries li").count()
         more.click()
-        soon(page, lambda shown=shown: activity.locator(".timeline li").count() > shown)
+        soon(page, lambda shown=shown: activity.locator(".entries li").count() > shown)
     assert activity.get_by_text("Decided: old way number 3.").count() == 1
     text = note.read_text(encoding="utf-8")
+    decisions_of(page).get_by_role("button", name="old way number 3.").click()
+    decisions_of(page).get_by_text("Why: it was at hand.").wait_for()
     note.write_text(text.replace("old way number 3. Why: it was at hand.", "old way number 3. Why: nobody knew better."), encoding="utf-8")
     soon(page, lambda: decisions_of(page).get_by_text("nobody knew better.").count() == 1)
     note.write_text(text.replace("old way number 3.", "third old way."), encoding="utf-8")
@@ -596,10 +602,10 @@ def check_an_answer_that_comes_late_changes_no_list_of_decisions(site: Callable[
         opens()
         decide()
         decisions_of(page).get_by_role("button", name="Close").click()
-        soon(page, lambda: decisions_say(page) == (3, [f"All {total}"]))
+        soon(page, lambda: decisions_say(page) == (6, [f"All {total}"]))
         late(asked.pop())
         page.wait_for_timeout(300)
-        assert decisions_say(page) == (3, [f"All {total}"]) and decisions_of(page).get_by_text("couldn't be read").count() == 0
+        assert decisions_say(page) == (6, [f"All {total}"]) and decisions_of(page).get_by_text("couldn't be read").count() == 0
     opens()
     decide()
     decide()
@@ -628,7 +634,7 @@ def check_what_the_project_view_couldnt_read_is_told_to_a_screen_reader(site: Ca
 
 
 def check_the_decisions_read_well_wide_and_narrow(site: Callable[..., Site], shots: Path) -> None:
-    """The three newest, all of them, and the words of a refusal."""
+    """The six newest, all of them, and the words of a refusal."""
     for scheme, name in (("dark", "night"), ("light", "day")):
         s = site(decided, page_world, color_scheme=scheme)
         page = s.page
@@ -686,8 +692,8 @@ def check_activity_reaches_the_bottom_of_the_view_at_1280(site: Callable[..., Si
 
 
 def check_the_project_view_reads_well_wide_and_narrow(site: Callable[..., Site], shots: Path) -> None:
-    """Axe finds nothing serious, night and day; Tab goes band, facts, work,
-    Activity, Links at 1280 and at 400; nothing scrolls sideways at 400, 560
+    """Axe finds nothing serious, night and day; Tab goes band, panel, facts,
+    work, Activity, Links at 1280 and at 400; nothing scrolls sideways at 400, 560
     and 1280. The Activity total is raised in the answer, so its "earlier"
     button stands in the tab order."""
     for scheme, name in (("dark", "night"), ("light", "day")):
@@ -703,7 +709,7 @@ def check_the_project_view_reads_well_wide_and_narrow(site: Callable[..., Site],
             no_findings(page)
             if width != 560:
                 order = parts_in_tab_order(page)
-                assert order == ["band", *PARTS], (width, order)
+                assert order == ["band", "project-panel", *PARTS], (width, order)
             page.screenshot(path=shots / f"ridge-{name}-project-{width}.png", full_page=True)
         s.close()
 
@@ -716,7 +722,7 @@ def parts_in_tab_order(page: Page) -> list[str]:
     for _ in range(80):
         part = page.evaluate("""(() => { const el = document.activeElement;
             if (el.closest('#bar')) return 'band';
-            const part = el.closest('#app .project-grid > *');
+            const part = el.closest('#app .project-panel, #app .project-grid > *');
             return part ? part.className.split(' ')[0] : el.closest('#app') ? 'view' : el === document.body ? 'end' : 'frame'; })()""")
         if part == "end" or part == "frame" and seen:
             break
@@ -1817,7 +1823,7 @@ def check_a_text_stays_when_the_project_loses_its_objectives(site: Callable[...,
 
 
 def check_a_draft_that_is_edited_keeps_its_place_on_the_project(site: Callable[..., Site]) -> None:
-    """The project's card shows the first thing that waits. Something more
+    """The project's panel shows the first thing that waits. Something more
     pressing comes while a draft is edited there: the draft stays until the
     person is done with it. Handled elsewhere, its text is still there."""
     s = site(shop, page_world)
@@ -1922,7 +1928,7 @@ def check_what_is_open_is_counted_and_not_the_share_done(site: Callable[..., Sit
         assert open_of(page) == band, (name, open_of(page))
         assert said(view_of(page).locator(".goals .head .mono")) == counts, name
     go(page, PROJECT)
-    view_of(page).get_by_role("button", name="Show all (4)").wait_for()
+    view_of(page).get_by_role("button", name="1 more", exact=True).wait_for()
     shares = {}
     for at in ALL_VIEWS:
         go(page, at)
@@ -2087,3 +2093,544 @@ def check_undo_or_a_refusal_of_one_tick_leaves_the_other(site: Callable[..., Sit
     soon(page, lambda: not photos.is_checked() and photos.get_attribute("aria-disabled") is None)
     assert "- [ ] Holiday menu page\n" in note_of(s) and "- [ ] Photos of the cakes" in note_of(s)
     s.trouble[:] = [text for text in s.trouble if "503" not in text]
+
+
+# --- the panel, and everything under it on one line (v25/09) ---------------------------------
+
+TODAY = ui_world.NOW.date()
+WORK = ("Ask the miller what a sack costs from April on, and write it into the table", "Look at the hints on the order form", "Try the rye with less water",
+        "Compare a week of real orders with the one before, day by day, and say which cakes are ordered most", "Halve the text on the first page",
+        "Write the holiday menu, with prices that hold until the new year and a line for people who can't have nuts", "A bigger sign")
+
+
+def day_before(days: int) -> str:
+    return (TODAY - dt.timedelta(days=days)).isoformat()
+
+
+def noted(objectives: str, more: str = "", blocked: str = "") -> Callable[[Path], None]:
+    """The Bakery with these objectives, waiting on nothing but `blocked`."""
+    def change(vault: Path) -> None:
+        normal(vault)
+        for note in (vault / "Daily").glob("*.md"):
+            ui_world.write(vault, f"Daily/{note.name}", re.sub(r"(?s)\n## Log \(pending\)\n.*", "\n", note.read_text(encoding="utf-8")))
+        text = (vault / BAKERY).read_text(encoding="utf-8")
+        text = text.replace("blocked: Waiting for the price list\n", f"blocked: {blocked}\n")
+        ui_world.write(vault, BAKERY, text[:text.index("## Objectives")] + f"## Objectives\n{objectives}\n{more or text[text.index('## Decisions'):]}")
+    return change
+
+
+def full(vault: Path) -> None:
+    """The Bakery after a year: 60 objectives open in three groups, 85
+    decisions and 480 entries, and nothing waits."""
+    many = [f"{WORK[n % len(WORK)]} ({n})" for n in range(60)]
+    now = [f"2026-03-09: {many[0]}", f"2026-03-17: {many[1]}", f"2026-04-02: {many[3]}", *many[4:14]]
+    groups = {None: [many[2]], "Now": now, "Later": many[14:52], "Someday": many[52:]}
+    open_ones = "".join((f"### {name}\n" if name else "") + "".join(f"- [ ] {text}\n" for text in texts) for name, texts in groups.items())
+    done = "".join(f"- [x] {WORK[n % len(WORK)]}, the first time ({n}) \u2705 {day_before(n)}\n" for n in range(40))
+    decisions = "".join(f"- {day_before(n)}: {WORK[n % len(WORK)]} was decided for good ({n}). Why: the other way took a day each week and nobody read it. "
+                        f"Beat: asking each time.\n" for n in reversed(range(85)))
+    noted(open_ones + done, f"## Decisions\n{decisions}\n## Links\n- [[Garden]]\n- [[Oven]]\n")(vault)
+    for note in (vault / "Daily").glob("*.md"):
+        note.unlink()
+    per_day = [7, 3, 0, 9, 5, 1, 0, 12, 4, 6, 2, 8, 0, 3, 5, 10, 1, 6, 0, 4, 9, 2, 7, 3, 5, 0, 8, 6]
+    left, day = 480 - 85 - 40, 0
+    while left:
+        n = min(left, per_day[day % len(per_day)])
+        lines = "".join(f"- [[Bakery]] {f'{9 + i:02}:15 ' if i % 3 == 0 else ''}{WORK[(day + i) % len(WORK)]}, tried on day {day} \u2192 it holds, and the oven stays warm for the second round (manual) ^e{day}x{i}\n" for i in range(n))
+        ui_world.daily(vault, day_before(day), lines)
+        left, day = left - n, day + 1
+
+
+def panel_of(page: Page) -> Locator:
+    return page.locator("#app .project-panel")
+
+
+QUESTION = {"kind": "question", "title": "Order form is waiting on your answer", "detail": None, "note": None, "command": None, "thread": "thread-bakery",
+            "question": "Prices with tax or without?", "link": "https://app.t3.codes/threads/env-page/thread-bakery", "project": "Bakery"}
+
+
+def asking(said: dict) -> None:
+    """A question waits before all else, as when T3 Code holds one open."""
+    said["waiting"].update(items=[QUESTION, *said["waiting"]["items"]], total=said["waiting"]["total"] + 1)
+
+
+def drafting(*drafts: str, objectives: str = "- [ ] Order flour") -> Callable[[Path], None]:
+    """The Bakery with these drafts of 5 March, and nothing else that waits."""
+    def change(vault: Path) -> None:
+        noted(objectives)(vault)
+        ui_world.daily(vault, "2026-03-05", "- a line by hand\n", "".join(f"- [[Bakery]] {words} (auto:session) ^w{n}\n" for n, words in enumerate(drafts)))
+    return change
+
+
+GROUNDS = """() => { const probe = document.createElement('i'), colour = role => { probe.style.color = `var(--${role})`; return getComputedStyle(probe).color; };
+    document.body.append(probe);
+    const [panel, fill, ...inks] = ['panel', 'accent-fill', 'panel-text', 'panel-muted', 'panel-accent', 'accent-fill-fg'].map(colour);
+    probe.remove();
+    const all = [...document.querySelectorAll('#app *')].filter(el => el.checkVisibility()), ground = el => getComputedStyle(el).backgroundColor;
+    const says = el => el.matches('input') || [...el.childNodes].some(node => node.nodeType === 3 && node.data.trim());
+    return {panels: all.filter(el => ground(el) === panel && !el.parentElement.closest('.project-panel')).length,
+      filled: all.filter(el => el.matches('a, button') && ground(el) === fill).length,
+      strangers: all.filter(el => el.closest('.project-panel') && says(el) && !inks.includes(getComputedStyle(el).color)).map(el => el.outerHTML.slice(0, 120)),
+      reds: all.filter(el => el.closest('.project-panel') && says(el) && getComputedStyle(el).color === inks[2]).map(el => el.textContent.replace(/\\s+/g, ' '))}; }"""
+"""How many panels the view has, how many filled buttons, which texts in the
+panel have another ink than its own, and which are red."""
+
+
+def check_the_panel_shows_the_one_thing_that_leads(site: Callable[..., Site]) -> None:
+    """v25/09, eval 3: what waits, else what is next, else the last days alone,
+    else no panel. One panel at most, in its own inks, and one filled button,
+    also while an objective is being added. Red is only what waits."""
+    plain_ones = "### Now\n- [ ] 2026-04-01: Order flour\n- [ ] Look at the prices\n### Later\n- [ ] A bigger sign"
+    states = {
+        "a question": (noted(plain_ones), PROJECT, asking, "01 \u00b7 A THREAD STOPPED TO ASK \u201cPrices with tax or without?\u201d Open in T3 Code", ["01 \u00b7 A thread stopped to ask"]),
+        "a draft": (drafting("Planned the menu \u2192 Twelve cakes", "Cleaned the oven"), PROJECT, None,
+                    "01 \u00b7 DRAFT LOG LINE Bakery, 5 Mar Planned the menu \u2192 Twelve cakes Approve Edit Discard and 1 more", []),
+        "a blocked project": (noted(plain_ones, blocked="No flour"), PROJECT, None, "01 \u00b7 BLOCKED Bakery is blocked No flour", []),
+        "next, due": (noted(plain_ones + "\n- [ ] A light\n### Soon\n- [ ] 2026-03-10: Try the rye"), PROJECT, None, "NEXT \u00b7 DUE 10 MAR Try the rye", []),
+        "next, without a day": (noted(plain_ones), PROJECT, None, "NEXT Look at the prices", []),
+        "next, on a day to come": (noted("- [ ] 2026-04-01: Order flour"), PROJECT, None, "NEXT \u00b7 1 APR Order flour", []),
+        "the last days alone": (noted("### Later\n- [ ] A bigger sign"), PROJECT, None, None, []),
+        "nothing": (kiln, f"#/project/{KILN}", None, None, []),
+    }
+    for name, (world, at, change, leads, reds) in states.items():
+        s = site(world, page_world)
+        page = s.page
+        if change:
+            answers(page, "/api/project", change)
+        go(page, at)
+        view_of(page).wait_for()
+        page.wait_for_timeout(100)
+        assert said(page.locator("#app .leads")) == ([leads] if leads else []), (name, said(page.locator("#app .leads")))
+        found = page.evaluate(GROUNDS)
+        assert found == {"panels": int(name != "nothing"), "filled": int(name == "a question"), "strangers": [], "reds": reds}, (name, found)
+        assert panel_of(page).get_by_role("heading").count() == int(name != "nothing"), name
+        if adder_of(page).count():
+            adder_of(page).click()
+            assert page.evaluate(GROUNDS)["filled"] == 1, f"{name}: {page.evaluate(GROUNDS)}"
+        no_findings(page)
+        s.close()
+
+
+def check_a_draft_is_changed_approved_and_discarded_in_the_panel(site: Callable[..., Site]) -> None:
+    """v25/09, eval 4. Each leaves the panel to the next, and the last one to
+    what is next."""
+    s = site(drafting("Planned the menu", "Cleaned the oven", "Weighed the flour"), page_world)
+    page, note = s.page, s.vault / MARCH_5
+    go(page, PROJECT)
+    card = panel_of(page).locator(".first-wait")
+    card.get_by_text("Planned the menu").wait_for()
+    card.get_by_role("button", name="Edit").click()
+    found = page.evaluate(GROUNDS)
+    assert (found["panels"], found["filled"], found["strangers"]) == (1, 1, []), found
+    no_findings(page)
+    page.get_by_label("Outcome").fill("Ten cakes")
+    card.get_by_role("button", name="Save and approve").click()
+    card.get_by_text("Cleaned the oven").wait_for()
+    card.get_by_role("button", name="Approve").click()
+    card.get_by_text("Weighed the flour").wait_for()
+    card.get_by_role("button", name="Discard").click()
+    soon(page, lambda: said(page.locator("#app .leads")) == ["NEXT Order flour"])
+    page.wait_for_timeout(6_500)
+    log, _, drafts = note.read_text(encoding="utf-8").partition("## Log (pending)")
+    assert re.search(r"Planned the menu \u2192 Ten cakes", log) and "Cleaned the oven" in log and "Weighed the flour" not in log + drafts, (log, drafts)
+
+
+def check_a_text_begun_in_the_panel_stays(site: Callable[..., Site]) -> None:
+    """v25/09, eval 4: through news, the arrival of a question, which waits
+    until the draft is done with, and another version; with the focus on the
+    form's button, since nothing is drawn while a person stands in a text."""
+    s = site(drafting("Planned the menu"), page_world)
+    page, asks = s.page, [False]
+    answers(page, "/api/project", lambda said: asking(said) if asks[0] else None)
+    go(page, PROJECT)
+    settled(page)
+    card = panel_of(page).locator(".first-wait")
+    card.get_by_role("button", name="Edit").click()
+    page.get_by_label("Outcome").focus()
+    page.keyboard.type("Ten cakes")
+    page.keyboard.press("Tab")
+    held = focused(page)
+    assert held.startswith("save draft "), held
+
+    def stays(when: str) -> None:
+        assert (card.get_by_label("Outcome").input_value(), focused(page)) == ("Ten cakes", held) and "Draft Log line" in (card.text_content() or ""), (when, focused(page), card.text_content())
+
+    write_objectives(s.vault, "- [ ] Order flour", "- [ ] Order flour\n- [ ] Order sugar")
+    exactly(page, "Order sugar").wait_for(timeout=2 * WITHIN)
+    stays("after news")
+    asks[0] = True
+    write_objectives(s.vault, "- [ ] Order sugar", "- [ ] Order salt")
+    exactly(page, "Order salt").wait_for(timeout=2 * WITHIN)
+    stays("after a question")
+    assert page.evaluate(GROUNDS)["filled"] == 1
+    reloads = waits_as_another_version(s, page)
+    stays("after another version")
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Escape")
+    card.get_by_role("button", name="Drop it").click()
+    reloads_once(page, reloads)
+    card.get_by_text("Prices with tax or without?").wait_for()
+    without_a_server(s)
+
+
+LONG_ONE = "Compare a week of real orders with the one before, day by day, and say which cakes are ordered most, which are never ordered, and what each of them costs us in the end"
+
+
+def check_only_the_box_ticks_an_objective(site: Callable[..., Site]) -> None:
+    """v25/09, eval 5, with the mouse: a press on a text opens it, as "More"
+    does, and one up to 16 px from the middle of the box ticks. Choosing words
+    is no press."""
+    s = site(noted(f"- [ ] 2026-03-20: {LONG_ONE}\n- [ ] A bigger sign"), page_world)
+    page = s.page
+    changes = list[str]()
+    page.on("request", lambda request: changes.append(request.url) if request.url.endswith("/api/objectives") else None)
+    go(page, PROJECT)
+    row, note = objective(page, "Compare a week"), note_of(s)
+    words, box = row.locator(".words"), row.get_by_role("checkbox")
+    one_line = words.bounding_box()["height"]
+    row.get_by_role("button", name=f"More: {LONG_ONE[:20]}").wait_for()
+    words.click()
+    row.get_by_role("button", name=f"Less: {LONG_ONE[:20]}").wait_for()
+    assert words.bounding_box()["height"] > 1.5 * one_line and row.get_by_role("button").get_attribute("aria-expanded") == "true"
+    left, top = words.bounding_box()["x"], words.bounding_box()["y"]
+    page.mouse.move(left + 5, top + 8)
+    page.mouse.down()
+    page.mouse.move(left + 120, top + 8, steps=4)
+    page.mouse.up()
+    assert page.evaluate("getSelection().toString().length") > 5 and row.get_by_role("button", name="Less").count() == 1
+    page.mouse.click(left + 5, top + 8)
+    row.get_by_role("button", name="Less").click()
+    row.get_by_role("button", name="More").click()
+    row.get_by_role("button", name="Less").click()
+    row.get_by_role("button", name="More").wait_for()
+    exactly(page, "A bigger sign").locator(".words").click()
+    page.wait_for_timeout(200)
+    assert not changes and note_of(s) == note and not box.is_checked()
+    assert exactly(page, "A bigger sign").get_by_role("button").count() == 0, "a text that is whole has nothing to open"
+    is_ticked = False
+    for x, y in ((-15, 0), (15, 0), (0, -15), (0, 15), (-11, -11), (15, 15)):
+        soon(page, lambda: box.get_attribute("aria-disabled") is None)
+        square = box.bounding_box()
+        page.mouse.click(square["x"] + square["width"] / 2 + x, square["y"] + square["height"] / 2 + y)
+        is_ticked = not is_ticked
+        soon(page, lambda is_ticked=is_ticked: ("- [x] 2026-03-20: Compare" in note_of(s)) == is_ticked)
+        assert box.is_checked() == is_ticked, (x, y)
+
+
+def check_the_objectives_go_by_the_keyboard_alone(site: Callable[..., Site]) -> None:
+    """v25/09, eval 5: from the box Tab goes to "More", which Enter and Space
+    open and close under the focus; Space ticks on the box."""
+    s = site(noted(f"- [ ] {LONG_ONE}\n- [ ] A bigger sign"), page_world)
+    page, key = s.page, f"objective {BAKERY} {LONG_ONE}"
+    go(page, PROJECT)
+    objective(page, "Compare a week").get_by_role("checkbox").focus()
+    page.keyboard.press("Tab")
+    assert focused(page) == f"more {key}", focused(page)
+    for press, word in (("Enter", "Less"), ("Space", "More"), ("Enter", "Less")):
+        page.keyboard.press(press)
+        objective(page, "Compare a week").get_by_role("button", name=word).wait_for()
+        assert focused(page) == f"more {key}", (press, focused(page))
+    page.keyboard.press("Tab")
+    assert focused(page) == f"objective {BAKERY} A bigger sign", focused(page)
+    assert "- [x]" not in note_of(s).split("## Objectives")[1]
+    page.keyboard.press("Space")
+    soon(page, lambda: "- [x] A bigger sign" in note_of(s))
+    assert focused(page) == f"objective {BAKERY} A bigger sign"
+
+
+ROWS = """() => [...document.querySelectorAll('.goal-list > li')].map(row => [row.querySelector('.words').textContent, Math.round(row.getBoundingClientRect().top + scrollY),
+    parseFloat(getComputedStyle(row).paddingLeft)])"""
+
+
+def check_ticks_and_an_undo_leave_every_row_where_it_is(site: Callable[..., Site]) -> None:
+    """v25/09, eval 5 (and v25/06, check 7): two ticks in one group and one
+    Undo, the first on what is next and due, which stands in full: no row
+    moves, also once the list was read again. The panel keeps it as long.
+    After the view was left all follow the note."""
+    due = f"- [ ] 2026-03-01: {LONG_ONE}\n  - [ ] Ask the driver\n- [ ] 2026-03-10: {LONG_ONE[:110]} again\n"
+    for blocked in ("", "No flour"):
+        s = site(noted("### Now\n" + due + "".join(f"- [ ] Tray {n}\n" for n in range(9)) + "### Later\n- [ ] A bigger sign\n", blocked=blocked), page_world)
+        page = s.page
+        go(page, PROJECT)
+        page.get_by_role("button", name="6 more").wait_for()
+        rows, leads = page.evaluate(ROWS), said(page.locator("#app .leads"))
+        assert (len(rows), rows[1][2]) == (7, 22), rows
+        first, second = (page.locator(".goal-list .objective").nth(n).get_by_role("checkbox") for n in (0, 4))
+        first.click()
+        undo = toast(page, "Ticked.").get_by_role("button", name="Undo").first
+        soon(page, lambda first=first: first.get_attribute("aria-disabled") is None)
+        assert page.evaluate(ROWS) == rows, "after the first tick"
+        assert blocked or said(page.locator("#app .leads"))[0].startswith("NEXT \u00b7 DONE Compare a week"), said(page.locator("#app .leads"))
+        second.click()
+        soon(page, lambda s=s: "- [x] Tray 1" in note_of(s))
+        poll(page)
+        page.wait_for_timeout(300)
+        assert page.evaluate(ROWS) == rows, "after the second"
+        undo.click()
+        toast(page, "Unticked.")
+        soon(page, lambda first=first: first.get_attribute("aria-disabled") is None and not first.is_checked())
+        poll(page)
+        page.wait_for_timeout(300)
+        assert page.evaluate(ROWS) == rows and said(page.locator("#app .leads")) == leads, "after Undo"
+        assert second.is_checked() and page.get_by_role("button", name="6 more").count() == 1
+        go(page, "#/memories")
+        go(page, PROJECT)
+        page.get_by_role("button", name="5 more").wait_for()
+        assert "Tray 1" not in [row[0] for row in page.evaluate(ROWS)][:7]
+        s.close()
+
+
+def check_what_stands_under_a_ticked_one_is_no_child_of_the_row_above(site: Callable[..., Site]) -> None:
+    """Under one ticked here it stays in; one whose ticked one is gone stands
+    as far in as the open ones it is under."""
+    s = site(noted("- [ ] Order flour\n- [ ] Clean the oven\n  - [ ] Buy a brush\n    - [ ] A stiff one\n- [ ] A bigger sign"), page_world)
+    page = s.page
+    go(page, PROJECT)
+
+    def stand() -> dict[str, float]:
+        return {words: left for words, _, left in page.evaluate(ROWS)}
+
+    before = {"Order flour": 0, "Clean the oven": 0, "Buy a brush": 22, "A stiff one": 44, "A bigger sign": 0}
+    soon(page, lambda: stand() == before)
+    exactly(page, "Clean the oven").get_by_role("checkbox").click()
+    soon(page, lambda: "- [x] Clean the oven" in note_of(s))
+    poll(page)
+    page.wait_for_timeout(300)
+    assert stand() == before
+    exactly(page, "Order flour").get_by_role("checkbox").click()
+    soon(page, lambda: "- [x] Order flour" in note_of(s))
+    poll(page)
+    page.wait_for_timeout(300)
+    assert stand() == before
+    go(page, "#/memories")
+    go(page, PROJECT)
+    exactly(page, "Buy a brush").wait_for()
+    assert {name: left for name, left in stand().items() if name in ("Buy a brush", "A stiff one")} == {"Buy a brush": 0, "A stiff one": 22}
+
+
+def check_the_same_objective_twice_keeps_two_boxes(site: Callable[..., Site]) -> None:
+    """The one that is ticked is the one that shows the tick. (Of two lines that
+    are the same to the letter the server changes none.)"""
+    s = site(noted("### Now\n- [ ] Clean the oven ^front\n- [ ] Order flour\n### Later\n- [ ] Clean the oven ^back\n- [ ] A bigger sign"), page_world)
+    page = s.page
+    go(page, PROJECT)
+    boxes = exactly(page, "Clean the oven").get_by_role("checkbox")
+    soon(page, lambda: boxes.count() == 2)
+    boxes.first.click()
+    soon(page, lambda: note_of(s).count("- [x] Clean the oven") == 1)
+    poll(page)
+    page.wait_for_timeout(300)
+    assert [box.is_checked() for box in boxes.all()] == [True, False]
+    assert note_of(s).index("- [x] Clean the oven") < note_of(s).index("### Later")
+
+
+def check_an_objective_with_a_day_is_ticked_with_its_day(site: Callable[..., Site]) -> None:
+    """v25/09, eval 1: the row says the day at its right and not in its text;
+    the note's line keeps it and gets its tick."""
+    s = site(noted("- [ ] 2026-03-09: Look at the prices\n- [ ] 2026-03-20: Order flour\n- [ ] 2025-01-02: Pay the baker\n- [ ] 2026-02-31: is no day"), page_world)
+    page = s.page
+    go(page, PROJECT)
+    rows = page.locator(".goal-list .objective")
+    soon(page, lambda: said(rows) == ["Pay the baker DUE 2 JAN 2025", "Look at the prices DUE 9 MAR", "Order flour 20 MAR", "2026-02-31: is no day"])
+    exactly(page, "Look at the prices").get_by_role("checkbox").click()
+    soon(page, lambda: f"- [x] 2026-03-09: Look at the prices \u2705 {TODAY.isoformat()}\n" in note_of(s))
+    exactly(page, "Order flour").get_by_role("checkbox").click()
+    soon(page, lambda: f"- [x] 2026-03-20: Order flour \u2705 {TODAY.isoformat()}\n" in note_of(s))
+
+
+HEIGHT_OF_TEXT = """() => [...document.querySelectorAll('.goal-list .words, .decisions .words, .entries .words, .to-one')].map(el => {
+    const row = el.closest('li'), style = getComputedStyle(el);
+    return [el.closest('section').getAttribute('aria-label'), el.textContent.slice(0, 40), Math.round(el.getBoundingClientRect().height / parseFloat(style.lineHeight)),
+      /due|in a thread/i.test(row?.querySelector('.says')?.textContent ?? '')]; })"""
+
+
+def check_every_text_is_one_line_until_it_is_opened(site: Callable[..., Site]) -> None:
+    """v25/09, eval 6: 60 objectives, 85 decisions and 480 entries. In full
+    are only those that are due or in a thread. A decision and an entry open at
+    a press on their line, with what stands under them; an entry of 3,000
+    characters does too."""
+    essay = "All that was said about the oven. " * 88
+
+    def with_an_essay(vault: Path) -> None:
+        full(vault)
+        ui_world.daily(vault, day_before(0), f"- [[Bakery]] 23:10 {essay}\u2192 it stays (manual)\n")
+
+    s = site(with_an_essay, page_world)
+    page = s.page
+    go(page, PROJECT)
+    page.get_by_role("button", name="All 85").click()
+    page.get_by_role("button", name="Close").wait_for()
+    for width in (1380, 400):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(150)
+        found = page.evaluate(HEIGHT_OF_TEXT)
+        assert len(found) > 85 + 20 + 20 + 1 and [row for row in found if row[2] != 1 and not row[3]] == [], (width, [row for row in found if row[2] != 1])
+        fits(page, f"all decisions at {width}")
+    page.set_viewport_size({"width": 1380, "height": 900})
+    decision = page.locator(".decisions li").nth(3)
+    decision.get_by_role("button").click()
+    decision.get_by_text("Why: the other way took a day each week and nobody read it.").wait_for()
+    assert "Beat: asking each time." in inner_texts(decision)[0] and decision.get_by_role("button").get_attribute("aria-expanded") == "true"
+    entry = page.locator(".entries li").first
+    assert entry.locator(".mono").inner_text() == "23:10" and "it stays" not in entry.inner_text()
+    entry.get_by_role("button").click()
+    entry.get_by_text("it stays").wait_for()
+    assert entry.bounding_box()["height"] > 500 and squeeze(essay) in squeeze(entry.inner_text())
+    entry.get_by_role("button").press("Enter")
+    soon(page, lambda: entry.bounding_box()["height"] < 40)
+    heads = said(page.locator(".activity h3"))
+    assert heads[:3] == ["TODAY", "9 MAR", "8 MAR"], heads
+
+
+def check_a_line_with_nothing_under_it_takes_no_press(site: Callable[..., Site]) -> None:
+    """A short decision without its why and a short entry are whole: no stop of
+    Tab, and no button that does nothing."""
+    s = site(noted("- [ ] Order flour", "## Decisions\n- 2026-03-09: prices in one table.\n- 2026-03-08: one form. Why: simpler.\n- Ask first.\n"), page_world)
+    page = s.page
+    go(page, PROJECT)
+    lines = page.locator(".decisions .line")
+    soon(page, lambda: [line.is_enabled() for line in lines.all()] == [False, True, False])
+    assert said(lines) == ["9 MAR prices in one table.", "8 MAR one form.", "Ask first."], said(lines)
+    entries = {squeeze(line.inner_text()): line.is_enabled() for line in page.locator(".entries .line").all()}
+    assert entries["Fixed the form rejecting long names"] is False and entries["Fixed the order form"] is True, entries
+
+
+BARS = """el => { const {bottom, height} = el.getBoundingClientRect(); return [...el.querySelectorAll('b')].map(bar => { const box = bar.getBoundingClientRect();
+    return [Math.round(box.height * 10) / 10, Math.abs(box.bottom - bottom) < 0.6, bar.parentElement.className.includes('none'), getComputedStyle(bar).backgroundColor, height]; }); }"""
+
+
+def check_the_last_days_are_bars_by_their_share_of_the_fullest(site: Callable[..., Site]) -> None:
+    """v25/09, prd 4: the days are the server's, also where the browser has
+    another date. One stop of Tab, in which the arrow keys go from day to day;
+    the tip under the pointer and at the focus, gone on Escape; none is red."""
+    days = [0] * 7 + [1, 0, 200, 3, 0, 50, 100] + [0] * 13 + [4]
+    s = site(noted("- [ ] 2026-03-12: Order flour"), page_world)
+    page = s.page
+    answers(page, "/api/project", lambda said: said.update(day="2026-03-12") or said["activity"].update(days=days))
+    go(page, PROJECT)
+    bars = page.locator(".day-bars")
+    bars.wait_for()
+    page.wait_for_timeout(100)
+    assert bars.get_attribute("aria-label") == "358 entries in 28 days, most on 22 February: 200", bars.get_attribute("aria-label")
+    assert said(page.locator(".last-days")) == ["358 ENTRIES IN 28 DAYS"] and said(page.locator(".leads")) == ["NEXT \u00b7 DUE 12 MAR Order flour"]
+    found = bars.evaluate(BARS)
+    whole = found[0][4]
+    assert [bar[0] for bar in found] == [1 if not n else round(max(2.0, whole * n / 200), 1) for n in days], found
+    assert all(bar[1] for bar in found) and [bar[2] for bar in found] == [not n for n in days] and len({bar[3] for bar in found}) == 2
+    assert page.evaluate(GROUNDS)["reds"] == []
+    tip = bars.locator(".tip")
+    assert not tip.is_visible()
+    bars.focus()
+    assert said(tip) == ["Today 4 entries"], said(tip)
+    for keys, words in ((["ArrowLeft"], "Yesterday No entries"), (["ArrowRight", "ArrowRight"], "Today 4 entries"), (["Home"], "Friday 13 February No entries"),
+                        (["ArrowLeft", *["ArrowRight"] * 7], "Friday 20 February 1 entry"), (["End"], "Today 4 entries")):
+        for key in keys:
+            page.keyboard.press(key)
+        assert said(tip) == [words], (keys, said(tip))
+    assert page.locator("#said").text_content() == "Today: 4 entries"
+    page.keyboard.press("ArrowLeft")
+    poll(page)
+    page.wait_for_timeout(300)
+    assert focused(page) == f"days {BAKERY}" and said(tip) == ["Yesterday No entries"], (focused(page), said(tip))
+    page.keyboard.press("Escape")
+    assert not tip.is_visible()
+    page.keyboard.press("Tab")
+    assert not page.evaluate("!!document.activeElement.closest('.project-panel')"), focused(page)
+    page.keyboard.press("Shift+Tab")
+    assert focused(page) == f"days {BAKERY}" and said(tip) == ["Yesterday No entries"]
+    box, room = bars.bounding_box(), panel_of(page).bounding_box()
+    for n in (9, 27, 0):
+        page.mouse.move(box["x"] + box["width"] * (n + 0.5) / 28, box["y"] + 5)
+        assert said(tip) == [{9: "Sunday 22 February 200 entries", 27: "Today 4 entries", 0: "Friday 13 February No entries"}[n]], (n, said(tip))
+        edges = tip.bounding_box()
+        assert edges["x"] >= room["x"] and edges["x"] + edges["width"] <= room["x"] + room["width"], (n, edges, room)
+    page.mouse.move(5, 400)
+    assert said(tip) == ["Yesterday No entries"], "the focus has its tip again"
+
+
+ORDER = """() => [...document.querySelectorAll('.leads, .day-bars, .project-grid section[aria-label]')].filter(el => !el.parentElement.closest('.project-grid section') && el.checkVisibility())
+    .map(el => [el.matches('.leads') ? 'Leads' : el.matches('.day-bars') ? 'Days' : el.getAttribute('aria-label'), el.getBoundingClientRect().top + scrollY])"""
+
+
+def check_the_project_fits_at_every_width(site: Callable[..., Site], shots: Path) -> None:
+    """v25/09, eval 7: nothing wider than the view, the parts in their order,
+    the bars one stop of Tab, and axe finds nothing; at each of the ticket's
+    widths, and at 979 and 980 px of room, where the form changes."""
+    parts = ["Leads", "Days", "State", "Why", "Decisions", "Objectives", "Threads", "Roadmap", "Activity", "Links"]
+    for scheme, name in (("dark", "night"), ("light", "day")):
+        s = site(full, page_world, color_scheme=scheme)
+        page = s.page
+        go(page, PROJECT)
+        roadmap_of(page).wait_for()
+        for width in (400, 700, 979, 980, 1380, 1616, "room 979", "room 980"):
+            if isinstance(width, int):
+                page.set_viewport_size({"width": width, "height": 1000})
+            else:
+                with_room(page, int(width.split()[1]))
+            page.wait_for_timeout(150)
+            fits(page, f"project at {width}")
+            no_findings(page)
+            order = page.evaluate(ORDER)
+            is_wide = page.locator(".project").evaluate("el => el.clientWidth") >= 980
+            assert is_wide == (width in (1380, 1616, "room 980")), width
+            assert [part for part, _ in order] == parts, (width, order)
+            if not is_wide:
+                assert [part for part, _ in sorted(order, key=lambda one: one[1])] == parts, (width, order)
+            else:
+                assert max(top for part, top in order if part in ("Leads", "Days")) < min(top for part, top in order if part not in ("Leads", "Days")), order
+            assert page.locator(".day-bars").evaluate("el => [el.tabIndex, ...[...el.querySelectorAll('*')].map(one => one.tabIndex)].filter(n => n >= 0).length") == 1
+            if isinstance(width, int):
+                page.screenshot(path=shots / f"project-{width}-{name}.png", full_page=True)
+        s.close()
+
+
+def check_a_part_that_isnt_there_leaves_no_gap(site: Callable[..., Site]) -> None:
+    """v25/09, eval 8: no empty half of the panel and no head without content,
+    without objectives, Why or State, or any entry."""
+    def without(*names: str) -> Callable[[Path], None]:
+        def change(vault: Path) -> None:
+            noted("- [ ] Order flour")(vault)
+            text = (vault / BAKERY).read_text(encoding="utf-8")
+            for name in names:
+                text = re.sub(rf"(?ms)^## {name}\n.*?(?=^## |\Z)", "", text)
+            ui_world.write(vault, BAKERY, text)
+        return change
+
+    def silent(vault: Path) -> None:
+        without("Decisions")(vault)
+        for note in (vault / "Daily").glob("*.md"):
+            note.unlink()
+
+    all_heads = ["State", "Why", "Decisions", "Objectives", "Threads", "Roadmap", "Activity", "Links"]
+    for name, world, panel, gone in (("objectives", without("Objectives"), ["last-days"], ()), ("why", without("Why"), ["leads", "last-days"], ("Why",)),
+                                     ("why and state", without("Why", "State"), ["leads", "last-days"], ("Why", "State")), ("entries", silent, ["leads"], ("Decisions",))):
+        s = site(world, page_world)
+        page = s.page
+        go(page, PROJECT)
+        roadmap_of(page).wait_for()
+        assert page.evaluate("[...document.querySelector('.project-panel').children].map(el => el.className)") == panel, name
+        spans = page.evaluate("(el => [el.clientWidth - 36, [...el.children].reduce((sum, one) => sum + one.offsetWidth, 0)])(document.querySelector('.project-panel'))")
+        assert spans[0] - spans[1] <= (40 if len(panel) > 1 else 0), (name, spans)
+        assert [section.get_attribute("aria-label") for section in page.locator(".project-grid section:has(> .head)").all()] == [head for head in all_heads if head not in gone], name
+        empty = page.evaluate("[...document.querySelectorAll('.project-grid section:has(> .head)')].filter(el => ![...el.children].slice(1).some(one => one.innerText.trim())).map(el => el.getAttribute('aria-label'))")
+        assert empty == [], (name, empty)
+        first = page.locator(".facts > :first-child")
+        assert first.get_by_role("link", name="Open the note").count() == 1, name
+        s.close()
+
+
+def check_a_group_shows_six_and_keeps_a_family_together(site: Callable[..., Site]) -> None:
+    """The groups are the note's, those without an open one left out; what
+    stands under the sixth comes with it."""
+    lines = ("- [ ] First of all\n### Now\n" + "".join(f"- [ ] Tray {n}\n" for n in range(6)) + "  - [ ] Grease it\n  - [ ] Dry it\n- [ ] Tray 6\n- [ ] Tray 7\n"
+             "### Empty\n### All done\n- [x] An old one\n### Later\n- [ ] A bigger sign")
+    page = site(noted(lines), page_world).page
+    go(page, PROJECT)
+    groups = page.locator(".goal-group")
+    soon(page, lambda: groups.count() == 4)
+    assert [squeeze(text) for text in page.locator(".goal-head").all_inner_texts()] == ["Now 10 OPEN", "Later 1 OPEN", "Done 1"]
+    assert said(groups.nth(1).locator(".words")) == [*(f"Tray {n}" for n in range(6)), "Grease it", "Dry it"]
+    groups.nth(1).get_by_role("button", name="2 more").click()
+    assert said(groups.nth(1).locator(".words"))[-2:] == ["Tray 6", "Tray 7"] and groups.nth(1).get_by_role("button").count() == 0
+    levels = page.evaluate("[...document.querySelectorAll('#app :is(h1, h2, h3, h4)')].map(el => el.tagName).filter((tag, at, all) => at && Number(tag[1]) > Number(all[at - 1][1]) + 1)")
+    assert levels == [], levels

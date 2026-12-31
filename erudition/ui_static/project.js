@@ -1,15 +1,16 @@
-/* A project's view (D9), its note's path in the address: the facts (Why,
-   State, Decisions), the work (what waits on you, Objectives, Threads, the
-   Roadmap, Inputs), Activity at full height, and Links under the first two.
-   It draws `/api/project`, `/api/roadmap` and `/api/inputs` and holds no
-   vault logic; the only things it changes are an
-   objective's tick and a new objective, through `/api/objectives`, the route
-   of every other view. The note itself stays one click away, in the note
-   reader. */
+/* A project's view (D9), its note's path in the address: the panel (what
+   waits on you or else what is next, beside the last 28 days), then the facts
+   (State, Why, Decisions), the work (Objectives, Threads, the Roadmap,
+   Inputs), Activity at full height, and Links under the first two. Under the
+   panel a text is one line until it is opened. It draws `/api/project`,
+   `/api/roadmap` and `/api/inputs` and holds no vault logic; what it changes
+   are an objective's tick and a new objective, through `/api/objectives`, the
+   route of every other view, and a draft in the panel. The note itself stays
+   one click away, in the note reader. */
 
 import {S, $, address, draw, drawSoon, edits, here, passFocus} from "./state.js";
-import {h, btn, muted, bad, cut, fold, limited, failed, failure} from "./dom.js";
-import {plain, few, plural, shortDay, stem, dayOf, tokens, unique} from "./format.js";
+import {h, btn, muted, bad, cut, flip, isCut, fold, failed, failure} from "./dom.js";
+import {plain, few, plural, shortDay, stem, asDay, tokens, unique} from "./format.js";
 import {call, read} from "./server.js";
 import {beside, isLacking, loading} from "./live.js";
 import {notify} from "./toasts.js";
@@ -19,8 +20,9 @@ import {needItem, draftItem, editsWithout, isEdited, isHandled, listing} from ".
 import {homeDoc} from "./rail.js";
 import {adder, lineOf, mayAdd, unsaved} from "./objectives.js";
 import {KINDS as LINK_KINDS, graph, legend, nameOf} from "./graph.js";
+import {dayBars, inDays} from "./daybars.js";
 
-const DONE_SHOWN = 3, DECISIONS_SHOWN = 3, PAGE = 20, TICKETS_SHOWN = 12, AMENDMENTS_SHOWN = 8, EVIDENCE_CHARS = 160, READING_MS = 2_000, OLD_MS = 60_000, FEW = 3;
+const GROUP_SHOWN = 6, DONE_SHOWN = 3, TICKETS_SHOWN = 12, AMENDMENTS_SHOWN = 8, EVIDENCE_CHARS = 160, READING_MS = 2_000, OLD_MS = 60_000, FEW = 3;
 const CHANGED = "This changed meanwhile, so it wasn't saved.";
 const KINDS = {question: "A thread stopped to ask", error: "Couldn't read", check: "Check failed", access: "Access change",
   blocked: "Blocked", machine: "Machine quiet", draft: "Draft Log line"};
@@ -32,17 +34,20 @@ const WEB = /^https?:\/\//i;
    `ticking`, by each line that an objective had meanwhile, the ticks sent and
    not yet read back, `{done, isHeard, text, depth}`, and `undrawn`, those read
    back in a list that isn't drawn yet; `stood`, by the key of an objective
-   that was ticked here, its place then, `{at, isBelow}`, below being among
-   the done ones; `roadmaps` and `inputs`,
+   that was ticked here, how it stood then, `{at, isBelow, isFull, says}`: its
+   place in its group, whether that was the one of the done ones, whether it
+   was in full, and what stood at its right; `next`, the key of the one that
+   was next when it was ticked here; `indents`, by key and depth, how far in
+   each stood when it was first drawn; `roadmaps` and `inputs`,
    each `{asked, given, error}`, `given` undefined until answered;
    `decisions`, every one of a project whose list was opened, `{items, error,
    isAsking}`, `items` null until answered; `linksAs`, "graph" or "list" once
    a person picked one for the Links; `goals`, the objectives as they were
-   drawn last, since a box that keeps the focus may be from an older drawing;
+   drawn last, each with its place in its group, since a box that keeps the focus may be from an older drawing;
    `drafts`, by path, the ids of the drafts that waited on the project so far;
-   `card`, what its card shows, and `isKept`, whether that is no longer the
-   first thing. */
-const P = {docs: new Map(), askedAt: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), undrawn: new Map(), stood: new Map(), roadmaps: new Map(), inputs: new Map(), decisions: new Map(), told: null, linksAs: new Map(), host: null, goals: [], drafts: new Map(), card: null, isKept: false};
+   `card`, what waits in the panel, and `isKept`, whether that is no longer
+   the first thing. */
+const P = {docs: new Map(), askedAt: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), undrawn: new Map(), stood: new Map(), next: null, indents: new Map(), roadmaps: new Map(), inputs: new Map(), decisions: new Map(), told: null, linksAs: new Map(), host: null, goals: [], drafts: new Map(), card: null, isKept: false};
 const pathOf = route => route.arg;
 const isShown = path => !S.out && S.route.name === "project" && pathOf(S.route) === path;
 /* The server's error as the end of a sentence, with one full stop. */
@@ -107,6 +112,8 @@ export function enter(route) {
   P.earlier.delete(pathOf(route));
   P.told = null;
   P.stood.clear();
+  P.indents.clear();
+  P.next = null;
   foldOthers();
   if (!S.open.has(decisionsKey(pathOf(route)))) P.decisions.delete(pathOf(route));
   load(route);
@@ -209,10 +216,9 @@ function readBack(path, items) {
 
 /* Until the list is read again and drawn, which waits for a button that is
    down, a box shows its tick and takes no other: that one would name the line
-   as it was before. Until the view is left it stays where it was: the second
-   press of a double click would tick what came into its place. */
-const isBelow = item => P.stood.get(item.key)?.isBelow ?? item.done;
-/* The note's order, but for those that were ticked here. */
+   as it was before. Until the view is left it stays where it was, as high as it
+   was: the second press of a double click would tick what came into its place.
+   `items` is one group in the note's order, but for those ticked here. */
 function inPlace(items) {
   const [kept, others] = [true, false].map(is => items.filter(item => P.stood.has(item.key) === is));
   for (const item of kept.sort((one, other) => P.stood.get(one.key).at - P.stood.get(other.key).at)) others.splice(P.stood.get(item.key).at, 0, item);
@@ -223,7 +229,8 @@ async function tick(path, item, done) {
   const ticks = ticksOf(path), own = {done, isHeard: false, text: item.text, depth: item.depth}, before = ticks.get(item.line);
   for (const [line, other] of ticks) if (other === before) ticks.set(line, own);
   ticks.set(item.line, own);
-  if (!P.stood.has(item.key)) P.stood.set(item.key, {at: P.goals.findIndex(one => one.key === item.key), isBelow: !done});
+  if (!P.stood.has(item.key)) P.stood.set(item.key, {at: item.at, isBelow: !done, isFull: item.isFull, says: item.isFull ? item.says : null});
+  if (item.isNext) P.next = item.key;
   P.told = null;
   S.changes++;
   draw();
@@ -246,12 +253,15 @@ async function tick(path, item, done) {
 
 /* --- drawing --- */
 
-const today = () => dayOf(new Date());
+/* What is said of a day goes by the document's own, `day`: this page can be
+   another machine's, where it is another one. */
+const FAR_MS = 183 * 86_400_000;
+const dated = (day, today) => Math.abs(asDay(day) - asDay(today)) > FAR_MS ? `${shortDay(day)} ${day.slice(0, 4)}` : shortDay(day);
 /* "14:22" today, "Today" for a day without a time, else "10 Mar". */
-function when(at) {
+function when(at, today) {
   if (!at) return "";
   const day = at.slice(0, 10), clock = at.length > 10 ? at.slice(11, 16) : null;
-  return day === today() ? clock ?? "Today" : shortDay(day);
+  return day === today ? clock ?? "Today" : dated(day, today);
 }
 const head = (name, ...aside) => h("div", {class: "head"}, h("h2", {class: "section-label"}, name), h("div", {class: "aside"}, aside));
 /* A part that couldn't be read, told to a screen reader as other views tell
@@ -261,39 +271,59 @@ const unread = (part, error, again, key) => [h("p", {class: "bad small", role: "
 const noteAt = (path, heading) => address("note", path, heading ? {at: heading} : {});
 const openNote = path => h("a", {class: "mono muted", href: noteAt(path), "data-k": `open note ${path}`}, "Open the note");
 
-/* Why or State: the first paragraph, folded to one line when narrow, and
-   the way to the rest of the section in the note. */
-function fact(path, name, part, ...aside) {
-  return h("section", {class: "fact", "aria-label": name}, head(name, ...aside),
-    cut(`${name} ${path}`, "fact-text", plain(part.text)),
-    part.more ? h("p", {class: "small"}, h("a", {href: noteAt(path, name), "data-k": `rest ${name} ${path}`}, `The rest of ${name} in the note`)) : null);
+/* A line that opens in place at a press on it: `start` stands before its
+   words, `under` is what comes under them. */
+function line(key, start, words, under) {
+  const isOpen = S.open.has(key);
+  return h("li", {class: "opens", "data-more": under.length > 0},
+    h("button", {type: "button", class: "line", "data-k": key, "aria-expanded": String(isOpen), onclick: () => flip(key)},
+      start ? h("span", {class: "mono muted"}, start) : null, h("span", {class: isOpen ? "words" : "words clamp"}, words)), isOpen ? under : null);
 }
-function decisions(path, given) {
-  const {isAsking, items, error} = P.decisions.get(path) ?? {}, isMore = given.total > DECISIONS_SHOWN, list = isMore && items || given.items;
+/* State: the first paragraph, folded to one line when narrow, and the way to
+   the rest of the section in the note. */
+const rest = (path, name, part) => part.more
+  ? h("p", {class: "small"}, h("a", {href: noteAt(path, name), "data-k": `rest ${name} ${path}`}, `The rest of ${name} in the note`)) : null;
+function state(path, part, today) {
+  const changed = part.changed ? h("span", {class: "mono muted"}, `Updated ${part.changed === today ? "today" : dated(part.changed, today)}`) : null;
+  return h("section", {class: "fact", "aria-label": "State"}, head("State"), cut(`State ${path}`, "fact-text", plain(part.text)),
+    part.more || changed ? h("div", {class: "fact-foot"}, rest(path, "State", part), changed) : null);
+}
+/* Why: one line at any width, until it is opened. */
+function why(path, part) {
+  const key = `Why ${path}`, isOpen = S.open.has(key);
+  return h("section", {class: "fact opens", "aria-label": "Why", "data-more": part.more},
+    head("Why", h("button", {type: "button", class: "head-link mono", "data-k": `more ${key}`, "aria-expanded": String(isOpen), "aria-label": `${isOpen ? "Less" : "More"}: Why`,
+      hidden: !isOpen, onclick: () => flip(key)}, isOpen ? "Less" : "More")),
+    h("p", {class: isOpen ? "fact-text" : "fact-text clamp to-one"}, plain(part.text)), isOpen ? rest(path, "Why", part) : null);
+}
+function decisions(path, given, today) {
+  const {isAsking, items, error} = P.decisions.get(path) ?? {}, isMore = given.total > given.items.length, list = isMore && items || given.items;
   const toggle = isMore ? h("button", {type: "button", class: "head-link mono", "data-k": decisionsKey(path), "aria-expanded": String(!!items),
     onclick: () => toggleDecisions(path)}, items ? "Close" : isAsking ? "Loading" : `All ${given.total}`) : null;
+  const keys = unique(list.map(item => `decision ${path} ${item.date ?? ""} ${(item.decision ?? item.line).slice(0, 60)}`));
   return h("section", {class: "fact", "aria-label": "Decisions"}, head("Decisions", toggle),
-    list.length ? h("ol", {class: "decisions"}, list.map(item => h("li", {},
-      h("p", {}, plain(item.decision ?? item.line)),
-      item.why || item.beat ? h("p", {class: "small muted"}, [item.why, item.beat ? `Beat: ${item.beat}` : null].filter(Boolean).map(plain).join(" ")) : null)))
-      : muted("None recorded yet."),
+    list.length ? h("ol", {class: "decisions"}, list.map((item, at) => aDecision(keys[at], item, today))) : muted("None recorded yet."),
     error ? unread("decisions", error) : null);
+}
+/* One without a day has no parts, only its line. Its key is its day and how it
+   begins: one that is open stays so while its why gets other words. */
+function aDecision(key, item, today) {
+  const under = [["Why", item.why], ["Beat", item.beat]].filter(([, text]) => text).map(([name, text]) => muted(`${name}: ${plain(text)}`));
+  return line(key, item.date ? dated(item.date, today) : null, plain(item.decision ?? item.line), item.aside ? [...under, muted(`(${plain(item.aside)})`)] : under);
 }
 /* "Open the note" sits on the first block there is. */
 function facts(doc) {
-  const {path} = doc, changed = doc.state?.changed;
-  const parts = [doc.why ? fact(path, "Why", doc.why) : null,
-    doc.state ? fact(path, "State", doc.state, changed ? h("span", {class: "mono muted"}, `Updated ${changed === today() ? "today" : shortDay(changed)}`) : null) : null,
-    doc.decisions ? decisions(path, doc.decisions) : null].filter(Boolean);
+  const {path, day} = doc, parts = [doc.state ? state(path, doc.state, day) : null, doc.why ? why(path, doc.why) : null,
+    doc.decisions ? decisions(path, doc.decisions, day) : null].filter(Boolean);
   if (parts.length) parts[0].querySelector(".head .aside").prepend(openNote(path));
   else parts.push(h("p", {}, openNote(path)));
   return h("div", {class: "facts"}, parts);
 }
 
-/* --- the work: what waits, the objectives, the threads --- */
+/* --- the panel: what waits, or else what is next, and the last days --- */
 
 /* The first thing that waits. A draft that is edited, or whatever a person
-   stands on, keeps the card while it waits: their next press is for that. */
+   stands on, keeps the panel while it waits: their next press is for that. */
 const cardOf = (path, item) => [path, item.kind, item.id ?? item.thread ?? item.title].join(" ");
 const isOnCard = () => !!document.activeElement?.closest("#app .first-wait");
 function firstOf(path, items) {
@@ -310,49 +340,130 @@ function editsGone(path, items) {
   const others = [...edits.values()].filter(edit => edit.kind === "draft" && !own.has(edit.id));
   return editsWithout([...drafts, ...others], !items.some(item => item.kind === "error"));
 }
-function waitingCard(doc) {
-  P.host = hostNow();
-  const items = doc.waiting?.items?.filter(item => item.kind !== "draft" || !isHandled(item.id)) ?? [], gone = editsGone(doc.path, items);
-  P.isKept = false;
-  if (!items.length) return gone;
+const waitingIn = doc => doc.waiting?.items?.filter(item => item.kind !== "draft" || !isHandled(item.id)) ?? [];
+function waitingCard(doc, items) {
   const first = firstOf(doc.path, items), more = items.length - 1 + Math.max(0, (doc.waiting.total ?? 0) - doc.waiting.items.length);
-  const label = h("p", {class: first.kind === "question" ? "kind mono accent" : "kind mono muted"}, h("span", {class: "n muted"}, "01"), `\u00a0\u00b7 ${KINDS[first.kind] ?? first.kind}`);
+  const label = h("h2", {class: first.kind === "question" ? "kind mono accent" : "kind mono muted"}, h("span", {class: "n muted"}, "01"), `\u00a0\u00b7 ${KINDS[first.kind] ?? first.kind}`);
   if (first.kind === "draft") listing([first]);
   const body = first.kind === "question" ? h("div", {class: "item question"}, label, h("p", {class: "card-title"}, asked(first)), openInT3(first, true))
     : first.kind === "draft" ? draftItem(first, false, label) : needItem(first, homeDoc() ?? {}, label);
-  return [gone, h("article", {class: "first-wait", "aria-label": "Waiting on you"}, body,
-    more ? h("p", {class: "small"}, h("a", {href: address("waiting", "", {project: doc.name}), "data-k": `waiting ${doc.path}`}, `and ${more} more`)) : null)];
+  return h("article", {class: "first-wait", "aria-label": "Waiting on you"}, body,
+    more ? h("p", {class: "small"}, h("a", {href: address("waiting", "", {project: doc.name}), "data-k": `waiting ${doc.path}`}, `and ${more} more`)) : null);
+}
+/* What is next, to read: its box is in its row. */
+function nextUp(item) {
+  const words = plain(item.shown ?? item.text), key = `next ${item.key}`, [text, more] = cut(key, "card-title", words);
+  more.setAttribute("aria-label", `${more.textContent}: ${words.slice(0, 60)}`);
+  return h("section", {class: item.done ? "next-up done" : "next-up", "aria-label": "Next"},
+    h("h2", {class: "mono muted"}, ["Next", item.done ? "done" : item.day].filter(Boolean).join(" \u00b7 ")), text, more);
+}
+/* Whatever leads has the left side, with what was typed for a draft that is
+   gone over it, and the last days the right one; one alone has both. */
+function panel(doc, next) {
+  P.host = hostNow();
+  P.isKept = false;
+  const items = waitingIn(doc), gone = editsGone(doc.path, items), {days} = doc.activity, hasDays = days.some(Boolean);
+  const leads = [gone, items.length ? waitingCard(doc, items) : next ? nextUp(next) : null].flat().filter(Boolean);
+  if (!leads.length && !hasDays) return null;
+  return h("div", {class: `project-panel on-panel${leads.length && hasDays ? " both" : ""}`}, leads.length ? h("div", {class: "leads"}, leads) : null,
+    hasDays ? h("div", {class: "last-days"}, dayBars(days, doc.day, `days ${doc.path}`),
+      leads.length ? h("p", {class: "mono muted", "aria-hidden": "true"}, inDays(days)) : h("h2", {class: "mono muted"}, inDays(days))) : null);
+}
+
+/* --- the work: the objectives, the threads --- */
+
+/* Two objectives can have the same words. Their keys go by where they stand in
+   the note, so that a tick, which moves one to the end of the list, leaves each
+   its own. */
+function keysOf({items, sections}) {
+  const order = items.map((_, at) => at).sort((one, other) => sections.indexOf(items[one].section) - sections.indexOf(items[other].section) || items[one].depth - items[other].depth);
+  const keys = [];
+  unique(order.map(at => items[at].text)).forEach((key, n) => { keys[order[n]] = key; });
+  return keys;
+}
+/* The objectives as this view shows them: `groups`, each `{name, rows}` in the
+   note's order, `done`, those that were done as the view was entered, and
+   `next`, or null. One that was next when it was ticked here stays that. */
+function goalsOf(doc) {
+  const list = doc.objectives, {path, day} = doc;
+  if (!list?.items.length) return null;
+  const ticks = P.ticking.get(path) ?? new Map(), keys = keysOf(list);
+  P.undrawn.delete(path);
+  const items = list.items.map((item, at) => {
+    const line = lineOf(item), key = `${path} ${keys[at]}`, done = ticks.get(line)?.done ?? item.done, stood = P.stood.get(key), isDue = !!item.due && item.due <= day;
+    return {...item, line, key, done, stood, isBelow: stood?.isBelow ?? done, isFull: stood?.isFull ?? (!done && (isDue || item.in_thread)),
+      day: item.due ? `${isDue ? "due " : ""}${dated(item.due, day)}` : null, isNext: at === list.next};
+  });
+  const next = items.find(item => item.key === P.next) ?? items[list.next] ?? null;
+  const isLed = !!next && !waitingIn(doc).length;
+  for (const item of items) {
+    item.isNext = item === next;
+    item.says = item.stood?.says ?? (item.done ? (item.done_on ? when(item.done_on, day) : "Done")
+      : [item.isNext && !isLed ? "Next" : null, item.day, item.in_thread ? "In a thread now" : null].filter(Boolean).join(" \u00b7 "));
+  }
+  const rowsOf = own => inPlace(own).map((item, at, rows) => Object.assign(item, {at, indent: indentOf(item, rows.slice(0, at))}));
+  const groups = [...new Set(list.sections)].map(name => ({name, rows: rowsOf(items.filter(item => !item.isBelow && item.section === name))})).filter(({rows}) => rows.length);
+  const done = rowsOf(items.filter(item => item.isBelow));
+  P.goals = [...groups.flatMap(({rows}) => rows), ...done];
+  return {groups, done, next, open: items.filter(item => !item.done).length};
 }
 /* An objective comes with its text once and what its line holds around it. */
-function objectives(doc) {
+function objectives(doc, goals) {
   const list = doc.objectives, path = doc.path, control = list ? adder(path, load) : null, lost = list ? [] : unsaved(path);
   const told = P.told?.path === path ? h("p", {class: "bad small", role: "status"}, P.told.text) : null;
-  if (!list || !list.items.length) {
+  if (!goals) {
     return h("section", {class: "goals", "aria-label": "Objectives"}, head("Objectives"), h("p", {class: "muted"}, "No objectives yet."),
       control ?? (lost.length ? lost : muted("Add one to the note as a line such as \u201c- [ ] Write the menu\u201d under ", h("code", {}, "## Objectives"), ". ", openNote(path))), told);
   }
-  const ticks = P.ticking.get(path) ?? new Map(), keys = unique(list.items.map(item => item.text));
-  const items = inPlace(list.items.map((item, at) => {
-    const line = lineOf(item);
-    return {...item, line, key: `${path} ${keys[at]}`, done: ticks.get(line)?.done ?? item.done};
-  }));
-  P.goals = items;
-  P.undrawn.delete(path);
-  const next = items.find(item => !item.done && !item.in_thread);
-  const open = items.filter(item => !isBelow(item)), done = items.filter(isBelow);
-  const [doneShown, more] = limited(`done ${path}`, done, DONE_SHOWN, item => !item.done);
-  return h("section", {class: "goals", "aria-label": "Objectives"}, head("Objectives", h("span", {class: "mono muted"}, `${list.total - list.done} open`)),
-    list.writable ? null : muted("This account may read this note but not change it, so its objectives can't be ticked here."),
-    h("ul", {class: "goal-list"}, [...open, ...doneShown].map(item => goal(path, item, list.writable, item === next))), more, control && h("div", {class: "add"}, control), told);
+  const {writable} = list, isMany = goals.done.length > DONE_SHOWN && !S.all.has(`done ${path}`);
+  return h("section", {class: "goals", "aria-label": "Objectives"}, head("Objectives", h("span", {class: "mono muted"}, `${goals.open} open`)),
+    writable ? null : muted("This account may read this note but not change it, so its objectives can't be ticked here."),
+    goals.groups.map(({name, rows}) => {
+      const open = rows.filter(item => !item.done).length;
+      return aGroup(path, name, h("span", {class: "mono muted"}, open, h("span", {class: "unseen"}, " open")), rows, first(`group ${path} ${name ?? ""}`, rows, wholeTo(rows)), writable);
+    }),
+    goals.done.length ? aGroup(path, "Done", h("span", {class: "mono muted"}, goals.done.filter(item => item.done).length), goals.done,
+      isMany ? [goals.done.filter((item, at) => at < DONE_SHOWN || !item.done), showMore(`done ${path}`, goals.done.filter((item, at) => at >= DONE_SHOWN && item.done).length)] : [goals.done, null], writable) : null,
+    control && h("div", {class: "add"}, control), told);
 }
-function goal(path, item, writable, isNext) {
+/* How far in an objective stands. Under a ticked one that isn't shown it is as
+   far in as the open ones it is under too (`inset`), so that nobody takes it for
+   a child of the row above. One ticked here is shown, and keeps those under it. */
+function indentOf(item, above) {
+  if (item.isBelow) return 0;
+  const place = `${item.key} ${item.depth}`;
+  let {depth} = item, ticked = 0;
+  for (const other of above.toReversed()) {
+    if (other.depth >= depth) continue;
+    depth = other.depth;
+    if (other.done) ticked++;
+  }
+  const now = item.inset === undefined ? item.depth : Math.min(P.indents.get(place) ?? item.inset, item.inset + ticked);
+  if (!P.indents.has(place)) P.indents.set(place, now);
+  return now;
+}
+/* A group is cut where no parent loses a child. */
+function wholeTo(rows) {
+  let at = GROUP_SHOWN;
+  while (rows[at]?.indent) at++;
+  return at;
+}
+const aGroup = (path, name, count, rows, [shown, more], writable) => h("div", {class: "goal-group"},
+  name ? h("div", {class: "goal-head"}, h("h3", {}, name), count) : null, h("ul", {class: "goal-list", "aria-label": name}, shown.map(item => goal(path, item, writable))), more);
+/* Only the box ticks. A press on a text that is cut opens it, as "More" does,
+   and one that ends a choice of words is none. */
+function goal(path, item, writable) {
   const now = () => P.goals.find(one => one.key === item.key) ?? item, isTicking = () => [P.ticking, P.undrawn].some(ticks => ticks.get(path)?.has(now().line));
-  const box = h("input", {type: "checkbox", "data-k": `objective ${item.key}`, disabled: !writable, "aria-disabled": isTicking() ? "true" : null,
+  const key = `objective ${item.key}`, words = plain(item.shown ?? item.text), isOpen = !item.isFull && S.open.has(key);
+  const box = h("input", {type: "checkbox", "data-k": key, "aria-label": words, disabled: !writable, "aria-disabled": isTicking() ? "true" : null,
     onclick: event => { if (isTicking()) event.preventDefault(); }, onchange: event => tick(path, now(), event.target.checked)});
   box.checked = item.done;
-  const state = item.done ? (item.done_on ? when(item.done_on) : "Done") : item.in_thread ? "In a thread now" : isNext ? "Next" : null;
-  return h("li", {class: `objective in${Math.min(item.depth, 3)}${item.done ? " done" : ""}`},
-    h("label", {}, box, h("span", {}, plain(item.text))), state ? h("p", {class: "mono muted"}, state) : null);
+  const press = event => { if ((isOpen || isCut(event.currentTarget)) && getSelection().isCollapsed) flip(key); };
+  return h("li", {class: `objective opens in${Math.min(item.indent, 3)}${item.done ? " done" : ""}`},
+    h("label", {}, box), h("p", {class: item.isFull || isOpen ? "words" : "words clamp", onclick: item.isFull ? null : press}, words),
+    item.says ? h("span", {class: "says mono muted"}, item.says) : null,
+    item.isFull ? null : h("button", {type: "button", class: "text mono", "data-k": `more ${key}`, "aria-expanded": String(isOpen), "aria-label": `${isOpen ? "Less" : "More"}: ${words.slice(0, 60)}`,
+      hidden: !isOpen, onclick: () => flip(key)}, isOpen ? "Less" : "More"));
 }
 const STATES = [["working", "working"], ["waiting", "waiting"], ["idle", "idle"]];
 function threads(doc, at) {
@@ -365,9 +476,10 @@ function threads(doc, at) {
 /* --- the roadmap --- */
 
 /* The first `max` of a list, and the button that shows the rest. */
+const showMore = (key, count) => h("p", {}, btn(`${count} more`, () => { S.all.add(key); draw(); }, `all ${key}`, "text mono"));
 function first(key, list, max) {
   if (S.all.has(key) || list.length <= max) return [list, null];
-  return [list.slice(0, max), h("p", {}, btn(`${list.length - max} more`, () => { S.all.add(key); draw(); }, `all ${key}`, "text mono"))];
+  return [list.slice(0, max), showMore(key, list.length - max)];
 }
 function roadmap(path) {
   const {given, error} = P.roadmaps.get(path) ?? {};
@@ -437,13 +549,21 @@ const size = one => one.tokens == null ? null : h("span", {class: "size mono mut
 
 /* --- Activity and Links --- */
 
-const LINE = {tick: text => `Ticked \u201c${text}\u201d`, decision: text => `Decided: ${text}`};
+const SAID = {tick: text => `Ticked \u201c${text}\u201d`, decision: text => `Decided: ${text}`};
+function daysOf(all) {
+  const days = new Map(), keys = unique(all.map(item => `entry ${item.at} ${item.kind} ${item.text.slice(0, 60)}`));
+  all.forEach((item, at) => {
+    const day = item.at.slice(0, 10), under = item.outcome ? [muted(plain(item.outcome))] : [];
+    if (!days.has(day)) days.set(day, []);
+    days.get(day).push(line(keys[at], item.at.length > 10 ? item.at.slice(11, 16) : null, (SAID[item.kind] ?? plain)(plain(item.text)), under));
+  });
+  return [...days];
+}
 function activity(doc) {
   const kept = P.earlier.get(doc.path), all = [...doc.activity.items, ...(kept?.items ?? [])];
   const left = Math.max(0, doc.activity.total - all.length);
   return h("section", {class: "activity", "aria-label": "Activity"}, head("Activity", doc.activity.total ? h("span", {class: "mono muted"}, `${doc.activity.total} in all`) : null),
-    all.length ? h("ol", {class: "timeline"}, all.map(item => h("li", {}, h("span", {class: "at mono muted"}, when(item.at)),
-      h("div", {}, h("p", {}, (LINE[item.kind] ?? plain)(plain(item.text))), item.outcome ? h("p", {class: "small muted"}, plain(item.outcome)) : null))))
+    all.length ? daysOf(all).map(([day, entries]) => [h("h3", {class: "mono muted"}, day === doc.day ? "Today" : dated(day, doc.day)), h("ol", {class: "entries"}, entries)])
       : h("p", {class: "muted"}, "Nothing has happened here yet."),
     kept?.error ? unread("earlier lines", kept.error) : null,
     left ? h("p", {class: "earlier"}, btn(kept?.asking ? "Reading\u2026" : `${left} earlier`, () => earlier(doc.path), `earlier ${doc.path}`, "text mono")) : null);
@@ -487,9 +607,10 @@ export function view(el, route) {
       failure ? unsaved(path) : null].flat().filter(Boolean));
     return;
   }
-  el.append(h("div", {class: "project"}, failure ? bad(`Not up to date: ${sentence(failure.error)}`) : null,
+  const goals = goalsOf(doc);
+  el.append(h("div", {class: "project"}, failure ? bad(`Not up to date: ${sentence(failure.error)}`) : null, panel(doc, goals?.next),
     h("div", {class: "project-grid"}, facts(doc),
-      h("div", {class: "work"}, waitingCard(doc), objectives(doc), threads(doc, P.askedAt.get(path)), roadmap(path), inputs(path)),
+      h("div", {class: "work"}, objectives(doc, goals), threads(doc, P.askedAt.get(path)), roadmap(path), inputs(path)),
       activity(doc), links(doc))));
 }
 export const ready = route => P.docs.has(pathOf(route)) || P.failures.has(pathOf(route));
@@ -506,5 +627,5 @@ export function band(route) {
     {label: "Open", said: "Open objectives", value: counts.objectives_total ? counts.objectives_total - counts.objectives_done : "None"},
     {label: "Waiting", said: "Waiting on you", value: waiting, accent: waiting > 0},
     {label: "Threads", value: counts.threads},
-    {label: "Touched", said: "Last touched", value: counts.last_touched ? when(counts.last_touched) : "Never"}]};
+    {label: "Touched", said: "Last touched", value: counts.last_touched ? when(counts.last_touched, doc.day) : "Never"}]};
 }
