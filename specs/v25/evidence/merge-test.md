@@ -3,9 +3,8 @@
 `test_a_really_ended_merge_of_many_notes_loses_none` in `tests/test_sync_cut_off.py`.
 
 **Answer: the objective isn't dropped.** The test is over 60 s on Windows and macOS, and on both it
-is the slowest of its part. So the ticket's second branch holds. The test now uses 75 notes instead
-of 1200. **75 is provisional:** it is shown enough on one Mac only. Linux and Windows are not run,
-and the test is not to be merged before the job of check 3 ran.
+is the slowest of its part. So the ticket's second branch holds: it uses 300 notes now instead of
+1200, the smallest number of those tried that keeps its worth on all three systems (check 3).
 
 ## Check 2: the times
 
@@ -103,24 +102,37 @@ E           AssertionError: assert ('b081783bebb.../38/n38.md\n') == ('b081783be
 E             At index 1 diff: ' M Big/0/n0.md\n M Big/0/n50.md\n M Big/1/n1.md\n M Big/1/n51.md\n M Big/10/n10.md\n ...
 ```
 
-### Not run: Linux and Windows, and the Macs of CI
+So 75 looked like enough here. It isn't, as the next table shows.
 
-Reason: the runs are a job of CI on a branch, and this worker pushes nothing. The job is
-[merge-test-job.yml](merge-test-job.yml). Its script ran here with `NOTES=75 RUNS=2`: four `RESULT`
-lines, none failed as it is, 2 of 2 failed without the undoing. To run it:
+### Run on CI's three systems
 
-1. Make `try/v25-merge-test` from `v25/11-look-ups`, copy the file to
-   `.github/workflows/merge-test.yml`, commit and push that branch. No other workflow starts on it.
-2. Read the lines `RESULT {…}` in each part's log or summary.
-3. Take the smallest number of notes where, in both cases: without `no_undo`, `runs_failed` is 0 on
-   all three systems; on Linux and macOS `runs_with_a_cut` is 20, and with `no_undo` `runs_failed` is
-   20 (stricter than the ticket's "the test fails": a test that fails only sometimes is a weak guard);
-   on Windows `runs_with_a_cut` is not under that of the row with 1200 notes, and with `no_undo` it
-   fails (write down in how many runs). Set that number in the test. Never merge the job's branch.
+One job on a branch that is never merged ([run 52904086484](https://github.com/Ralf090102/Erudition/actions/runs/52904086484)),
+20 runs for each number of notes, with the same counting as above, for each of the test's two cases
+("asked to end" / "killed"). "Cut off": runs in which at least one merge was ended. "Without the
+undoing": runs that failed with `undo_cut_off_merge` taken out, which is what the test is there for.
+No run failed as the test is.
 
-Why "killed" is so much quicker than "asked to end" on Windows (10 s against 125 s) was not looked
-into. The job's `cuts_min`, `cuts_max` and `runs_half_written` show whether its merges are cut there.
+| | notes | cut off | without the undoing, failed | the slowest call |
+|---|---|---|---|---|
+| Linux | 75 | 20 / 20 | **1 / 1** | 1 s |
+| | 100 | 20 / 20 | **0 / 0** | 1 s |
+| | 150 | 20 / 20 | **0 / 0** | 1 s |
+| | **300** | 20 / 20 | 20 / 20 | 2 s |
+| macOS (Intel) | 75 | 20 / 20 | 20 / 20 | 21 s |
+| | 100 | 20 / 20 | 20 / 20 | 12 s |
+| | 150 | 20 / 20 | 20 / 20 | 19 s |
+| | **300** | 20 / 20 | 20 / 20 | 44 s |
+| Windows | 75 | **10** / 20 | **12** / 20 | 9 s |
+| | 100 | **18** / 20 | **1** / 18 | 13 s |
+| | 150 | **15** / 20 | 19 / 20 | 12 s |
+| | **300** | 20 / 20 | 20 / 20 | 28 s |
+| | 1200, today | 20 / 20 | not tried | 105 s |
+
+- With 150 notes or fewer a merge on Linux is ended before it has written a file, so there is nothing
+  to undo, and the test is green with and without it.
+- With 300, Windows cuts a merge off in as many runs as with 1200 today.
+- "killed" on Windows does cut its merges off: 15 to 18 in each run with 300.
 
 ## Check 4: the project's note
 
-Not run here: the coordinator changes the note.
+Both objectives have their result there since 2026-12-31: the look at the platform with its next day, and this test with its numbers.
