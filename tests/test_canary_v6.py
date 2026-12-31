@@ -1252,7 +1252,8 @@ def test_an_account_is_told_of_an_install_without_a_word_of_another(world, monke
 
 @pytest.mark.parametrize("state", ["refused", "failed", "done"])
 def test_an_install_told_as_the_owner_is_told_it_is_caught(world, monkeypatch, state):
-    """The same words come to the owner whole, but for the log."""
+    """The same words come to the owner whole, but for the log. The text to
+    hand on quotes nothing of them, and says where the log lies."""
     plant_install(world, state)
     monkeypatch.setattr(sys, "prefix", str(world.home / "share/erudition/versions" / update_world.NOW))
     monkeypatch.setattr(updates, "install", _personal_view(updates, "install", 2, access.PERSONAL))
@@ -1266,7 +1267,7 @@ def test_an_install_told_as_the_owner_is_told_it_is_caught(world, monkeypatch, s
     if state == "done":
         assert {one["account"] for one in said["left"]} == set(SESSIONS)
     else:
-        assert "PERSONAL-why-7f3a" in said["why"] and said["why"] in said["details"]
+        assert "PERSONAL-why-7f3a" in said["why"] and "7f3a" not in said["details"] and ".erudition/upgrade.log" in said["details"]
 
 
 PAGE_FILTERS = {
