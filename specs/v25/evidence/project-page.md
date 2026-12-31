@@ -512,3 +512,11 @@ On `release/0.30.0`, with 0.27.0 to 0.29.0 in it, on the Mac.
 - **An install's window lay over the end of a project's page, and nobody could scroll it free:** the rule of this ticket's `project.css` for the page's own padding outranked the one with which every view leaves room for the window (v25/03), which this branch hadn't seen. `check_the_end_of_a_project_can_be_read_beside_an_installs_window` holds it at 1380 and 700 px. Red before: Activity and Links ended at 900 px, under a window that begins at 609.
 - **A short objective with a day was "Next" though a thread works on it:** "2026-03-01: Buy flour" and a thread of that very name. Without its day the text is too short to be looked for in titles. With its day it is looked for too, up to the end of a word. `test_the_next_objective` has it, red before.
 - README said that everything under the panel is one line, and what Next is less exactly than the page does it. Both sentences are put right, and its pictures of Home, a thread and a project are new.
+
+**What ran after the cures, on the release's code:**
+
+| | |
+|---|---|
+| All page checks, in three parts | 758, 0 failed |
+| Screenshots of 0.29.0 and 0.30.0 side by side | A project's page is new, with its decisions, roadmap and inputs in it; everything else differs by the version number, or by what had loaded at that moment ("Syncing" and "Synced", "Show steps" under a failed install) |
+| The tests of the modules that changed | 1,017 passed; `ruff`, `mypy` for macOS and for Linux |
