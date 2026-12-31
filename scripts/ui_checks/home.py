@@ -132,7 +132,7 @@ def band_count(page: Page, label: str) -> str:
 
 
 OVERLAPS = """() => {
-  const boxes = [...document.querySelectorAll('#app *')].filter(el => !el.closest('svg') && el.offsetParent
+  const boxes = [...document.querySelectorAll('#app *')].filter(el => !el.closest('svg') && el.offsetParent && el.checkVisibility()
     && [...el.childNodes].some(node => node.nodeType === 3 && node.textContent.trim()))
     .map(el => [el, ...el.getClientRects()]);
   const found = [];
