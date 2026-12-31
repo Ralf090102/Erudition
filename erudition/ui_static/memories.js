@@ -1,14 +1,17 @@
 /* What agents remember: read, correct, delete, bring back. A correction
    goes out with the version it was made from, so a newer text is shown and
-   never overwritten unseen. */
+   never overwritten unseen. With less than 1100 px of room each stands in a
+   fold of a list; from there on (room.js) the list stands at the left and what
+   is chosen in it at the right, in full. */
 
-import {S, address, answered, draw, drawSoon, say, edits, inOrder, isOpen, open, sending, saved, passFocus, drawAnswer, here} from "./state.js";
+import {S, address, answered, draw, drawSoon, say, edits, holds, inOrder, isOpen, open, routeOf, sending, saved, passFocus, drawAnswer, here} from "./state.js";
 import {h, btn, title, muted, bad, fold, row, tag, failed, failure, field, editForm, stateText, GONE} from "./dom.js";
-import {dayOf, shortDay, moment, plural} from "./format.js";
+import {dayOf, shortDay, moment, plain, plural, unique} from "./format.js";
 import {call, read} from "./server.js";
 import {loading, dropNow, STALE} from "./live.js";
 import {notify} from "./toasts.js";
 import {homeDoc, refresh} from "./rail.js";
+import {besideTo, isWide} from "./room.js";
 
 /* `changes` counts what is done here: an answer from before it is older than
    it. `doc` is the list as the server said it last, `at` that count then. */
@@ -18,6 +21,15 @@ const M = {doc: null, at: 0, changes: 0, text: "", list: null, trash: [], proble
    which Keep it is from. */
 const T = {doc: null, at: 0, given: null, error: null, whose: null, keeps: inOrder()};
 const TIDY = "/api/memory-tidy", ENOUGH_DAYS = 60;
+/* What is chosen in the wide form's list. `row` is the key of the row it was
+   chosen at, since a memory that is new stands in the list twice, and `name`
+   what the address calls it. `own` says that a person chose it, and not the
+   view: only then it stands in the address and is an open fold in the narrow
+   form. `order` is the list as it was drawn last, `instead` what was chosen
+   before it went, `isAnew` whether the view is to choose as when it opens,
+   `fold` the fold that was opened last when `row` was chosen, `wide` the form
+   that was drawn last, and `words` the word in the field. */
+const C = {row: null, name: null, own: false, order: [], instead: null, isAnew: false, fold: null, wide: null, words: ""};
 async function change(path, body) {
   M.changes++;
   try { return await call(path, body); } finally { M.changes++; }
@@ -35,10 +47,10 @@ async function ask(answer = read("/api/memories", {})) {
   return isNew;
 }
 async function bring(limit = undefined) {
-  const before = M.list ?? [];
+  const ids = () => [...M.list ?? [], ...M.new?.items ?? []].map(({id}) => id), before = ids();
   if (!await ask(read("/api/memories", {}, limit))) return;
-  const there = new Set(M.list?.map(memory => memory.id));
-  if (before.every(memory => there.has(memory.id))) drawSoon();
+  const there = new Set(ids());
+  if (before.every(id => there.has(id))) drawSoon();
   else dropNow();
 }
 export async function load() {
@@ -60,12 +72,48 @@ async function loadTidy(limit = undefined) {
 const held = ({doc, at}) => doc && at !== M.changes ? STALE : doc;
 const follows = () => [{name: "memories", held: () => held(M), load: bring, lost() {}}, {name: "memory-tidy", held: () => held(T), load: loadTidy, lost() {}}];
 function enter() {
-  const id = S.route.params.get("open");
-  if (id && !S.restore?.asLeft) {
-    S.open.add(`memory ${id}`);
-    S.filter = "";
-  }
+  const name = S.route.params.get("open"), row = name && name === C.name ? C.row : null, isFresh = !S.restore?.asLeft;
+  if (name && isFresh && foldOf(name)) openLast(foldOf(name));
+  Object.assign(C, {row, name, own: !!name, instead: null, isAnew: false, fold: name ? lastFold() : null, wide: null, words: S.route.params.get("with") ?? ""});
   load();
+}
+
+/* --- the address: what a person chose, and the word in the field --- */
+
+/* It takes the entry's place, so Back leaves the view at once. A browser
+   refuses many of these in a row, so it waits for the last move, unless the
+   view is about to go. The page loads itself anew only once it is written: a
+   load asks for the address as it was, whatever "pagehide" writes. */
+const SETTLED_MS = 300;
+let writing = 0;
+function writeSoon() {
+  const {entry} = S;
+  clearTimeout(writing);
+  writing = setTimeout(() => { writing = 0; if (S.entry === entry) write(); }, SETTLED_MS);
+}
+function write() {
+  const to = address("memories", "", {open: C.own && C.name, with: C.words.trim() && C.words});
+  if (to === location.hash) return;
+  history.replaceState(history.state, "", to);
+  S.route = routeOf(location.hash);
+}
+function writeNow() {
+  if (!writing) return;
+  writing = clearTimeout(writing);
+  if (S.route.name === "memories") write();
+}
+addEventListener("pagehide", writeNow);
+holds({settles: () => writing > 0});
+addEventListener("click", event => { if (event.target.closest?.("a")) writeNow(); }, true);
+addEventListener("focusout", ({target, relatedTarget}) => { if (relatedTarget && target.closest(".list") && !relatedTarget.closest(".list")) writeNow(); }, true);
+
+/* What an address names is a fold in the narrow form, but for a decision. */
+const foldOf = name => ({tidy: "to tidy", trash: "trash"})[name] ?? (name.startsWith("decision-") ? null : `memory ${name}`);
+const nameOfFold = key => ({"to tidy": "tidy", trash: "trash"})[key] ?? key.replace(/^memory /, "");
+const lastFold = () => [...S.open].filter(key => /^(memory .+|to tidy|trash)$/.test(key)).at(-1) ?? null;
+function openLast(key) {
+  S.open.delete(key);
+  S.open.add(key);
 }
 /* A project's place is Claude Code's folder name for it; one outside the
    home folder starts with the path's dash ("-code-garden"), not a word. */
@@ -226,26 +274,36 @@ async function markSeen(items) {
     M.unmarked = said.isLost ? `${said.error}.` : `Couldn't mark them seen: ${said.error.replace(/\.$/, "")}.`;
   } else {
     [M.new, M.markedAt, M.text] = [{items: [], total: 0, days: M.new?.days}, said.marked_at, ""];
-    S.focus = "title";
+    C.isAnew = !C.own || !C.name || C.name.startsWith("decision-");
+    S.all.delete(NEW);
+    S.focus = C.wide ? null : "title";
     refresh();
   }
   draw();
 }
+const sinceWhen = () => {
+  const mark = M.new?.marked_at ?? M.markedAt;
+  return mark ? `New since ${moment(mark)}` : `New in the last ${plural(M.new?.days, "day")}`;
+};
+/* The mark is one moment for all of them, also for those that aren't listed. */
+const markButton = (items, cls) => btn(M.marking ? "Marking…" : M.new.total > 1 ? `Mark all ${M.new.total} seen` : "Mark 1 seen", () => markSeen(items), "mark seen", cls);
+const notListed = () => Math.max(0, (M.new?.total ?? 0) - newItems().length);
+const unmarked = () => M.unmarked ? h("p", {class: "bad small", role: "status"}, M.unmarked) : null;
+const isUnread = () => !!M.new?.state && M.new.state !== "ok";
+/* A word in brackets right after a decision's day is said beside it. */
+const besideDay = (day, aside) => aside ? `${day} (${aside})` : day;
 function newSince() {
-  const items = newItems(), mark = M.new?.marked_at ?? M.markedAt;
-  const since = mark ? `New since ${moment(mark)}` : `New in the last ${plural(M.new?.days, "day")}`;
-  if (M.new?.state && M.new.state !== "ok") return h("section", {id: "new", class: "card"}, h("h2", {class: "section-label"}, since), stateText(M.new, "new"));
+  const items = newItems();
+  if (isUnread()) return h("section", {id: "new", class: "card"}, h("h2", {class: "section-label"}, sinceWhen()), stateText(M.new, "new"));
   if (!items.length) return null;
-  const more = (M.new.total ?? items.length) - items.length;
-  return h("section", {id: "new", class: "card"}, h("div", {class: "row"}, h("h2", {class: "section-label"}, since),
-    btn(M.marking ? "Marking…" : "Mark seen", () => markSeen(items), "mark seen")),
-    M.unmarked ? h("p", {class: "bad small", role: "status"}, M.unmarked) : null,
+  return h("section", {id: "new", class: "card"}, h("div", {class: "row"}, h("h2", {class: "section-label"}, sinceWhen()), markButton(items)),
+    unmarked(),
     h("ul", {class: "bare new-list"}, items.map(item => h("li", {},
       h("span", {class: "mono muted"}, item.kind === "decision" ? "Decision" : "Memory"),
       h("a", {class: "title", href: item.kind === "decision" ? address(item.side ? "note" : "project", item.path) : address("memories", "", {open: item.id}),
         "data-k": `new ${item.kind} ${item.id ?? item.path} ${item.title}`}, nameOf(item.title)),
-      h("span", {class: "small muted"}, [item.project, /^\d{4}-\d{2}-\d{2}$/.test(item.at) ? shortDay(item.at) : moment(instant(item).toISOString())].filter(Boolean).join(" · "))))),
-    more > 0 ? muted(`and ${plural(more, "more")}`) : null);
+      h("span", {class: "small muted"}, [item.project, isDay(item.at) ? besideDay(shortDay(item.at), item.aside) : moment(instant(item).toISOString())].filter(Boolean).join(" · "))))),
+    notListed() ? muted(`and ${notListed()} more`) : null);
 }
 
 function entry(memory) {
@@ -279,11 +337,8 @@ function toTidy() {
   return {same: (T.given?.same ?? []).map(ids => ({ids, memories: known(ids)})).filter(({memories}) => memories.length > 1), unopened: known(T.given?.unopened ?? [])};
 }
 /* When a memory is from: the day it says it was made, else its file's. */
-function dated(memory) {
-  const said = memory.text.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/)?.[1].match(/^created:[ \t]*["']?(\d{4}-\d{2}-\d{2})/m)?.[1];
-  const day = said ?? dayOf(new Date(memory.modified)), year = day.slice(0, 4);
-  return `${shortDay(day)}${year === dayOf(new Date()).slice(0, 4) ? "" : ` ${year}`}`;
-}
+const inYear = day => `${shortDay(day)}${day.slice(0, 4) === dayOf(new Date()).slice(0, 4) ? "" : ` ${day.slice(0, 4)}`}`;
+const dated = memory => inYear(memory.text.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/)?.[1].match(/^created:[ \t]*["']?(\d{4}-\d{2}-\d{2})/m)?.[1] ?? dayOf(new Date(memory.modified)));
 function candidate(memory, at, more = null) {
   const {id} = memory, edit = editOf(memory);
   return h("div", {class: "candidate"}, edit?.at === at ? [h("b", {}, nameOf(memory.title)), editor(memory, edit)]
@@ -300,29 +355,41 @@ const notOpened = memory => h("div", {class: "item"}, candidate(memory, UNOPENED
    looks, it says what holds for both. */
 const whose = () => homeDoc()?.rail?.account?.name === "personal" ? "a thread" : "this account's threads";
 addEventListener("home-changed", () => { if (S.route.name === "memories" && T.whose && T.whose !== whose()) drawSoon(); });
-function tidySection({same, unopened}) {
-  const {given, error} = T, section = (...kids) => h("section", {id: "tidy", class: "card"}, ...kids);
-  if (!given) return section(error ? [bad(`What there is to tidy couldn't be found: ${error.replace(/\.$/, "")}.`), h("p", {}, btn("Try again", () => loadTidy(), "tidy again"))] : muted("Looking through sessions"));
-  const count = same.length + unopened.length, isReading = given.state === "reading", isShort = !isReading && given.days < ENOUGH_DAYS;
-  const head = [h("b", {}, count || isReading ? `To tidy, ${count}` : "Nothing to tidy."), isReading ? h("span", {class: "small muted"}, " Looking through sessions") : null];
+const tidyError = () => T.error && !T.given ? [bad(`What there is to tidy couldn't be found: ${T.error.replace(/\.$/, "")}.`), h("p", {}, btn("Try again", () => loadTidy(), "tidy again"))]
+  : T.error ? bad(`Not up to date: ${T.error.replace(/\.$/, "")}.`) : null;
+/* A machine that keeps its sessions for less than that can't tell. */
+const isShortOf = given => given.state !== "reading" && given.days < ENOUGH_DAYS;
+/* All that stands under "To tidy". */
+function tidyParts({same, unopened}) {
+  const {given} = T, isShort = isShortOf(given);
   T.whose = whose();
   const part = (label, ...kids) => h("div", {class: "part"}, muted(label), ...kids);
-  const inside = [
+  return [
     same.length ? part("Nearly the same text, or the same name", same.map(group)) : null,
     unopened.length || isShort || given.untold ? part(here(`Not known to have been opened by ${T.whose} on this machine in ${ENOUGH_DAYS} days`),
       isShort ? h("p", {}, here(`This machine keeps sessions for ${plural(given.days, "day")}, too few to tell.`))
         : given.untold ? h("p", {}, `A command that can't be read, in a thread of ${shortDay(dayOf(new Date(given.untold)))}, may have opened any of them.`)
         : [muted("A search through a whole folder, or a script, may have read one unseen."), ...unopened.map(notOpened)]) : null,
     given.kept ? h("div", {class: "acts"}, muted(`${given.kept} kept`), btn("Bring back", keepNone, "bring back", "text"), told("bring back")) : null].filter(Boolean);
-  return section(error ? bad(`Not up to date: ${error.replace(/\.$/, "")}.`) : null, inside.length ? fold("to tidy", head, inside) : h("p", {}, head));
 }
-/* A text being changed in a group that is no longer shown goes on in the list. */
+const LOOKING = "Looking through sessions";
+function tidySection(tidy) {
+  const section = (...kids) => h("section", {id: "tidy", class: "card"}, ...kids);
+  if (!T.given) return section(tidyError() ?? muted(LOOKING));
+  const count = tidy.same.length + tidy.unopened.length, isReading = T.given.state === "reading";
+  const head = [h("b", {}, count || isReading ? `To tidy, ${count}` : "Nothing to tidy."), isReading ? h("span", {class: "small muted"}, ` ${LOOKING}`) : null];
+  const inside = tidyParts(tidy);
+  return section(tidyError(), inside.length ? fold("to tidy", head, inside) : h("p", {}, head));
+}
+/* A text being changed in a group that is no longer shown goes on in the
+   list, or in the wide form as what is chosen when that group was. */
 function handOver(same) {
   const shown = new Set(same.flatMap(({memories}) => memories.map(memory => memory.id)));
   for (const edit of edits.values()) {
     if (edit.kind !== "memory" || !edit.at || shown.has(edit.id)) continue;
     edit.at = "";
     S.open.add(edit.key);
+    if (C.name === "tidy") Object.assign(C, {row: null, name: edit.id, own: true});
   }
 }
 
@@ -330,31 +397,242 @@ const area = edit => field(edit, "text", `The text of ${edit.title}`, {rows: Mat
 const editor = (memory, edit) => editForm(edit, {save: () => save(memory, edit), back: `${edit.at}edit ${memory.id}`},
   edit.changed ? [muted("It now reads:"), h("p", {class: "lines small quote"}, memory.text), muted("Your text, which Save puts in its place:")] : null, area(edit));
 function view() {
-  const shown = drawn();
+  const shown = M.list && takesForm(isWide()) ? halves() ?? drawn() : drawn();
   if (M.told && !M.told.isSaid) answer(null, M.told.text);
   return shown;
 }
 const HELD = "It may still be there, but it can't be read now. Your text is kept.";
+const wordsNow = () => C.words.trim().toLowerCase();
+const holdsWords = (...texts) => texts.some(text => text?.toLowerCase().includes(wordsNow()));
+const holdsWord = memory => holdsWords(memory.title, memory.description, memory.text) || !!editOf(memory);
+/* The groups of a list of memories, each with its name: the vault's first. */
+function groupsOf(memories) {
+  const named = new Map(memories.map(memory => [groupOf(memory), groupName(memory)]));
+  return [...named.keys()].sort((a, b) => (a !== "vault") - (b !== "vault") || named.get(a).localeCompare(named.get(b)))
+    .map(key => ({name: named.get(key), own: memories.filter(memory => groupOf(memory) === key)}));
+}
+const account = own => new Set(own.map(memory => memory.account)).size === 1 ? tag(own[0].account) : null;
+function wordField() {
+  const box = h("input", {type: "search", "data-k": "filter", placeholder: "Only those with…", "aria-label": "Show only memories with this text", oninput: event => { C.words = event.target.value; writeSoon(); draw(); }});
+  box.value = C.words;
+  return box;
+}
+/* What is said of the list as a whole. */
+const troubles = () => [M.error ? bad(`Not up to date: ${M.error}.`) : null,
+  M.problems.map(problem => bad("Some memories' projects couldn't be found. ", h("span", {class: "muted"}, problem.message))), M.doc.left_out ? bad("Not every memory is listed: one can't be read now.") : null];
+/* A text whose memory is gone, to copy. */
+const orphans = cls => [...edits.values()].filter(edit => edit.kind === "memory" && !M.list.some(memory => memory.id === edit.id))
+  .map(edit => h("section", {class: cls}, h("h2", {}, edit.title), editForm(edit, {back: "title", told: M.doc.left_out ? HELD : GONE}, area(edit))));
+const NOTHING = "Nothing yet. What agents note down for later shows here.", NONE_HOLDS = "No memory holds this text.", TRASH = "Deleted in the last 30 days";
+const deleted = () => M.trash.map(gone => h("div", {class: "item"},
+  h("div", {class: "row"}, h("div", {}, gone.title, h("span", {class: "small muted"}, ` ${placeName(gone.where)}, ${shortDay(dayOf(new Date(gone.deleted)))}`)), btn("Undo", () => bringBack(gone.undo, {id: gone.undo}), `undo ${gone.undo}`)), told(gone.undo)));
 function drawn() {
   if (!M.list) return [title("What agents remember"), M.error ? failed("The memories couldn't be loaded.", `${M.error}.`, load) : muted("Loading")];
-  const tidy = toTidy(), words = S.filter.trim().toLowerCase();
+  const tidy = toTidy();
   handOver(tidy.same);
-  const shown = M.list.filter(memory => [memory.title, memory.description, memory.text].some(text => text.toLowerCase().includes(words)) || editOf(memory));
-  const gone = [...edits.values()].filter(edit => edit.kind === "memory" && !M.list.some(memory => memory.id === edit.id));
-  const named = new Map(shown.map(memory => [groupOf(memory), groupName(memory)]));
-  const groups = [...named.keys()].sort((a, b) => (a !== "vault") - (b !== "vault") || named.get(a).localeCompare(named.get(b)));
-  const box = h("input", {type: "search", "data-k": "filter", placeholder: "Only those with…", "aria-label": "Show only memories with this text", oninput: event => { S.filter = event.target.value; draw(); }});
-  box.value = S.filter;
-  return [title("What agents remember"), M.error ? bad(`Not up to date: ${M.error}.`) : null,
-    M.problems.map(problem => bad("Some memories' projects couldn't be found. ", h("span", {class: "muted"}, problem.message))), M.doc.left_out ? bad("Not every memory is listed: one can't be read now.") : null, newSince(), M.list.length ? [tidySection(tidy), box] : null,
-    gone.map(edit => h("section", {class: "card"}, h("h2", {}, edit.title), editForm(edit, {back: "title", told: M.doc.left_out ? HELD : GONE}, area(edit)))),
-    groups.map(group => {
-      const own = shown.filter(memory => groupOf(memory) === group), accounts = new Set(own.map(memory => memory.account));
-      return h("section", {class: "card"}, h("h2", {}, named.get(group), accounts.size === 1 ? tag(own[0].account) : null), own.map(entry));
+  const shown = M.list.filter(holdsWord);
+  return [title("What agents remember"), troubles(), newSince(), M.list.length ? [tidySection(tidy), wordField()] : null, orphans("card"),
+    groupsOf(shown).map(({name, own}) => h("section", {class: "card"}, h("h2", {}, name, account(own)), own.map(entry))),
+    shown.length ? null : h("p", {class: "muted"}, M.list.length ? NONE_HOLDS : NOTHING),
+    M.trash.length ? h("section", {class: "card"}, fold("trash", h("b", {}, `${TRASH}, ${M.trash.length}`), deleted())) : null];
+}
+
+/* --- the wide form: the list, and what is chosen in it --- */
+
+const NEW = "new memories", FIRST = 12;
+/* Every row there is, in the list's order: `key` is its own, `name` what the
+   address calls it, and `fits` whether the word in the field leaves it there. */
+function rowsOf(tidy) {
+  const held = new Map(M.list.map(memory => [memory.id, memory])), items = isUnread() ? [] : newItems();
+  const keys = unique(items.map(item => `row new ${item.id ?? `${item.path} ${item.title}`}`));
+  const news = items.map((item, at) => item.kind === "decision"
+    ? {key: keys[at], name: item.id ? `decision-${item.id}` : null, group: NEW, item, title: plain(item.title), about: ["Decision", item.project, besideDay(inYear(item.at), item.aside)],
+      fits: holdsWords([item.at, item.aside && `(${item.aside})`, item.title, item.why && `Why: ${item.why}`, item.beat && `Beat: ${item.beat}`].filter(Boolean).join(" "))}
+    : {...ofMemory(held.get(item.id) ?? item), key: keys[at], group: NEW, item, day: item.at});
+  const count = tidy.same.length + tidy.unopened.length, isLooking = !T.given && !T.error || T.given?.state === "reading";
+  const isToTidy = M.list.length > 0 && (isLooking || !!T.given && !!(count || T.given.untold || T.given.kept || isShortOf(T.given)));
+  return [...news,
+    isToTidy ? {key: "row tidy", name: "tidy", title: count || isLooking ? "To tidy" : "Nothing to tidy", count, isLooking, tidy, fits: true} : null,
+    ...groupsOf(M.list).flatMap(({name, own}) => own.map(memory => ({...ofMemory(memory), group: name}))),
+    M.trash.length ? {key: "row trash", name: "trash", title: TRASH, count: M.trash.length, fits: true} : null].filter(Boolean);
+}
+/* One that is new and isn't in the list has no text, and says so. */
+const ofMemory = memory => ({key: `row memory ${memory.id}`, name: memory.id, memory, title: nameOf(memory.title),
+  about: ["Memory", memory.where ? groupName(memory) : memory.project, memory.modified ? dated(memory) : shortDay(dayOf(instant(memory)))],
+  fits: memory.modified ? holdsWord(memory) : holdsWords(memory.title)});
+
+/* The form that is drawn, true for the wide one. What a person chose is an
+   open fold in the narrow form, and the fold that was opened last is what is
+   chosen in the wide one, unless somebody types in another. */
+function takesForm(wide) {
+  const was = C.wide;
+  C.wide = wide;
+  if (was === null || was === wide) return wide;
+  const chosen = C.name && foldOf(C.name), begun = [...edits.values()].filter(edit => edit.kind === "memory" && !edit.at).map(edit => edit.key);
+  if (!wide) {
+    for (const key of begun) S.open.add(key);
+    if (chosen && (C.own || begun.includes(chosen) || M.asking === `delete ${C.name}`)) openLast(chosen);
+    C.fold = C.own ? lastFold() : null;
+    return wide;
+  }
+  const typed = edits.get(document.activeElement?.dataset.k?.replace(/^\S+ /, "")), last = typed?.kind === "memory" ? typed.at ? "to tidy" : typed.key : lastFold();
+  if (last && (typed || last !== C.fold) && nameOfFold(last) !== C.name) {
+    Object.assign(C, {row: null, name: nameOfFold(last), own: true, instead: null, isAnew: false});
+    writeSoon();
+  }
+  return wide;
+}
+/* The chosen row, or null when the address names what isn't there. What went
+   while it was chosen gives its place to the row that came after it, else to
+   the one before, and takes it back when it is there again and nobody chose
+   another. The focus goes with it (app.js), and it is told. */
+function chosenOf(rows) {
+  const by = new Map(rows.map(row => [row.key, row])), was = C.row, had = C.name;
+  if (!C.own && !C.isAnew && by.has(C.instead?.row)) Object.assign(C, C.instead, {instead: null});
+  let row = C.isAnew ? null : by.get(C.row) ?? rows.find(({name}) => name && name === C.name) ?? null;
+  if (!row && (was || !had)) {
+    row = (was && !C.isAnew ? besides(was, by) : null) ?? firstOf(rows);
+    Object.assign(C, {instead: was && !C.isAnew ? {row: was, name: had, own: C.own} : null, name: row.name, own: false});
+  }
+  C.isAnew = false;
+  C.order = rows.map(({key}) => key);
+  if (!row) return null;
+  C.row = row.key;
+  if (!was || was === row.key) return row;
+  const at = document.activeElement;
+  S.focus = at?.closest(".list") ? row.key : at?.closest(".reader") ? "reader" : null;
+  if (had && had === row.name) return row;
+  say(row.title);
+  queueMicrotask(() => besideTo(0));
+  writeSoon();
+  return row;
+}
+/* The row that came after `was`, else the nearest one before it. */
+function besides(was, by) {
+  const at = C.order.indexOf(was), fits = key => by.get(key)?.fits;
+  return by.get(C.order.slice(at + 1).find(fits) ?? C.order.slice(0, Math.max(at, 0)).findLast(fits));
+}
+/* What the view chooses by itself: the newest of what is new, else the newest memory. */
+function firstOf(rows) {
+  const fitting = rows.filter(({fits}) => fits), from = fitting.length ? fitting : rows;
+  return from.find(({group}) => group === NEW) ?? from.filter(({memory}) => memory).sort((a, b) => b.memory.modified.localeCompare(a.memory.modified))[0] ?? from[0];
+}
+/* What a person chooses. `focus` is the control that keeps it. */
+function choose(row, focus = row.key) {
+  Object.assign(C, {row: row.key, name: row.name, own: true, instead: null, fold: lastFold()});
+  S.focus = focus;
+  besideTo(0);
+  say(row.title);
+  writeSoon();
+  draw();
+  document.querySelector(".list [aria-current]")?.scrollIntoView({block: "nearest"});
+}
+const rowsNow = () => rowsOf(toTidy());
+/* The next row that the word in the field leaves, also one behind "All n". */
+function nextOf(rows) {
+  return rows.slice(rows.findIndex(({key}) => key === C.row) + 1).find(({fits}) => fits);
+}
+function goOn() {
+  const rows = rowsNow(), next = nextOf(rows);
+  if (!next) return;
+  if (next.group === NEW && rows.filter(({group, fits}) => group === NEW && fits).indexOf(next) >= FIRST) S.all.add(NEW);
+  choose(next, "next");
+}
+
+/* The list is one stop of Tab: the row with the focus, else the chosen one. */
+const ROWS = "[data-row]";
+function stopAt(list, el) {
+  if (!el || el.tabIndex === 0) return;
+  for (const other of list.querySelectorAll(`${ROWS}[tabindex="0"]`)) other.tabIndex = -1;
+  el.tabIndex = 0;
+}
+const stopOf = list => list.querySelector(`${ROWS}[aria-current]`) ?? list.querySelector(ROWS);
+const onList = {
+  onfocusin: ({currentTarget, target}) => { if (target.matches(ROWS)) stopAt(currentTarget, target); },
+  onfocusout: ({currentTarget, relatedTarget}) => { if (!relatedTarget?.matches?.(ROWS)) stopAt(currentTarget, stopOf(currentTarget)); },
+  onkeydown: event => {
+    if (!event.target.matches(ROWS) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const all = [...event.currentTarget.querySelectorAll(ROWS)], at = all.indexOf(event.target);
+    const to = {ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: all.length - 1}[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    const row = all[to] && rowsNow().find(({key}) => key === all[to].dataset.k);
+    if (row) return choose(row);
+    all[to]?.focus({preventScroll: true});
+    all[to]?.scrollIntoView({block: "nearest"});
+  },
+};
+const about = (...parts) => h("span", {class: "mono muted"}, parts.flat().filter(Boolean).join(" · "));
+/* One of the list's rows; `kids` is what it shows. */
+const line = (key, cls, onclick, isChosen, ...kids) => h("button", {type: "button", class: cls, "data-k": key, "data-row": true, tabindex: -1, "aria-current": isChosen ? "true" : null, onclick}, kids);
+const pick = row => () => { const now = rowsNow().find(({key}) => key === row.key); if (now) choose(now); };
+const rowLine = row => h("li", {}, line(row.key, "one", pick(row), row.key === C.row, h("span", {class: "title"}, row.title),
+  about(row.about, row.memory && editOf(row.memory) ? "Being changed" : null)));
+const wholeLine = row => h("h2", {class: "whole"}, line(row.key, "one", pick(row), row.key === C.row, h("span", {class: "section-label"}, row.title),
+  about(row.isLooking ? LOOKING : null, row.count || !row.isLooking ? String(row.count) : null)));
+const heading = (words, ...aside) => h("div", {class: "head"}, h("h2", {class: "section-label"}, words), aside);
+
+function newRows(rows) {
+  const fitting = rows.filter(({fits}) => fits), items = newItems(), shown = S.all.has(NEW) ? fitting : fitting.filter(({key}, at) => at < FIRST || key === C.row);
+  if (!fitting.length) return null;
+  const all = () => { S.all.add(NEW); S.focus = fitting.find(row => !shown.includes(row)).key; draw(); };
+  const mark = markButton(items, "head-link mono");
+  mark.tabIndex = -1;
+  mark.dataset.row = "";
+  return h("section", {id: "new"}, heading(sinceWhen(), mark), unmarked(), h("ul", {class: "bare"}, shown.map(rowLine)),
+    shown.length < fitting.length ? line("all new", "head-link mono", all, false, `All ${fitting.length}`) : null,
+    notListed() && !wordsNow() ? muted(`and ${notListed()} more`) : null);
+}
+function list(rows) {
+  const at = key => rows.find(row => row.key === key), memories = rows.filter(({key, fits}) => key.startsWith("row memory ") && fits), news = rows.filter(({group}) => group === NEW);
+  const names = [...new Set(memories.map(({group}) => group))];
+  const el = h("div", {class: "list", ...onList}, wordField(), news.length ? newRows(news) : null, at("row tidy") ? wholeLine(at("row tidy")) : null,
+    names.map(name => {
+      const own = memories.filter(({group}) => group === name);
+      return h("section", {}, heading([name, account(own.map(({memory}) => memory))], h("span", {class: "mono muted"}, String(own.length))), h("ul", {class: "bare"}, own.map(rowLine)));
     }),
-    shown.length ? null : h("p", {class: "muted"}, M.list.length ? "No memory holds this text." : "Nothing yet. What agents note down for later shows here."),
-    M.trash.length ? h("section", {class: "card"}, fold("trash", h("b", {}, `Deleted in the last 30 days, ${M.trash.length}`), M.trash.map(gone =>
-      h("div", {class: "item"}, h("div", {class: "row"}, h("div", {}, gone.title, h("span", {class: "small muted"}, ` ${placeName(gone.where)}, ${shortDay(dayOf(new Date(gone.deleted)))}`)), btn("Undo", () => bringBack(gone.undo, {id: gone.undo}), `undo ${gone.undo}`)), told(gone.undo))))) : null];
+    !M.list.length ? h("p", {class: "muted"}, NOTHING) : !memories.length && !news.some(({fits}) => fits) ? h("p", {class: "muted"}, NONE_HOLDS) : null,
+    at("row trash") ? wholeLine(at("row trash")) : null);
+  stopAt(el, stopOf(el));
+  return el;
+}
+const GONE_NOW = "This one isn't there any more.", UNREAD = "It may still be there, but it can't be read now.";
+function ofDecision({item, title: said, about: words}) {
+  const part = (name, text) => text ? [h("h3", {class: "muted"}, name), h("p", {class: "lines"}, plain(text))] : null;
+  return {head: [about(words), h("h2", {id: "chosen", class: "card-title"}, said)], inside: [part("Why", item.why), part("What it beat", item.beat)],
+    acts: item.path ? h("a", {class: "button", href: address(item.side ? "note" : "project", item.path), "data-k": "open chosen"}, item.side ? "Open the note" : "Open the project") : null};
+}
+function ofMemoryRow({memory, title: said, about: words}) {
+  const {id, description, text} = memory, edit = editOf(memory), copies = text === undefined ? [] : copiesOf(memory);
+  const head = [h("div", {}, about(words), tag(memory.account)), h("h2", {id: "chosen", class: "card-title"}, said),
+    description ? muted(description) : null, copies.length ? muted(`Also in ${copies.join(", ")}`) : null, told(id)];
+  if (text === undefined) return {head, inside: muted(UNREAD), acts: null};
+  if (edit && !edit.at) return {head, inside: editor(memory, edit), acts: null};
+  return {head, inside: [textOf(memory), edit ? muted("You are changing it under To tidy.") : memory.writable ? null : muted("Only the personal account can change this one.")],
+    acts: !edit && memory.writable ? actions(memory) : null};
+}
+const ofTidy = ({tidy, isLooking, title: said}) => ({head: h("h2", {id: "chosen", class: "card-title"}, said),
+  inside: h("div", {id: "tidy"}, isLooking ? muted(LOOKING) : null, T.given ? tidyParts(tidy) : null), acts: null});
+const ofTrash = ({title: said}) => ({head: h("h2", {id: "chosen", class: "card-title"}, said), inside: h("div", {}, deleted()), acts: null});
+/* What is chosen, in full. */
+function reader(row, rows) {
+  const {head, inside, acts} = !row ? {head: h("h2", {id: "chosen", class: "card-title"}, isUnsureOf(C.name) ? UNREAD : GONE_NOW), inside: null, acts: null}
+    : row.memory ? ofMemoryRow(row) : row.item ? ofDecision(row) : row.name === "tidy" ? ofTidy(row) : ofTrash(row);
+  const next = row ? btn("Next", goOn, "next") : null;
+  if (next && !nextOf(rows)) next.setAttribute("aria-disabled", "true");
+  return h("section", {class: "reader beside", "data-stays": "always", "data-k": "reader", tabindex: 0, "aria-labelledby": "chosen"}, orphans("gone"), head, inside, h("div", {class: "acts"}, acts, next));
+}
+/* Whether the server left something out that an address can name. */
+const isUnsureOf = name => name.startsWith("decision-") ? isUnread() : name === "tidy" ? !!T.error : !!M.doc.left_out;
+/* Null when there is nothing that a list could hold. */
+function halves() {
+  const tidy = toTidy();
+  handOver(tidy.same);
+  const rows = rowsOf(tidy);
+  if (!rows.length) return null;
+  const row = chosenOf(rows);
+  return [title("What agents remember"), troubles(), isUnread() ? stateText(M.new, "new") : null, tidyError(),
+    h("div", {class: "memories spread"}, list(rows), h("div", {class: "vr", "aria-hidden": "true"}), reader(row, rows))];
 }
 function band() {
   const counts = M.list ? [{label: "Memories", value: M.list.length}, ...(M.new?.total ? [{label: "New", value: M.new.total}] : [])] : [];

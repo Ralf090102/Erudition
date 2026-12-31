@@ -313,6 +313,8 @@ class Walk:
             self.plan.append(self._fitted(lot, step, tab))
         if control.more.get("narrow"):
             self.plan.append({"do": "window", "tab": tab, "width": 390, "then": 0})
+        if control.more.get("wide"):
+            self.plan.append({"do": "window", "tab": tab, "width": 1500, "then": 0})
         place = lot.choice(more.get("from") or more["on"])
         surely = [more["at"]] if isinstance(more.get("at"), str) else more.get("at", [])
         surely = [at for at in surely if self.one.bound.get(at.removeprefix("#/thread/"), account) == account] or surely[:1]

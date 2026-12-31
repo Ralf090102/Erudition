@@ -863,7 +863,7 @@ def check_new_without_a_mark_names_the_servers_days(site: Callable[..., Site]) -
 def check_new_since_you_last_looked(site: Callable[..., Site]) -> None:
     """D17: what is new sits at the top of Memories, newest first, under "New
     in the last 7 days" until a mark, then "New since" the mark in any tab;
-    Mark seen empties it and the rail's count; a memory saved after the list
+    "Mark all 4 seen" empties it and the rail's count; a memory saved after the list
     was drawn is still new after it. The decision is the Bakery's dated line of
     2026-03-09, the memories page_world's, all dated before the server's
     clock (`ui_world.NOW`)."""
@@ -878,7 +878,7 @@ def check_new_since_you_last_looked(site: Callable[..., Site]) -> None:
     page.locator("#rail .places a", has_text="4 new").wait_for()
     with unaware(page), page.expect_request("**/api/seen") as asked:
         ui_world.write(s.vault, LATER, "---\nname: Later\ncreated: 2026-03-10T09:01:00+01:00\n---\n\nSaved after the list was drawn.\n")
-        new.get_by_role("button", name="Mark seen").click()
+        new.get_by_role("button", name=re.compile("^Mark ")).click()
     assert asked.value.post_data_json == {"at": "2026-03-09T08:00:00+00:00", "decided": "2026-03-09"}, asked.value.post_data_json
     page.locator("#new").wait_for(state="detached")
     page.locator("#rail .places a", has_text="1 new").wait_for()
@@ -890,14 +890,14 @@ def check_new_since_you_last_looked(site: Callable[..., Site]) -> None:
     assert squeeze(other.locator("#new h2").text_content()) == "New since 9 Mar, 09:00", other.locator("#new h2").text_content()
     other.close()
     page.route("**/api/seen", lambda route: route.fulfill(status=500, json={"error": "disk full"}))
-    page.locator("#new").get_by_role("button", name="Mark seen").click()
+    page.locator("#new").get_by_role("button", name=re.compile("^Mark ")).click()
     page.locator("#new").get_by_text("Couldn't mark them seen").wait_for()
     assert page.locator("#new li").count() == 1
     poll(page)
     page.wait_for_timeout(300)
     page.locator("#rail .places a", has_text="1 new").wait_for()
     page.unroute("**/api/seen")
-    page.locator("#new").get_by_role("button", name="Mark seen").click()
+    page.locator("#new").get_by_role("button", name=re.compile("^Mark ")).click()
     page.locator("#new").wait_for(state="detached")
     soon(page, lambda: "new" not in page.locator("#rail .places a", has_text="Memories").inner_text())
     not_found(s)
@@ -916,12 +916,12 @@ def check_memories_list_when_what_is_new_cant_be_read_and_say_so(site: Callable[
     page.locator(".memory summary").first.wait_for()
     new = page.locator("#new")
     new.get_by_text("This part couldn't be read.").wait_for()
-    assert new.get_by_role("button", name="Mark seen").count() == 0, new.inner_text()
+    assert new.get_by_role("button", name=re.compile("^Mark ")).count() == 0, new.inner_text()
 
 
 def check_a_memory_created_on_a_day_alone_is_seen_once_marked(site: Callable[..., Site]) -> None:
-    """`created:` with a day and no time is a memory, not a decision: Mark
-    seen sends its moment and it stays off the list."""
+    """`created:` with a day and no time is a memory, not a decision: the
+    button sends its moment and it stays off the list."""
     def dated(vault: Path) -> None:
         shop(vault)
         ui_world.write(vault, LATER, "---\nname: Day only\ncreated: 2026-03-10\n---\n\nSaved today.\n")
@@ -933,7 +933,7 @@ def check_a_memory_created_on_a_day_alone_is_seen_once_marked(site: Callable[...
     row = page.locator("#new li", has_text="Day only")
     row.wait_for()
     assert squeeze(row.locator(".mono").text_content()) == "Memory", row.inner_text()
-    page.locator("#new").get_by_role("button", name="Mark seen").click()
+    page.locator("#new").get_by_role("button", name=re.compile("^Mark ")).click()
     page.locator("#new").wait_for(state="detached")
     come_back(page)
     page.wait_for_timeout(500)
@@ -941,7 +941,7 @@ def check_a_memory_created_on_a_day_alone_is_seen_once_marked(site: Callable[...
 
 
 def check_a_decision_dated_today_is_seen_once_marked_and_a_later_memory_stays_new(site: Callable[..., Site]) -> None:
-    """D17 with a decision dated the server's day: Mark seen takes it off the
+    """D17 with a decision dated the server's day: the button takes it off the
     list for good, and a memory saved after the list was drawn stays new."""
     def today(vault: Path) -> None:
         shop(vault)
@@ -955,7 +955,7 @@ def check_a_decision_dated_today_is_seen_once_marked_and_a_later_memory_stays_ne
     assert new.locator("li a").first.get_attribute("href") == "#/note/01-Projects/Bakery/Bakery%20Decisions.md"
     with unaware(page), page.expect_request("**/api/seen") as asked:
         ui_world.write(s.vault, LATER, "---\nname: Later\ncreated: 2026-03-10T09:01:00+01:00\n---\n\nSaved after the list was drawn.\n")
-        new.get_by_role("button", name="Mark seen").click()
+        new.get_by_role("button", name=re.compile("^Mark ")).click()
     assert asked.value.post_data_json.get("decided") == "2026-03-10", asked.value.post_data_json
     page.locator("#new").wait_for(state="detached")
     come_back(page)
@@ -2379,3 +2379,818 @@ def check_health_says_this_machines_version_where_it_has_no_report(site: Callabl
     go(page, "#/health")
     says_update(page, f"Erudition {NEXT} is ready to install.")
     page.get_by_text("This vault has no machine manifest.").wait_for()
+
+
+# --- Memories in two halves (v25/08) -------------------------------------------------
+
+
+SIDE = "01-Projects/Bakery/Bakery Decisions.md"
+MENU, KEY = "The menu is written in one file.", "One key for both machines."
+OWN_FOLDER = "home/.claude/projects/-code-garden/memory"
+
+
+def lately(new: int, more: str = "") -> Callable[[Path], None]:
+    """`shop` with so many new ones, six at least. From the newest: two decisions of today, the Bakery's of yesterday, three
+    memories, and steps of the days before. The newest memory by its file isn't new: it says that it was made in February."""
+    def change(vault: Path) -> None:
+        shop(vault)
+        steps = "".join(f"- 2026-03-0{8 - n % 5}: Step {n} is done by hand. Why: the machine is slow at {n}. Beat: a second machine.\n" for n in range(new - 6))
+        ui_world.write(vault, SIDE, "# Bakery decisions\n\n- 2026-03-10 (user): The menu is written in one file. Why: two of them said different things. "
+                       f"Beat: a file for each day.\n- 2026-03-10: One key for both machines.\n{more}{steps}")
+        newest = ui_world.write(vault, "Memory/rolls.md", "---\nname: The rolls\ncreated: 2026-02-01\n---\n\nTwenty each morning.\n")
+        os.utime(newest, ((ui_world.NOW - dt.timedelta(minutes=30)).timestamp(),) * 2)
+    return change
+
+
+def in_halves(site: Callable[..., Site], change: Callable[[Path], None] | None = None, room: int = 1380, at: str = "#/memories", **context: object) -> tuple[Site, Page]:
+    s = site(change or lately(13), page_world, **context)
+    page = s.beside(SHOP)
+    page.set_default_timeout(8_000)
+    shell.with_room(page, room)
+    go(page, at)
+    page.locator(".reader").wait_for()
+    return s, page
+
+
+def chosen(page: Page) -> str:
+    return squeeze(inner_texts(page.locator(".reader #chosen"))[0])
+
+
+def marked(page: Page) -> list[str]:
+    """The titles of the rows that are marked as chosen."""
+    return inner_texts(page.locator(".list [aria-current=true] :is(.title, .section-label)"))
+
+
+def listed_rows(page: Page, within: str = ".list") -> list[str]:
+    return inner_texts(page.locator(f"{within} .one .title"))
+
+
+def row(page: Page, words: str) -> Locator:
+    return page.locator(".list .one", has_text=words)
+
+
+def chooses(page: Page, words: str) -> None:
+    row(page, words).first.click()
+    soon(page, lambda: words in chosen(page))
+
+
+WRITES = """() => { window.wrote = []; const real = history.replaceState.bind(history);
+  history.replaceState = (state, title, url) => { if (url) window.wrote.push(url); real(state, title, url); }; }"""
+"""Notes each address that the page writes from now on."""
+
+
+def named(page: Page) -> str:
+    """What the address calls the chosen one, once a last move is written."""
+    page.wait_for_timeout(450)
+    return page.evaluate("new URLSearchParams(location.hash.split('?')[1] ?? '').get('open') ?? ''")
+
+
+def check_memories_stand_in_two_halves_in_a_wide_window(site: Callable[..., Site]) -> None:
+    """Eval 3: the first new one is shown, and nothing says that it was seen but the button."""
+    for room in (1100, 1380, 1616, 2200):
+        s, page = in_halves(site, room=room)
+        sent = requests_of(page)
+        page.reload()
+        page.locator(".reader").wait_for()
+        assert chosen(page) == MENU and marked(page) == [MENU], (room, chosen(page), marked(page))
+        assert named(page) == "" and page.url.endswith("#/memories"), page.url
+        text = squeeze(page.locator(".reader").inner_text())
+        assert text == "DECISION · BAKERY · 10 MAR (USER) The menu is written in one file. Why two of them said different things. What it beat a file for each day. Open the note Next", text
+        view, half, reader, part = (page.locator(which).bounding_box() for which in (".memories", ".list", ".reader", ".reader .lines >> nth=0"))
+        assert view and half and reader and part
+        assert view["width"] == min(room, 1640) and abs(half["width"] - 0.42 * view["width"]) < 1, (room, view, half)
+        assert abs(half["y"] - reader["y"]) < 8 and half["x"] + half["width"] < part["x"] and part["width"] <= 820, (half, reader, part)
+        beside = view["x"] + view["width"] - part["x"] - part["width"]
+        assert room > 1616 or beside <= 60, (room, beside)
+        fits(page, f"Memories at {room}")
+        for button in page.locator(".list .one").all()[1:4]:
+            button.click()
+        assert not [path for _, path in sent if "/api/seen" in path] and not list((s.vault / ".erudition").glob("ui-marked*")), "reading marks as seen"
+        s.close()
+
+
+def check_the_button_alone_marks_what_is_new_as_seen(site: Callable[..., Site]) -> None:
+    """Eval 3: once, and the newest memory is what is shown then, unless a
+    person had chosen a memory, which stays."""
+    s, page = in_halves(site)
+    sent = requests_of(page)
+    mark = page.locator("#new").get_by_role("button", name="Mark all 13 seen")
+    mark.click()
+    page.locator("#new").wait_for(state="detached")
+    assert [path for _, path in sent if "/api/seen" in path] == ["/api/seen"]
+    assert chosen(page) == "The rolls" and marked(page) == ["The rolls"] and named(page) == "", (chosen(page), page.url)
+    assert focused(page) == page.locator(".list [aria-current]").get_attribute("data-k"), focused(page)
+    ui_world.write(s.vault, LATER, "---\nname: Later\ncreated: 2026-03-10T09:01:00+01:00\n---\n\nSaved after it.\n")
+    page.locator("#new").get_by_role("button", name="Mark 1 seen").wait_for()
+    ui_world.write(s.vault, SIDE, "# Bakery decisions\n\n- 2026-03-11: Doors open at six.\n")
+    page.locator("#new").get_by_role("button", name="Mark all 2 seen").wait_for()
+    chooses(page, "Writing style")
+    page.locator("#new").get_by_role("button", name=re.compile("^Mark ")).click()
+    page.locator("#new").wait_for(state="detached")
+    assert chosen(page) == "Writing style" and marked(page) == ["Writing style"]
+
+
+def check_what_was_opened_before_the_button_was_pressed_is_chosen(site: Callable[..., Site]) -> None:
+    """Below 1100 px, where nothing was chosen yet; the reader said that it isn't there any more."""
+    s, page = in_halves(site)
+    shell.with_room(page, 1000)
+    memory(page, "Garden tools").locator("summary").click()
+    page.locator("#new").get_by_role("button", name="Mark all 13 seen").click()
+    page.locator("#new").wait_for(state="detached")
+    shell.with_room(page, 1380)
+    page.locator(".reader").wait_for()
+    assert chosen(page) == "Garden tools" and marked(page) == ["Garden tools"]
+
+
+def check_the_fold_opened_last_is_what_is_chosen(site: Callable[..., Site]) -> None:
+    """Eval 3 and 2: over the 1100 px and back."""
+    s, page = in_halves(site)
+    shell.with_room(page, 1000)
+    page.locator(".memory").first.wait_for()
+    assert page.locator("#app details[open]").count() == 0 and page.locator(".list, .reader").count() == 0
+    memory(page, "Garden tools").locator("summary").click()
+    memory(page, "Writing style").locator("summary").click()
+    shell.with_room(page, 1380)
+    page.locator(".reader").wait_for()
+    assert chosen(page) == "Writing style" and named(page) != ""
+    chooses(page, "Deploying the shop")
+    shell.with_room(page, 1000)
+    memory(page, "Deploying the shop").get_by_text("Push to main").wait_for()
+    shell.with_room(page, 1380)
+    page.locator(".reader").wait_for()
+    assert chosen(page) == "Deploying the shop"
+    chooses(page, KEY)
+    shell.with_room(page, 1000)
+    page.locator(".memory").first.wait_for()
+    shell.with_room(page, 1380)
+    page.locator(".reader").wait_for()
+    assert chosen(page) == KEY and marked(page) == [KEY], "a decision has no fold, and stays chosen"
+
+
+def check_memories_are_read_and_corrected_by_keyboard(site: Callable[..., Site]) -> None:
+    """Eval 4, with 200 new ones."""
+    s = site(lately(200), page_world)
+    page = s.beside(SHOP, at="#/")
+    page.set_default_timeout(8_000)
+    shell.with_room(page, 1380)
+    go(page, "#/memories")
+    page.locator(".reader").wait_for()
+    page.get_by_role("button", name="All 200", exact=True).click()
+    page.locator(".list input").focus()
+    press = page.keyboard.press
+    for key in ("ArrowDown", "End", "Home"):
+        press(key)
+    assert focused(page) == "filter" and chosen(page) == MENU
+    press("Tab")
+    assert page.evaluate("document.activeElement.closest('.list [aria-current]') !== null"), focused(page)
+    for _ in range(5):
+        press("ArrowDown")
+    assert chosen(page) == "Writing style" and page.evaluate("document.activeElement.querySelector('.title').innerText") == "Writing style"
+    press("Tab")
+    assert focused(page) == "reader"
+    press("Tab")
+    assert focused(page).startswith("edit ")
+    press("Enter")
+    soon(page, lambda: focused(page).startswith("text memory "))
+    page.locator("textarea").evaluate("el => el.setSelectionRange(el.value.length, el.value.length)")
+    page.keyboard.type("Mine.")
+    press("ArrowDown")
+    press("End")
+    assert chosen(page) == "Writing style", "the list's keys work in a field"
+    press("Shift+Tab")
+    press("Shift+Tab")
+    press("ArrowDown")
+    assert chosen(page) != "Writing style" and page.locator("textarea").count() == 0
+    assert "BEING CHANGED" in row(page, "Writing style").first.inner_text().upper()
+    press("ArrowUp")
+    assert chosen(page) == "Writing style" and "Mine." in page.locator("textarea").input_value()
+    press("Tab")
+    press("Tab")
+    press("Tab")
+    assert focused(page).startswith("save ")
+    press("Enter")
+    page.get_by_text("Saved.").wait_for()
+    assert "Mine." in (s.vault / "Memory/style.md").read_text(encoding="utf-8")
+    page.locator(".list [aria-current]").focus()
+    press("End")
+    last = chosen(page)
+    assert last == listed_rows(page)[-1] and page.get_by_role("button", name="Next").is_disabled()
+    press("ArrowDown")
+    press("ArrowUp")
+    press("ArrowUp")
+    press("Tab")
+    page.get_by_role("button", name="Next").focus()
+    press("Enter")
+    assert focused(page) == "next" and page.get_by_role("button", name="Next").is_enabled()
+    press("Enter")
+    assert chosen(page) == last and focused(page) == "next" and page.get_by_role("button", name="Next").is_disabled()
+    press("Enter")
+    assert chosen(page) == last
+    page.go_back()
+    page.locator("#working-title").wait_for()
+    assert page.url.endswith("#/")
+
+
+HOLDS_DOWN = """async times => { let took = 0;
+  for (let n = 0; n < times; n++) {
+    const began = performance.now();
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true}));
+    took += performance.now() - began;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  return [took / times, window.wrote.length]; }"""
+
+
+def check_down_held_over_200_rows_writes_the_address_once(site: Callable[..., Site]) -> None:
+    """Eval 4, over more than five seconds. How long one step takes is
+    printed: a held key comes about every 30 ms."""
+    s, page = in_halves(site, lately(200))
+    page.get_by_role("button", name="All 200", exact=True).click()
+    row(page, MENU).click()
+    page.wait_for_timeout(450)
+    page.evaluate(WRITES)
+    took, written = page.evaluate(HOLDS_DOWN, 199)
+    assert chosen(page) == listed_rows(page, "#new")[-1], chosen(page)
+    assert written == 0, "it is written while the key is held"
+    assert named(page).startswith("decision-") and len(page.evaluate("wrote")) == 1, page.evaluate("wrote")
+    box = page.locator(".list [aria-current]").bounding_box()
+    assert box and 0 <= box["y"] and box["y"] + box["height"] <= 900, f"the chosen row is out of sight: {box}"
+    print(f"  one step: {took:.1f} ms")
+
+
+def check_every_new_one_can_be_reached(site: Callable[..., Site]) -> None:
+    """Eval 5 and prd 7: the first twelve, then all that the server named, and how many go beyond."""
+    for new, first, all_of_them, beyond in ((12, 12, "", ""), (13, 12, "All 13", ""), (51, 12, "All 51", ""), (250, 12, "All 200", "and 50 more")):
+        s, page = in_halves(site, lately(new))
+        part = page.locator("#new")
+        assert part.locator("[data-k='mark seen']").text_content() == f"Mark all {new} seen"
+        assert len(listed_rows(page, "#new")) == first and part.locator("[data-k='all new']").count() == bool(all_of_them)
+        if all_of_them:
+            thirteenth = row(page, "Step 6 ").first
+            assert part.locator("[data-k='all new']").text_content() == all_of_them
+            part.locator("[data-k='all new']").click()
+            soon(page, lambda all_of_them=all_of_them: len(listed_rows(page, "#new")) == int(all_of_them.split()[1]))
+            assert chosen(page) == MENU and thirteenth.count(), "All chooses nothing"
+            assert page.evaluate("document.activeElement === document.querySelectorAll('#new .one')[12]"), focused(page)
+        assert part.get_by_text(re.compile("^and .* more")).count() == bool(beyond) and beyond in part.inner_text()
+        shell.with_room(page, 700)
+        page.locator("#new li").first.wait_for()
+        assert page.locator("#new li").count() == min(new, 200) and beyond in page.locator("#new").inner_text()
+        s.close()
+
+
+def check_next_goes_on_to_what_isnt_shown_yet(site: Callable[..., Site]) -> None:
+    """From the twelfth of 13 to the thirteenth, and on to the memories."""
+    s, page = in_halves(site)
+    row(page, listed_rows(page, "#new")[11]).click()
+    page.get_by_role("button", name="Next").click()
+    assert marked(page) == listed_rows(page, "#new")[12:] and focused(page) == "next"
+    page.get_by_role("button", name="Next").click()
+    assert "TO TIDY" in marked(page)[0].upper() or marked(page)[0] in listed_rows(page)[13:], marked(page)
+
+
+def check_200_new_ones_are_drawn_in_time(site: Callable[..., Site]) -> None:
+    """Eval 5: the quickest of 20 drawings, since the machine does other work."""
+    s, page = in_halves(site, lately(200))
+    page.get_by_role("button", name="All 200", exact=True).click()
+    soon(page, lambda: len(listed_rows(page, "#new")) == 200)
+    took = page.evaluate("""() => import('/state.js').then(({draw}) => Array.from({length: 20}, () => {
+        const began = performance.now(); draw(); document.body.offsetHeight; return performance.now() - began; }).sort((a, b) => a - b))""")
+    print(f"  {took[0]:.0f} ms, half of them within {took[10]:.0f} ms")
+    assert took[0] < 200, took
+
+
+def check_the_word_in_the_field_stays(site: Callable[..., Site]) -> None:
+    """Eval 6, in both forms: it is in the address, so the page loads itself
+    anew under it, also in the moment in which it isn't written yet, and the
+    way back from another view finds it."""
+    for room, rows in ((1380, ".list .one .title"), (900, ".memory summary b")):
+        s = site(lately(13), page_world)
+        page = s.beside(SHOP)
+        page.set_default_timeout(8_000)
+        shell.with_room(page, room)
+        go(page, "#/memories")
+        page.locator(rows).first.wait_for()
+        only = page.get_by_label("Show only memories with this text")
+        only.press_sequentially("shed")
+        narrowed = inner_texts(page.locator(rows))
+        assert narrowed == ["Garden tools"] * (2 if room == 1380 else 1), narrowed
+        page.wait_for_timeout(450)
+        assert page.url.endswith("#/memories?with=shed"), page.url
+        go(page, "#/log")
+        page.go_back()
+        soon(page, lambda only=only: only.input_value() == "shed")
+        assert inner_texts(page.locator(rows)) == narrowed
+        only.press("End")
+        reloads = shell.loads(page)
+        page.route("**/api/hello", lambda route: (time.sleep(0.05), route.continue_()))
+        s.kill()
+        s.start("99.0.0")
+        only.press_sequentially(".")
+        come_back(page)
+        soon(page, lambda reloads=reloads: len(reloads) == 1)
+        page.locator(rows).first.wait_for()
+        assert only.input_value() == "shed." and inner_texts(page.locator(rows)) == narrowed
+        shell.without_a_server(s)
+        s.close()
+
+
+def check_a_word_that_is_written_a_moment_late_isnt_lost(site: Callable[..., Site]) -> None:
+    """The page wants to load itself anew while somebody types, and the view
+    is left before the 300 ms are over: by a link, which takes no focus in
+    Safari, and from another field."""
+    s, page = in_halves(site)
+    reloads = shell.loads(page)
+    with shell.another_version(s, page):
+        page.evaluate("""() => { const word = "in the shed.", field = () => document.querySelector(".list input"); let at = 0;
+            const types = () => { field().value = word.slice(0, ++at); field().dispatchEvent(new Event("input", {bubbles: true}));
+              if (at < word.length) setTimeout(types, 200); };
+            types(); }""")
+    soon(page, lambda: len(reloads) == 1)
+    page.locator(".reader").wait_for()
+    assert page.locator(".list input").input_value() == "in the shed." and page.url.endswith("?with=in+the+shed."), page.url
+    assert listed_rows(page) == ["Garden tools"] * 2
+    ways = {"Writing style": "document.querySelector('#rail a[href=\"#/log\"]').click()", "Deploying the shop": "document.getElementById('q').focus(); location.hash = '#/log'"}
+    page.locator(".list input").fill("")
+    for name, leaves in ways.items():
+        page.evaluate("""([name, leaves]) => { [...document.querySelectorAll(".list .one")].find(el => el.innerText.includes(name)).click(); new Function(leaves)(); }""", [name, leaves])
+        page.locator("#log").wait_for()
+        page.go_back()
+        soon(page, lambda name=name: page.locator(".reader").count() == 1 and chosen(page) == name)
+    shell.without_a_server(s)
+
+
+def check_the_word_narrows_what_is_new_and_all_memories(site: Callable[..., Site]) -> None:
+    """Prd 2 and the table "States": a decision by its whole line. What was
+    chosen stays in the reader without a row."""
+    s, page = in_halves(site)
+    only = page.get_by_label("Show only memories with this text")
+    for word, rows, heads in (("DIFFERENT THINGS", [MENU], 1), ("(user)", [MENU], 1), ("slow at 3", ["Step 3 is done by hand."], 1), ("a second machine", [f"Step {n} is done by hand." for n in (0, 5, 1, 6, 2, 3, 4)], 1),
+                              ("shed", ["Garden tools"] * 2, 2), ("oven", ["Deploying the shop", "Writing style"] * 2, 3)):
+        only.fill(word)
+        assert sorted(listed_rows(page)) == sorted(rows), (word, listed_rows(page))
+        assert page.locator(".list .head h2").count() == heads and chosen(page) == MENU, word
+        assert len(marked(page)) == (MENU in rows)
+    only.fill("nothing holds this")
+    page.locator(".list").get_by_text("No memory holds this text.").wait_for()
+    assert listed_rows(page) == [] and chosen(page) == MENU and page.get_by_role("button", name="Next").count() == 1
+    only.fill("shed")
+    page.get_by_role("button", name="Next").click()
+    assert chosen(page) == "Garden tools", "Next goes to what the word leaves"
+
+
+def check_back_to_an_open_memory_shows_it(site: Callable[..., Site]) -> None:
+    """Eval 7, in the wide and in the narrow form."""
+    s, page = in_halves(site)
+    chooses(page, "Garden tools")
+    assert len(named(page)) == 32
+    go(page, f"#/note/{OVEN}")
+    title(page, "Oven")
+    page.go_back()
+    soon(page, lambda: page.locator(".reader").count() == 1 and chosen(page) == "Garden tools")
+    assert marked(page) == ["Garden tools"]
+    go(page, "#/log")
+    shell.with_room(page, 900)
+    page.go_back()
+    tools = memory(page, "Garden tools")
+    tools.get_by_text("In the shed.").wait_for()
+    assert tools.evaluate("el => el.open")
+    at = tools.get_attribute("id").removeprefix("memory-")
+    page.close()
+    for room in (900, 1380):
+        page = s.beside(SHOP, at="#/log")
+        shell.with_room(page, room)
+        go(page, f"#/memories?open={at}")
+        page.get_by_text("In the shed.").wait_for()
+        box = (memory(page, "Garden tools") if room == 900 else page.locator(".list [aria-current]")).bounding_box()
+        assert box and 0 <= box["y"] < 900, (room, box)
+        for name, shows in (("tidy", "NOTHING TO TIDY"), ("trash", "DELETED IN THE LAST 30 DAYS")):
+            if name == "trash":
+                (page.locator(".reader") if room == 1380 else tools_of(page)).get_by_role("button", name="Delete").click()
+                (page.locator(".reader") if room == 1380 else tools_of(page)).get_by_role("button", name="Delete", exact=True).click()
+                toast(page, "Deleted.").get_by_role("button", name="Undo")
+            go(page, "#/log")
+            go(page, f"#/memories?open={name}")
+            if room == 1380:
+                soon(page, lambda shows=shows: chosen(page).upper() == shows)
+            else:
+                soon(page, lambda name=name: page.locator("details[open] > summary[data-k='fold trash'], details[open] > summary[data-k='fold to tidy']").count() >= 1)
+            go(page, f"#/memories?open={at}")
+        toast(page, "Deleted.").get_by_role("button", name="Undo").click()
+        page.get_by_text("It is back.").wait_for()
+        page.close()
+
+
+def tools_of(page: Page) -> Locator:
+    return memory(page, "Garden tools")
+
+
+def check_what_goes_gives_its_place_to_the_row_after_it(site: Callable[..., Site]) -> None:
+    """Eval 8: a file that goes, a line that goes from its note, one deleted
+    here and brought back, and the last row, whose neighbour is above."""
+    s, page = in_halves(site)
+    folder = s.vault.parent / OWN_FOLDER
+    ui_world.write(folder, "zinnias.md", "---\nname: Zinnias\n---\n\nIn May.\n")
+    os.utime(folder / "zinnias.md", ((ui_world.NOW - dt.timedelta(days=20)).timestamp(),) * 2)
+    row(page, "Zinnias").wait_for(timeout=WITHIN)
+    page.locator(".list [aria-current]").focus()
+    chooses(page, KEY)
+    assert named(page).startswith("decision-")
+    note = s.vault / SIDE
+    note.write_text(note.read_text(encoding="utf-8").replace(f"- 2026-03-10: {KEY}\n", ""), encoding="utf-8", newline="\n")
+    soon(page, lambda: chosen(page) == "prices in one table.")
+    assert marked(page) == ["prices in one table."] and KEY not in page.evaluate(HELD) and named(page) == "", page.url
+    assert page.evaluate("document.activeElement.querySelector('.title')?.innerText") == "prices in one table.", focused(page)
+    rows = listed_rows(page)
+    chooses(page, "Zinnias")
+    after = rows[rows.index("Zinnias") + 1] if rows.index("Zinnias") + 1 < len(rows) else rows[rows.index("Zinnias") - 1]
+    (folder / "zinnias.md").unlink()
+    soon(page, lambda: chosen(page) != "Zinnias")
+    assert chosen(page) == after and "Zinnias" not in page.evaluate(HELD), (chosen(page), after)
+    page.locator("#rail").get_by_role("link", name="Log").focus()
+    above, last = listed_rows(page)[-2:]
+    chooses(page, last)
+    page.locator(".reader").get_by_role("button", name="Delete").click()
+    page.locator(".reader").get_by_role("button", name="Delete", exact=True).click()
+    undo = toast(page, "Deleted.").get_by_role("button", name="Undo")
+    page.locator(".list [data-k='row trash']").wait_for()
+    assert chosen(page) == above and marked(page) == [above], chosen(page)
+    undo.click()
+    page.get_by_text("It is back.").wait_for()
+    soon(page, lambda: chosen(page) == last)
+    assert marked(page) == [last] and page.locator(".list [data-k='row trash']").count() == 0
+
+
+def check_what_an_account_loses_leaves_the_reader_with_the_list(site: Callable[..., Site]) -> None:
+    """Eval 8: in the drawing in which it leaves the list, though a person
+    types and has chosen its words, and nothing of it is left on the page."""
+    from ui_checks.quiet import narrows
+    s = site(lately(13), page_world)
+    page = s.beside("thread-bakery", "acme")
+    page.set_default_timeout(8_000)
+    shell.with_room(page, 1380)
+    go(page, "#/memories")
+    page.locator(".reader").wait_for()
+    chooses(page, MENU)
+    page.locator(".list input").press_sequentially("e")
+    seen: list[tuple[bool, bool]] = []
+    page.expose_function("shown", lambda *where: seen.append(where))
+    page.evaluate("""() => { const has = where => document.querySelector(where)?.innerText.includes('menu is written') ?? false;
+        new MutationObserver(() => window.shown(has('.list'), has('.reader'))).observe(document.getElementById('app'), {childList: true, subtree: true}); }""")
+    narrows(s.vault)
+    began = time.monotonic()
+    soon(page, lambda: "menu is written" not in page.evaluate(HELD))
+    took = time.monotonic() - began
+    assert took < WITHIN / 1000, took
+    assert seen and (False, True) not in seen and (True, False) not in seen, seen
+    print(f"  gone after {took:.1f} s")
+
+
+def check_a_text_being_changed_outlives_another_choice(site: Callable[..., Site]) -> None:
+    """Prd 8: another choice, a word that doesn't fit, another version, over
+    the 1100 px and back, and its memory going."""
+    s, page = in_halves(site)
+    folder = s.vault.parent / OWN_FOLDER
+    chooses(page, "Garden tools")
+    page.locator(".reader").get_by_role("button", name="Edit").click()
+    text = page.get_by_label("The text of Garden tools")
+    text.fill("In my words")
+    chooses(page, MENU)
+    assert text.count() == 0 and "BEING CHANGED" in row(page, "Garden tools").first.inner_text().upper()
+    reloads = shell.loads(page)
+    s.kill()
+    s.start("99.0.0")
+    come_back(page)
+    shell.bar(page, shell.UPDATED).wait_for(timeout=7_000)
+    page.wait_for_timeout(1_200)
+    assert not reloads and chosen(page) == MENU
+    only = page.get_by_label("Show only memories with this text")
+    only.fill("different things")
+    assert sorted(listed_rows(page)) == sorted([MENU, "Garden tools", "Garden tools"])
+    only.fill("")
+    shell.with_room(page, 900)
+    text.wait_for()
+    shell.with_room(page, 1380)
+    page.locator(".reader").wait_for()
+    assert chosen(page) == MENU and text.count() == 0
+    chooses(page, "Garden tools")
+    assert text.input_value() == "In my words"
+    text.press("End")
+    text.press("ArrowLeft")
+    before = caret(page)
+    for room in (900, 1380):
+        shell.with_room(page, room)
+        page.locator(".memory" if room == 900 else ".reader").first.wait_for()
+        assert caret(page) == before and text.count() == 1, (room, caret(page))
+    chooses(page, MENU)
+    (folder / "tools.md").unlink()
+    page.locator(".reader .gone").wait_for()
+    assert chosen(page) == MENU and text.input_value() == "In my words" and row(page, "Garden tools").count() == 0
+    form, below = page.locator(".reader .gone").bounding_box(), page.locator(".reader #chosen").bounding_box()
+    assert form and below and form["y"] + form["height"] <= below["y"], "it stands above what is chosen"
+    page.locator(".reader .gone").get_by_role("button", name="Close").click()
+    soon(page, lambda: len(reloads) == 1)
+    shell.without_a_server(s)
+
+
+def check_a_text_typed_as_its_memory_goes_keeps_the_caret(site: Callable[..., Site]) -> None:
+    s, page = in_halves(site)
+    chooses(page, "Garden tools")
+    page.locator(".reader").get_by_role("button", name="Edit").click()
+    page.keyboard.type("Mine. ")
+    before = caret(page)
+    (s.vault.parent / OWN_FOLDER / "tools.md").unlink()
+    page.locator(".reader .gone").wait_for()
+    assert caret(page) == before and chosen(page) != "Garden tools", caret(page)
+
+
+def check_the_wide_forms_states(site: Callable[..., Site], shots: Path) -> None:
+    """Eval 9: each row of the ticket's table."""
+    s = site(lately(13), page_world)
+    page = s.beside(SHOP, at="#/log")
+    page.set_default_timeout(8_000)
+    shell.with_room(page, 1380)
+    held: list[Route] = []
+    page.route("**/api/memories", held.append)
+    go_without_waiting(page, "#/memories")
+    page.locator("#app").get_by_text("Loading", exact=True).wait_for()
+    assert page.locator(".list, .reader").count() == 0
+    held[0].fulfill(status=500, json={"error": "The disk is gone."})
+    page.get_by_text("The memories couldn't be loaded.").wait_for()
+    assert page.locator(".list, .reader").count() == 0
+    page.unroute_all(behavior="ignoreErrors")
+    page.get_by_role("button", name="Try again").click()
+    page.locator(".reader").wait_for()
+    chooses(page, "Garden tools")
+    fails = {"now": True}
+    page.route("**/api/memories", lambda route: route.fulfill(status=500, json={"error": "The disk is gone."}) if fails["now"] else route.fallback())
+    poll(page)
+    over_both(page, "Not up to date: The disk is gone.")
+    assert chosen(page) == "Garden tools"
+    fails["now"] = False
+    page.unroute_all(behavior="ignoreErrors")
+    told: dict[str, Callable[[dict], object]] = {"now": lambda said: said.update(left_out=True, problems=[{"message": "One project's note is held."}])}
+    answers(page, "/api/memories", lambda said: told["now"](said))
+    poll(page)
+    over_both(page, "Not every memory is listed: one can't be read now.")
+    over_both(page, "Some memories' projects couldn't be found.")
+    told["now"] = lambda said: said["new"].update(state="error", message="The note interface can't be read.", items=[], total=0)
+    poll(page)
+    over_both(page, "This part couldn't be read.")
+    assert page.locator("#new").count() == 0 and chosen(page) == "Garden tools"
+    told["now"] = lambda said: said.update(new={"items": [], "total": 0, "days": 7})
+    poll(page)
+    page.locator("#new").wait_for(state="detached")
+    go(page, "#/log")
+    go(page, "#/memories")
+    soon(page, lambda: page.locator(".reader").count() == 1 and chosen(page) == "The rolls")
+    told["now"] = lambda said: said.update(memories=[], trash=[], new={"items": [], "total": 0, "days": 7})
+    poll(page)
+    page.get_by_text("Nothing yet. What agents note down for later shows here.").wait_for()
+    assert page.locator(".list, .reader").count() == 0
+    told["now"] = lambda said: said.update(memories=[], trash=[])
+    poll(page)
+    page.locator(".list").get_by_text("Nothing yet.").wait_for()
+    assert listed_rows(page)[0] == MENU and chosen(page) == MENU
+    told["now"] = lambda said: None
+    for name in ("0" * 32, "decision-0123456789abcdef"):
+        go(page, f"#/memories?open={name}")
+        page.locator(".reader", has_text="This one isn't there any more.").wait_for()
+        assert marked(page) == [] and page.get_by_role("button", name="Next").count() == 0 and named(page) == name
+    page.screenshot(path=shots / "memories-wide-not-there.png")
+    told["now"] = lambda said: said.update(left_out=True)
+    go(page, f"#/memories?open={'1' * 32}")
+    page.locator(".reader", has_text="It may still be there, but it can't be read now.").wait_for()
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
+    page.unroute_all(behavior="ignoreErrors")
+
+
+def go_without_waiting(page: Page, at: str) -> None:
+    page.evaluate("at => { location.hash = at; }", at)
+
+
+def over_both(page: Page, words: str) -> None:
+    """These words stand above both halves."""
+    said = page.locator("#app > *", has_text=words).first
+    said.wait_for()
+    above, below = said.bounding_box(), page.locator(".memories").bounding_box()
+    assert above and below and above["y"] + above["height"] <= below["y"], (words, above, below)
+
+
+SAYS = """() => { window.told = []; const said = document.getElementById('said');
+  new MutationObserver(() => { if (said.textContent) window.told.push(said.textContent); }).observe(said, {childList: true, characterData: true, subtree: true}); }"""
+
+
+def check_a_choice_is_told_once(site: Callable[..., Site]) -> None:
+    """Eval 10: by the title of what is chosen, for a click, a key and Next; news tells nothing."""
+    s, page = in_halves(site)
+    page.evaluate(SAYS)
+    told = lambda: page.evaluate("window.told.splice(0)")  # noqa: E731
+    row(page, KEY).click()
+    assert told() == [KEY]
+    page.keyboard.press("ArrowDown")
+    assert told() == ["prices in one table."]
+    page.get_by_role("button", name="Next").click()
+    assert told() == ["Deploying the shop"]
+    poll(page)
+    up_to_date(page)
+    assert told() == [] and page.locator(".list [aria-current]").count() == 1
+    region = page.get_by_role("region", name="Deploying the shop")
+    assert region.count() == 1 and region.get_by_role("heading", name="Deploying the shop").count() == 1
+    assert page.locator(".list :is(h2, h3)").count() == page.locator(".list > :is(section, h2)").count(), "a group without a heading"
+
+
+def check_memories_in_two_halves_look_right(site: Callable[..., Site], shots: Path) -> None:
+    """Eval 10 and 11: axe in the wide form, with each kind chosen, and the pictures for the owner."""
+    for scheme in ("light", "dark"):
+        s = site(lambda vault: (untidy(vault), lately_as_drawn(vault)), page_world, color_scheme=scheme)
+        page = s.beside(SHOP)
+        page.set_default_timeout(8_000)
+        shell.with_room(page, 1380)
+        go(page, "#/memories")
+        page.locator(".list [data-k='row tidy']", has_text="5").wait_for()
+        for name, words in (("decision", None), ("memory", "Garden tools"), ("tidy", "To tidy"), ("edit", "Compost")):
+            if words:
+                page.locator("[data-row]", has_text=words).last.click()
+            if name == "edit":
+                page.locator(".reader").get_by_role("button", name="Edit").click()
+            for room in (1380, 1616):
+                shell.with_room(page, room)
+                fits(page, f"{name} at {room}")
+                page.screenshot(path=shots / f"memories-{name}-{scheme}-{room}.png")
+            shell.with_room(page, 1100)
+            fits(page, f"{name} at 1100")
+            no_findings(page)
+            shell.with_room(page, 1380)
+        assert {use["at"] for use in red_uses(page) if ".memories" in use["at"] and "button.main" not in use["at"]} == set()
+        s.close()
+
+
+def lately_as_drawn(vault: Path) -> None:
+    """33 new ones in all, as the ticket's drawing has them."""
+    kinds = [(" (user)", "Tests run once a night, and before each release.", " Why: they took half of each change's hour. Beat: running them at every change."),
+             ("", "The menu is written in one file.", " Why: two of them said different things. Beat: a file for each day."), ("", "One key for both machines.", ""),
+             ("", "The till's list of prices is printed from the table that the website shows, once a week on Monday before the shop opens, and never by hand.", " Beat: a second list.")]
+    lines = "".join(f"- 2026-03-0{9 - n // 5}{aside}: {what}{why}\n" for n in range(28) for aside, what, why in [kinds[n % 4]])
+    ui_world.write(vault, SIDE, f"# Bakery decisions\n\n{lines}")
+
+
+def check_one_memory_in_two_places_is_marked_where_it_was_pressed(site: Callable[..., Site]) -> None:
+    s, page = in_halves(site)
+    both = row(page, "Garden tools")
+    assert both.count() == 2
+    for n in (1, 0):
+        both.nth(n).click()
+        assert [one.get_attribute("aria-current") == "true" for one in both.all()] == [at == n for at in range(2)]
+        assert chosen(page) == "Garden tools" and len(named(page)) == 32
+
+
+def check_two_decisions_of_the_same_words_are_two_rows(site: Callable[..., Site]) -> None:
+    """Edge cases: word for word the same on one day, "Why:" twice, one of 2,000 letters, a title of one word of 200."""
+    long, word = "Flour is weighed and never measured by the cup. " * 42, "w" * 200
+    more = f"- 2026-03-10: Ovens on at six.\n- 2026-03-10: Ovens on at six.\n- 2026-03-10: Twice. Why: once. Why: again.\n- 2026-03-10: {long.strip()}\n"
+    s, page = in_halves(site, lately(17, more))
+    ui_world.write(s.vault, "Memory/word.md", f"---\nname: {word}\n---\n\n{word}\n")
+    twins = row(page, "Ovens on at six.")
+    assert twins.count() == 2
+    for n in range(2):
+        twins.nth(n).click()
+        assert [one.get_attribute("aria-current") == "true" for one in twins.all()] == [at == n for at in range(2)], n
+    chooses(page, "Twice.")
+    assert "Why once. Why: again." in squeeze(page.locator(".reader").inner_text())
+    chooses(page, "Flour is weighed")
+    assert chosen(page) == long.strip() and row(page, "Flour is weighed").bounding_box()["height"] < 80, "a row has two lines of title at most"
+    row(page, word).first.wait_for()
+    row(page, word).last.click()
+    fits(page, "a word of 200 letters")
+    assert page.locator(".reader").evaluate("el => el.scrollWidth <= el.clientWidth")
+
+
+def check_a_long_memory_scrolls_beside_the_list(site: Callable[..., Site]) -> None:
+    """A memory of 40 KB: it scrolls by itself, news leaves it where it is, the keyboard reaches its end, and the next one, as long, begins at its top."""
+    s, page = in_halves(site)
+    for name in ("The longest", "The long one"):
+        ui_world.write(s.vault, f"Memory/{name.split()[-1]}.md", f"---\nname: {name}\n---\n\n" + "\n\n".join(f"Line {n} of what is known about the dough and how it rises." for n in range(650)))
+        row(page, name).first.wait_for()
+    row(page, "The long one").first.wait_for()
+    chooses(page, "The long one")
+    reader, top = page.locator(".reader"), lambda: page.locator(".reader").evaluate("el => el.scrollTop")
+    assert reader.evaluate("el => el.scrollHeight > 5 * el.clientHeight") and reader.bounding_box()["height"] <= 900
+    page.evaluate("import('/room.js').then(room => room.besideTo(3000))")
+    soon(page, lambda: top() == 3000)
+    ui_world.write(s.vault, "Memory/news.md", "---\nname: News\n---\n\nJust in.\n")
+    row(page, "News").first.wait_for()
+    assert top() == 3000 and chosen(page) == "The long one"
+    page.keyboard.press("Tab")
+    assert focused(page) == "reader"
+    page.keyboard.press("End")
+    soon(page, lambda: reader.evaluate("el => el.scrollTop + el.clientHeight >= el.scrollHeight - 2"))
+    assert page.get_by_role("button", name="Next").is_visible()
+    page.get_by_role("button", name="Next").click()
+    assert chosen(page) == "The longest" and top() == 0, top()
+    chooses(page, "The long one")
+    page.evaluate("import('/room.js').then(room => room.besideTo(2000))")
+    (s.vault / "Memory/one.md").unlink()
+    soon(page, lambda: chosen(page) == "The longest")
+    assert top() == 0, "what came in its place begins in the middle"
+
+
+def check_the_reader_stays_in_sight_beside_a_long_list(site: Callable[..., Site]) -> None:
+    """Also under the strip of another machine's page, and over what stands at the window's foot."""
+    long = "---\nname: The long one\n---\n\n" + "\n\n".join(f"Line {n} of what is known about the dough." for n in range(200))
+    s, page = in_halves(site, lambda vault: (lately(200)(vault), ui_world.write(vault, "Memory/long.md", long)))
+    for host in (None, "my-laptop"):
+        if host:
+            answers(page, "/api/look", lambda look: look.update(elsewhere={"host": host, "visitor": "desk-pc"}))
+            page.reload()
+            page.locator(".reader").wait_for()
+        chooses(page, "The long one")
+        page.get_by_role("button", name="All 200", exact=True).click()
+        for foot in (0, 320):
+            page.evaluate("foot => document.documentElement.style.setProperty('--foot', `${foot}px`)", foot)
+            for to in (600, 6_000, 1_000_000):
+                page.evaluate("to => scrollTo(0, to)", to)
+                page.wait_for_timeout(150)
+                box, strip = page.locator(".reader").bounding_box(), page.locator("#away").bounding_box()
+                above = strip["height"] if strip else 0
+                assert box and (above > 20) is bool(host) and above <= box["y"] <= above + 40, (host, foot, to, box, strip)
+                assert 900 - foot - 40 <= box["y"] + box["height"] <= 900 - foot, (host, foot, to, box)
+        foot_of_page = page.locator("#app > footer, footer").last.bounding_box() if page.locator("footer").count() else None
+        assert foot_of_page is None or foot_of_page["y"] + foot_of_page["height"] <= 900
+    page.unroute_all(behavior="ignoreErrors")
+
+
+def check_what_is_to_tidy_is_done_in_the_reader(site: Callable[..., Site]) -> None:
+    """All that stands under the fold, with a text of a group that goes on when the group goes."""
+    s, page = in_halves(site, untidy)
+    page.locator(".list [data-k='row tidy']", has_text="5").click()
+    reader = page.locator(".reader")
+    assert reader.locator(".candidate").count() == 8 and reader.get_by_text(OLD, exact=True).count() == 1 and reader.get_by_text(UNSEEN, exact=True).count() == 1
+    assert named(page) == "tidy"
+    shell.with_room(page, 1100)
+    first, second = (reader.locator(".candidate").nth(n).bounding_box() for n in range(2))
+    assert first and second and first["y"] == second["y"] and first["x"] + first["width"] < second["x"], "a group stands side by side"
+    candidate(page, "Seed list").get_by_role("button", name="Keep").click()
+    page.locator(".list [data-k='row tidy']", has_text="4").wait_for()
+    reader.get_by_text("1 kept").wait_for()
+    candidate(page, "Frost in april").get_by_role("button", name="Edit").click()
+    text = page.get_by_label("The text of frost_in_april")
+    text.fill("In my words")
+    assert "BEING CHANGED" in row(page, "Frost in april").last.inner_text().upper()
+    (s.vault / "Memory/frost.md").unlink()
+    soon(page, lambda: chosen(page) == "Frost in april")
+    assert text.count() == 1 and text.input_value() == "In my words" and focused(page).startswith("text memory ")
+    page.locator(".reader").get_by_role("button", name="Cancel").click()
+    page.locator(".list [data-k='row tidy']").click()
+    reader.get_by_role("button", name="Bring back").click()
+    reader.get_by_text("1 kept").wait_for(state="detached")
+    chooses(page, "Compost")
+    reader.get_by_role("button", name="Delete").click()
+    assert reader.get_by_text("Delete this memory?").count() == 1
+    reader.get_by_role("button", name="Keep it").click()
+    assert focused(page).startswith("delete ")
+    reader.get_by_role("button", name="Delete").click()
+    reader.get_by_role("button", name="Delete", exact=True).click()
+    page.locator(".list [data-k='row trash']", has_text="1").click()
+    reader.get_by_role("button", name="Undo").click()
+    page.get_by_text("It is back.").wait_for()
+    page.locator(".list [data-k='row trash']").wait_for(state="detached")
+    assert page.locator(".reader #chosen").count() == 1 and "Compost" in listed_rows(page)
+
+
+def check_a_work_accounts_reader_says_what_it_may_do(site: Callable[..., Site]) -> None:
+    s = site(lately(13), page_world)
+    page = s.beside("thread-bakery", "acme")
+    page.set_default_timeout(8_000)
+    shell.with_room(page, 1380)
+    answers(page, "/api/memories", lambda said: [one.update(writable=False) for one in said["memories"]])
+    go(page, "#/memories")
+    page.locator(".reader").wait_for()
+    chooses(page, "Deploying the shop")
+    assert squeeze(page.locator(".reader").inner_text()).endswith("Only the personal account can change this one. Next")
+    page.unroute_all(behavior="ignoreErrors")
+
+
+def check_an_old_servers_decision_is_shown_whole(site: Callable[..., Site]) -> None:
+    """A page that is newer than its server: the whole line is the title, and no address names it."""
+    s = site(lately(13), page_world)
+    page = s.beside(SHOP)
+    shell.with_room(page, 1380)
+    whole = "The menu is written in one file. Why: two of them said different things. Beat: a file for each day."
+
+    def old(said: dict) -> None:
+        for item in said["new"]["items"]:
+            if item["kind"] == "decision":
+                item["title"] = whole if item["title"] == MENU else item["title"]
+                for key in ("aside", "why", "beat"):
+                    item.pop(key)
+                item["id"] = None
+
+    answers(page, "/api/memories", old)
+    go(page, "#/memories")
+    page.locator(".reader").wait_for()
+    row(page, "The menu").click()
+    assert chosen(page) == whole and named(page) == "" and page.locator(".reader h3").count() == 0
+    row(page, KEY).click()
+    assert chosen(page) == KEY and marked(page) == [KEY]
+    page.unroute_all(behavior="ignoreErrors")

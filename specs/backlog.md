@@ -66,7 +66,6 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 
 Each has its path in `scripts/walks/paths/open/`, and why it waits stands in v22's `09-walks/cures.md`.
 
-- **`R1-4`**: the word that the memories are narrowed by goes when the page loads itself anew. In [v25](v25/plan.md), ticket 08.
 - **`R2-14`**: the owner deletes a memory of an account that just lost its access, and reads "There is no such memory".
 - **`R2-16`**: what a server refuses while the page is about to load itself anew is seen by nobody (a draft, day or night).
 - **`R2-21`**: Undo of a move puts an objective last when the one after it is in the note twice. What it should do is to be decided.
@@ -106,7 +105,7 @@ From the security review of v22/01 and 06 and from 06's critic. None of them sho
 - **"Look again"** can say "Nothing new." too early: by an answer of `/api/home` from before the press, or by the old document when that answer is an error. And the sentence stays when a page arrives later.
 - **"This machine isn't paired any more"** can outlive a new pairing where the visitor couldn't write its file and the pairing was made in another tab; in that case Settings also shows no field for a code until the machine's name is pressed again.
 - After signing out at home first, the other machine's page still says that the login at home stays.
-- No check sees it when pairing one machine ends another machine's sentence, when Back to `?open=` jumps to that memory (in [v25](v25/plan.md), ticket 08), or when a held sync without files is told as one with files.
+- No check sees it when pairing one machine ends another machine's sentence, or when a held sync without files is told as one with files.
 - **A switch's file that is held just after it changed** (v22's sweep): if another program holds `ui-machines.json` for more than five seconds before the server has read what it says now, the logins of the other machines' open tabs end, and a doctor run at that moment tells them that the page is closed. The next press on the machine's name opens it again; the address comes back with the next doctor run or server start.
 
 ## Tests and tools
