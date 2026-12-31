@@ -17,6 +17,7 @@ import collections
 import contextlib
 import dataclasses
 import datetime as dt
+import hashlib
 import http.client
 import importlib
 import importlib.util
@@ -424,6 +425,20 @@ LINKED = {owner: f"05-Self/{owner}-path-7f3a.md" if owner == "PERSONAL" else f"0
 PICTURE = "01-Projects/{}/picture.svg"
 
 
+def _decisions(name: str) -> tuple[str, str]:
+    """What stands under the Decisions of the project `name`: a line of today
+    with every part that one can have, which is new, and one that is given
+    whole."""
+    owner, today = name.upper(), dt.datetime.now().astimezone().date().isoformat()
+    return (f"{today} ({owner}-aside-7f3a): {owner}-dated-7f3a. Why: {owner}-reason-7f3a. Beat: {owner}-beat-7f3a.", f"{owner}-decision-7f3a")
+
+
+def _ids(name: str) -> list[str]:
+    """What the page calls the decisions of the project `name`."""
+    rel = f"01-Projects/{name.title()}/{name.title()}.md"
+    return [hashlib.sha256(f"{rel}\n{line}".encode()).hexdigest()[:16] for line in _decisions(name)]
+
+
 def plant_threads(world: World, account: str) -> None:
     """What only v15's page reads: each account's session, memory and
     thread, notes that link to every project, a picture, and the last sync.
@@ -435,7 +450,8 @@ def plant_threads(world: World, account: str) -> None:
         text = note.read_text(encoding="utf-8")
         goals = "" if "## Objectives" in text else f"\n## Objectives\n### Now\n- [ ] {name.upper()}-objective-7f3a\n"
         note.write_text(text.replace("type: project\n", f"type: project\nrepo: {repo}\n")
-                        + f"\n## State\n{name.upper()}-state-7f3a\n\n## Decisions\n- {name.upper()}-decision-7f3a\n{goals}",
+                        + f"\n## State\n{name.upper()}-state-7f3a\n\n## Decisions\n"
+                        + "".join(f"- {line}\n" for line in _decisions(name)) + goals,
                         encoding="utf-8")
         _write(vault / PICTURE.format(name), f"<svg>{name.upper()}-picture-7f3a</svg>")
     for owner, rel in LINKED.items():
@@ -904,12 +920,13 @@ def sweep_page(world: World, account: str, *, until_leak: bool = False) -> None:
 
 
 def page_leaks(world: World, account: str) -> list[str]:
-    """Beyond the markers: counts of another account, and where a note lies
-    that the account can't read (a zone, another project's folder), with
-    either system's separator."""
+    """Beyond the markers: counts of another account, the ids of another
+    one's decisions, and where a note lies that the account can't read (a
+    zone, another project's folder), with either system's separator."""
     hidden = [z for z in ZONES if z not in READABLE[account]]
     notes = [f"01-Projects/{name.title()}/" for name in SESSIONS if name != account]
-    words = [*hidden, *notes, "Daily/", "System/", "attic", ".erudition"]
+    ids = [id for name in SESSIONS if name != account for id in _ids(name)]
+    words = [*hidden, *notes, *ids, "Daily/", "System/", "attic", ".erudition"]
     page = [(surface, text) for surface, text, _ in world.outputs if surface.startswith("page ")]
     return [f"{surface}: {found}" for surface, text in page
             for found in [*_forbidden(account, text), *_counts_of_others(account, text),
@@ -1103,6 +1120,8 @@ def test_the_page_without_one_of_its_filters_is_caught(world, monkeypatch, part)
     assert page_leaks(world, "tundra") != []
 
 
+DECIDED = [f"{{OWN}}-{part}-7f3a" for part in ("aside", "dated", "reason", "beat")]
+"""Every part of a decision, wherever one is shown."""
 THREAD_SHOWS = {
     "thread t-{own}": ["{OWN}-session-7f3a", "{OWN}-state-7f3a", "{OWN}-decision-7f3a", "{OWN}-told-7f3a", "{OWN}-path-7f3a",
                        "{OWN}-pending-7f3a", '"state": "failed"'],
@@ -1124,14 +1143,14 @@ THREAD_SHOWS = {
     "objectives 01-Projects/{Own}/{Own}.md": ["sections"],
     "project 01-Projects/{Own}/{Own}.md": ["{OWN}-notes-7f3a", "{OWN}-state-7f3a", "{OWN}-decision-7f3a", "{OWN}-objective-7f3a",
                                          "{OWN}-log-7f3a", "{OWN}-notesblocked-7f3a", "{OWN}-pending-7f3a", "{OWN}-title-7f3a",
-                                         "{OWN}-group-7f3a", "{OWN}-quiet-7f3a", '"elsewhere": 1'],
+                                         "{OWN}-group-7f3a", "{OWN}-quiet-7f3a", '"elsewhere": 1', *DECIDED],
     "objectives of all": ["{OWN}-objective-7f3a"],
-    "decisions 01-Projects/{Own}/{Own}.md": ["{OWN}-decision-7f3a"],
+    "decisions 01-Projects/{Own}/{Own}.md": ["{OWN}-decision-7f3a", *DECIDED],
     "roadmap 01-Projects/{Own}/{Own}.md": ["{OWN}-roadmap-7f3a"],
     "roadmap Templates/Recipe.md": ['200 {"roadmap": null}'],
     "project Templates/Recipe.md": ["REFERENCE-recipe-7f3a", '"activity": {"items": [], "total": 0'],
     "search 7f3a None": ["{OWN}-title-7f3a", "{OWN}-log-7f3a", "{OWN}-memory-7f3a", "REFERENCE-shared-7f3a"],
-    "memories": ["{OWN}-memory-7f3a", "{OWN}-gone-7f3a", "REFERENCE-shared-7f3a"],
+    "memories": ["{OWN}-memory-7f3a", "{OWN}-gone-7f3a", "REFERENCE-shared-7f3a", *DECIDED],
     "memory tidy names": ["{OWN}-twin-7f3a", "{OWN}-other-7f3a"],
     "memory keep none": ['"same": [["', '"kept": 0'],
 }
@@ -1239,18 +1258,20 @@ def test_a_route_without_its_filter_is_caught(world, monkeypatch, part):
     assert page_leaks(world, "tundra") != []
 
 
+def test_the_id_of_a_hidden_decision_is_caught(world, monkeypatch):
+    """It is a hash, which holds no marker."""
+    real, hidden = home.new_since, _ids("personal")[0]
+    monkeypatch.setattr(home, "new_since", lambda *args: {**real(*args), "others": [hidden]})
+    sweep_page(world, "tundra", until_leak=True)
+    assert {leak.rpartition(": ")[2] for leak in page_leaks(world, "tundra")} == {hidden}
+
+
 def test_a_work_account_counts_and_lists_only_its_own_new_items(world):
     """D17 in the canary world: each account's memory saved now and a
     decision dated today in each project note. The work account's count and
     list are its own items and the shared `Memory/writing.md` it reads;
     the personal page lists the personal ones."""
     plant_threads(world, "acme")
-    today = dt.datetime.now().astimezone().date().isoformat()
-    for name in ("Personal", "Tundra", "Acme"):
-        note, owner = world.vault / f"01-Projects/{name}/{name}.md", name.upper()
-        note.write_text(note.read_text(encoding="utf-8").replace(
-            f"## Decisions\n- {owner}-decision-7f3a", f"## Decisions\n- {today}: {owner}-dated-7f3a.\n- {owner}-decision-7f3a"),
-            encoding="utf-8")
     for account in ("personal", "acme"):
         server, ask = page_server(world, account)
         try:
@@ -1259,8 +1280,10 @@ def test_a_work_account_counts_and_lists_only_its_own_new_items(world):
         finally:
             server.finish()
     answers = {surface: json.loads(text.split(" ", 1)[1]) for surface, text in _answers(world).items()}
-    titles = {account: sorted(item["title"] for item in answers[f"page memories {account}"]["new"]["items"])
-              for account in ("personal", "acme")}
+    new = {account: answers[f"page memories {account}"]["new"]["items"] for account in ("personal", "acme")}
+    titles = {account: sorted(item["title"] for item in items) for account, items in new.items()}
+    ids = {account: {item["id"] for item in items if item["kind"] == "decision"} for account, items in new.items()}
+    assert ids == {"personal": {_ids(name)[0] for name in SESSIONS}, "acme": {_ids("acme")[0]}}
     assert {"PERSONAL-memory-7f3a", "PERSONAL-dated-7f3a."} <= set(titles["personal"])
     assert titles["acme"] == ["ACME-dated-7f3a.", "ACME-memory-7f3a", "ACME-side-memory-7f3a", "writing"]
     assert answers["page home acme"]["rail"]["counts"]["new"] == answers["page memories acme"]["new"]["total"] == 4

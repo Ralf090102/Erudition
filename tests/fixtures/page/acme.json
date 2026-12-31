@@ -2297,14 +2297,18 @@
    "decisions": {
     "items": [
      {
+      "id": "a1f8e7c96b127384",
       "date": "2026-03-09",
+      "aside": null,
       "decision": "prices in one table.",
       "why": null,
       "beat": null,
       "line": "2026-03-09: prices in one table."
      },
      {
+      "id": "40d2d8d1f73ee4fd",
       "date": "2026-03-01",
+      "aside": null,
       "decision": "one form for all orders, simpler than two.",
       "why": null,
       "beat": null,
@@ -2312,7 +2316,7 @@
      }
     ],
     "total": 2,
-    "stamp": "1e4942cd1d12"
+    "stamp": "6026033a8e45"
    },
    "waiting": {
     "items": [
@@ -2654,14 +2658,18 @@
    "decisions": {
     "items": [
      {
+      "id": "a1f8e7c96b127384",
       "date": "2026-03-09",
+      "aside": null,
       "decision": "prices in one table.",
       "why": null,
       "beat": null,
       "line": "2026-03-09: prices in one table."
      },
      {
+      "id": "40d2d8d1f73ee4fd",
       "date": "2026-03-01",
+      "aside": null,
       "decision": "one form for all orders, simpler than two.",
       "why": null,
       "beat": null,
@@ -2669,7 +2677,7 @@
      }
     ],
     "total": 2,
-    "stamp": "1e4942cd1d12"
+    "stamp": "6026033a8e45"
    },
    "waiting": {
     "items": [
@@ -2922,14 +2930,18 @@
   "answer": {
    "items": [
     {
+     "id": "a1f8e7c96b127384",
      "date": "2026-03-09",
+     "aside": null,
      "decision": "prices in one table.",
      "why": null,
      "beat": null,
      "line": "2026-03-09: prices in one table."
     },
     {
+     "id": "40d2d8d1f73ee4fd",
      "date": "2026-03-01",
+     "aside": null,
      "decision": "one form for all orders, simpler than two.",
      "why": null,
      "beat": null,
@@ -3282,7 +3294,10 @@
       "path": "01-Projects/Bakery/Bakery.md",
       "project": "Bakery",
       "at": "2026-03-09",
-      "id": null
+      "id": "a1f8e7c96b127384",
+      "aside": null,
+      "why": null,
+      "beat": null
      }
     ],
     "total": 2,
@@ -3357,7 +3372,10 @@
       "path": "01-Projects/Bakery/Bakery.md",
       "project": "Bakery",
       "at": "2026-03-09",
-      "id": null
+      "id": "a1f8e7c96b127384",
+      "aside": null,
+      "why": null,
+      "beat": null
      }
     ],
     "total": 1,

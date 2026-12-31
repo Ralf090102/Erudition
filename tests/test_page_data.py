@@ -9,10 +9,10 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import datetime as dt
+import hashlib
 import http.client
 import json
 import os
-import re
 import sys
 import threading
 import time
@@ -25,11 +25,14 @@ import pytest
 
 import pace
 import page_world
+import shape_files
 import ui_world
-from erudition import access, changes, home, projectnote, sessions, threadpage, ui
+from erudition import access, changes, home, project, projectnote, sessions, threadpage, ui
 from erudition.access import personal_config_dir
+from test_decisionline import WRITTEN
 
 T = TypeVar("T")
+BAKERY, GARDEN = "01-Projects/Bakery/Bakery.md", "01-Projects/Garden/Garden.md"
 
 
 @pytest.fixture
@@ -946,8 +949,59 @@ def test_without_a_mark_what_came_in_the_last_seven_days_is_new(vault):
             memory("Backdated", ui_world.NOW, created="2026-02-01")]
     count, items = new_of(vault, home.Live(memories=mems))
     assert [(item["kind"], item["title"]) for item in items] == [("decision", "prices in one table."), ("memory", "Fresh")]
-    assert count == 2 and items[0] == {"kind": "decision", "title": "prices in one table.", "path": "01-Projects/Bakery/Bakery.md",
-                                       "project": "Bakery", "at": "2026-03-09", "id": None}
+    assert count == 2 and items[0] == {"kind": "decision", "title": "prices in one table.", "path": BAKERY, "project": "Bakery", "at": "2026-03-09",
+                                       "id": id_of(BAKERY, "2026-03-09: prices in one table."), "aside": None, "why": None, "beat": None}
+
+
+def id_of(rel: str, line: str) -> str:
+    return hashlib.sha256(f"{rel}\n{line}".encode()).hexdigest()[:16]
+
+
+def decides(vault, lines: list[str], rel: str = GARDEN) -> None:
+    ui_world.write(vault, rel, "---\ntype: project\n---\n\n## Decisions\n" + "".join(f"- {line}\n" for line in lines))
+
+
+@pytest.mark.parametrize("rel", [GARDEN, "01-Projects/Garden/Garden Decisions.md"])
+def test_what_is_new_and_the_projects_page_say_the_same_of_each_decision(vault, rel):
+    """Of every form that a line can have, in the note and in one its
+    decisions spilled to. A line without a day is on the page alone."""
+    decides(vault, [])
+    decides(vault, [line for line, _ in WRITTEN.values()], rel)
+    new = [item for item in new_of(vault, home.Live(marked=ui_world.NOW - dt.timedelta(days=30)))[1] if item["project"] == "Garden"]
+    shown = project.decisions(ui_world.config(), GARDEN, None)["items"]
+    assert {item["id"]: (item["at"], item["aside"], item["title"], item["why"], item["beat"]) for item in new} == {
+        item["id"]: (item["date"], item["aside"], item["decision"], item["why"], item["beat"]) for item in shown if item["date"]}
+    assert sorted(item["line"] for item in shown) == sorted(line for line, _ in WRITTEN.values())
+    assert {item["id"] for item in shown} == {id_of(rel, line) for line, _ in WRITTEN.values()}
+    assert {(item["path"], item.get("side", False)) for item in new} == {(rel, rel != GARDEN)}
+
+
+@pytest.mark.parametrize("count", [0, 12, 13, 51, 200, 250])
+def test_two_hundred_new_ones_are_listed_and_all_are_counted(vault, count):
+    (vault / BAKERY).unlink()
+    decides(vault, [f"2026-03-0{4 + n % 5}: Number {n} of them. Why: it is shorter." for n in range(count)])
+    new = home.new_since(ui_world.config(), ui_world.NOW, None, home.Live())
+    assert (len(new["items"]), new["total"]) == (min(count, 200), count)
+    days = [item["at"] for item in new["items"]]
+    assert days == sorted(days, reverse=True) and len({item["id"] for item in new["items"]}) == len(days)
+
+
+@pytest.mark.parametrize("words, fewest, most", [(20, 200, 200), (120, 75, 100)])
+def test_what_is_new_stays_under_100_kb_however_long_the_lines_are(vault, words, fewest, most):
+    """Then fewer are named, the newest, and the others are counted."""
+    lines = [f"2026-03-0{4 + n % 5}: Number {n}. Why: {'naïve ' * words}. Beat: {'other ' * (words // 4)}." for n in range(250)]
+    decides(vault, lines)
+    new = home.new_since(ui_world.config(), ui_world.NOW, None, home.Live())
+    whole = home.new_since(ui_world.config(), ui_world.NOW, None, home.Live(marked=ui_world.NOW - dt.timedelta(days=2, hours=9)))
+    assert new["total"] == 251 and whole["total"] == 51 == len(whole["items"])
+    assert fewest <= len(new["items"]) <= most and new["items"][:51] == whole["items"]
+    assert len(json.dumps(new, ensure_ascii=False).encode()) < 100_000
+
+
+def test_one_new_decision_is_listed_whatever_its_length(vault):
+    decides(vault, ["2026-03-10: " + "long " * 30_000])
+    new = home.new_since(ui_world.config(), ui_world.NOW, None, home.Live())
+    assert [item["at"] for item in new["items"]] == ["2026-03-10"] and new["total"] == 2
 
 
 def test_a_decision_dated_today_and_one_in_a_spill_note_count_after_the_mark(vault):
@@ -1162,12 +1216,11 @@ def test_a_broken_manifest_fails_panels_and_projects_not_the_page(vault, page, c
     assert answer["problems"] == [{"part": "project", "message": home.where_the_error_is("acme")}]
 
 
-SHAPES = Path(__file__).parents[1] / "specs/v17/evidence/page-data.md"
-EXAMPLE = re.compile(r"(<!-- example: (?P<name>[a-z ,']+) -->\n```json\n)(?P<body>(?:(?!```).)*?)(\n?```)", re.DOTALL)
+SHAPES = ["v17/evidence/page-data.md", "v25/evidence/memories-reader.md"]
 
 
 def examples() -> dict[str, object]:
-    """Each example of the shapes file, cut from the page fixtures."""
+    """Each example of the shapes files, cut from the page fixtures."""
     visits = {viewer: json.loads((Path(__file__).parent / f"fixtures/page/{viewer}.json").read_text(encoding="utf-8"))
               for viewer in ("personal", "acme")}
 
@@ -1196,12 +1249,7 @@ def examples() -> dict[str, object]:
 @pytest.mark.texts
 def test_each_example_in_the_shapes_file_comes_from_the_fixtures():
     """`PAGE_FIXTURES=write` writes them in, after the fixtures."""
-    text = SHAPES.read_text(encoding="utf-8")
-    made = {name: json.dumps(value, indent=1, ensure_ascii=False) for name, value in examples().items()}
-    if os.environ.get("PAGE_FIXTURES") == "write":
-        SHAPES.write_text(EXAMPLE.sub(lambda m: m[1] + made[m["name"]] + "\n```", text), encoding="utf-8", newline="\n")
-        return
-    assert {m["name"]: m["body"].removesuffix("\n") for m in EXAMPLE.finditer(text)} == made
+    shape_files.hold(SHAPES, examples())
 
 
 def test_a_project_folders_memories_carry_the_project_its_sessions_work_on(vault, page):
