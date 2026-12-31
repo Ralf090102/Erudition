@@ -48,6 +48,9 @@ packages = ["erudition", "erudition.launcher"]
 erudition = ["ui_static/*", "ui_static/**/*"]
 "erudition.launcher" = ["posix.sh", "t64.exe", "LICENSE-t64.txt"]
 
+[tool.setuptools.exclude-package-data]
+erudition = ["ui_static/CLAUDE.md"]
+
 [tool.setuptools.dynamic]
 version = { attr = "erudition.__version__" }
 
@@ -56,7 +59,7 @@ testpaths = ["tests"]
 pythonpath = ["tests"]
 addopts = "-m 'not smoke and not wheels and not speed'"
 markers = [
-    "texts: reads one of the repo's own texts (specs/**/*.md, *.md at the root); a change to texts alone runs these; pytest -m texts",
+    "texts: reads one of the repo's own texts (specs/**/*.md, *.md at the root, a folder's CLAUDE.md); a change to texts alone runs these; pytest -m texts",
     "stress: real processes and real git, ~10 s (tests/test_stress.py); runs by default",
     "speed: held to a time, one at a time (.github/workflows/speed.yml); pytest -m speed -n 0",
     "own_clock(reason): held to a time that Erudition promises, or about the length of a pause itself: gets none (tests/stalls.py)",
