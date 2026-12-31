@@ -244,3 +244,12 @@ Each cure has a check that was red without it; 11 breaks more, all red once.
   The words are gone 1.3 to 1.4 s after the access changed: the page asks once a second, and the check allows 2 s, as `account_loses` does. Whoever goes to another view leaves no title there either: `leaveSearch` in `app.js` empties the status.
 
 Runs: Memories' checks 58 ok, in two halves; those of the thread and the shell that share the code 51 ok; the 40 saved walks that touch Memories hold; a random walk there of seven minutes with the changed judge, `new failures: 0`; `test_ui_static`, `test_walk_map` and `test_code_rules` 197 passed, `-m texts` 11 passed, ruff finds nothing. The other views' page checks weren't run again.
+
+## After the second critic
+
+`FAIL` on one path of prd 6, cured by the coordinator with a check that is red without it; no third round.
+
+- **An edit that was left and is shown again** (Edit in what the view chose, type, go to Log and back by a link, then "Mark all seen") lost its form to the newest memory, since only a focus in the form made it the person's choice. Now the drawing decides: the row that is shown and has an unfinished text is the person's choice, whoever chose it. It replaces the listener for the focus. The one exception is a row that stands in for a memory that went with an unfinished text itself: that one is chosen again once it is back. `an_edit_that_was_left` holds the button and "what was chosen before is back"; with the old rule: `('Later', '…/#/memories')`.
+- **No check saw a row that the keys choose half in sight.** `keys_choose_is_in_sight` goes down 24 rows and up again. Without the scrolling, and with one only for rows that are wholly out of sight: `('ArrowDown', 'Step 3 is done by hand.', 894.6, 953.7)` in a window of 900 px.
+
+Runs: 113 page checks with a word of this view, none failed.

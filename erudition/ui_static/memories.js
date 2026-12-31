@@ -503,7 +503,10 @@ function untell(shown = null) {
 /* The chosen row, or null when the address names what isn't there. What went
    while it was chosen gives its place to the row that came after it, else to
    the one before, and takes it back when it is there again and nobody chose
-   another. The focus goes with it (app.js), and it is told. */
+   another. The focus goes with it (app.js), and it is told. One with a text
+   that is being changed counts as a person's choice, whoever chose it, so
+   nothing takes the text away; but not where it stands in for one that went
+   with such a text itself. */
 function chosenOf(rows) {
   const by = new Map(rows.map(row => [row.key, row])), was = C.row, had = C.name;
   if (!C.own && !C.isAnew && by.has(C.instead?.row)) Object.assign(C, C.instead, {instead: null});
@@ -516,6 +519,10 @@ function chosenOf(rows) {
   C.order = rows.map(({key}) => key);
   if (!row) return null;
   C.row = row.key;
+  if (!C.own && row.memory && editOf(row.memory) && !edits.has(`memory ${C.instead?.name}`)) {
+    Object.assign(C, {own: true, instead: null});
+    writeSoon();
+  }
   if (!was || was === row.key) return row;
   const at = document.activeElement;
   S.focus = at?.closest(".list") ? row.key : at?.closest(".reader") ? "reader" : null;
@@ -534,14 +541,6 @@ function besides(was, by) {
 function firstOf(rows) {
   const fitting = rows.filter(({fits}) => fits), from = fitting.length ? fitting : rows;
   return from.find(({group}) => group === NEW) ?? from.filter(({memory}) => memory).sort((a, b) => b.memory.modified.localeCompare(a.memory.modified))[0] ?? from[0];
-}
-/* Whoever is in a text in the reader, from the press on Edit on, has chosen
-   what it shows, also when the view did: neither what was there before nor the
-   button takes it away then. The text of what is gone (`orphans`) isn't of it. */
-function takes() {
-  if (!C.wide || C.own) return;
-  Object.assign(C, {own: true, instead: null});
-  writeSoon();
 }
 /* What a person chooses. `focus` is the control that keeps it. The row comes
    into sight whole, but for one that is pressed: the page stays under it. */
@@ -649,7 +648,7 @@ function reader(row, rows) {
     : row.memory ? ofMemoryRow(row) : row.item ? ofDecision(row) : row.name === "tidy" ? ofTidy(row) : ofTrash(row);
   const next = row ? btn("Next", goOn, "next") : null;
   if (next && !nextOf(rows)) next.setAttribute("aria-disabled", "true");
-  return h("section", {class: "reader beside", "data-stays": "always", "data-k": "reader", tabindex: 0, "aria-labelledby": "chosen", onfocusin: ({target}) => { if (target.closest("form") && !target.closest(".gone")) takes(); }}, orphans("gone"), head, inside, h("div", {class: "acts"}, acts, next));
+  return h("section", {class: "reader beside", "data-stays": "always", "data-k": "reader", tabindex: 0, "aria-labelledby": "chosen"}, orphans("gone"), head, inside, h("div", {class: "acts"}, acts, next));
 }
 /* Whether the server left something out that an address can name. */
 const isUnsureOf = name => name.startsWith("decision-") ? isUnread() : name === "tidy" ? !!T.error : !!M.doc.left_out;
