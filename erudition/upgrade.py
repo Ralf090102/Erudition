@@ -109,9 +109,11 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 if TYPE_CHECKING:
+    from erudition import access
+    from erudition.installsteps import Steps
     from erudition.pins import Pin, Wheel
     from erudition.versions import Check, Failed, OnThePath, State, Versions
 
@@ -822,7 +824,7 @@ def _report_background_run(paths: ToolPaths, vault: Path | None) -> None:
         status, _, text = rest.partition(" ")
         print(f"{'✅' if status == 'ok' else '❌'} upgrade: background run at {stamp}: {text}")
         if status == "ok":
-            for account in _accounts(vault):
+            for account in accounts(vault):
                 print(f"↷ upgrade: to do: {_its_doctor_says('it', account)}")
     try:
         os.replace(paths.log, paths.seen)
@@ -859,14 +861,15 @@ def _leftover_held(paths: ToolPaths, host: Host, windows: bool) -> bool | None:
     return windows and host.in_use(paths.prev)
 
 
-def _scoped_accounts(vault: Path | None) -> list[str]:
-    """The non-personal accounts whose config folder exists on this host."""
+def _scoped_accounts(vault: Path | None, table: access.AccessTable | access.LockProblem | None = None) -> list[str]:
+    """The non-personal accounts whose config folder exists on this host, by
+    the vault's lock: the `table`, for one who has read it."""
     if vault is None:
         return []
     from erudition import access
     from erudition.manifest import host_key
 
-    table = access.load_lock(vault)
+    table = table or access.load_lock(vault)
     if not isinstance(table, access.AccessTable):
         return []
     host = host_key()
@@ -874,9 +877,9 @@ def _scoped_accounts(vault: Path | None) -> list[str]:
     return [a for a, folder in folders.items() if a != access.PERSONAL and folder is not None and folder.is_dir()]
 
 
-def _accounts(vault: Path | None) -> list[str | None]:
+def accounts(vault: Path | None, table: access.AccessTable | access.LockProblem | None = None) -> list[str | None]:
     """The accounts on this host as `--scope` names them: None for the personal one."""
-    return [None, *_scoped_accounts(vault)]
+    return [None, *_scoped_accounts(vault, table)]
 
 
 def _for(command: str, account: str | None) -> str:
@@ -887,29 +890,39 @@ def _its_doctor_says(version: str, account: str | None) -> str:
     return f"{_for('doctor', account)}, which says whether {version} needs erudition bootstrap there"
 
 
-def left_to_do(version: str, vault: Path | None) -> list[str]:
+class Left(NamedTuple):
+    """Something left to do in an `account`, None for the personal one: the
+    `command` to run there, and the `line` that says why, with that in it."""
+
+    account: str | None
+    line: str
+    command: str
+
+
+def left_to_do(version: str, vault: Path | None, those: Sequence[str | None] | None = None) -> list[Left]:
     """What the person has to do in each account now that this version is in
     use, by what its own doctor found when it was checked: `erudition
     bootstrap` where a check names it, and what else fails there. Without such
     a result, to ask that doctor. What it says of the version is left out: the
-    upgrade says that itself."""
+    upgrade says that itself. `those`: the accounts, for one who has them."""
     from erudition import access, doctor
     from erudition.manifest import host_key
 
     left = []
-    for account in _accounts(vault):
+    for account in accounts(vault) if those is None else those:
+        ask, mend = _for("doctor", account), _for("bootstrap", account)
         found = doctor.read_cached(vault, host_key(), account or access.PERSONAL) if vault is not None else "missing"
         if not isinstance(found, dict) or found.get("erudition") != version:
-            left.append(_its_doctor_says(version, account))
+            left.append(Left(account, _its_doctor_says(version, account), ask))
             continue
         broken = [check for check in found["checks"] if check["status"] in ("warn", "fail") and check["id"] != "version"]
         asks = [check for check in broken if doctor.BOOTSTRAP in f"{check.get('detail')} {check.get('fix')}"]
         fails = [check for check in broken if check["status"] == "fail" and check not in asks]
         names, others = (", ".join(dict.fromkeys(doctor.CHECK_IDS[check["id"]] for check in checks)) for checks in (asks, fails))
         if names:
-            left.append(f"{_for('bootstrap', account)}, since {version}'s doctor asks for it ({names})")
+            left.append(Left(account, f"{mend}, since {version}'s doctor asks for it ({names})", mend))
         if others:
-            left.append(f"see {_for('doctor', account)}, which fails {others}")
+            left.append(Left(account, f"see {ask}, which fails {others}", ask))
     return left
 
 
@@ -1099,10 +1112,11 @@ class _Beside:
     runs until the first move, and is there still for a while after it.
     `suspect`: the version in use while it isn't trusted (`look_for_damage`).
     `finished`: the version that an earlier run, which was cut short, had put
-    in use without its last lines."""
+    in use without its last lines. `steps`: the record of what this run does."""
 
     args: argparse.Namespace
     host: Host
+    steps: Steps
     versions: Versions
     vault: Path | None
     pin: Pin
@@ -1158,13 +1172,16 @@ class _Beside:
             left = self.suspect if self.suspect not in ("", target) else known.previous if known else None
             begun = State("installing", was, target, held=known.held if known else None, previous=left if left != was else None)
             if missing is not None:
+                self.steps.begin(versions, begun, is_here=versions.is_whole(target), is_published=missing.check != "published")
                 return self.failed(begun, missing, before)
             if was != seen:
                 raise Refusal(f"another run has put {was} in use meanwhile; run it again")
-            if not versions.tell(begun):
+            is_here = self.is_here(target)
+            self.steps.begin(versions, begun, is_here)
+            if not self.tell(begun):
                 return self.failed(begun, Failed("install", "what it does can't be written down"), before)
             versions.step("begun")
-            does = (f"checking {target}, which is here already, before it takes the place of {before}" if self.is_here(target) else
+            does = (f"checking {target}, which is here already, before it takes the place of {before}" if is_here else
                     f"installing {target} {'in a folder of its own, ' if first else ''}beside {before}")
             print(f"↷ upgrade: {does}{', downgrading' if older(target, was) else ''}", flush=True)
             try:
@@ -1200,7 +1217,8 @@ class _Beside:
             was, state = self.in_use(), versions.state_before()
             to = self.version_before(state)
             begun = State("installing", was, to, previous=was, held=state.held if state else None)
-            if not versions.tell(begun):
+            self.steps.begin(versions, begun)
+            if not self.tell(begun):
                 return self.failed(begun, Failed("install", "what it does can't be written down"), was)
             versions.step("begun")
             print(f"↷ upgrade: going back from {was} to {to}", flush=True)
@@ -1488,10 +1506,16 @@ class _Beside:
         versions.step("launcher")
         _page_server_anew(versions, self.host, self.vault, command(versions.folder(begun.to)))
         versions.step("page started")
-        told = versions.tell(begun.done(self.before(begun)))
+        told = self.tell(begun.done(self.before(begun)))
         versions.step("told")
         if told:
             versions.prune(_pinned(self.vault))
+
+    def tell(self, state: State) -> bool:
+        """Write down how this run stands. A page shows the record of its steps
+        only beside a state that the record names, so that is written first."""
+        self.steps.tells(state)
+        return self.versions.tell(state)
 
     def before(self, begun: State) -> str | None:
         """The version to go back to once this run is done: the one it found,
@@ -1514,7 +1538,7 @@ class _Beside:
             versions.problems.append(f"{versions.home / 'current'} still names {begun.to} ({exc}); the next upgrade tries again")
 
     def failed(self, begun: State, why: Failed, in_use: str) -> int:
-        self.versions.tell(begun.failed(why.check))
+        self.tell(begun.failed(why.check))
         print(f"❌ upgrade: {self.not_done(begun, why, in_use)}")
         self.say_problems()
         return 1
@@ -1568,7 +1592,7 @@ class _Beside:
             print(f"⚠️ upgrade: the erudition on the PATH ({found}) runs {said or 'another program'} and not {current}; "
                   "with uv on the PATH, erudition upgrade puts the launcher there")
         if installed:
-            left = [f"to do: {one}" for one in left_to_do(installed, self.vault)]
+            left = [f"to do: {one.line}" for one in left_to_do(installed, self.vault)]
             for line in left or [f"nothing to do for any account: {installed} needs no erudition bootstrap"]:
                 print(f"↷ upgrade: {line}")
         if there == "bridge" and current:
@@ -1576,6 +1600,7 @@ class _Beside:
                   "the first upgrade after that session has ended puts the launcher in its place")
         if self.paths is not None and there == "launcher" and os.path.lexists(self.paths.folder):
             print(f"↷ upgrade: {_what_uv_holds(self.paths, self.host)}")
+        self.versions.step("ended")
         return 0
 
 
@@ -1677,7 +1702,7 @@ def _page_server_anew(versions: Versions, host: Host, vault: Path | None, progra
     versions.forget_page()
 
 
-def _upgrade(args: argparse.Namespace, host: Host) -> int:
+def _upgrade(args: argparse.Namespace, host: Host, steps: Steps) -> int:
     import erudition
     from erudition import access, cli, doctor, versions
     from erudition.dailynote import WORKDIR, read_json
@@ -1690,7 +1715,7 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
     pin = _pin(vault, strict=args.to is None and not args.back)
     target = "" if args.back else _target(args.to, pin)
     if (home := versions.home_of(host.prefix)) is not None:
-        beside = _Beside(args, host, versions.Versions(home, host.step), vault, pin, uvs_paths(host))
+        beside = _Beside(args, host, steps, versions.Versions(home, steps.step), vault, pin, uvs_paths(host))
         beside.look_for_damage()
         return beside.back() if args.back else beside.run(target)
     uv = _uv(host)
@@ -1700,7 +1725,7 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
     current = _recover_interrupted(paths, windows, args.check)
     is_the_tool = access.same_folder(host.prefix, paths.folder)
     source, tool = _source(current) if is_the_tool else None, _tool_in(current)
-    beside = _Beside(args, host, versions.Versions(Path(os.path.realpath(versions.home_folder())), host.step), vault, pin, paths, tool)
+    beside = _Beside(args, host, steps, versions.Versions(Path(os.path.realpath(versions.home_folder())), steps.step), vault, pin, paths, tool)
     beside.look_for_damage()
     through_uvx = not is_the_tool and _runs_through_uvx(uv, host)
     if (through_uvx or source is not None) and beside.has_moved():
@@ -1806,6 +1831,10 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
 
 
 def run(argv: list[str], host: Host | None = None) -> int:
+    from erudition.installsteps import Steps
+
+    host = host or Host()
+    steps = Steps(host.step)
     parser = argparse.ArgumentParser(prog="erudition upgrade", description="Install the erudition version the vault pins.")
     parser.add_argument("--check", action="store_true", help="print what would happen, and install nothing")
     parser.add_argument("--to", help="install this version (x.y.z) instead of the pin")
@@ -1818,7 +1847,7 @@ def run(argv: list[str], host: Host | None = None) -> int:
     if args.older and args.to is None:
         parser.error("--older needs --to")
     try:
-        return _upgrade(args, host or Host())
+        return _upgrade(args, host, steps)
     except Refusal as exc:
         print(f"❌ upgrade: {exc}")
         return 1

@@ -358,7 +358,8 @@ def log_of(site: Site, rel: str) -> str:
 
 
 def waiting_in(site: Site, rel: str) -> str:
-    return (site.vault / rel).read_text(encoding="utf-8").partition("## Log (pending)")[2]
+    """The drafts under the heading, which stays when the last one is gone."""
+    return (site.vault / rel).read_text(encoding="utf-8").partition("## Log (pending)")[2].strip()
 
 
 def until(holds: Callable[[], bool], within: float = 12) -> None:

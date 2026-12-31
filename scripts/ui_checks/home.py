@@ -1142,7 +1142,7 @@ def check_a_stopped_server_gives_the_draft_back(site: Callable[..., Site]) -> No
     s = reviewing(site)
     draft(s, "Labelled").get_by_role("button", name="Approve").click()
     s.stop()
-    s.page.get_by_text("Not saved: Erudition has stopped.").wait_for(timeout=12_000)
+    s.page.get_by_text("Not saved: Erudition doesn't answer.").wait_for(timeout=12_000)
     assert s.page.locator("#gone").is_visible() and draft(s, "Labelled").count() == 1
     s.trouble[:] = [text for text in s.trouble if "ERR_CONNECTION_REFUSED" not in text]
 

@@ -5,6 +5,8 @@
         versions/.new-0.23.0-…   one that isn't finished, `.old-…` one on its way out
         current                  the version in use and a line break
         state.json               what the last upgrade came to (`State`)
+        steps.json               which steps it has done, for a page to show
+                                 (`erudition/installsteps.py`)
         page.json                the page's server that an upgrade has stopped and not
                                  started again yet; else it isn't there
         upgrade.lock             held by the upgrade that runs
@@ -466,6 +468,7 @@ class Versions:
             data = self._judged(wheel, holder)
             there = self._stays(version, data, tried)
             if there is True:
+                self.step("checked")
                 return
             try:
                 self._install(uv, wheel, data, holder, new)
@@ -624,7 +627,7 @@ class Versions:
                     self._rename(path, self.folder(version))
             else:
                 self._delete(path)
-        for file in filter(None, (self.home / "current", self.home / "state.json", place)):
+        for file in filter(None, (self.home / "current", self.home / "state.json", self.home / "steps.json", place)):
             for path in file.parent.glob(f".{file.name}-{'[0-9a-f]' * 8}.new"):
                 with contextlib.suppress(OSError):
                     path.unlink()

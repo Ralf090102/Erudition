@@ -5,9 +5,10 @@
 import {S, address, draw, drawSoon, here, holds, passFocus} from "./state.js";
 import {h, btn, muted, table, stateText, tag, failed, copyButton, doItThere} from "./dom.js";
 import {plural, moment, ago} from "./format.js";
-import {call, keep, kept} from "./server.js";
+import {VERSION, call, installAway} from "./server.js";
 import {homeDoc, homeFailed, notUpToDate, refresh} from "./rail.js";
 import {notify} from "./toasts.js";
+import {began, isPersonal, onRetry, showSteps} from "./installwindow.js";
 
 function machineTrouble(machine) {
   const count = Object.values(machine.accounts).reduce((sum, account) => sum + account.failed.length, 0);
@@ -16,9 +17,9 @@ function machineTrouble(machine) {
 }
 /* As `pins.older` has it: what isn't `1.2.3`, such as a build of one's own,
    is older than each that is. */
-const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
+const NUMBERS = /^(\d+)\.(\d+)\.(\d+)$/;
 function isOlder(version, than) {
-  const [a, b] = [VERSION.exec(version ?? ""), VERSION.exec(than ?? "")];
+  const [a, b] = [NUMBERS.exec(version ?? ""), NUMBERS.exec(than ?? "")];
   if (!a || !b) return !a && Boolean(b);
   for (const at of [1, 2, 3]) if (Number(a[at]) !== Number(b[at])) return Number(a[at]) < Number(b[at]);
   return false;
@@ -44,20 +45,38 @@ const yesTo = button => button.ask.split("?")[0];
 /* `place` tells Health's row from the item among what waits: both can stand
    on one page. On another machine's page nothing is installed: what waits to
    be is said there, and going back to the version before isn't offered. */
-export function updatePart(update, place) {
-  if (!update?.line) return null;
-  const {looked} = update, line = here(update.line), button = S.elsewhere ? null : update.button;
-  const key = `${button?.to} ${place}`;
-  return h("div", {class: "update"}, h("p", {class: "line", tabindex: -1, "data-k": `update ${place}`}, line),
+export function updatePart(said, place) {
+  if (!said?.line) return null;
+  const update = asItIs(said), {looked} = update, {button, asks, told} = offer(update, place);
+  return h("div", {class: "update"}, withSteps(h("p", {class: "line", tabindex: -1, "data-k": `update ${place}`}, here(update.line))),
     looked && place === "health" ? muted(looked.at ? `Last looked for new versions ${since(looked.at)}.` : "Couldn't look for new versions yet.") : null,
-    S.elsewhere && update.button && update.state !== "level" ? doItThere() : !button ? null : !isFor(U.asking, place, button) ? h("div", {class: "acts"}, btn(button.label, () => askFor(place), `install ${key}`))
-      : [h("p", {}, button.ask), h("div", {class: "acts", role: "group", "aria-label": button.ask, onkeydown: event => { if (event.key === "Escape") letBe(); }},
-        btn(yesTo(button), install, `install yes ${key}`), btn("Not now", letBe, `install no ${key}`))],
-    isFor(U.told, place, button) ? h("p", {class: "bad small", role: "status"}, U.told.text) : null);
+    S.elsewhere && update.button && update.state !== "level" ? doItThere() : button ? h("div", {class: "acts"}, button) : asks, told);
 }
-/* That an install runs, beside what waits: nobody has to do anything, and the
-   message at the foot of the page that said it goes. */
-export const installing = home => home?.update?.state === "installing" ? h("p", {class: "installing"}, here(home.update.line)) : null;
+/* While the server that an install took is away, the line says what the bar
+   says, which the last document can't know. */
+const asItIs = update => installAway() ? {...update, state: "installing", line: installAway(), button: null} : update;
+let saidAway = "";
+addEventListener("away-told", () => {
+  if (saidAway === installAway()) return;
+  saidAway = installAway();
+  drawSoon();
+});
+/* The `button` of a line at one `place`, or what it `asks` once it is pressed,
+   and why the last press came to nothing (`told`). Escape there closes the
+   question, and not the window that it stands in. */
+function offer(update, place) {
+  const button = S.elsewhere ? null : update.button, key = `${button?.to} ${place}`;
+  if (!button) return {key: null};
+  const isAsked = isFor(U.asking, place, button), told = isFor(U.told, place, button) ? U.told.text : null;
+  return {key: `${button.ask} ${isAsked} ${told}`, button: isAsked ? null : btn(button.label, () => askFor(place), `install ${key}`),
+    asks: isAsked ? [h("p", {}, button.ask), h("div", {class: "acts", role: "group", "aria-label": button.ask, onkeydown: event => { if (event.key === "Escape") letBe(event); }},
+      btn(yesTo(button), install, `install yes ${key}`), btn("Not now", letBe, `install no ${key}`))] : null,
+    told: told ? h("p", {class: "bad small", role: "status"}, told) : null};
+}
+onRetry(() => offer(homeDoc().update, "window"));
+const withSteps = line => h("div", {class: "with-steps"}, line, showSteps());
+/* That an install runs, beside what waits: nobody has to do anything. */
+export const installing = home => home?.update?.state === "installing" ? withSteps(h("p", {class: "installing"}, here(asItIs(home.update).line))) : null;
 function askFor(place) {
   const button = homeDoc()?.update?.button;
   if (!button || U.sending) return;
@@ -65,40 +84,30 @@ function askFor(place) {
   S.focus = `install no ${button.to} ${place}`;
   draw();
 }
-function letBe() {
+function letBe(event) {
+  event.stopPropagation();
   if (!U.asking || U.sending) return;
   S.focus = `install ${U.asking.to} ${U.asking.place}`;
   U.asking = null;
   draw();
 }
 /* The question stays open until the page has the answer's news, so that no
-   button for what is under way is shown in between. */
+   button for what is under way is shown in between. The install's window opens
+   beside the focus, unless the question stood in it. */
 async function install() {
   if (!U.asking || U.sending) return;
   U.sending = true;
   const {to, place, ask} = U.asking, said = await call("/api/upgrade", {to});
-  if (said.update?.state === "installing") keep("installing", said.update.to);
+  const isBegun = said.update?.state === "installing";
+  if (isBegun) began(said.update.to, isOlder(said.update.to, said.update.installed));
   if (!said.error) await refresh();
   Object.assign(U, {asking: null, sending: false, told: said.error ? {place, ask, text: `${said.error}.`, unanswered: !said.status} : null});
-  passFocus(said.error ? `install ${to} ${place}` : `update ${place}`, `${to} ${place}`);
-  if (said.update && place === "waiting") notify(said.update.line);
+  passFocus(said.error ? `install ${to} ${place}` : place === "window" ? "steps title" : `update ${place}`, `${to} ${place}`);
+  if (said.update && !isBegun && place !== "health") notify(said.update.line);
   draw();
 }
-/* What came of it is told once in each tab that saw it begin, by the page of
-   the version that is in use then: the one before it is about to reload. A
-   look that failed says nothing: what is held is from before the click. */
-const VERSION_HERE = () => document.querySelector("meta[name=version]")?.content;
-function outcome() {
-  const update = homeDoc()?.update, awaited = kept("installing");
-  if (!update?.line || homeFailed()) return;
-  if (U.told?.unanswered) U.told = null;
-  if (update.state === "installing") return keep("installing", update.to);
-  if (!awaited || update.installed === awaited && VERSION_HERE() !== awaited) return;
-  keep("installing", null);
-  if (update.installed === awaited) notify(`Erudition ${awaited} is in use now${S.elsewhere ? ` on ${S.elsewhere.host}` : ""}.`);
-}
-addEventListener("home-changed", outcome);
-holds({runs: () => !!kept("installing")});
+/* That no server was there is over once one answers. */
+addEventListener("home-changed", () => { if (U.told?.unanswered && homeDoc()?.update?.line && !homeFailed()) U.told = null; });
 
 /* This machine's version is the one in use now, whatever its last report
    said. */
@@ -122,7 +131,6 @@ function withCode(text, key) {
 }
 /* Only the personal account runs these: a work account is shown them as
    code, without Copy, so none is pasted into its own sessions. */
-const isPersonal = () => homeDoc()?.rail?.account ? homeDoc().rail.account.reads === null : false;
 const command = (text, key) => h("span", {class: "run"}, h("code", {class: "command"}, text), isPersonal() ? [" ", copyButton(text, `copy ${key}`)] : null);
 /* A fix may say a few words before its command ("install it: brew install git"): only the command is code. */
 function fixOf(fix, key) {
@@ -167,7 +175,7 @@ function report(panel, running) {
 }
 /* A server that has just started takes a while to read the vault: until then
    the page says the one thing that it knows itself. */
-const early = () => h("section", {id: "health", class: "health"}, h("p", {class: "summary"}, `This page runs Erudition ${VERSION_HERE()}.`), muted("Loading"));
+const early = () => h("section", {id: "health", class: "health"}, h("p", {class: "summary"}, `This page runs Erudition ${VERSION}.`), muted("Loading"));
 export function view(el) {
   const home = homeDoc();
   el.append(...[home?.health ? [notUpToDate(), report(home.health, home.doctor_running)]

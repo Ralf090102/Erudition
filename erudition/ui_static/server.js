@@ -1,7 +1,7 @@
 /* Asking the server. The login belongs to this tab: the link's token buys a
    key that only this tab's storage holds, with the thread it was made for.
    The key goes out only to a server that has just proved it knows its hash:
-   once ours has stopped, any program can take the address. A tab that closes
+   once ours is gone, any program can take the address. A tab that closes
    or reloads has no time to ask, so what it sends goes without the key. So does
    what one that nobody uses sends each second, whose answer holds the proof. */
 
@@ -12,7 +12,9 @@ const BEAT_MS = 5_000, QUIET_BEATS = 6, HELLO_MS = 10_000, CHANGE_MS = 12_000, S
 /* As long as `erudition upgrade` waits at most for the page's server to end
    and for the next one to start (upgrade.py), and a little more. */
 const INSTALL_MS = 90_000;
-const CHANGES = "/api/changes", PAGE = crypto.randomUUID(), VERSION = document.querySelector("meta[name=version]").content;
+const CHANGES = "/api/changes", PAGE = crypto.randomUUID();
+/* The version whose page this is. */
+export const VERSION = document.querySelector("meta[name=version]").content;
 
 export function kept(name) {
   try { return sessionStorage.getItem(name); } catch { return null; }
@@ -23,9 +25,10 @@ export function keep(name, value) {
   } catch { /* Blocked storage: it lasts until a reload. */ }
 }
 /* Out of the storage with the key, and with what is kept for its login: the
-   look, whose page it is, and what app.js keeps for the way back. */
+   look, whose page it is, the install's window, and what app.js keeps for the
+   way back. */
 export function dropKey() {
-  for (const name of ["key", "look", "elsewhere", "trip"]) keep(name, null);
+  for (const name of ["key", "look", "elsewhere", "trip", "window", "installing"]) keep(name, null);
 }
 export function recall() {
   S.key ??= kept("key");
@@ -60,34 +63,60 @@ const again = () => S.elsewhere ? `Go back to ${S.elsewhere.visitor} and open ${
   : S.thread ? "Ask the agent in this thread to open Erudition again." : "Run `erudition ui` again.";
 export const loggedOut = () => S.thread || isAway() ? `This tab isn't logged in. ${again()}` : "This tab isn't logged in. Run `erudition ui` again, or go back to the tab that is.";
 const OTHER = () => `Another program uses Erudition's address. ${again()}`;
-/* Whether another machine's server stopped or its page was closed to this one
-   can't be told: only the first comes back by itself. */
-const STOPPED = () => S.elsewhere ? `Erudition on ${S.elsewhere.host} doesn't answer. ${S.loadedAt ? `This page is from ${time(S.loadedAt)}. ` : ""}${again()}`
-  : !S.key ? `Erudition has stopped. ${again()}`
-  : `Erudition has stopped. This page ${S.loadedAt ? `is from ${time(S.loadedAt)} and ` : ""}comes back by itself.`;
-/* A tab that saw an install begin (health.js keeps the version) knows why its
-   server is away, for as long as an install takes that away. A server that is
-   away for longer has stopped, whatever began. */
-let answered = performance.now();
-const isInstalling = () => !!S.key && !!kept("installing") && performance.now() - answered < INSTALL_MS;
-const INSTALLING = () => `Installing ${kept("installing")}${S.elsewhere ? ` on ${S.elsewhere.host}` : ""}. This page comes back by itself.`;
-const RELOADS = {version: "Erudition was updated. This page reloads once your text is saved.",
-  rights: "This account's access may have changed. This page reloads once your text is saved."};
+const UNANSWERED = "Erudition doesn't answer";
+const BACK = "This page comes back by itself.", SAVED = "This page reloads once your text is saved.";
+/* A tab that saw an install begin (installwindow.js keeps the version) knows
+   why its server is away, for as long as an install takes that away: counted
+   from the last answer. Once the new version's server has answered (`running`)
+   the install is no reason any more, however long a typed text holds this page. */
+let answered = performance.now(), running = VERSION;
+const seenInstall = () => S.key && kept("installing") !== running ? kept("installing") : null;
+const installLeft = () => seenInstall() ? answered + INSTALL_MS - performance.now() : 0;
+/* What the page says while nobody answers, here alone: the bar has all of it,
+   the lines on Home and in Health what is about an install (`installAway`),
+   and that one's window what its title doesn't say (`awayLine`). A tab that
+   saw no install says only what it sees. Of another machine it can't be told
+   whether its server stopped or its page was closed to this one, and only the
+   first comes back by itself. */
+function away(isBelowTitle = false) {
+  const to = seenInstall(), from = S.loadedAt ? `is from ${time(S.loadedAt)}` : "";
+  if (installLeft() > 0) return `${isBelowTitle ? "" : `Installing ${to}. `}${BACK}`;
+  if (to) return `Erudition hasn't come back since the install${isBelowTitle ? "" : ` of ${to}`} began. ${again()}`;
+  if (S.elsewhere) return `Erudition on ${S.elsewhere.host} doesn't answer. ${from && `This page ${from}. `}${again()}`;
+  return `${UNANSWERED}. ${S.key ? `This page ${from && `${from} and `}comes back by itself.` : again()}`;
+}
+export const installAway = () => S.gone && seenInstall() ? away() : "";
+export const awayLine = () => installAway() ? away(true) : !S.gone && reloads() ? SAVED : "";
+const RELOADS = {version: `Erudition was updated. ${SAVED}`, rights: `This account's access may have changed. ${SAVED}`};
 /* The bar at the top. The same words aren't put there twice: a screen reader
-   would say them again at each try. */
-function tell(text) {
+   would say them again at each try. Those of an install stand in its window
+   while that is open (installwindow.js). */
+let gone = null, isInWindow = () => false;
+export const onAway = inWindow => { isInWindow = inWindow; };
+export function tellAway() {
+  const text = !S.gone ? reloads() : gone.isCalm && isInWindow() ? "" : gone.why;
   if ($("gone").textContent !== text) $("gone").textContent = text;
   if ($("gone").hidden !== !text) $("gone").hidden = !text;
+  dispatchEvent(new Event("away-told"));
 }
 function setGone(why, isCalm = !why) {
   const isBack = S.gone && !why;
   S.gone = !!why;
   if (isBack) dispatchEvent(new Event("serverback"));
+  gone = {why, isCalm};
   $("gone").classList.toggle("calm", isCalm);
-  tell(why || reloads());
+  tellAway();
 }
 const reloads = () => old && !isOnlyForGone() ? RELOADS[old] : "";
-const setAway = () => isInstalling() ? setGone(INSTALLING(), true) : setGone(STOPPED());
+/* The words turn at the moment when the install has had its time, and not
+   when the server is asked for next. */
+let turning = 0;
+function setAway() {
+  const left = installLeft();
+  clearTimeout(turning);
+  if (left > 0) turning = setTimeout(() => { if (S.gone && gone.isCalm) setAway(); }, left);
+  setGone(away(), left > 0);
+}
 export function sayOnly(text) {
   S.out = true;
   const line = document.createElement("p");
@@ -101,8 +130,8 @@ export function startOver() {
   S.out = true;
   S.entry = null;
   edits.clear();
-  for (const id of ["away", "app", "peek", "toasts", "said", "gone"]) $(id).replaceChildren();
-  $("away").hidden = $("bar").hidden = $("gone").hidden = $("peek").hidden = $("peek-scrim").hidden = true;
+  for (const id of ["away", "app", "peek", "toasts", "said", "gone", "steps"]) $(id).replaceChildren();
+  $("away").hidden = $("bar").hidden = $("gone").hidden = $("peek").hidden = $("peek-scrim").hidden = $("steps").hidden = true;
   $("q").value = $("capture-text").value = "";
   document.title = "Erudition";
   location.reload();
@@ -173,6 +202,7 @@ async function hello() {
   farewell = `${id} ${leaving}`;
   standing = {word: `${id} ${stays}`, proves: says};
   answered = performance.now();
+  running = said.version;
   const wasGone = S.gone;
   if (wasGone) keep("key", key);
   if (said.version !== VERSION) old = "version";
@@ -208,7 +238,7 @@ function renew() {
   if (!old) renewing = clearInterval(renewing);
   if (!old) return;
   if (S.out || S.gone) return;
-  tell(reloads());
+  tellAway();
   if (asking || isUnsaved() || performance.now() - reloaded < HELLO_MS) return;
   reloaded = performance.now();
   location.reload();
@@ -289,9 +319,9 @@ export const call = (path, body, leaving) => shown(isChange(path, body) ? change
 export const read = (path, body, limit) => told(path, body, {limit: limit === undefined ? READ_MS : limit, follows: !!limit});
 async function told(path, body, how) {
   const answer = await ask(path, body, how);
-  if (!answer) return {error: !S.gone ? "no answer" : isInstalling() ? "Erudition is being updated" : "Erudition has stopped"};
+  if (!answer) return {error: !S.gone ? "no answer" : installLeft() > 0 ? "Erudition is being updated" : UNANSWERED};
   const given = await answer.json().catch(() => null);
-  if (answer.ok ? !given : UNANSWERED.includes(given?.reason)) return {error: "no answer", isAtWork: given?.reason === AT_WORK};
+  if (answer.ok ? !given : NOT_YET.includes(given?.reason)) return {error: "no answer", isAtWork: given?.reason === AT_WORK};
   const said = answer.ok && given ? given : {error: (given?.error ?? "no answer").replace(/\.$/, ""), status: answer.status};
   if (answer.headers.has("X-Erudition-Tag")) tags.set(said, answer.headers.get("X-Erudition-Tag"));
   return said;
@@ -319,7 +349,7 @@ holds({asks: () => out > 0});
    nobody knows whether it was done, unless it never left. As long as the
    server says that it is still at it, which it does sooner than that
    (`Limits.answer_wait`), the page asks on. */
-const AT_WORK = "working", UNANSWERED = ["unanswered", AT_WORK];
+const AT_WORK = "working", NOT_YET = ["unanswered", AT_WORK];
 async function changed(path, body, leaving = false) {
   const what = `${path} ${JSON.stringify(body)}`;
   if (wish?.what !== what || !wish.asking && Date.now() - wish.at > KEPT_MS) wish = {what, id: crypto.randomUUID(), asking: 0, at: 0, isOut: false};

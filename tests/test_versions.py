@@ -30,6 +30,7 @@ import urllib.request
 import zipfile
 from collections.abc import Awaitable, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 
 import anyio
@@ -460,7 +461,7 @@ def test_a_newer_pin_is_installed_beside_the_version_in_use(machine, capsys):
     assert machine.says() == f"erudition {NEW}"
     assert (machine.names(), machine.current()) == ([OLD, NEW], f"{NEW}\n".encode())
     assert machine.told() == {"result": "installed", "from": OLD, "to": NEW, "check": None, "previous": OLD, "held": None}
-    assert sorted(os.listdir(machine.home)) == ["current", "state.json", "upgrade.lock", "versions"]
+    assert sorted(os.listdir(machine.home)) == ["current", "state.json", "steps.json", "upgrade.lock", "versions"]
     assert machine.upgrade(capsys) == (0, [f"✅ upgrade: {NEW} installed (pypi), matches the pin"])
 
 
@@ -1053,7 +1054,7 @@ sys.exit(upgrade.run(said["args"], upgrade.Host(prefix=Path(said["prefix"]), whi
                                                    stop_page=stop, step=step)))
 """
 STEPS = ["locked", "swept", "begun", "fetched", "venv", "installed", "compared", "checked", "renamed", "switched", "launcher",
-         "page stopped", "page started", "told", "set aside"]
+         "page stopped", "page started", "told", "set aside", "ended"]
 ABOVE, FAILING = "0.12.5", "0.13.0"
 
 
@@ -1154,7 +1155,7 @@ def test_an_upgrade_that_is_killed_leaves_a_whole_version_and_the_next_run_ends_
     assert machine.names() == ["0.10.5", OLD, target]
     assert machine.told() == {"result": "installed" if in_use == OLD else "failed", "from": OLD if in_use == OLD else target,
                               "to": target if in_use == OLD else FAILING, "check": None if in_use == OLD else "server", "previous": OLD, "held": None}
-    assert sorted(os.listdir(machine.home)) == ["current", "state.json", "upgrade.lock", "versions"]
+    assert sorted(os.listdir(machine.home)) == ["current", "state.json", "steps.json", "upgrade.lock", "versions"]
     assert os.listdir(machine.bin) == [machine.program.name]
 
 
@@ -1290,7 +1291,7 @@ def test_a_page_server_that_a_killed_run_had_stopped_is_started_by_the_next_one(
     page = upgrade.Page(machine.world["vault"].resolve(), config)
     assert (code, stopped) == (0, step != "launcher")
     assert machine.pages == ([(versions.command(machine.versions.folder(NEW)), page)] if step != "page started" else [])
-    assert sorted(os.listdir(machine.home)) == ["current", "state.json", "upgrade.lock", "versions"]
+    assert sorted(os.listdir(machine.home)) == ["current", "state.json", "steps.json", "upgrade.lock", "versions"]
     assert machine.upgrade(capsys)[0] == 0 and len(machine.pages) <= 1, "once"
 
 
@@ -1736,7 +1737,7 @@ def test_the_next_upgrade_clears_away_what_was_left_and_nothing_else(machine, ca
         if session is not None:
             session.stdin.close()
     assert machine.names() == sorted([*(["0.10.5"] if runs else []), OLD, NEW, ".old-0.8.0-1a2b3c4d", *theirs])
-    assert sorted(os.listdir(machine.home)) == [".current-mybackup.new", ".notes.new", "current", "state.json", "upgrade.lock", "versions"]
+    assert sorted(os.listdir(machine.home)) == [".current-mybackup.new", ".notes.new", "current", "state.json", "steps.json", "upgrade.lock", "versions"]
     assert os.listdir(machine.bin) == [machine.program.name]
 
 
@@ -2753,7 +2754,7 @@ def test_uvs_program_that_cannot_come_back_for_a_moment_comes_back(unmoved, caps
     assert not refusals and what_is(unmoved.program) == program and unmoved.says() == f"erudition {OLD}"
 
 
-MOVES = STEPS[:-1]
+MOVES = [step for step in STEPS if step != "set aside"]
 
 
 @pytest.mark.timeout(300)
@@ -2783,7 +2784,7 @@ def test_a_move_that_is_killed_leaves_a_working_program_and_the_next_run_ends_it
     nothing_is_there_that_nobody_compared(unmoved, out)
     assert (unmoved.names(), unmoved.current()) == ([target], f"{target}\n".encode())
     assert unmoved.told() == {"result": "installed", "from": OLD, "to": target, "check": None, "previous": None, "held": None}
-    assert sorted(os.listdir(unmoved.home)) == ["current", "state.json", "upgrade.lock", "versions"]
+    assert sorted(os.listdir(unmoved.home)) == ["current", "state.json", "steps.json", "upgrade.lock", "versions"]
     assert os.listdir(unmoved.bin) == [unmoved.program.name] and without_compiled(_tree(unmoved.tool)) == before
 
 
@@ -3965,7 +3966,7 @@ def test_back_after_an_upgrade_that_was_killed_goes_to_the_version_that_one_left
     assert machine.says() == f"erudition {OLD}"
 
 
-BACKS = ["locked", "swept", "begun", "checked", "switched", "launcher", "page stopped", "page started", "told"]
+BACKS = ["locked", "swept", "begun", "checked", "switched", "launcher", "page stopped", "page started", "told", "ended"]
 
 
 @pytest.mark.timeout(300)
@@ -3988,19 +3989,20 @@ def test_a_step_back_that_is_killed_is_ended_by_the_next_run(machine, capsys, st
     before = _tree(machine.home, machine.bin)
     cut = "↷ upgrade: another run is at work, or was cut short and would be tidied up after"
     would = {"told": [f"↷ upgrade: would go back from {OLD} to {NEW}"], NEW: [f"↷ upgrade: would go back from {NEW} to {OLD}"], OLD: []}
-    begun = BACKS.index("begun") <= BACKS.index(step) < BACKS.index("told")
-    assert machine.upgrade(capsys, "--back", "--check") == (0, [*([cut] if begun else []), *would[step if step == "told" else in_use]])
+    over = BACKS.index(step) >= BACKS.index("told")
+    begun = BACKS.index(step) >= BACKS.index("begun") and not over
+    assert machine.upgrade(capsys, "--back", "--check") == (0, [*([cut] if begun else []), *would["told" if over else in_use]])
     assert _tree(machine.home, machine.bin) == before
 
     code, out = machine.upgrade(capsys, *([then] if then else []))
 
     assert code == 0, out
-    last = NEW if then is None or step == "told" else OLD
+    last = NEW if then is None or over else OLD
     assert machine.says() == f"erudition {last}" and machine.names() == [OLD, NEW]
     left = OLD if last == NEW else NEW
     told = machine.told()
     assert (told["previous"], told["held"]) == (left if then or in_use == OLD else OLD, left if then else None), told
-    assert sorted(os.listdir(machine.home)) == ["current", "state.json", "upgrade.lock", "versions"]
+    assert sorted(os.listdir(machine.home)) == ["current", "state.json", "steps.json", "upgrade.lock", "versions"]
 
 
 @pytest.mark.timeout(300)
@@ -4453,6 +4455,25 @@ class TestReleases:
 
         assert page_says(released) == (SECOND, port)
         assert released.versions.is_in_use(SECOND) and not released.versions.is_in_use(FIRST)
+
+    def test_the_steps_of_an_install_add_up_to_the_time_it_took(self, released):
+        """By the test's clock, which looks as the command begins, once Python
+        has loaded it, and as its last line comes."""
+        says_when = BY_THE_VERSION_IN_USE.replace("sys.exit(", "import time\nprint(time.time())\nsys.exit(")
+        with subprocess.Popen([versions.command(released.host().prefix)[0], "-P", "-c", says_when, released.world["pypi"].url, str(released.world["tmp"]),
+                               "--to", SECOND, "--vault", str(released.world["vault"])], stdout=subprocess.PIPE, text=True, encoding="utf-8",
+                              cwd=released.world["tmp"], env=os.environ | {"PYTHONUNBUFFERED": "1"}) as run:
+            lines = [(time.time(), line) for line in run.stdout]
+        begun, ended = float(lines[0][1]), lines[-1][0]
+        assert run.returncode == 0 and released.versions.current() == SECOND, lines
+
+        said = json.loads((released.home / "steps.json").read_text(encoding="utf-8"))
+
+        seconds = {one["key"]: one["seconds"] for one in said["done"]}
+        assert list(seconds) == said["plan"] == ["published", "fetched", "installed", "checked", "in use", "page", "tidied"]
+        assert sum(seconds.values()) == pytest.approx(ended - begun, abs=0.5), seconds
+        assert datetime.fromisoformat(said["at"]).timestamp() == pytest.approx(begun, abs=0.5)
+        assert released.state()["at"] == said["states"][-1]
 
     @pytest.mark.parametrize("way", ["erudition upgrade", "uvx"])
     @pytest.mark.parametrize("to, then", [(FIRST, SECOND), (SECOND, THIRD)], ids=["the same version", "a newer one"])
