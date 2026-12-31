@@ -105,7 +105,14 @@ function draw() {
      focus: what they ask for then is drawn after this. */
   isDrawing = true;
   const shown = JSON.stringify([S.route.name, S.route.arg]), isOther = shown !== drawn;
-  try { live.redraw($("app"), view.view(), isOther); } finally { isDrawing = false; }
+  let given = null;
+  try {
+    const nodes = view.view();
+    [given, S.focus] = [S.focus, null];
+    live.redraw($("app"), nodes, isOther);
+  } finally {
+    isDrawing = false;
+  }
   [drawn, aged] = [shown, view.ages?.()];
   $("app").setAttribute("aria-busy", String(!view.ready()));
   document.title = rail.tabTitle(view.title());
@@ -115,20 +122,21 @@ function draw() {
   toasts();
   if (scrollY !== top) scrollTo(scrollX, top);
   putBeside(isOther ? null : beside);
-  if (wanted || had) refocus(wanted, had, order, caret);
+  if (wanted || had) refocus(wanted, had, given, order, caret);
   typedIn = typing;
   if (view.ready()) settle();
   drawWaiting();
 }
 /* The focus goes to what is asked for, else stays where it was, else goes to
-   the nearest control before it that leads somewhere: a press meant for the
-   one that is gone does nothing there. In a column that scrolls by itself it
-   is brought into sight, unless it stayed where it was. */
-function refocus(wanted, had, order, caret) {
+   what the view gave the place of the one that is gone, by `S.focus` as it was
+   drawn, else to the nearest control before it that leads somewhere: a press
+   meant for the one that is gone does nothing there. In a column that scrolls
+   by itself it is brought into sight, unless it stayed where it was. */
+function refocus(wanted, had, given, order, caret) {
   const at = document.activeElement;
   if (!wanted && at.dataset.k === had && $("app").contains(at)) return;
   const now = keys(), before = order.slice(0, order.indexOf(had)).reverse().filter(key => now.get(key)?.matches(live.LEADS));
-  for (const key of [wanted, had, ...before, "title"]) {
+  for (const key of [wanted, had, given, ...before, "title"]) {
     const el = now.get(key);
     el?.focus({preventScroll: true});
     if (!el || document.activeElement !== el) continue;
@@ -220,7 +228,9 @@ function settle() {
   besideTo(restore.beside ?? 0);
   if (restore.focus) keys().get(restore.focus)?.focus({preventScroll: true});
   const opened = S.route.params.get("open");
-  if (opened && isNew) $(`memory-${opened}`)?.scrollIntoView();
+  if (!opened || !isNew) return;
+  $(`memory-${opened}`)?.scrollIntoView();
+  $("app").querySelector(".list [aria-current]")?.scrollIntoView({block: "nearest"});
 }
 /* An image that arrives moves what is below it; stay until the reader moves. */
 addEventListener("grown", () => { if (S.hold) scrollTo(0, S.hold); });
@@ -315,7 +325,7 @@ async function begin() {
 /* What the tab leaves for another machine's page: that page is another
    document, so this one is made anew on the way back. */
 function setAside() {
-  keep("trip", JSON.stringify({id: S.entry.id, at: location.hash, top: scrollY, beside: besideNow()?.top, open: [...S.open], all: [...S.all], filter: S.filter, line: $("capture-text").value}));
+  keep("trip", JSON.stringify({id: S.entry.id, at: location.hash, top: scrollY, beside: besideNow()?.top, open: [...S.open], all: [...S.all], line: $("capture-text").value}));
 }
 /* By the browser's Back to the entry it was left at, or by the other page's
    link to this one, which names no view. What its address asked for was done
@@ -327,7 +337,6 @@ function pickUp() {
   if (!known) history.replaceState({id: trip.id, from: null, top: trip.top}, "", trip.at || "#/");
   for (const key of trip.open) S.open.add(key);
   for (const key of trip.all) S.all.add(key);
-  S.filter = trip.filter;
   left.set(trip.id, {top: trip.top, beside: trip.beside, asLeft: true});
   if (!trip.line || $("capture-text").value) return;
   $("capture-text").value = trip.line;
@@ -337,16 +346,16 @@ const load = refresh => { if (S.entry && !S.out) VIEWS[S.route.name].load(refres
 onDraw(draw, drawSoon, load);
 /* A field keeps what is typed in it until it is left, and is saved a moment
    later, or marked when that is refused. The search field's text is in the
-   address. A field is known by its name, as a view drawn again has a new one;
+   address, and so is the word that the memories are narrowed by. A field is known by its name, as a view drawn again has a new one;
    Chrome says of the old one that it changed, so `draw` puts the name back. */
 let leftAt = -Infinity, typedIn = null;
-const nameOf = field => field.dataset.k ?? field.id;
+const nameOf = field => field.dataset.k ?? field.id, IN_ADDRESS = ["q", "filter"];
 addEventListener("input", event => { typedIn = nameOf(event.target); }, true);
 addEventListener("change", () => { [leftAt, typedIn] = [performance.now(), null]; }, true);
 const isJustLeft = () => performance.now() - leftAt < SAVED_MS;
 function isTyping() {
   const at = document.activeElement;
-  return at !== $("q") && !!at?.matches(TEXT) && nameOf(at) === typedIn && !!at.value && !isForGone(typedIn) || !!document.querySelector("[aria-invalid=true]");
+  return !!at?.matches(TEXT) && !IN_ADDRESS.includes(nameOf(at)) && nameOf(at) === typedIn && !!at.value && !isForGone(typedIn) || !!document.querySelector("[aria-invalid=true]");
 }
 holds({types: isTyping, settles: isJustLeft});
 /* A message with a button offers to undo what isn't sent yet, or was just done. */
