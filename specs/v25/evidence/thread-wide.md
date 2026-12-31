@@ -10,7 +10,7 @@ import {isWide} from "./room.js";
 
 - `isWide()` is true from 1100 px of room on. The room is the width of `#main` less the page's two sides of 36 px. A scrollbar that takes room counts as room: a form higher than the window would else take away what it was chosen for.
 - A view calls it each time it is drawn, in `view()`. That is all: when the room crosses 1100 px, the page is drawn anew by itself, also while a text is half typed (it has to be an open edit then). A view that didn't call it since it was entered isn't drawn by that.
-- The view's own element, the one that stands in `#app`, says `wide` in its class. `style.css` then lets the view grow up to 1640 px, from its left edge.
+- The view's own element, the one that stands in `#app`, says `spread` in its class then. `style.css` lets the view grow up to 1640 px, from its left edge. (The first commit said `wide`, which is the class of a note's tables: their ground came with it.)
 - No line in `ui.py`: its `static_files` reads the whole folder when the server starts.
 - In page checks, `with_room(page, 1100)` of `scripts/ui_checks/shell.py` makes a window that leaves a view that much.
 

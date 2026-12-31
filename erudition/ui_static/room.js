@@ -8,7 +8,7 @@
      too, which is an open edit. A view that didn't ask since it was entered
      isn't drawn by this.
 
-   The view's own element says "wide" in its class then: style.css lets a view
+   The view's own element says "spread" in its class then: style.css lets a view
    whose element does grow with the window up to 1640 px. */
 
 import {S, $, draw} from "./state.js";
