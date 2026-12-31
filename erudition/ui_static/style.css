@@ -201,7 +201,7 @@ td:first-child { min-width: 88px; }
 #bar .crumbs { overflow-wrap: anywhere; }
 /* The way back is a link inside a line of text: an underline says so, not its colour alone (WCAG 1.4.1). */
 #bar .crumbs a { color: var(--text); text-decoration: underline; text-decoration-color: var(--text-muted); text-underline-offset: 3px; }
-.counts { flex: 4 1 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; min-width: max-content; }
+.counts { flex: 4 1 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; min-width: 0; }
 .counts > div { padding: 18px 18px 16px; border-left: 1px solid var(--border); min-width: 0; }
 .counts dd { margin: 6px 0 0; }
 .menu { display: none; }
@@ -210,6 +210,8 @@ td:first-child { min-width: 88px; }
 #app { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; width: 100%; max-width: 880px;
   padding: 24px var(--spacing-page) 90px; }
 .on-home #app { max-width: none; }
+/* A view in its wide form (room.js) grows with the window from its left edge. */
+#page #app:has(> .spread) { max-width: calc(1640px + 2 * var(--spacing-page)); }
 #scrim, #peek-scrim { position: fixed; inset: 0; z-index: 2; background: color-mix(in oklab, var(--canvas) 60%, transparent); }
 /* A note beside the view that names it: over the page and its notices, under
    the toasts, which come later in the page. */
@@ -332,6 +334,9 @@ h2 + .item { border-top: 0; padding-top: 0; }
 .ridge .label.limit text { fill: var(--ink-accent); }
 .ridge .label.now rect { fill: var(--ink-accent); stroke: none; }
 .ridge .label.now text { fill: var(--ground); }
+/* A name at a jump has no box; a rim of the ground keeps it readable over the hatching. */
+.ridge text.jump { font: 9px var(--mono); letter-spacing: 0.02em; fill: var(--ink-muted); stroke: var(--ground); stroke-width: 4; stroke-linejoin: round; paint-order: stroke; }
+.ridge text.jump tspan { unicode-bidi: isolate; }
 .ridge text.axis { font: 9px var(--mono); letter-spacing: 0.06em; fill: var(--ink-muted); }
 .ridge .at { position: absolute; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; transform: translate(-50%, -50%); }
 .ridge .at.hot, .ridge .at:active { background: color-mix(in oklab, var(--ink) 12%, transparent); }

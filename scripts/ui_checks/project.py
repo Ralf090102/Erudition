@@ -2008,6 +2008,57 @@ def check_two_objectives_ticked_at_once_keep_their_ticks(site: Callable[..., Sit
     assert not lost, "\n".join(lost)
 
 
+def check_a_tick_that_is_written_but_not_answered_takes_no_second_press(site: Callable[..., Site]) -> None:
+    """The list that is read in between has the objective on another line,
+    as done: its box keeps the tick there, and a press sends nothing."""
+    s = site(normal, page_world)
+    page = s.page
+    go(page, PROJECT)
+    held: list[Route] = []
+    page.route("**/api/objectives", changes_to(held))
+    menu = objective(page, "Holiday menu page").get_by_role("checkbox")
+    menu.click()
+    soon(page, lambda: len(held) == 1)
+    written = held[0].fetch()
+    assert "- [x] Holiday menu page" in note_of(s)
+    poll(page)
+    page.wait_for_timeout(600)
+    menu.click(force=True)
+    page.wait_for_timeout(300)
+    kept = (len(held), menu.is_checked(), menu.get_attribute("aria-disabled"))
+    assert kept == (1, True, "true"), kept
+    held[0].fulfill(response=written)
+    toast(page, "Ticked.")
+    soon(page, lambda: menu.is_checked() and menu.get_attribute("aria-disabled") is None)
+
+
+def check_undo_before_the_list_was_read_again_empties_the_box(site: Callable[..., Site]) -> None:
+    """At the press, not at its answer: the box still stands for the line as
+    it was before the tick."""
+    s = site(normal, page_world)
+    page = s.page
+    go(page, PROJECT)
+    menu = objective(page, "Holiday menu page").get_by_role("checkbox")
+    menu.wait_for()
+    reads: list[Route] = []
+    holds = [True]
+    page.route(re.compile(r"/api/project(\?|$)"), lambda route: reads.append(route) if holds[0] else route.continue_())
+    menu.click()
+    undo = toast(page, "Ticked.").get_by_role("button", name="Undo")
+    held: list[Route] = []
+    page.route("**/api/objectives", changes_to(held))
+    undo.click()
+    soon(page, lambda: len(held) == 1)
+    assert not menu.is_checked()
+    held[0].continue_()
+    toast(page, "Unticked.")
+    assert not menu.is_checked() and "- [ ] Holiday menu page\n" in note_of(s)
+    holds[0] = False
+    for read in reads:
+        read.continue_()
+    soon(page, lambda: not menu.is_checked() and menu.get_attribute("aria-disabled") is None)
+
+
 def check_undo_or_a_refusal_of_one_tick_leaves_the_other(site: Callable[..., Site]) -> None:
     """Undo of the first while the second has no answer, and then the second
     is refused: its box is empty again, with the reason once."""

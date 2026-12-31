@@ -1423,6 +1423,58 @@ def check_the_rail_draws_its_names_without_its_data(site: Callable[..., Site]) -
     s.trouble[:] = [text for text in s.trouble if "500" not in text]
 
 
+# --- which form a view is drawn in: room.js ---------------------------------------
+
+ROOM = """() => { const app = getComputedStyle(document.getElementById('app'));
+  return document.getElementById('main').getBoundingClientRect().width - parseFloat(app.paddingLeft) - parseFloat(app.paddingRight); }"""
+"""The width that the page gives a view: that of `#main` less the page's two sides (v25/07)."""
+
+
+def with_room(page: Page, room: int, height: int = 900) -> None:
+    """A window that leaves a view `room` px, with the sidebar where the page has it."""
+    for _ in range(4):
+        page.set_viewport_size({"width": round(room + page.evaluate(f"innerWidth - ({ROOM})()")), "height": height})
+        page.wait_for_timeout(50)
+        if page.evaluate(ROOM) == room:
+            return
+    raise AssertionError(f"no window leaves {room} px, the last one left {page.evaluate(ROOM)}")
+
+
+def check_the_room_says_which_form_is_drawn(site: Callable[..., Site]) -> None:
+    """v25/07, prd 1: from 1100 px of room on a view is drawn in its wide
+    form. One that asked is drawn anew when the room crosses that, and only
+    then, whichever way; one that never asked isn't."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(KNOWN).wait_for(timeout=12_000)
+    asks = "() => import('/room.js').then(room => room.isWide())"
+    for room, is_wide in ((400, False), (1048, False), (1099, False), (1100, True), (1616, True)):
+        with_room(page, room)
+        assert page.evaluate(asks) is is_wide, room
+    page.evaluate("""() => { const app = document.getElementById('app'), set = app.setAttribute.bind(app);
+        app.setAttribute = (name, value) => { if (name === 'aria-busy' && new Error().stack.includes('/room.js')) window.drawn += 1; set(name, value); }; }""")
+
+    def drawn_at(room: int, asked: bool = True, crosses: bool = False) -> int:
+        page.evaluate(asks) if asked else None
+        page.evaluate("window.drawn = 0")
+        with_room(page, room)
+        if crosses:
+            soon(page, lambda: page.evaluate("drawn") > 0)
+        page.wait_for_timeout(100)
+        return page.evaluate("drawn")
+
+    assert [drawn_at(room) for room in (1300, 1101, 1100)] == [0, 0, 0], "drawn without a crossing"
+    times = [drawn_at(1099, crosses=True), drawn_at(1000), drawn_at(1100, crosses=True), drawn_at(1500)]
+    assert times == [1, 0, 1, 0], times
+    page.evaluate(asks)
+    go(page, "#/health")
+    page.wait_for_timeout(300)
+    assert drawn_at(1000, asked=False) == 0 and drawn_at(1200, asked=False) == 0, "a view that has one form is drawn anew"
+    page.evaluate(asks)
+    times = [drawn_at(1000, asked=False, crosses=True), drawn_at(900, asked=False), drawn_at(1200, asked=False)]
+    assert times == [1, 0, 0], f"a view that asked once and not again: {times}"
+
+
 # --- the drawing every view shares: ridge.js -------------------------------------
 
 DRAW = """async ([what, args, width, ground]) => {
