@@ -18,7 +18,7 @@ Check: `ui_check.py --only room_says`. Red without the file (`Failed to fetch dy
 
 Since that commit the file also keeps the second column. An element of the class `beside`, with the first column's element right after it in the page, stays in sight and scrolls by itself while the first one is the longer of the two; `app.js` puts it back where it was after each drawing and on the way back to the view. A view without such an element is none of its business. `--gone` is the height of the bar of a lost server.
 
-**Left for ticket 03:** `--foot`, on the page's root element, is the room that something over the page's lower edge takes from the column. Nobody sets it yet; the page check sets it by hand to 320 px.
+**With ticket 03:** `--foot`, on the page's root element, is the room that something over the page's lower edge takes from the column. The install's window sets it (`place` in `installwindow.js`). The page check `the_right_column_ends_above_an_installs_window` opens that window beside a story of 300 events and scrolls the column to its end at three places of the page: the last row stands above the window. Red when `thread.css` leaves `--foot` out (848 px against the window's upper edge at 609).
 
 ## The checks
 
