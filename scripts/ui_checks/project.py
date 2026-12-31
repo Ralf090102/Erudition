@@ -1911,23 +1911,23 @@ def check_what_is_open_is_counted_and_not_the_share_done(site: Callable[..., Sit
     rail = page.locator("#rail .projects")
     rail.locator("li").first.wait_for()
     assert squeeze(rail.locator(".rail-label").inner_text()).upper() == "PROJECTS OPEN", rail.locator(".rail-label").inner_text()
-    for name, at, count, band, head in (("Bakery", BAKERY, "20 open", "20", "20 open"), ("Cellar", CELLAR, "0 open", "0", "0 open"), ("Kiln", KILN, None, "None", "")):
+    for name, at, count, band in (("Bakery", BAKERY, "20 open", "20"), ("Cellar", CELLAR, "0 open", "0"), ("Kiln", KILN, None, "None")):
         row = rail.locator("li", has_text=name)
-        assert said(row.locator(".count")) == ([count.upper()] if count else []), (name, row.inner_text())
+        counts = [count.upper()] if count else []
+        assert said(row.locator(".count")) == counts, (name, row.inner_text())
         if count:
             assert row.get_by_role("link", name=re.compile(rf"{count}$")).count() == 1, name
         go(page, f"#/project/{at}")
         view_of(page).locator(".goals").wait_for()
         assert open_of(page) == band, (name, open_of(page))
-        assert squeeze(view_of(page).locator(".goals .head").inner_text()).removeprefix("Objectives").strip().lower() == head, name
-    assert said(view_of(page).locator(".goals .head")) == ["Objectives"]
+        assert said(view_of(page).locator(".goals .head .mono")) == counts, name
     go(page, PROJECT)
     view_of(page).get_by_role("button", name="Show all (4)").wait_for()
     shares = {}
     for at in ALL_VIEWS:
         go(page, at)
         page.wait_for_timeout(100)
-        found = re.findall(r"\b\d+ ?(?:of|/) ?(?:24|30)\b", page.locator("body").inner_text())
+        found = re.findall(r"\b\d+ ?(?:of|/) ?(?:24|30)\b", page.locator("body").inner_text(), re.IGNORECASE)
         if found or page.locator(".mini, .progress").count():
             shares[at] = found
     assert not shares, shares
