@@ -417,6 +417,8 @@ Found on the way: in 0.29.0 no objective of a project's page is indented under i
 
 What was already so: of two objectives that are the same to the letter the server changes none, and the page says that it wasn't saved.
 
+A page that holds its reload back for a text in hand can be given an older version's document, when the server went back: it has no `day` and no `days`, and the page broke over that. It now takes its own day and draws no bars (`check_a_server_that_went_back_leaves_the_text_in_the_panel`, red before).
+
 ## Check 1, on the page
 
 `check_an_objective_with_a_day_is_ticked_with_its_day`: the rows say "due 9 Mar" and "20 Mar", their texts have no day, `2026-02-31: …` is text, and the note's lines read `- [x] 2026-03-09: Look at the prices ✅ 2026-03-10`.
@@ -446,7 +448,7 @@ It goes by how long the texts are. These have 119 characters on average, of 13 t
 
 ## Check 7: every width
 
-`check_the_project_fits_at_every_width`: 400, 700, 979, 980, 1380 and 1616 px of window, and 979 and 980 px of room, where the form changes, by night and by day: nothing wider than the view, the order, one stop of Tab for the bars, axe. `check_the_last_days_are_bars_by_their_share_of_the_fullest` holds the bars, their keys and their tip, with the server's day another than the browser's.
+`check_the_project_fits_at_every_width`: 400, 700, 979, 980, 1380 and 1616 px of window, and 979 and 980 px of room, where the form changes, by night and by day: nothing wider than the view, the order, one stop of Tab for the bars, axe. `check_a_word_as_long_as_a_line_widens_nothing` has an address of 250 characters in each part, folded and opened. `check_the_last_days_are_bars_by_their_share_of_the_fullest` holds the bars, their keys and their tip, with the server's day another than the browser's.
 
 ## Check 8: what isn't there
 

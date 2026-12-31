@@ -403,8 +403,8 @@
     ...behind(""),
     ...document.querySelector(`${FIRST} form.edit`) ? [FIRST] : [], ...isNarrowedAway() ? [READER] : []];
   /* An objective whose words are being changed stays where it is, also once another program ticked it. */
-  const WORDS = "label span, .words";
-  const inHand = () => [...document.querySelectorAll(".objective form.edit")].map(el => squeeze(el.closest(".objective").querySelector(WORDS)?.textContent));
+  const OBJECTIVE_WORDS = "label span, .words";
+  const inHand = () => [...document.querySelectorAll(".objective form.edit")].map(el => squeeze(el.closest(".objective").querySelector(OBJECTIVE_WORDS)?.textContent));
   /* It is drawn past the end of a list that is cut, where a new tab has it behind "Show all": the keys of those in hand, and which of them this tab cut away. */
   const keysInHand = () => [...document.querySelectorAll(".objective form.edit")].map(el => el.closest(".objective").querySelector("[data-k^='objective ']")?.dataset.k).filter(Boolean);
   const cutAway = keys => {
@@ -418,7 +418,7 @@
      `behind`: the keys of the objectives in hand that the new tab cut away. */
   function shows(mine = [], edited = [], behind = []) {
     const parts = {}, ticked = new Set(mine), aside = new Set();
-    const words = el => [el.querySelector(WORDS)?.textContent ?? "", el.querySelector("[data-k^='objective ']")?.dataset.k.replace(/^.*?\.md /, "") ?? ""];  // a project's page shows the day at the start of an objective apart
+    const words = el => [el.querySelector(OBJECTIVE_WORDS)?.textContent ?? "", el.querySelector("[data-k^='objective ']")?.dataset.k.replace(/^.*?\.md /, "") ?? ""];  // a project's page shows the day at the start of an objective apart
     const isMine = el => words(el).flatMap(one => [one, one.replace(/[*`[\]]/g, "").replaceAll("→", "->")]).some(one => ticked.has(squeeze(one)));  // the walker's words have no marks, and an arrow as it is typed (`bare`)
     const isTicked = el => el.matches(".objective.done") && isMine(el);
     /* On a project's page one that is open again keeps its place too, and is held to what it says, not to where. So once something was ticked there,
