@@ -31,7 +31,7 @@ def test_the_server_serves_six_kinds_of_file():
 def test_every_file_of_the_folder_is_served_by_its_path():
     files = {path.relative_to(FOLDER).as_posix() for path in FOLDER.rglob("*")
              if path.is_file() and not any(part.startswith(".") for part in path.relative_to(FOLDER).parts)}
-    assert set(ui.static_files()) == files
+    assert "CLAUDE.md" in files and set(ui.static_files()) == files - {"CLAUDE.md"}
     assert ui.static_files()["fonts/anton.woff2"][0] == "font/woff2"
 
 
@@ -64,7 +64,7 @@ def test_only_listed_kinds_inside_the_folder_are_read(tmp_path):
 
 @pytest.mark.parametrize("path", [
     "/../ui.py", "/fonts/../../ui.py", "/%2e%2e/ui.py", "/fonts/%2e%2e/%2e%2e/ui.py", "//etc/passwd", "/%2Fetc%2Fpasswd",
-    "/C:/Windows/win.ini", "/fonts/", "/fonts", "/__init__.py", "/ui.py",
+    "/C:/Windows/win.ini", "/fonts/", "/fonts", "/__init__.py", "/ui.py", "/CLAUDE.md",
 ])
 def test_a_path_out_of_the_folder_is_refused(start, path):  # noqa: F811
     assert start().ready().ask("GET", path)[0] == 404

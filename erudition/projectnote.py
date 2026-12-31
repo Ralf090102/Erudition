@@ -1,4 +1,5 @@
-"""Which project note a folder on this machine belongs to."""
+"""Which project note a folder on this machine belongs to: the one place that
+finds it. Hooks ask it too, so it loads nothing of the page."""
 
 from __future__ import annotations
 

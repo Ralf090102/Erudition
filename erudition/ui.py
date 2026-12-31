@@ -88,6 +88,11 @@ CONTROL_HEADER = "X-Erudition-Control"
 KEY_HEADER = "X-Erudition-Key"
 LEAVING_HEADER = "X-Erudition-Leaving"
 STANDING_HEADER = "X-Erudition-Standing"
+"""The word that a quiet page's `/api/ping` carries in place of the key. It is
+made at a right proof and good for that route alone, and the answer carries
+the server's proof. The ping looks at no file of the vault: what follows from
+where a note lies comes with the page's next question, a quarter of a minute
+later at most, and for a peek or a search's hits when they are asked for again."""
 FOLLOWS_HEADER = "X-Erudition-Follows"
 CHANGE_HEADER = "X-Erudition-Change"
 _CHANGE_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -624,7 +629,9 @@ class T3Lists:
     by the folder a session began in, if it is still there: one list names the
     project of all its threads. One that T3 Code doesn't give while it gives
     others is asked for half as often each time, `MOST_SELDOM` times as seldom
-    at most. A failure is said as `T3Watch` says one."""
+    at most: nothing else makes it silent. A failure is said as `T3Watch` says one.
+
+    A new wish for the lists needs a pace of its own, for what one costs."""
 
     def __init__(self, watch: T3Watch, ask: Callable[[str], dict[str, threadgroups.Word] | None] = threadpage.t3_list):
         self.watch, self.ask = watch, ask
@@ -910,7 +917,8 @@ def _begin_as_a_copy(vault: Path) -> None:
     """Remove what a copy has of the page of the vault that it was made from:
     its server, the keys to it, and the machines that may open it or that it
     may open. The file that says whose they are goes last, so that whoever
-    was stopped halfway begins again. The caller holds the start's lock."""
+    was stopped halfway begins again. The caller holds the start's lock. A new
+    file with logins, secrets or addresses joins the list."""
     for name in (STATE, LOGINS, door.SWITCH, door.PAIRED, door.ADDRESS):
         (vault / WORKDIR / name).unlink(missing_ok=True)
 
@@ -944,7 +952,10 @@ def _knock(port: int, within: float = _KNOCK_SECONDS) -> socket.socket:
 
 
 def _is_held(port: int) -> bool:
-    """Whether a program takes the connections to `port`."""
+    """Whether a program takes the connections to `port`: for whoever only
+    knocks there. On Windows a plain connection to a port that nobody listens
+    on takes 2 s to fail, and a second one after the knock can hang on a
+    server that just ended."""
     try:
         _knock(port).close()
         return True

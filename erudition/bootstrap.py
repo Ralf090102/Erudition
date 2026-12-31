@@ -5,8 +5,9 @@ Code setup on this machine, driven by the vault's manifest
 Each step prints one line: `✅` changed something, `↷` nothing to change,
 `❌ <reason> → <fix>` failed (the run goes on and exits 1). Under --dry-run a
 step prints `• … would …` instead of acting, and under it what it would
-change: keys, counts and hooks, never a value. Every file replaced is backed
-up first, and a second run on a set-up machine changes nothing.
+change: keys, counts and hooks, and no value but `vault_path`. Every file
+replaced is backed up first, and a second run on a set-up machine changes
+nothing.
 """
 
 from __future__ import annotations
@@ -1123,6 +1124,9 @@ def _written(hook: object) -> tuple[str, str] | None:
 
 
 def _is_as_written_here(hook: dict, wanted: dict) -> bool:
+    """Whether the hook has the form `wanted`. What an account's hook wants
+    beside its command (`onFailure`, `shell`) is part of that, so `doctor`
+    and `bootstrap` see one that lacks it."""
     return hook | wanted == hook and (hook.get("shell") or "bash") == wanted.get("shell", "bash")
 
 

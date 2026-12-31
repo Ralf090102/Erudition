@@ -1855,8 +1855,9 @@ class Judge:
         their tab showed it. What was written since, and they never saw, stays,
         also where the page itself was told of it. `is_kept`: the trash has all
         of it, so that a card can be deleted while it is folded: then what the
-        page was told of may go."""
-        shown = self._shown(tab, "given" if is_kept else "seen")
+        page was told of may go too. A text that was just saved there has been
+        seen and not told: the page has it from its own field."""
+        shown = {*self._shown(tab), *(self._shown(tab, "given") if is_kept else [])}
         self.words = {word: who for word, who in self.words.items() if word not in text or word not in shown}
 
     def _shown(self, tab: int, how: str = "seen") -> list[str]:

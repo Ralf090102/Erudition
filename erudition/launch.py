@@ -9,6 +9,9 @@ own process group, and breaks away from the hook's job object when the job
 allows it; on POSIX it starts a new session. Its output is appended to
 `.erudition/digest.log` (the server's to `ui.log`, the pull's to
 `catch-up.log`) in the vault, trimmed to the last 200 lines.
+
+Each command here names the folder of the version that starts it: by that path
+an upgrade sees that the version is in use.
 """
 
 from __future__ import annotations

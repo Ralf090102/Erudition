@@ -1,0 +1,14 @@
+{
+  "name": "an account changes a memory of its own, saves it and deletes it: what it had just written may go",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "k": "fold memory 1499bed4c8c9ca8e11baebe749831c86", "tab": 0, "how": "click"},
+    {"do": "press", "k": "edit 1499bed4c8c9ca8e11baebe749831c86", "tab": 0, "how": "click"},
+    {"do": "type", "tab": 0, "k": "text memory 1499bed4c8c9ca8e11baebe749831c86", "text": "typedx1x"},
+    {"do": "press", "tab": 0, "k": "save memory 1499bed4c8c9ca8e11baebe749831c86", "how": "click"},
+    {"do": "press", "tab": 0, "k": "delete 1499bed4c8c9ca8e11baebe749831c86", "how": "click"},
+    {"do": "press", "tab": 0, "k": "sure 1499bed4c8c9ca8e11baebe749831c86", "how": "click"}
+  ]
+}

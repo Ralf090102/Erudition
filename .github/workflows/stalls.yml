@@ -2,7 +2,7 @@ name: Stalls
 
 # The tests on a machine that stops for a moment here and there, on purpose (tests/stalls.py): each day that `main`
 # changed, with another seed each time. It finds a test that only a fast machine passes before a slow one does by chance.
-# No pull request waits for it. A red test says how it is played again; what is done about it stands in CLAUDE.md.
+# No pull request waits for it. A red test says how it is played again; what is done about it stands in tests/CLAUDE.md.
 on:
   schedule:
     - cron: "17 22 * * *"

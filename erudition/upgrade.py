@@ -54,7 +54,8 @@ otherwise hands the install to a detached child: the base interpreter
 running a copy of this file with `-I`. That child waits for this process's
 chain to exit, installs, and writes its result to
 `<uv tool dir>/../erudition-mcp-upgrade.log`, which the next run prints
-once. Everything the child calls therefore uses the standard library only;
+once. Everything the child calls therefore uses the standard library only,
+and it is given `uv`'s path, since it can't ask `programs`;
 erudition's own modules are imported inside the parent's functions. The
 child is handed the wheel's SHA-256 and finds the wheel in its folder.
 
@@ -136,7 +137,9 @@ LAUNCHER_SECONDS = 2
 MEND = f"uv tool install --force --no-cache {PACKAGE}, then erudition upgrade"
 """What mends each install, whatever of it is damaged or gone. `--no-cache`:
 where uv makes hard links, as on Windows, a file that was damaged in place is
-damaged in uv's cache too, and `--force` and `--reinstall` bring it back."""
+damaged in uv's cache too, and `--force` and `--reinstall` bring it back.
+What can't import this holds it as a text (`launcher/`, `bootstrap.UNCHECKED`,
+`hooks.py`), and a test compares them."""
 PAGE_UNKNOWN = "the page's server was stopped and stays so, since the account it ran for isn't known any more; erudition ui starts one"
 
 
@@ -1513,7 +1516,9 @@ class _Beside:
 
     def tell(self, state: State) -> bool:
         """Write down how this run stands. A page shows the record of its steps
-        only beside a state that the record names, so that is written first."""
+        only beside a state that the record names, so that is written first.
+        What this run writes of an earlier one (`tidy`, `is_done`) isn't its own
+        and goes past the record."""
         self.steps.tells(state)
         return self.versions.tell(state)
 

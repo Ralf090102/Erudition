@@ -9,6 +9,12 @@ session's own context.
 Only files that lie in the account's own config folder are opened. A
 subagent's paths, its description and its type are the session's text: show
 them only through an account's view.
+
+They are read only when somebody asks. Of the page's documents only a project's
+Inputs name their folders on `changes.Sources`, one listing for each session
+they count. The thread's never does: while a call has no end, the clock makes
+that one old (`threadpage.Threads._at_work`), and `thread.js` asks for the tree
+again when it says that they got further.
 """
 
 from __future__ import annotations

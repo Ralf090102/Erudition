@@ -394,7 +394,7 @@ class Versions:
         """Hold the lock that lets one upgrade run at a time; the system lets
         go of it when the process ends in whatever way. Raises Busy after
         `wait` seconds, else after LOCK_SECONDS, and NoLock when there can't
-        be one."""
+        be one. An upgrade reads what it goes by, and writes, under this lock."""
         try:
             self.folders.mkdir(parents=True, exist_ok=True)
         except OSError as exc:

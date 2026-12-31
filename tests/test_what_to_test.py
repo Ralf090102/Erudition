@@ -147,8 +147,9 @@ def cells(given: dict[str, str]) -> list[str]:
     return [cell.split("/")[0] for cell in given["cells"].split()]
 
 
-@pytest.mark.parametrize("files", [{"README.md": "b\n"}, {"CLAUDE.md": "new\n"}, {"specs/v1/plan.md": None}, {"specs/new.md": "b\n", "README.md": "b\n"}],
-                         ids=["the README", "a new one", "one deleted", "two of them"])
+@pytest.mark.parametrize("files", [{"README.md": "b\n"}, {"CLAUDE.md": "new\n"}, {"specs/v1/plan.md": None}, {"specs/new.md": "b\n", "README.md": "b\n"},
+                                   {"tests/CLAUDE.md": "b\n"}, {f"{folder}/CLAUDE.md": "b\n" for folder in ("erudition", "erudition/ui_static", "scripts", ".github")}],
+                         ids=["the README", "a new one", "one deleted", "two of them", "the tests' rules", "the other folders' rules"])
 def test_a_pull_request_of_texts_alone_runs_only_the_tests_that_read_them(look, repo, files):
     repo.change(files)
     given, said = look(*ORDINARY)
@@ -181,6 +182,7 @@ NOT_TEXTS_ALONE = {
     "a file of the specs that a test on macOS reads": lambda repo: repo.change({"specs/v1/cage.sb": "b\n"}),
     "a text of the tests": lambda repo: repo.change({"tests/fixtures/vault/note.md": "b\n"}),
     "a text in the package": lambda repo: repo.change({"erudition/a.md": "b\n"}),
+    "the rules of a made-up vault": lambda repo: repo.change({"tests/fixtures/vault/CLAUDE.md": "b\n"}),
     "a change of rights alone": made_executable,
     "no change at all": nothing_changed,
 }
