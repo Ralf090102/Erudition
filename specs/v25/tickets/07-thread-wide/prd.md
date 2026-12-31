@@ -18,6 +18,8 @@ A thread's page uses a full window. Released as 0.28.0.
  (goes on for screens)                   (stays in sight while the story scrolls)
 ```
 
+The drawing: [views.html](../../design/views.html).
+
 ## Behaviour
 
 1. **From 1100 px of room** it is drawn as above. Room is the width of `#main` without the page's two sides of 36 px: a window of 1400 px with the sidebar has 1100, one of 1680 has 1380, one of 1916 has 1616. With less, everything is as in 0.27.1, today's widest (1048 px) included: the two columns from 700 px and the one column beside a chat.

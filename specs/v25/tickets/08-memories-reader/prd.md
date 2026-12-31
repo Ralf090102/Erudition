@@ -17,6 +17,8 @@ Memories gets two halves: a list at the left, and at the right what is chosen in
  …
 ```
 
+The drawing: [views.html](../../design/views.html).
+
 ## Behaviour
 
 1. **From 1100 px of room** (as 07 measures it, by the same helper) the view has two halves and grows with the window up to 1640 px. The list takes 42 %, the reader the rest, with lines of at most 820 px: at 1616 px of room that leaves no more than 60 px beside a text. With less room it stays as it is today, folds and all; only 2's button, 7, 9 and 10 change it.

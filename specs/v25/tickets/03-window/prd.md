@@ -14,6 +14,8 @@ Installing 0.27.1                0:07
                                  Hide
 ```
 
+The drawing: [window.html](../../design/window.html).
+
 ## Behaviour
 
 1. **It opens by itself** in the tab where a yes to Install, "Go back to …" or "Try again" was answered with "installing", a work account's too: it may install. The focus goes where it goes today, to the line about the version, and not into the window.

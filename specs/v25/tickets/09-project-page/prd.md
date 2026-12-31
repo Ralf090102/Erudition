@@ -20,6 +20,8 @@ A project's page leads with one panel, and everything under it is one line until
  29 Dec Small steps, …  5 more
 ```
 
+The drawing: [views.html](../../design/views.html).
+
 ## Behaviour
 
 1. **The panel** stands over all three columns. Left is the one thing that leads, right the last 28 days.

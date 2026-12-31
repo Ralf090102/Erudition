@@ -153,7 +153,7 @@ For the views: another content or look beside a chat; wider forms of Log, Health
 
 The user signed the plan off on 2026-12-31 ("dont build yet but let me know if the plan is finalized. Accept all"):
 
-1. **The plan and the drawings:** the install's window in its states, and the three views, with "only the box ticks" (D22). Built one ticket at a time.
+1. **The plan and the drawings:** the install's window in its states, and the three views, with "only the box ticks" (D22): [window](design/window.html) and [views](design/views.html). They show what stands where; what a ticket says binds. Built one ticket at a time.
 2. **Merging v25's pull requests, releasing 0.27.0 to 0.30.0 and pinning each** without asking again, once a release has what "What each release needs" lists, as in v23 and v24: yes. Installing stays the user's.
 3. **When it is built:** not yet. `status` stays `planning`, which keeps the ticket gate shut, until the user says to begin. That word sets it to `building`, and nothing else is asked again. It holds for 10 and 11 too, which change no code.
 
