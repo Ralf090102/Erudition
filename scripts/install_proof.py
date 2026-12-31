@@ -17,7 +17,8 @@ whenever that changes. What they say is held to the ticket: record and marks
 agree within a second, and the window is 2.5 s behind the record at most while
 a server answers. Beside other work both can fail for the machine's sake.
 
-  press     an install by the button, `--rounds` times, each in a fresh home
+  press     an install by the button, `--rounds` times, each in a fresh home;
+            then doctor and `upgrade --check` with the record and without it
   back      the same, and then "Go back"
   breaks    a version whose MCP server doesn't start
   times     how long `erudition upgrade` takes: by this checkout and by the
@@ -504,6 +505,8 @@ def one_round(what: str, machine: Machine, browser: Browser, shots: Path | None,
     if what in ("back", "released"):
         installs(f"{what}, going back", machine, page, told, before, shots, number)
     page.close()
+    if what == "press":
+        says_the_same_without_the_record(machine)
     if what == "breaks":
         said = machine.erudition("upgrade", "--to", to, ends_with=(1,)).stdout
         assert f"{to} wasn't installed" in said and machine.in_use() == before, said
@@ -514,6 +517,19 @@ def one_round(what: str, machine: Machine, browser: Browser, shots: Path | None,
         machine.erudition("upgrade", "--back")
         assert machine.in_use() == before
         print("from a terminal, there and back: exit 0 and exit 0")
+
+
+def says_the_same_without_the_record(machine: Machine) -> None:
+    def said() -> list[tuple[int, str]]:
+        ran = [machine.erudition(*args, ends_with=(0, 1)) for args in (("doctor",), ("upgrade", "--check"))]
+        return [(one.returncode, one.stdout) for one in ran]
+
+    record = machine.versions / "steps.json"
+    beside_it, kept = said(), record.rename(record.with_name("kept-aside"))
+    without = said()
+    kept.rename(record)
+    assert beside_it == without, (beside_it, without)
+    print("doctor and upgrade --check say the same without steps.json:", *(f"exit {code}, {len(text.splitlines())} lines" for code, text in without))
 
 
 def installs(what: str, machine: Machine, page: Page, told: Told, to: str, shots: Path | None, number: int) -> None:
