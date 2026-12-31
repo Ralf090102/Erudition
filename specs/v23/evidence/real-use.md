@@ -76,7 +76,7 @@ It was `visible` before and after each of them, and the events are trusted ones.
 
 What it doesn't cover: a page that is loaded anew still counts as touched for five minutes, and so does one that a person moves the pointer over in passing.
 
-**What else changes with it:** a tab on Home or the Log counted as visited at each of those events, so lines lost their "new" with nobody there. That ends. In return a Home that stays open in T3 Code counts a visit only when it is opened, loaded or refreshed, and its lines stay "new" for longer. All of this was measured with tabs that were never shown: what T3 Code says to a tab when a person opens its thread isn't known.
+**What else changes with it:** a tab on Home or the Log counted as visited at each of those events, so lines lost their "new" with nobody there. That ends. In return a Home that stays open in T3 Code counts a visit only when it is opened, loaded or refreshed, and its lines stay "new" for longer. The views that don't follow the news by themselves (a search, Settings but for the owner's machines) were read again at each of those events too, by accident; in T3 Code they now stay as they are until they are opened again. The release's walks showed that: the walker told a tab that it is shown without hiding it first, as T3 Code does, and one saved path was red for it until the walker hid the tab before. All of this was measured with tabs that were never shown: what T3 Code says to a tab when a person opens its thread isn't known.
 
 ### The PC, 2026-12-31, with 0.26.2
 
@@ -85,6 +85,8 @@ Installed by the page's button in the morning. Measured between 10:31 and 10:35 
 - `erudition --version` says 0.26.2. Doctor fails nothing for either account: 13 checks are fine for the owner, 11 for the work account, with the one warning that was there before.
 - A new session of the work account started and ran its commands. `python -c "import erudition.access_plan"` was refused. No hook named an error in either session.
 - No page server ran, as on the day before the update, so there is no number for it.
+- **A push from the Mac was told there.** A session of the work account that had been open since before the push got "Newer notes arrived: read again what you rely on." once: at its second message after it, since the first one only began the fetch. Three messages before that said nothing, rightly: what had been pushed until then held no note that the account may read.
+- The first session after the install was told that doctor's check of the version fails, though it didn't any more. 0.25.0's doctor had left that result in the seconds in which the version was changed. Most likely the page's old server ran it, which looks again by itself whenever its page shows a failed check. The next run of doctor put it right (backlog).
 
 The two frequent hooks (`--run`, medians of 25, two runs that count for each account):
 

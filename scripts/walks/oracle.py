@@ -2012,7 +2012,7 @@ class Judge:
                 tab.run("k => __walk.focus(k, 0)", was_in)
             if is_gone:
                 return ", until the person stops typing"
-        return ", until its tab is shown again" if not stays_current(place, tab.account) and goes("() => __walk.hide(false)")[1] else ""
+        return ", until its tab is shown again" if not stays_current(place, tab.account) and goes("() => __walk.comesBack()")[1] else ""
 
     def unread(self, look: Look) -> str:
         """The cause where a view of an account is old, and the approved access
@@ -2820,7 +2820,7 @@ def differs(judge: Judge, tab: Tab, look: Look) -> Finding | None:
     if why:
         pass
     elif not is_followed and judge.shown.get(number) != look.at:
-        tab.run("() => __walk.hide(false)")
+        tab.run("() => __walk.comesBack()")
         stage.settle(QUIET)
         again = Compared(judge, tab, look, *_twice(judge, tab, look, late))
         if not again.found or tab.run("() => __walk.forms()"):  # a form that only this tab has came up again with what it missed
