@@ -20,7 +20,14 @@
     {"k": "fold later *", "does": "opens what is for later", "kind": "show", "on": ["objectives", "thread"], "at": ["#/objectives", "#/thread/thread-bakery"]},
     {"k": "all objectives *", "does": "shows every objective", "kind": "show", "on": ["objectives", "thread"], "after": "more than eight open objectives", "before": [{"do": "outside", "what": "many objectives are added", "fit": [3, 0]}]},
     {"k": "objectives project *", "does": "leads to the project", "kind": "lead", "on": ["objectives"]},
-    {"k": "all done *", "does": "shows everything that is done", "kind": "show", "on": ["project"], "after": "more than three objectives are done", "at": "#/project/01-Projects/Bakery/Bakery.md", "first": [{"do": "outside", "what": "a note's objectives are all ticked", "fit": [3, 0]}]},
+    {"k": "more objective *", "of": "more *", "does": "opens an objective's text where it stands, or folds it", "kind": "show", "on": ["project"], "after": "an objective is longer than its line", "at": "#/project/01-Projects/Bakery/Bakery.md", "first": [{"do": "outside", "what": "an objective with a day is added", "fit": [3, 0]}]},
+    {"k": "more State *", "of": "more *", "does": "opens a project's State, or folds it", "kind": "show", "on": ["project"], "after": "State is longer than its place", "at": "#/project/01-Projects/Bakery/Bakery.md", "narrow": true, "first": [{"do": "outside", "what": "a project's state changes", "fit": [3, 0]}]},
+    {"k": "more Why *", "of": "more *", "does": "opens a project's Why, or folds it to its line", "kind": "show", "on": ["project"], "after": "Why is longer than its line", "at": "#/project/01-Projects/Bakery/Bakery.md", "narrow": true},
+    {"k": "all group *", "of": "all *", "does": "shows every objective of a group", "kind": "show", "on": ["project"], "after": "a group has more than six open objectives", "at": "#/project/01-Projects/Bakery/Bakery.md", "first": [{"do": "outside", "what": "many objectives are added", "fit": [3, 0]}]},
+    {"k": "days *", "does": "tells of the last 28 days, a bar for each", "kind": "show", "on": ["project"], "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"k": "decision *", "does": "opens a decision with its why and what it beat", "kind": "show", "on": ["project"], "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"k": "entry *", "does": "opens an entry of the activity with its outcome", "kind": "show", "on": ["project"], "at": "#/project/01-Projects/Bakery/Bakery.md"},
+    {"k": "all done *", "of": "all *", "does": "shows everything that is done", "kind": "show", "on": ["project"], "after": "more than three objectives are done", "at": "#/project/01-Projects/Bakery/Bakery.md", "first": [{"do": "outside", "what": "a note's objectives are all ticked", "fit": [3, 0]}]},
     {"k": "decisions *", "does": "opens and closes the earlier decisions", "kind": "ask", "on": ["project"], "at": "#/project/01-Projects/Bakery/Bakery.md"},
     {"k": "fold roadmap *", "does": "opens and closes a version of the roadmap", "kind": "show", "on": ["project"], "at": "#/project/01-Projects/Bakery/Bakery.md"},
     {"k": "links as * *", "does": "shows the links as a list, or as a graph", "kind": "show", "on": ["project"]},
@@ -40,7 +47,9 @@
   ],
   "named": [
     {"in": "objectives.js", "by": "key", "k": ["add *"]},
-    {"in": "project.js", "by": "key", "k": ["roadmap again *", "inputs again *"]},
+    {"in": "project.js", "by": "key", "k": ["roadmap again *", "inputs again *", "decision *", "entry *"]},
+    {"in": "project.js", "by": "more key", "k": ["more objective *", "more Why *"]},
+    {"in": "daybars.js", "by": "key", "k": ["days *"]},
     {"in": "project.js", "by": "decisionsKey(path)", "k": ["decisions *"]},
     {"in": "project.js", "by": "fold key", "k": ["fold roadmap *"]}
   ]

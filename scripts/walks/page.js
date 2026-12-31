@@ -403,7 +403,8 @@
     ...behind(""),
     ...document.querySelector(`${FIRST} form.edit`) ? [FIRST] : [], ...isNarrowedAway() ? [READER] : []];
   /* An objective whose words are being changed stays where it is, also once another program ticked it. */
-  const inHand = () => [...document.querySelectorAll(".objective form.edit")].map(el => squeeze(el.closest(".objective").querySelector("label span")?.textContent));
+  const OBJECTIVE_WORDS = "label span, .words";
+  const inHand = () => [...document.querySelectorAll(".objective form.edit")].map(el => squeeze(el.closest(".objective").querySelector(OBJECTIVE_WORDS)?.textContent));
   /* It is drawn past the end of a list that is cut, where a new tab has it behind "Show all": the keys of those in hand, and which of them this tab cut away. */
   const keysInHand = () => [...document.querySelectorAll(".objective form.edit")].map(el => el.closest(".objective").querySelector("[data-k^='objective ']")?.dataset.k).filter(Boolean);
   const cutAway = keys => {
@@ -417,11 +418,14 @@
      `behind`: the keys of the objectives in hand that the new tab cut away. */
   function shows(mine = [], edited = [], behind = []) {
     const parts = {}, ticked = new Set(mine), aside = new Set();
-    const words = el => el.querySelector("label span")?.textContent ?? "";
-    const isMine = el => [words(el), words(el).replace(/[*`[\]]/g, "").replaceAll("→", "->")].some(one => ticked.has(squeeze(one)));  // the walker's words have no marks, and an arrow as it is typed (`bare`)
+    const words = el => [el.querySelector(OBJECTIVE_WORDS)?.textContent ?? "", el.querySelector("[data-k^='objective ']")?.dataset.k.replace(/^.*?\.md /, "") ?? ""];  // a project's page shows the day at the start of an objective apart
+    const isMine = el => words(el).flatMap(one => [one, one.replace(/[*`[\]]/g, "").replaceAll("→", "->")]).some(one => ticked.has(squeeze(one)));  // the walker's words have no marks, and an arrow as it is typed (`bare`)
     const isTicked = el => el.matches(".objective.done") && isMine(el);
-    /* On a project's page one that is open again keeps its place too, and "Next" stands at the first open one in that order: both are held to what they say, not to where. */
-    const again = location.hash.startsWith("#/project/") ? [...document.querySelectorAll(".objective:not(.done)")].filter(isMine) : [];
+    /* On a project's page one that is open again keeps its place too, and is held to what it says, not to where. So once something was ticked there,
+       "Next", what each group counts and which of the done ones are shown are this tab's own. */
+    const isTickedOn = location.hash.startsWith("#/project/") && ticked.size > 0;
+    const again = isTickedOn ? [...document.querySelectorAll(".objective:not(.done)")].filter(isMine) : [];
+    if (isTickedOn) document.querySelectorAll(".next-up, .goal-head, .goal-list[aria-label=Done] .objective.done, [data-k^='all done ']").forEach(el => aside.add(el));
     const isAllTicked = el => el.matches("details") && !!el.querySelector(".objective") && [...el.querySelectorAll(".objective")].every(isTicked);
     for (const name of edited) {
       if (name === FIRST || name === READER) document.querySelectorAll(name).forEach(el => aside.add(el));
@@ -451,16 +455,17 @@
           el.matches(PASSING) || aside.has(el) || isTicked(el) || isAllTicked(el) || !el.checkVisibility({visibilityProperty: true}) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
         for (let el = walker.nextNode(); el; el = walker.nextNode()) {
           const done = el.matches("summary") ? [...el.parentElement.querySelectorAll(".objective.done")].filter(isTicked).length : 0;
-          const own = squeeze([...el.childNodes].filter(node => node.nodeType === 3).map(node => node.data).join(" "))
+          const state = [];
+          let own = squeeze([...el.childNodes].filter(node => node.nodeType === 3).map(node => node.data).join(" "))
             .replace(/, (\d+)$/, (whole, count) => done ? `, ${count - done}` : whole)
-            .replace(/^Show all \((\d+)\)$/, (whole, count) => `Show all (${count - keptOnlyHere(el)})`), state = [];
+            .replace(/^Show all \((\d+)\)$/, (whole, count) => `Show all (${count - keptOnlyHere(el)})`);
           if (el.matches("input[type=checkbox], input[type=radio]")) state.push(el.checked ? "on" : "off");
           if (el.matches("select")) state.push(`chosen ${el.value}`);
           if (el.matches("input[type=number], .hex")) state.push(`holds ${el.value}`);
           if (el.matches("img")) state.push(`picture ${el.alt}`);
           for (const name of ["aria-pressed", "aria-checked", "aria-current"]) if (el.hasAttribute(name) && !(edited.includes(READER) && el.closest(".list"))) state.push(`${name.slice(5)} ${el.getAttribute(name)}`);
           if (el.disabled || el.getAttribute("aria-disabled") === "true") state.push("disabled");
-          if (again.length && own === "Next" && el.closest(".objective")) continue;
+          if (isTickedOn && el.closest(".objective")) own = own.replace(/^Next( \u00b7 |$)/, "");
           if (own || state.length) (again.includes(el.closest(".objective")) ? last : lines).push([el.dataset.k ?? "", own, state.join(", "), sectionOf(el, root)]);
         }
       }

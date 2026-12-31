@@ -43,15 +43,27 @@ export const doItThere = () => h("p", {class: "small muted"}, `Do this at ${S.el
 export function cut(key, cls, ...kids) {
   const open = S.open.has(key);
   return [h("p", {class: open ? cls : `${cls} clamp`}, ...kids),
-    h("button", {type: "button", class: "text small", "data-k": `more ${key}`, hidden: !open, onclick: () => flip(key)}, open ? "Less" : "More")];
+    h("button", {type: "button", class: "text small", "data-k": `more ${key}`, "aria-expanded": String(open), hidden: !open, onclick: () => flip(key)}, open ? "Less" : "More")];
 }
 export function flip(key) {
   S.open.has(key) ? S.open.delete(key) : S.open.add(key);
   draw();
 }
 export const isCut = el => el.scrollHeight > el.clientHeight + 1;
+/* A part of the class "opens" shows one line until its button, the one with
+   `aria-expanded`, opens it in place. The button is there while the line is cut
+   or `data-more` says that something stands under it. One that is the line
+   itself stays, and takes no press. */
+function fitLine(part) {
+  const line = part.querySelector(".clamp"), button = part.querySelector("button[aria-expanded]");
+  if (!line || !button) return;
+  const isMore = isCut(line) || "more" in part.dataset;
+  if (!button.contains(line)) button.hidden = !isMore;
+  else if (button !== document.activeElement) button.disabled = !isMore;
+}
 export function fit() {
-  for (const el of document.querySelectorAll("p.clamp")) el.nextElementSibling.hidden = !isCut(el);
+  document.querySelectorAll(".opens").forEach(fitLine);
+  for (const el of document.querySelectorAll("p.clamp:not(.opens *)")) el.nextElementSibling.hidden = !isCut(el);
   for (const el of document.querySelectorAll(".change")) {
     const more = el.querySelector("button");
     if (more && more.dataset.parts === "1") more.hidden = ![...el.querySelectorAll(".clamp")].some(isCut);

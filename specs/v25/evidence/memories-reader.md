@@ -283,4 +283,11 @@ On `release/0.29.0`, with 0.28.0 in it, on the Mac.
 | Screenshots of 0.28.0 and 0.29.0 side by side | Memories is new; everything else differs by the version number, or by what had loaded at that moment |
 | All saved walks, in three parts | 332 paths, 0 failed |
 
-The random walk of 20 minutes and the speed tests run beside the pull request's checks and before the merge; their result stands with 0.30.0's. For 0.28.0, the speed tests passed on the quiet Mac (385 in 373 s) before its merge.
+Beside the pull request's checks, before the merge:
+
+| | |
+|---|---|
+| The speed tests, on the quiet Mac | 392 passed in 310 s |
+| A random walk of 20 minutes, two walkers (seed 1798731757) | 3,776 steps on the page and 973 of the server alone; 61 known failures, none new |
+
+For 0.28.0, the speed tests passed on the quiet Mac (385 in 373 s) before its merge.

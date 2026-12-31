@@ -65,6 +65,7 @@ Ask first:
 
 - **A thread's page uses a full window.** From 1100 px of room the panel takes the whole width, the numbers at its left and the ridge at its right; under it the Story stands left, and what fills it, the drafts and the project stand in a column at the right that stays in sight. The frames of v17 don't show this form. With less room the page is as they draw it.
 - **Memories is read beside its list.** From 1100 px of room the list stands left, with what is new first, then the ruler upright, then what is chosen in full. The view opens with the newest of what is new, and nothing but the button marks it as seen. With less room each memory opens in its place.
+- **A project leads with one panel** over its three columns: what waits on you, or else what is next, beside the last 28 days. Under it everything but State is one line until it is pressed, only what is due or in a thread stands in full, and only the box ticks an objective.
 
 ## Open questions
 

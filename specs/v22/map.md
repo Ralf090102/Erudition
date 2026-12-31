@@ -148,6 +148,13 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `fold later *` | opens what is for later | show | objectives, thread |  |
 | `all objectives *` | shows every objective | show | objectives, thread | more than eight open objectives; many objectives are added |
 | `objectives project *` | leads to the project | lead | objectives |  |
+| `more objective *` | opens an objective's text where it stands, or folds it | show | project | an objective is longer than its line; an objective with a day is added |
+| `more State *` | opens a project's State, or folds it | show | project | State is longer than its place; a project's state changes; in a narrow window |
+| `more Why *` | opens a project's Why, or folds it to its line | show | project | Why is longer than its line; in a narrow window |
+| `all group *` | shows every objective of a group | show | project | a group has more than six open objectives; many objectives are added |
+| `days *` | tells of the last 28 days, a bar for each | show | project |  |
+| `decision *` | opens a decision with its why and what it beat | show | project |  |
+| `entry *` | opens an entry of the activity with its outcome | show | project |  |
 | `all done *` | shows everything that is done | show | project | more than three objectives are done; a note's objectives are all ticked |
 | `decisions *` | opens and closes the earlier decisions | ask | project |  |
 | `fold roadmap *` | opens and closes a version of the roadmap | show | project |  |
@@ -273,6 +280,7 @@ Up to three tabs are open, of the owner and of a work account. In every second w
 |---|---|---|---|
 | an objective is added | another program adds an objective to a project's note | project, objectives, thread, note, home | note |
 | many objectives are added | it adds nine of them at once | project, objectives, thread, note, home | note |
+| an objective with a day is added | it adds one with a day and a long text | project, objectives, thread, note, home | note |
 | an objective is ticked | an objective is ticked in the note | project, objectives, thread, note, home | objective |
 | a note's objectives are all ticked | every objective of a note is ticked | project, objectives, thread, note | note |
 | an objective is reworded | an objective gets other words | project, objectives, thread, note, home | objective |

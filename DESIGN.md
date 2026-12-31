@@ -522,10 +522,12 @@ What changes by itself never moves under a person: while one types, selects, hol
 - **Page seen from another machine:** a strip on top with the host's name and the link back.
 - **Card:** surface, a 1 px border, 8 px corners, 16 px padding.
 - **Group card:** a thread card with a twisty before its name. Open, it spans the row and holds its threads' cards on the canvas colour. No divider of its own.
-- **Panel:** the contrasting region, 18 px padding, one a view.
+- **Panel:** the contrasting region, 18 px padding, one a view. A project's spans its three columns, what leads at the left and the last days at the right, 40 px between them; one side alone has the whole width, and with less than 980 px of room the days stand under the text. What leads is at view-title size when wide, at card-title size otherwise. A field, a tag or a button in the panel takes the panel's roles.
+- **Day bars:** one bar for each of the last 28 days, today at the right, 64 px high at the fullest and the others by their share of it, 2 px at least, 2 px between them. Bars are `panel-text`; a day without an entry is a 1 px line in `panel-muted`. Never red. A mono label under them says the sum. The day under the pointer or the focus has a 18 % ground and a tip.
+- **A line that opens** (a decision, a log entry, an objective, a project's Why): one line that ends in "…", its day or time before it in mono. A press opens it in place, and what belongs to it comes under it in muted text. Hairlines between decisions and between objectives, none between entries. An objective's box has 32 px to hit, and "More" stands at the right edge in mono, beside its day.
 - **Context bar:** 10 px high, 2 px gaps between five parts, then the hatched reserve; a legend under it.
 - **Name at a jump:** in the wide form's chart, DM Mono 9 px in `panel-muted` with a rim of the panel's ground, up to 28 characters and its size, beside the step's dot. It lies over no label, dot, other name or edge.
-- **Timeline:** a 1 px line with 9 px dots, the time in a 50 px mono column; the newest dot is filled with the accent, the rest are rings.
+- **Timeline** (Today and the Roadmap): a 1 px line with 9 px dots, the time in a 50 px mono column; the newest dot is filled with the accent, the rest are rings.
 - **Story:** a file outside the vault is its name in text and its folder muted after " · ", never a link. In "How it got here" a shell command's file without a known place stands in quotes, without a link. Routine commands are mono in muted text, in their places by time; the underlined text button that brings them ends the list.
 - **Text the page didn't write** (names, folders, commands, Log lines) stands in `<bdi>`.
 - **Roadmap:** the timeline without its time column, a dot for each version; the accent fills those being built. A closed version is one line, its title cut; an open one holds its tickets, hairlines between them.

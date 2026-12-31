@@ -2901,7 +2901,8 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[Shows, S
     those to pair as long as a code for it is typed here. An objective that stays where it
     was ticked is counted by "Show all", and takes the place of another in a
     list that is cut. What a person unfolded can be folded again, also once it
-    is short. A group is remembered, but for one that the page said is open or
+    is short, and a line that is a button takes presses as long as it is open or
+    has the focus. A group is remembered, but for one that the page said is open or
     folded in this tab alone, and one that the focus holds open: that view is
     held to nothing."""
     number = judge.stage.tabs.index(tab)
@@ -2913,9 +2914,12 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[Shows, S
         if any(stand[0][k] != stand[1][k] for k in stand[0].keys() & stand[1].keys()):
             own["app"] = new["app"] = []
     if judge.ticked.get(number) == look.at:
+        groups = [line for shows in (own, new) for line in shows["app"] if line[0].startswith("all group ")]
+        for shows in (own, new):  # a group of a project is cut in one of them alone when the others are just as many as it shows
+            shows["app"] = [line for line in shows["app"] if line not in groups]
         for part, lines in new.items():
-            cut = {line[3] for line in lines if line[0].startswith(("all objectives ", "all done "))}
-            for line in (line for them in (own[part], lines) for line in them if line[0].startswith(("all objectives ", "all done "))):
+            cut = {line[3] for line in (*lines, *groups) if line[0].startswith(("all objectives ", "all group "))}
+            for line in (line for them in (own[part], lines) for line in them if line[0].startswith("all objectives ")):
                 line[1] = SMALL.sub("#", line[1])
             left, new[part] = list(own[part]), []
             for line in lines:
@@ -2933,6 +2937,9 @@ def _both_show(judge: Judge, tab: Tab, fresh: Tab, look: Look) -> tuple[Shows, S
             for shows in (own, new):  # one that lost its page has a line without a field in the new tab
                 shows["app"] = [line for line in shows["app"] if not (line[3] == "Enter a code" and (line[0].endswith(f" code {machine}") or machine in line[1]))]
     own["app"] = [line for line in own["app"] if not (line[0].startswith("more ") and line[1] == "Less" and line[0] not in drawn)]
+    pressed = {one["k"] for one in tab.run("() => __walk.folds()") if one["on"] == "true"} | {tab.run("() => document.activeElement?.dataset?.k")}
+    pressed -= {line[0] for line in own["app"] if line[2] == "disabled"}
+    new["app"] = [line for line in new["app"] if not (LINES.match(line[0]) and line[2] == "disabled" and line[0] in pressed)]
     refused = [one.k for one in judge.map.controls if "takes" in one.more
                and any(line[0] == one.k and not re.search(rf" {one.more['takes']}$", line[1]) for line in own["app"])]
     if refused:
@@ -2954,7 +2961,8 @@ def _can_be_compared(judge: Judge, look: Look) -> bool:
     return not keeps_its_thread and "access back" not in look.keys()
 
 
-FOLDS = re.compile(r"^(fold |open fills/|all |more |how|commands$|routine$|decisions |earlier |links as |menu |change |rail menu|tick |delete |same delete |remove (?!yes |no )|access look$|others )")
+FOLDS = re.compile(r"^(fold |open fills/|all |more |how|commands$|routine$|decisions |decision |entry |earlier |links as |menu |change |rail menu|tick |delete |same delete |remove (?!yes |no )|access look$|others )")
+LINES = re.compile(r"^(decision |entry )")
 
 
 def _names(row: str | None) -> str:

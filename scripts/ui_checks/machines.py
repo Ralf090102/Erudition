@@ -287,7 +287,7 @@ def check_the_strips_link_leads_back_to_the_view_too(site: Callable[..., Site]) 
     s = two(site, much_done)
     s.pair()
     page = s.open(DESK, at=f"#/project/{GARDEN_NOTE}")
-    page.get_by_role("button", name="Show all (60)").click()
+    page.get_by_role("button", name="57 more").click()
     page.evaluate("scrollTo(0, 500)")
     page.get_by_label("Add to inbox", exact=True).fill("Half a line")
     for way in ("the strip's link", "Back"):

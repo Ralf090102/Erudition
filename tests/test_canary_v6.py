@@ -922,15 +922,16 @@ def sweep_page(world: World, account: str, *, until_leak: bool = False) -> None:
 
 def page_leaks(world: World, account: str) -> list[str]:
     """Beyond the markers: counts of another account, the ids of another
-    one's decisions, and where a note lies that the account can't read (a
-    zone, another project's folder), with either system's separator."""
+    one's decisions, entries of a project that only its bars count, and where
+    a note lies that the account can't read (a zone, another project's
+    folder), with either system's separator."""
     hidden = [z for z in ZONES if z not in READABLE[account]]
     notes = [f"01-Projects/{name.title()}/" for name in SESSIONS if name != account]
     ids = [id for name in SESSIONS if name != account for id in _ids(name)]
     words = [*hidden, *notes, *ids, "Daily/", "System/", "attic", ".erudition"]
     page = [(surface, text) for surface, text, _ in world.outputs if surface.startswith("page ")]
     return [f"{surface}: {found}" for surface, text in page
-            for found in [*_forbidden(account, text), *_counts_of_others(account, text),
+            for found in [*_forbidden(account, text), *_counts_of_others(account, text), *_only_in_the_bars(surface, text),
                           *(word for word in words if word in text.replace(r"\\", "/"))]
             ] + _drafts_told(world, account)
 
@@ -940,6 +941,17 @@ def _counts_of_others(account: str, text: str) -> list[str]:
     a longer run (a change id made of a timestamp, `...T170003...`) aren't it."""
     return [str(errors) for other, errors in LINT_ERRORS.items()
             if other != account and re.search(rf"(?<!\d){errors}(?!\d)", text)]
+
+
+def _only_in_the_bars(surface: str, text: str) -> list[str]:
+    """A project's bars and total against the entries that the viewer gets:
+    all of this world are of today, and fewer than a page holds."""
+    if not (surface.startswith("page project ") and text.startswith("200 ")):
+        return []
+    activity = json.loads(text.split(" ", 1)[1])["activity"]
+    counted, total = sum(activity["days"]), activity["total"]
+    given = total if activity["page"] else len(activity["items"])
+    return [] if given == counted == total < project_view.ACTIVITY_PAGE else [f"{counted} in the bars, {total} in all, {given} given"]
 
 
 def test_a_count_inside_a_longer_number_is_no_leak():
@@ -1336,6 +1348,38 @@ def test_the_id_of_a_hidden_decision_is_caught(world, monkeypatch):
     monkeypatch.setattr(home, "new_since", lambda *args: {**real(*args), "others": [hidden]})
     sweep_page(world, "tundra", until_leak=True)
     assert {leak.rpartition(": ")[2] for leak in page_leaks(world, "tundra")} == {hidden}
+
+
+def test_an_entry_that_only_a_projects_bars_count_is_caught(world, monkeypatch):
+    real = project_view._Project.by_day
+    monkeypatch.setattr(project_view._Project, "by_day", lambda self, items: real(self, [*items, {"at": self.now.isoformat()}]))
+    sweep_page(world, "tundra", until_leak=True)
+    assert "3 in the bars, 2 in all, 2 given" in {leak.rpartition(": ")[2] for leak in page_leaks(world, "tundra")}
+
+
+def test_an_account_that_may_not_log_to_a_project_counts_nothing_of_its_log(world):
+    """Acme gets to read the Kestrel, to which tundra may log. The decision
+    of today is in acme's list and in its last bar, the Log line of today in
+    neither, nor in any other number."""
+    manifest, rel = world.vault / "System/machines.toml", "01-Projects/Kestrel/Kestrel.md"
+    text, own = manifest.read_text(encoding="utf-8"), '  { zone = "professional/acme", allow = ["read", "write", "log"] },\n'
+    assert text.count(own) == 1
+    manifest.write_text(text.replace(own, own + '  { zone = "shared/kestrel", allow = ["read"] },\n'), encoding="utf-8")
+    write_lock(world.vault, load_manifest(world.vault).access)
+    with (world.vault / rel).open("a", encoding="utf-8") as note:
+        note.write(f"\n## Decisions\n- {dt.date.today()}: KESTREL-dated-7f3a\n")
+    for account in ("acme", "tundra"):
+        server, ask = page_server(world, account)
+        try:
+            ask(f"project {account}", "/api/project", {"path": rel})
+        finally:
+            server.finish()
+    acme, tundra = (_answer(world, f"project {account}") for account in ("acme", "tundra"))
+    assert [item["text"] for item in tundra["activity"]["items"]] == ["KESTREL-log-7f3a", "KESTREL-dated-7f3a"]
+    assert (tundra["activity"]["days"], tundra["activity"]["total"]) == ([0] * 27 + [2], 2)
+    assert [item["text"] for item in acme["activity"]["items"]] == ["KESTREL-dated-7f3a"]
+    assert (acme["activity"]["days"], acme["activity"]["total"]) == ([0] * 27 + [1], 1)
+    assert "KESTREL-log" not in json.dumps(acme) and acme["counts"] == tundra["counts"]
 
 
 def test_a_work_account_counts_and_lists_only_its_own_new_items(world):

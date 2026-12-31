@@ -18,6 +18,7 @@
   "around": [
     {"do": "outside", "what": "an objective is added", "aims": ["note"], "does": "another program adds an objective to a project's note", "on": ["project", "objectives", "thread", "note", "home"]},
     {"do": "outside", "what": "many objectives are added", "aims": ["note"], "does": "it adds nine of them at once", "on": ["project", "objectives", "thread", "note", "home"]},
+    {"do": "outside", "what": "an objective with a day is added", "aims": ["note"], "does": "it adds one with a day and a long text", "on": ["project", "objectives", "thread", "note", "home"]},
     {"do": "outside", "what": "an objective is ticked", "aims": ["objective"], "does": "an objective is ticked in the note", "on": ["project", "objectives", "thread", "note", "home"]},
     {"do": "outside", "what": "a note's objectives are all ticked", "aims": ["note"], "does": "every objective of a note is ticked", "on": ["project", "objectives", "thread", "note"]},
     {"do": "outside", "what": "an objective is reworded", "aims": ["objective"], "does": "an objective gets other words", "on": ["project", "objectives", "thread", "note", "home"]},

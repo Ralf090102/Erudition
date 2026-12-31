@@ -16,7 +16,7 @@ import shape_files
 import ui_world
 from page_world import git
 from test_ui_server import start  # noqa: F401  (fixture)
-from erudition import access, home, objectives, project
+from erudition import access, changes, home, objectives, project
 from erudition.access import load_lock
 
 NOW = ui_world.NOW
@@ -94,12 +94,11 @@ def test_the_facts_of_a_project(vault):
     assert found["decisions"]["total"] == 5
     assert [{key: value for key, value in item.items() if key != "id"} for item in found["decisions"]["items"]] == [
         {"date": "2026-03-08", "aside": None, "decision": "Email the baker, not the customer.", "why": "the baker knows them.",
-         "beat": "an automatic email.", "line": "2026-03-08: Email the baker, not the customer. Why: the baker knows them. "
-                                                "Beat: an automatic email."},
-        {"date": "2026-03-05", "aside": "user", "decision": "Prices in one table.", "why": "one place to change them.", "beat": None,
-         "line": "2026-03-05 (user): Prices in one table. Why: one place to change them."},
-        {"date": "2026-03-02", "aside": None, "decision": "Retry twice.", "why": None, "beat": "retry until midnight.",
-         "line": "2026-03-02: Retry twice. Beat: retry until midnight."},
+         "beat": "an automatic email.", "line": None},
+        {"date": "2026-03-05", "aside": "user", "decision": "Prices in one table.", "why": "one place to change them.", "beat": None, "line": None},
+        {"date": "2026-03-02", "aside": None, "decision": "Retry twice.", "why": None, "beat": "retry until midnight.", "line": None},
+        {"date": "2026-03-01", "aside": None, "decision": "One form for all orders.", "why": "simpler than two.", "beat": "a form per cake.", "line": None},
+        {"date": None, "aside": None, "decision": None, "why": None, "beat": None, "line": "Keep the oven page"},
     ]
 
 
@@ -130,16 +129,16 @@ def eighty_decisions(vault: Path, rel: str = SHOP) -> None:
     note(vault, rel, f"---\ntype: project\n---\n\n## Decisions\n{lines}")
 
 
-def test_eighty_decisions_give_the_newest_three_and_their_number(vault):
+def test_eighty_decisions_give_the_newest_six_and_their_number(vault):
     """The others are asked for on their own; the activity has them all."""
     eighty_decisions(vault)
     found = doc(vault)
     assert {key for key in found["decisions"]} == {"items", "total", "stamp"} and found["decisions"]["total"] == 80
-    assert [item["date"] for item in found["decisions"]["items"]] == ["2026-01-28", "2026-01-28", "2026-01-27"]
-    assert len(json.dumps(found["decisions"], ensure_ascii=False).encode()) < 6_000
+    assert [item["date"] for item in found["decisions"]["items"]] == [f"2026-01-{day}" for day in (28, 28, 27, 27, 26, 26)]
+    assert len(json.dumps(found["decisions"], ensure_ascii=False).encode()) < 3_500, "each text once"
     assert found["activity"]["total"] == 80
     every = decided(vault)
-    assert every[:3] == found["decisions"]["items"]
+    assert every[:6] == found["decisions"]["items"]
     assert sorted(item["decision"] for item in every) == sorted(f"Decision {n}." for n in range(80))
 
 
@@ -355,6 +354,195 @@ def test_fifty_five_linked_notes_give_the_forty_with_most_links_and_fifteen_more
     assert links["nodes"][0]["title"] == "Note 03" and len(links["points"]) == 13 * 3 + 14 * 2 + 13
 
 
+DUE = {
+    "a day to come": ("2026-03-14: Print the menu", ("2026-03-14", "Print the menu")),
+    "today": ("2026-03-10: Print the menu", ("2026-03-10", "Print the menu")),
+    "a day that is past": ("2025-12-30: Print the menu", ("2025-12-30", "Print the menu")),
+    "no space after it": ("2026-03-14:Print the menu", ("2026-03-14", "Print the menu")),
+    "a second day after it": ("2026-03-14: 2026-03-15: Print it", ("2026-03-14", "2026-03-15: Print it")),
+    "another sign in front": ("**2026-03-14**: Print the menu", None),
+    "a day that isn't one": ("2026-02-31: Print the menu", None),
+    "a day alone": ("2026-03-14:", None),
+    "a day without a colon": ("2026-03-14 Print the menu", None),
+    "days from and to": ("2026-03-14 to 2026-03-16: Print the menu", None),
+    "a day that owns something": ("2026-03-14's menu: print it", None),
+    "a day further on": ("Print the menu, 2026-03-14: early", None),
+    "a deadline as Obsidian has it": ("Print the menu 📅 2026-03-14", None),
+    "digits of another script": ("٢٠٢٦-٠٣-١٤: Print the menu", None),
+    "no day": ("Print the menu", None),
+}
+
+
+@pytest.mark.parametrize("text, found", DUE.values(), ids=DUE)
+@pytest.mark.parametrize("around", ["- [ ] {}", "* [ ] {} ^menu", "- [x] {} ✅ 2026-03-09"], ids=["open", "with a name", "done"])
+def test_a_day_at_the_very_start_of_an_objective_is_its_day(vault, text, found, around):
+    """`text`, `before` and `after` stay the note's line, letter for letter."""
+    note(vault, SHOP, f"---\ntype: project\n---\n\n## Objectives\n{around.format(text)}\n")
+    item, = doc(vault)["objectives"]["items"]
+    assert (item["due"], item.get("shown")) == (found or (None, None))
+    assert ("shown" in item) is (found is not None) and item["text"] == text
+    assert item["before"] + item["text"] + item["after"] == around.format(text)
+
+
+def test_an_objective_with_a_day_is_ticked_with_its_day(vault):
+    note(vault, SHOP, "---\ntype: project\n---\n\n## Objectives\n- [ ] 2026-03-14: Print the menu ^menu\n")
+    item, = doc(vault)["objectives"]["items"]
+    said = objectives.change(ui_world.config(), SHOP, {"do": "tick", "line": item["before"] + item["text"] + item["after"]}, today=NOW.date())
+    assert said["state"] == "done"
+    assert (vault / SHOP).read_text(encoding="utf-8").endswith("- [x] 2026-03-14: Print the menu ✅ 2026-03-10 ^menu\n")
+    item, = doc(vault)["objectives"]["items"]
+    assert (item["due"], item["shown"], item["done_on"]) == ("2026-03-14", "Print the menu", "2026-03-10")
+
+
+def goals_of(vault: Path, lines: str, live: home.Live | None = None) -> tuple[list[str], str | None]:
+    """The texts of the objectives as the page lists them, and of the one that is next."""
+    note(vault, SHOP, f"---\ntype: project\n---\n\n## Objectives\n{lines}\n")
+    given = doc(vault, live=live)["objectives"]
+    texts = [item["text"] for item in given["items"]]
+    return texts, None if given["next"] is None else texts[given["next"]]
+
+
+ORDERED = {
+    "those with a day first": ("- [ ] A\n- [ ] 2026-04-02: B\n- [ ] C\n- [ ] 2026-03-01: D", ["2026-03-01: D", "2026-04-02: B", "A", "C"]),
+    "in each group for itself": ("- [ ] A\n### Now\n- [ ] B\n- [ ] 2026-04-02: C\n### Later\n- [ ] D\n- [ ] 2026-03-01: E",
+                                 ["A", "2026-04-02: C", "B", "2026-03-01: E", "D"]),
+    "one day in the note's order": ("- [ ] 2026-04-02: B\n- [ ] 2026-04-02: A", ["2026-04-02: B", "2026-04-02: A"]),
+    "what stands under one goes with it": ("- [ ] A\n  - [ ] 2026-03-01: Under A\n- [ ] 2026-04-02: B\n  - [ ] Under B\n    - [ ] Under that\n- [ ] C",
+                                           ["2026-04-02: B", "Under B", "Under that", "A", "2026-03-01: Under A", "C"]),
+    "those under a done one stay together": ("- [ ] A\n- [x] P\n  - [ ] Under P\n  - [ ] 2026-04-02: Under P too\n- [ ] 2026-05-01: B",
+                                             ["2026-05-01: B", "A", "Under P", "2026-04-02: Under P too", "P"]),
+    "those under a done one stand where its day has them": ("- [ ] A\n- [x] 2026-04-02: P\n  - [ ] Under P\n- [ ] 2026-05-01: B",
+                                                            ["Under P", "2026-05-01: B", "A", "2026-04-02: P"]),
+    "one under a done one under an open one": ("- [ ] A\n  - [x] P\n    - [ ] Under P\n- [ ] 2026-05-01: B", ["2026-05-01: B", "A", "Under P", "P"]),
+    "done ones last, the newest first": ("- [x] A ✅ 2026-03-01\n- [x] 2026-01-01: B ✅ 2026-03-05\n- [ ] C", ["C", "2026-01-01: B", "A"]),
+    "the same twice": ("- [ ] A\n- [ ] 2026-04-02: B\n- [ ] A\n- [ ] 2026-04-02: B", ["2026-04-02: B", "2026-04-02: B", "A", "A"]),
+}
+
+
+@pytest.mark.parametrize("lines, texts", ORDERED.values(), ids=ORDERED)
+def test_objectives_stand_in_the_notes_groups_by_their_day(vault, lines, texts):
+    assert goals_of(vault, lines)[0] == texts
+
+
+@pytest.mark.parametrize("ticked", ["A", "2026-04-02: P", "Under P", "2026-03-01: Under P too", "B"])
+def test_a_tick_moves_no_other_objective(vault, ticked):
+    lines = "- [ ] A\n- [ ] 2026-04-02: P\n  - [ ] Under P\n  - [ ] 2026-03-01: Under P too\n- [ ] B"
+    before = goals_of(vault, lines)[0]
+    after = goals_of(vault, lines.replace(f"[ ] {ticked}\n", f"[x] {ticked}\n") if ticked != "B" else lines[:-5] + "[x] B")[0]
+    assert after == [text for text in before if text != ticked] + [ticked]
+
+
+def test_one_under_a_ticked_objective_says_how_many_open_ones_it_stands_under(vault):
+    """The page draws no ticked one above it, so by `depth` alone it would
+    look like a child of the open one that happens to stand there."""
+    lines = ("- [ ] A\n  - [ ] Under A\n- [x] P\n  - [ ] Under P\n    - [ ] Under that\n- [ ] G\n  - [x] Q\n    - [ ] Under Q\n"
+             "### Later\n- [ ] B\n  - [ ] Under B")
+    goals_of(vault, lines)
+    items = doc(vault)["objectives"]["items"]
+    assert {item["text"]: (item["depth"], item["inset"]) for item in items if "inset" in item} == {
+        "Under P": (1, 0), "Under that": (2, 1), "Under Q": (2, 1)}
+
+
+NEXT = {
+    "one of today before one without a day": ("- [ ] A\n- [ ] 2026-03-10: B", "2026-03-10: B"),
+    "the earliest that is past, in any group": ("- [ ] 2026-03-09: A\n### Now\n- [ ] 2026-03-01: B\n- [ ] C", "2026-03-01: B"),
+    "one without a day before one to come": ("- [ ] 2026-03-11: A\n- [ ] B\n- [ ] C", "B"),
+    "the first without a day, in the note's order of groups": ("### Now\n- [ ] 2026-03-11: A\n### Soon\n- [ ] B", "B"),
+    "the earliest to come": ("- [ ] 2026-04-11: A\n### Now\n- [ ] 2026-03-11: B", "2026-03-11: B"),
+    "none in Later or Someday": ("### Later\n- [ ] 2026-03-01: A\n### Someday\n- [ ] B\n### Now\n- [ ] 2026-03-11: C", "2026-03-11: C"),
+    "none under another": ("- [ ] 2026-03-11: A\n  - [ ] 2026-03-01: Under A\n  - [ ] Under A too", "2026-03-11: A"),
+    "none under a done one": ("- [x] A\n  - [ ] Under A", None),
+    "none that is done": ("- [x] 2026-03-01: A\n- [ ] B", "B"),
+    "none in a thread": ("- [ ] 2026-03-01: Print the menu\n- [ ] B", "B"),
+    "none in a thread that began before it had its day": ("- [ ] 2026-03-01: Bake for the week\n- [ ] B", "B"),
+    "none in a thread that is short beside its day": ("- [ ] 2026-03-01: Buy flour\n- [ ] B", "B"),
+    "all in Later": ("### Later\n- [ ] A", None),
+    "all done": ("- [x] A", None),
+    "no objectives": ("", None),
+}
+
+
+@pytest.mark.parametrize("lines, wanted", NEXT.values(), ids=NEXT)
+def test_the_next_objective(vault, lines, wanted):
+    live = home.Live(rows=[row("2026-03-01: Print the menu, both sides"), row("Bake for the week"), row("2026-03-01: Buy flour")])
+    assert goals_of(vault, lines, live)[1] == wanted
+
+
+def test_what_is_due_goes_by_the_day_where_the_page_runs(vault, in_zone):
+    """Seven in the evening of the 13th, eight hours west of UTC, where it is
+    the 14th by now."""
+    in_zone("XXX08")
+    now = dt.datetime(2026, 3, 14, 3, tzinfo=dt.timezone.utc).astimezone()
+    note(vault, SHOP, "---\ntype: project\n---\n\n## Objectives\n- [ ] 2026-03-14: Print the menu\n- [ ] Buy paper\n")
+    ui_world.daily(vault, "2026-03-13", "- [[Shop]] Baked (manual)\n")
+
+    def at(moment: dt.datetime) -> tuple[str, int | None, int]:
+        found = project.document(ui_world.config(), SHOP, None, moment, home.Live())
+        return found["day"], found["objectives"]["items"][found["objectives"]["next"]]["due"], found["activity"]["days"][-1]
+
+    assert at(now) == ("2026-03-13", None, 1)
+    assert at(now + dt.timedelta(hours=5)) == ("2026-03-14", "2026-03-14", 0)
+
+
+def test_the_document_gets_old_when_the_day_ends(vault, in_zone):
+    """Also on the night in which the clocks change: that day is an hour
+    shorter than the offset of its morning says."""
+    in_zone("EST5EDT")
+    note(vault, SHOP, GOALS)
+    for morning, ends in (((2026, 3, 7), (2026, 3, 8, 5)), ((2026, 3, 8), (2026, 3, 9, 4)), ((2026, 11, 1), (2026, 11, 2, 5))):
+        now = dt.datetime(*morning, 1).astimezone()
+        sources = changes.Sources(now=now)
+        project.document(ui_world.config(), SHOP, None, now, home.Live(), sources=sources)
+        assert sources.until == dt.datetime(*ends, tzinfo=dt.timezone.utc)
+
+
+def listed_by_day(vault: Path, view: access.AccountView | None = None, rel: str = SHOP) -> list[int]:
+    """The entries of the last 28 days, counted from all pages of the list."""
+    pages = [doc(vault, rel, view=view, page=n)["activity"]["items"] for n in range(6)]
+    assert not pages[-1]
+    days = [item["at"][:10] for page in pages for item in page]
+    return [days.count((NOW.date() - dt.timedelta(days=27 - n)).isoformat()) for n in range(28)]
+
+
+def busy(vault: Path, rel: str, name: str) -> None:
+    """Entries of every kind, on the first and the last of the 28 days, the
+    days beside them, and forty on others."""
+    note(vault, rel, "---\ntype: project\n---\n\n## Objectives\n- [x] Order the flour ✅ 2026-02-11\n- [x] Order the sugar ✅ 2026-02-10\n"
+         "- [x] Print the whole menu ✅ 2026-03-10\n- [x] Undated\n\n## Decisions\n- 2026-02-11: One.\n- 2026-03-10 (user): Two. Why: shorter.\n"
+         "- 2026-03-11: Tomorrow's.\n- Undated.\n- 2026-02-31: No such day.\n")
+    for day in ("2026-02-10", "2026-02-11", "2026-03-10"):
+        ui_world.daily(vault, day, f"- [[{name}]] 09:10 Began {day} (manual)\n- [[{name}]] Print the whole menu → done (manual)\n"
+                       "- [[Garden]] Not of this project (manual)\n")
+    for day in range(1, 9):
+        ui_world.daily(vault, f"2026-03-0{day}", "".join(f"- [[{name}]] {n} of {day} (manual)\n" for n in range(day)))
+
+
+def test_the_last_28_days_are_counted_from_the_lists_own_entries(vault):
+    busy(vault, SHOP, "Shop")
+    days = doc(vault)["activity"]["days"]
+    assert days == listed_by_day(vault)
+    assert days == [4, *[0] * 17, *range(1, 9), 0, 3], "the menu's tick is in the day's Log; the 10th of February is 28 days ago"
+    assert all(doc(vault, page=n)["activity"]["days"] == days for n in (1, 9))
+
+
+def test_an_account_that_may_not_log_to_a_project_counts_what_its_list_has(vault, monkeypatch):
+    """`acme` may read the Bakery's note and gets none of its Log."""
+    manifest = vault / "System/machines.toml"
+    text = manifest.read_text(encoding="utf-8")
+    assert text.count('"read", "write", "log"') == 1
+    manifest.write_text(text.replace('"read", "write", "log"', '"read", "write"'), encoding="utf-8")
+    ui_world.write_lock(vault, ui_world.load_manifest(vault).access)
+    busy(vault, BAKERY, "Bakery")
+    theirs, mine = (doc(vault, BAKERY, view=view)["activity"]["days"] for view in (acme(vault), None))
+    assert theirs == listed_by_day(vault, acme(vault), BAKERY) == [2, *[0] * 26, 2]
+    assert mine == listed_by_day(vault, rel=BAKERY) and sum(mine) > sum(theirs)
+
+
+def test_a_project_without_an_entry_has_28_days_without_one(vault):
+    note(vault, SHOP, "---\ntype: project\n---\n")
+    assert doc(vault)["activity"]["days"] == [0] * 28 and doc(vault)["objectives"] is None
+
+
 def test_the_counts_for_the_header_band(vault):
     note(vault, SHOP, ACTIVE + "\n## Links\n")
     ui_world.daily(vault, "2026-03-09", "- [[Shop]] 09:10 Started the day (manual)\n")
@@ -501,7 +689,7 @@ def test_all_decisions_are_given_under_the_projects_own_access(start, vault, tmp
     status, given = ask("/api/decisions", {"path": BAKERY})
     assert (status, list(given), len(given["items"])) == (200, ["items"], 80)
     newest = ask("/api/project", {"path": BAKERY})[1]["decisions"]
-    assert (newest["items"], newest["total"]) == (given["items"][:3], 80)
+    assert (newest["items"], newest["total"]) == (given["items"][:6], 80)
     for path in ("01-Projects/Diary/Diary.md", "01-Projects/Nope/Nope.md", "01-Projects/Bakery/Oven.md"):
         assert ask("/api/decisions", {"path": path}) == ask("/api/project", {"path": path})
     assert ask("/api/decisions", {"path": "01-Projects/Diary/Diary.md"})[0] == 404
