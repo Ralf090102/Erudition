@@ -520,3 +520,6 @@ On `release/0.30.0`, with 0.27.0 to 0.29.0 in it, on the Mac.
 | All page checks, in three parts | 758, 0 failed |
 | Screenshots of 0.29.0 and 0.30.0 side by side | A project's page is new, with its decisions, roadmap and inputs in it; everything else differs by the version number, or by what had loaded at that moment ("Syncing" and "Synced", "Show steps" under a failed install) |
 | The tests of the modules that changed | 1,017 passed; `ruff`, `mypy` for macOS and for Linux |
+| All saved walks, in three parts | 334 paths, 0 failed |
+| The speed tests, on the quiet Mac | 392 passed in 308 s |
+| A random walk of 20 minutes, two walkers (seed 1798734316) | 4,661 steps on the page and 1,162 of the server alone; 48 known failures, one new, which was the judge's own: [walk-finds.md](walk-finds.md), section 8 |
