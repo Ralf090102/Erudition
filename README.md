@@ -846,10 +846,10 @@ In T3 Code, each new thread you start with Claude Code opens its own page in the
 
 ![The page of a thread: how full its context is, how it grew, Compact, and what fills it in five groups](https://raw.githubusercontent.com/Ralf090102/Erudition/main/docs/thread.png)
 
-From top to bottom:
+From top to bottom (in a window of about 1,400 px or more, the first three share a panel over the whole width, and what fills it, the drafts and the project stand at the right: that column stays in sight while the Story scrolls, and scrolls by itself when it is higher than the window):
 
 - **How full it is**: the share of the point where the thread compacts by itself, in red once it passes Near its limit in Settings (80 % by default), with the tokens used, about how many turns are left (from the fifth step on) and how often it has compacted. Under it the context bar and its legend in five groups, and the hatched part that stays free before it compacts.
-- **How it grew**, drawn as a ridge: a drop at each compaction, the largest steps marked with a dot that names the file in its tip, and a dashed line where it compacts. Each point tells the running total; the picture is also said in words to a screen reader.
+- **How it grew**, drawn as a ridge: a drop at each compaction, the largest steps marked with a dot that names the file in its tip (in a full window also beside the dot, with what it added), and a dashed line where it compacts. Each point tells the running total; the picture is also said in words to a screen reader.
 - **Compact**, with about how much it would free beside it.
 - **What fills it**: the five groups, largest first, each opening on its items. Settings decides which groups start open. "How it got here" in its head swaps the groups for the thread's turns.
 - **Story**, newest first: notes read, notes changed with what changed in them, Log lines, compactions. A `.md` file outside the vault that the session read, with a read tool or a shell command, stands there with its folder ("Read plan.md · specs/v20"), and as "Searched" when only a search went through it. A file whose place the command doesn't make clear is its name alone. A note's name opens the note [beside the page](#search-notes-objectives-memories).
