@@ -257,6 +257,18 @@ def check_another_machines_page_opens_and_back_finds_the_view_as_it_was(site: Ca
     assert (only.input_value(), line.input_value()) == ("beans", "Half a line")
     assert [bed(number).evaluate("el => el.open") for number in (7, 8, 20)] == [True, False, False]
     assert strip(page).is_hidden() and not page.title().startswith(LAPTOP) and marked.locator(".name").inner_text() == DESK
+    page.evaluate("""name => {
+        const field = document.querySelector("[data-k=filter]");
+        field.value = "peas";
+        field.dispatchEvent(new Event("input", {bubbles: true}));
+        document.querySelector(`[data-k='rail machine ${name}']`).click();
+    }""", LAPTOP)
+    page.wait_for_url(re.compile(rf"^https://{LAPTOP}\."))
+    strip(page).get_by_text(LAPTOP, exact=True).wait_for()
+    page.go_back()
+    page.wait_for_url(re.compile(r"^http://127\.0\.0\.1:\d+/#/memories\?"))
+    page.wait_for_selector("#app[aria-busy=false]")
+    assert only.input_value() == "peas", "a word that was typed right before the tab left"
     goes_to(page, LAPTOP)
     page.goto(s.new_link(DESK, "acme"))
     page.wait_for_selector("#app[aria-busy=false]")

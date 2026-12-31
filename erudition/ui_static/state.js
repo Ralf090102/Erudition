@@ -4,7 +4,7 @@
 export const S = {
   key: null, thread: null, out: false, gone: false, loadedAt: null,
   route: {name: "home", arg: "", params: new URLSearchParams()}, entry: null, restore: null,
-  home: null, all: new Set(), open: new Set(), filter: "", focus: null,
+  home: null, all: new Set(), open: new Set(), focus: null,
   changes: 0, look: null, settings: {}, unkept: null, elsewhere: null,
 };
 export const UNDO_MS = 6_000;
@@ -71,11 +71,12 @@ export function saved(edit) {
    its way, `runs`, whether something that was begun here still goes on at the
    server: a sync, doctor, an install, a compaction, `types`, whether a field
    holds something half typed that nothing else knows of, and `settles`, whether
-   one was left just now, whose text is on its way to be saved. --- */
+   what was typed just now is on its way to where it is kept. --- */
 
 const holders = [{typed: () => [...edits.values()].some(isChanged)}];
 export const holds = holder => { holders.push(holder); };
 export const isWaiting = () => holders.some(({waits}) => waits?.());
+export const isSettling = () => holders.some(({settles}) => settles?.());
 /* What waits goes out as the page closes (app.js), as long as its server is there. */
 export const wouldLose = () => !S.out && holders.some(({typed, waits, asks}) => typed?.() || (S.gone || !navigator.onLine) && (waits?.() || asks?.()));
 addEventListener("beforeunload", event => { if (wouldLose()) event.preventDefault(); });

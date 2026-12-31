@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-from erudition import access, git_utils, home, lint, logline, objectives, reader, render, search_index
+from erudition import access, decisionline, git_utils, home, lint, logline, objectives, reader, render, search_index
 from erudition.access import AccountView
 from erudition.changes import Sources, tag_of
 from erudition.config import EruditionConfig
@@ -36,13 +36,9 @@ LINKS_SHOWN = 40
 BLAME_SECONDS = 5.0
 STAMP_DIGITS = 12
 
-_DECISION = re.compile(r"(?P<date>\d{4}-\d\d-\d\d):\s*(?P<rest>.+)")
-_REASON = re.compile(r"\s+Why:\s*")
-_BEAT = re.compile(r"\s+Beat:\s*")
 _DONE = re.compile(r"✅\s*(\d{4}-\d\d-\d\d)")
 _BLAME_LINE = re.compile(r"([0-9a-f]{40}) \d+ \d+(?: \d+)?")
 _UNCOMMITTED = "0" * 40
-_BULLET = re.compile(r"\s*[-*+]\s+(?!\[[ xX]\])(?P<text>.*\S)")
 
 
 class NotAProject(Exception):
@@ -243,16 +239,16 @@ class _Project:
         the order the notes have them. None without the section."""
         if not _has_section(self.note, "Decisions"):
             return None
-        lines = [self.note.lines[index] for index, _ in self.note.section("Decisions")]
+        listed = [*decisionline.of_project(self.note)]
         for rel in self.spill_notes():
             try:
                 text = self.files.text(rel)
             except OSError:
                 continue
-            lines += text.split("\n")[lint.parse_frontmatter(text)[1]:]
-        found = [_decision(match["text"]) for match in _bullets(lines)]
-        dated = sorted((item for item in found if item["date"]), key=lambda item: item["date"], reverse=True)
-        return dated + [item for item in found if not item["date"]]
+            listed += decisionline.of_note(rel, text.split("\n")[lint.parse_frontmatter(text)[1]:])
+        listed.sort(key=lambda one: one.day or "", reverse=True)
+        return [{"id": one.id, "date": one.day, "aside": one.aside, "decision": one.decided, "why": one.why, "beat": one.beat, "line": one.line}
+                for one in listed]
 
     def spill_notes(self) -> list[str]:
         folder = self.rel.rpartition("/")[0]
@@ -508,24 +504,3 @@ def _stamp_of(items: list[dict[str, Any]]) -> str:
 def _done_on(line: str) -> str | None:
     found = _DONE.search(line)
     return found[1] if found else None
-
-
-def _bullets(lines: Iterable[str]) -> Iterator[re.Match[str]]:
-    """The list items of `lines` that aren't checkboxes or nested under
-    another item."""
-    for line in lines:
-        match = _BULLET.fullmatch(line)
-        if match and not line.startswith((" ", "\t")):
-            yield match
-
-
-def _decision(line: str) -> dict[str, Any]:
-    """A line in the note interface's form, `date: decision. Why: reason.
-    Beat: option.`, taken apart; any other line is given whole."""
-    whole = {"date": None, "decision": None, "why": None, "beat": None, "line": line}
-    match = _DECISION.fullmatch(line)
-    if not match:
-        return whole
-    rest, beat = (_BEAT.split(match["rest"], maxsplit=1) + [None])[:2]
-    decision, why = (_REASON.split(rest or "", maxsplit=1) + [None])[:2]
-    return {**whole, "date": match["date"], "decision": decision, "why": why, "beat": beat}

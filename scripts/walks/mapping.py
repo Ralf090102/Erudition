@@ -21,7 +21,8 @@ A part holds
   are the steps that bring it about, before the view is come to and after: `fit` is `[every,
   rest]`, the numbers of an event that will do, `about: "shown"` aims it at
   what the tab shows, and `unless` leaves a press out where that is there
-  already. A `generic` one is walked by its exact ones;
+  already. `narrow` and `wide` name the window that it stands in alone. A
+  `generic` one is walked by its exact ones;
 - `left_out`: `{k, why}`, the controls no walk presses;
 - `named`: `{in, by, k}`: where a script gives a control a key by a name and
   not by a text, the keys that this name can be;
@@ -346,6 +347,8 @@ def _seen_when(one: Control) -> str:
         said.append("in a walk with the paired machine")
     if one.more.get("narrow"):
         said.append("in a narrow window")
+    if one.more.get("wide"):
+        said.append("in a wide window")
     return "; ".join(dict.fromkeys(said))
 
 

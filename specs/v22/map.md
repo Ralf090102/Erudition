@@ -93,24 +93,30 @@ Over them lie the peeked note, a menu, the questions before something is deleted
 | `new memory *` | leads to a new memory | lead | memories |  |
 | `new decision *` | leads to the note of a new decision | lead | memories |  |
 | `fold memory *` | opens a memory | show | memories |  |
-| `edit *` | opens a memory's text to change it | edit | memories | open `fold memory *` |
-| `delete *` | asks whether to delete a memory | show | memories | open `fold memory *` |
-| `sure *` | deletes a memory | write | memories | press `fold memory *`; press `delete *` |
-| `cancel *` | keeps the memory | show | memories | press `fold memory *`; press `delete *` |
-| `text memory *` | holds a memory's text | field | memories | press `fold memory *`; press `edit *` |
-| `save memory *` | saves a memory | write | memories | press `fold memory *`; press `edit *`; type `text memory *` |
-| `cancel memory *` | leaves a memory as it was | drop | memories | press `fold memory *`; press `edit *` |
+| `edit *` | opens a memory's text to change it | edit | memories | press `fold memory *` or `row memory *` |
+| `delete *` | asks whether to delete a memory | show | memories | press `fold memory *` or `row memory *` |
+| `sure *` | deletes a memory | write | memories | press `fold memory *` or `row memory *`; press `delete *` |
+| `cancel *` | keeps the memory | show | memories | press `fold memory *` or `row memory *`; press `delete *` |
+| `text memory *` | holds a memory's text | field | memories | press `fold memory *` or `row memory *`; press `edit *` |
+| `save memory *` | saves a memory | write | memories | press `fold memory *` or `row memory *`; press `edit *`; type `text memory *` |
+| `cancel memory *` | leaves a memory as it was | drop | memories | press `fold memory *` or `row memory *`; press `edit *` |
 | `fold to tidy` | opens what could be tidied | show | memories |  |
-| `fold same *` | opens one of two like memories | show | memories | open `fold to tidy` |
-| `same edit *` | opens a like memory's text to change it | edit | memories | open `fold to tidy` |
-| `same delete *` | asks whether to delete a like memory | show | memories | open `fold to tidy` |
-| `same sure *` | deletes a like memory | write | memories | press `fold to tidy`; press `same delete *` |
-| `same cancel *` | keeps a like memory | show | memories | press `fold to tidy`; press `same delete *` |
-| `same keep *` | says that both are to stay | write | memories | open `fold to tidy` |
-| `bring back` | lists again what was said to stay | write | memories | something was said to stay; press `fold to tidy`; press `same keep *` |
+| `fold same *` | opens one of two like memories | show | memories | press `fold to tidy` or `row tidy` |
+| `same edit *` | opens a like memory's text to change it | edit | memories | press `fold to tidy` or `row tidy` |
+| `same delete *` | asks whether to delete a like memory | show | memories | press `fold to tidy` or `row tidy` |
+| `same sure *` | deletes a like memory | write | memories | press `fold to tidy` or `row tidy`; press `same delete *` |
+| `same cancel *` | keeps a like memory | show | memories | press `fold to tidy` or `row tidy`; press `same delete *` |
+| `same keep *` | says that both are to stay | write | memories | press `fold to tidy` or `row tidy` |
+| `bring back` | lists again what was said to stay | write | memories | something was said to stay; press `fold to tidy` or `row tidy`; press `same keep *` |
 | `tidy again` | looks again for what could be tidied | ask | memories | an answer that failed; a question for /api/memory-tidy failed |
 | `filter` | shows only the memories with a text | field | memories |  |
-| `fold trash` | opens what was deleted | show | memories | a memory was deleted; press `fold memory *`; press `delete *`; press `sure *` |
+| `fold trash` | opens what was deleted | show | memories | a memory was deleted; press `fold memory *` or `row memory *`; press `delete *`; press `sure *` |
+| `row new *` | shows something new beside the list | show | memories | in a wide window |
+| `row memory *` | shows a memory beside the list | show | memories | in a wide window |
+| `row tidy` | shows what could be tidied beside the list | show | memories | in a wide window |
+| `row trash` | shows what was deleted beside the list | show | memories | a memory was deleted; press `row memory *`; press `delete *`; press `sure *`; in a wide window |
+| `next` | shows the next one of the list | show | memories | in a wide window |
+| `open chosen` | leads to the note of the decision that is shown | lead | memories | press `row new *`; in a wide window |
 
 ## Controls: notes
 
@@ -382,6 +388,7 @@ Up to three tabs are open, of the owner and of a work account. In every second w
 | `access plan` | a heading that only holds the focus |
 | `access sync *` | `sync *` on the view of the access that was just approved: the same control over the same request, and the files wait for a word only for seconds there |
 | `access waiting` | a heading that only holds the focus |
+| `all new` | stands only where more than twelve are new, and a walk's world has fewer. It is unfolded as `all *` elsewhere |
 | `all offers *` | `all *` over more than twenty offers: the same control over a longer list |
 | `all zones *` | `all *` over more than ten zones: the same control over a longer list |
 | `code` | a heading that only holds the focus |
@@ -400,6 +407,7 @@ Up to three tabs are open, of the owner and of a work account. In every second w
 | `open in t3 *` | leads out of the page, to T3 Code |
 | `paired` | a heading that only holds the focus |
 | `peek title` | the heading of the peek, as `title` |
+| `reader` | what is chosen, which holds the focus only so that the keyboard scrolls it; pressing it does nothing |
 | `share` | a figure that only holds the focus; pressing it does nothing |
 | `steps copy *` | copies what an install left to do, in that window: as `steps show` |
 | `steps details` | copies why an install failed, in that window: as `steps show` |

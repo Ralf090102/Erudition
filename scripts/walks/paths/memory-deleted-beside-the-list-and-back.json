@@ -1,0 +1,14 @@
+{
+  "name": "in a wide window a memory is deleted: the one after it is chosen, what was deleted has a row, and there it is brought back",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "window", "tab": 0, "width": 1500},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "press", "k": "row memory 1499bed4c8c9ca8e11baebe749831c86", "tab": 0, "how": "click"},
+    {"do": "press", "k": "delete 1499bed4c8c9ca8e11baebe749831c86", "tab": 0, "how": "click"},
+    {"do": "press", "k": "sure 1499bed4c8c9ca8e11baebe749831c86", "tab": 0, "how": "click"},
+    {"do": "press", "k": "row trash", "tab": 0, "how": "click"},
+    {"do": "wait", "then": 9.0}
+  ]
+}

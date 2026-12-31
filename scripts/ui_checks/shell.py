@@ -680,21 +680,20 @@ def check_a_field_that_only_has_the_focus_holds_no_reload(site: Callable[..., Si
     without_a_server(s)
 
 
-def check_a_filter_that_is_typed_holds_the_reload(site: Callable[..., Site]) -> None:
-    """The view is drawn again at each letter, with a new field in the old one's place."""
+def check_a_word_that_narrows_the_memories_goes_through_the_reload(site: Callable[..., Site]) -> None:
+    """It stands in the address, so it holds up no reload and is there after it."""
     s = site(shop, page_world)
     page = s.beside(SHOP, at="#/memories")
     box = page.get_by_label("Show only memories with this text")
     box.press_sequentially("oven")
+    narrowed = inner_texts(page.locator(".memory summary b"))
     reloads = loads(page)
     s.kill()
     s.start("99.0.0")
     come_back(page)
-    bar(page, UPDATED).wait_for(timeout=7_000)
-    page.wait_for_timeout(1_500)
-    assert not reloads and box.input_value() == "oven"
-    box.fill("")
     soon(page, lambda: len(reloads) == 1)
+    page.locator(".memory").first.wait_for()
+    assert box.input_value() == "oven" and inner_texts(page.locator(".memory summary b")) == narrowed
     without_a_server(s)
 
 

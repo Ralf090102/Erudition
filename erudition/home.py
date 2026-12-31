@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import erudition
-from erudition import access, access_cli, accesspage, capture, changes, dailynote, doctor, door, health, lint, logline, pending, pins, refusals, render, roadmap, updates
+from erudition import access, access_cli, accesspage, capture, changes, dailynote, decisionline, doctor, door, health, lint, logline, pending, pins, refusals, render, roadmap, updates
 from erudition.changes import Sources, Stamp
 from erudition.config import EruditionConfig
 from erudition.interface import Interface
@@ -591,26 +591,31 @@ class _Home:
     def new_items(self, live: Live) -> list[dict[str, Any]]:
         """What came since the viewer's mark, newest first (`new_since`)."""
         since = live.marked or self.now - dt.timedelta(days=NEW_DAYS)
+        day, decided = since.date().isoformat(), live.decided.isoformat() if live.decided else ""
         found = [item for item in (_new_memory(memory, self.now.tzinfo) for memory in live.memories) if _after(item["at"], since)]
         for item in found if live.marked is None else ():
             self.sources.changes_at(_moment(item["at"]) + dt.timedelta(days=NEW_DAYS))
-        found += [item for item in self._decisions()
-                  if item["at"] >= since.date().isoformat() and (live.decided is None or item["at"] > live.decided.isoformat())]
+        found += self._decisions(lambda at: at >= day and at > decided)
         return sorted(found, key=lambda item: (item["at"][:10], item["at"]), reverse=True)
 
-    def _decisions(self) -> Iterator[dict[str, Any]]:
-        """Dated lines of the readable project notes' Decisions, and of their
-        spill notes: notes beside one whose name holds "Decisions". `side`
-        marks a line of the latter, which has no project's page."""
+    def _decisions(self, is_new: Callable[[str], bool]) -> Iterator[dict[str, Any]]:
+        """The decisions of the readable project notes whose day `is_new`,
+        and those of their spill notes: notes beside one whose name holds
+        "Decisions". `side` marks one of the latter, which has no project's
+        page."""
         spills = [rel for rel in self.scan.notes if "decisions" in rel.rpartition("/")[2][:-3].casefold()]
+
+        def new(found: Iterator[decisionline.Decision], project: str) -> Iterator[dict[str, Any]]:
+            return (_new_decision(one, project) for one in found if one.day and is_new(one.day))
+
         for entry in self._rail_entries():
-            note = self.scan.notes.get(entry.rel)
-            lines = [note.lines[i] for i, _ in note.section("Decisions")] if note else []
             folder = entry.rel.rpartition("/")[0]
             for rel in spills:
                 if rel.rpartition("/")[0] == folder and rel != entry.rel and self.note(rel) is not None:
-                    yield from ({**item, "side": True} for item in _dated(self.scan.notes[rel].lines, rel, entry.name))
-            yield from _dated(lines, entry.rel, entry.name)
+                    spilled = decisionline.of_note(rel, self.scan.notes[rel].lines, nested=True)
+                    yield from ({**item, "side": True} for item in new(spilled, entry.name))
+            if note := self.scan.notes.get(entry.rel):
+                yield from new(decisionline.of_project(note, nested=True), entry.name)
 
     def projects(self) -> dict[str, Any]:
         entries = sorted(self.project_entries, key=lambda entry: _STATUS_ORDER.get(entry.status, 2))
@@ -718,9 +723,11 @@ class _AccountHome(_Home):
 
 
 NEW_DAYS = 7
-NEW_LISTED = 50
+NEW_LISTED = 200
+NEW_BYTES = 99_000
+"""What the listed ones take together at most, so that the part that holds
+them stays under 100 KB: a line can be as long as its writer liked."""
 MARK_STORE = "ui-marked.json"
-_DATED = re.compile(r"\s*[-*] (\d{4}-\d\d-\d\d)\b[:\s]*(.+)")
 
 
 def new_since(config: EruditionConfig, now: dt.datetime, view: access.AccountView | None, live: Live,
@@ -728,18 +735,29 @@ def new_since(config: EruditionConfig, now: dt.datetime, view: access.AccountVie
     """What is new since the viewer's mark (D17), or in the last `NEW_DAYS`
     without one: memories it may read whose `created` (else the file's time)
     is after the mark, and dated Decisions of project notes it may read on or
-    after the mark's day. The newest `NEW_LISTED`, the total, the mark they
-    are new since (None: the last `days`), and `days`, `NEW_DAYS`, with a
+    after the mark's day. The newest ones (`_listed`), the total, the mark
+    they are new since (None: the last `days`), and `days`, `NEW_DAYS`, with a
     panel's `state`: what can't be read leaves no items and says why."""
     seen = SeenStore(config.vault_path, view.account if view else access.PERSONAL)
     page = _page_of(config, now, seen, view, sources)
 
     def found() -> dict[str, Any]:
         items = page.new_items(live)
-        return {"items": items[:NEW_LISTED], "total": len(items)}
+        return {"items": _listed(items), "total": len(items)}
 
     return {"items": [], "total": 0, **page.panel(found), "marked_at": live.marked.isoformat() if live.marked else None,
             "days": NEW_DAYS}
+
+
+def _listed(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The first `NEW_LISTED`, or as many as `NEW_BYTES` hold, but one at
+    least."""
+    left = NEW_BYTES
+    for place, item in enumerate(items[:NEW_LISTED]):
+        left -= len(json.dumps(item, ensure_ascii=False).encode(errors="replace")) + len(", ")
+        if left < 0 and place:
+            return items[:place]
+    return items[:NEW_LISTED]
 
 
 def _new_memory(memory: dict[str, Any], zone: dt.tzinfo | None) -> dict[str, Any]:
@@ -780,11 +798,11 @@ def _moment(at: str) -> dt.datetime:
     return when if when.tzinfo else when.replace(tzinfo=dt.timezone.utc)
 
 
-def _dated(lines: list[str], rel: str, project: str) -> Iterator[dict[str, Any]]:
-    for line in lines:
-        found = _DATED.match(line)
-        if found and _is_time(found[1]):
-            yield {"kind": "decision", "title": found[2].strip(), "path": rel, "project": project, "at": found[1], "id": None}
+def _new_decision(one: decisionline.Decision, project: str) -> dict[str, Any]:
+    """Its title is what was decided; with `aside`, `why` and `beat` it holds
+    all that its line says."""
+    return {"kind": "decision", "title": one.decided, "path": one.rel, "project": project, "at": one.day, "id": one.id,
+            "aside": one.aside, "why": one.why, "beat": one.beat}
 
 
 class MarkStore:

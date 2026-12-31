@@ -8,11 +8,11 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
-import re
 from pathlib import Path
 
 import pytest
 
+import shape_files
 import ui_world
 from page_world import git
 from test_ui_server import start  # noqa: F401  (fixture)
@@ -75,7 +75,7 @@ Prices come next.
 
 ## Decisions
 - 2026-03-01: One form for all orders. Why: simpler than two. Beat: a form per cake.
-- 2026-03-05: Prices in one table. Why: one place to change them.
+- 2026-03-05 (user): Prices in one table. Why: one place to change them.
 - Keep the oven page
 - 2026-03-08: Email the baker, not the customer. Why: the baker knows them. Beat: an automatic email.
 - 2026-03-02: Retry twice. Beat: retry until midnight.
@@ -92,13 +92,13 @@ def test_the_facts_of_a_project(vault):
     assert found["why"] == {"text": "People order cakes online. Each lost order costs a day.", "more": True}
     assert found["state"]["text"] == "The order form is live at `/order` (`erudition-shop` on PyPI)." and found["state"]["more"] is True
     assert found["decisions"]["total"] == 5
-    assert found["decisions"]["items"] == [
-        {"date": "2026-03-08", "decision": "Email the baker, not the customer.", "why": "the baker knows them.",
+    assert [{key: value for key, value in item.items() if key != "id"} for item in found["decisions"]["items"]] == [
+        {"date": "2026-03-08", "aside": None, "decision": "Email the baker, not the customer.", "why": "the baker knows them.",
          "beat": "an automatic email.", "line": "2026-03-08: Email the baker, not the customer. Why: the baker knows them. "
                                                 "Beat: an automatic email."},
-        {"date": "2026-03-05", "decision": "Prices in one table.", "why": "one place to change them.", "beat": None,
-         "line": "2026-03-05: Prices in one table. Why: one place to change them."},
-        {"date": "2026-03-02", "decision": "Retry twice.", "why": None, "beat": "retry until midnight.",
+        {"date": "2026-03-05", "aside": "user", "decision": "Prices in one table.", "why": "one place to change them.", "beat": None,
+         "line": "2026-03-05 (user): Prices in one table. Why: one place to change them."},
+        {"date": "2026-03-02", "aside": None, "decision": "Retry twice.", "why": None, "beat": "retry until midnight.",
          "line": "2026-03-02: Retry twice. Beat: retry until midnight."},
     ]
 
@@ -106,7 +106,7 @@ def test_the_facts_of_a_project(vault):
 def test_a_decision_line_that_does_not_parse_is_given_whole_after_the_dated_ones(vault):
     note(vault, SHOP, FULL)
     every = decided(vault)
-    assert every[-1] == {"date": None, "decision": None, "why": None, "beat": None, "line": "Keep the oven page"}
+    assert every[-1] == {"id": every[-1]["id"], "date": None, "aside": None, "decision": None, "why": None, "beat": None, "line": "Keep the oven page"}
     assert [item["date"] for item in every] == ["2026-03-08", "2026-03-05", "2026-03-02", "2026-03-01", None]
 
 
@@ -509,12 +509,11 @@ def test_all_decisions_are_given_under_the_projects_own_access(start, vault, tmp
         assert ask("/api/decisions", body)[0] == 400
 
 
-SHAPE = Path(__file__).parents[1] / "specs/v17/evidence/project-data.md"
-EXAMPLE = re.compile(r"(<!-- example: (?P<name>[a-z ,']+) -->\n```json\n)(?P<body>(?:(?!```).)*?)(\n?```)", re.DOTALL)
+SHAPE = ["v17/evidence/project-data.md", "v25/evidence/project-page.md"]
 
 
 def shape_examples() -> dict[str, object]:
-    """Each example of the shape file, cut from the page fixtures."""
+    """Each example of the shape files, cut from the page fixtures."""
     visits = {viewer: json.loads((Path(__file__).parent / f"fixtures/page/{viewer}.json").read_text(encoding="utf-8"))
               for viewer in ("personal", "acme")}
 
@@ -533,12 +532,7 @@ def shape_examples() -> dict[str, object]:
 @pytest.mark.texts
 def test_each_example_in_the_shape_file_comes_from_the_fixtures():
     """`PAGE_FIXTURES=write` writes them in, after the fixtures."""
-    text = SHAPE.read_text(encoding="utf-8")
-    made = {name: json.dumps(value, indent=1, ensure_ascii=False) for name, value in shape_examples().items()}
-    if os.environ.get("PAGE_FIXTURES") == "write":
-        SHAPE.write_text(EXAMPLE.sub(lambda m: m[1] + made[m["name"]] + "\n```", text), encoding="utf-8", newline="\n")
-        return
-    assert {m["name"]: m["body"].removesuffix("\n") for m in EXAMPLE.finditer(text)} == made
+    shape_files.hold(SHAPE, shape_examples())
 
 
 def test_an_index_error_while_links_are_read_is_that_error_not_a_generator_fault(vault, monkeypatch):

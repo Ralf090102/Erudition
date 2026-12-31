@@ -349,7 +349,8 @@ class Try:
     def finish(self) -> Iterator[str]:
         """At the end of a walk the server runs and every tab is looked at, so
         that each is judged. Each goes back to where something was typed and
-        left, or the person there stops typing: it has to be there. Yields what
+        left, chooses it where another one is shown, or the person there stops
+        typing: it has to be there. Yields what
         was just done, after which a failure is named: a way back is a step of
         the walk as any other."""
         ends: list[Step] = [{"do": "server", "what": "starts"}] if not self.stage.pid else []
@@ -368,11 +369,13 @@ class Try:
                 continue
             if self.take(step := {"do": "go", "tab": one.tab, "at": one.at}):
                 yield name_of(step, self.map)
-                continue
-            tab.run("() => __walk.calm()")
-            self.stage.settle(THEN)
-            self._look(is_quiet=not self.stage.later)
-            yield "going back"
+            else:
+                tab.run("() => __walk.calm()")
+                self.stage.settle(THEN)
+                self._look(is_quiet=not self.stage.later)
+                yield "going back"
+            if one.tab in self.looks and one.edit in self.looks[one.tab].behind and self.take(step := {"do": "press", "tab": one.tab, "k": f"row {one.edit}", "how": "click"}):
+                yield name_of(step, self.map)
         if self.stage.later or any(judge.claims for judge in self.judges) or any(look.toasts or look.writes for look in self.looks.values()):
             for tab in self.stage.open_tabs():
                 tab.run("() => __walk.rest()")

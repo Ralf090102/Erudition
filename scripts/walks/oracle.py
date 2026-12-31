@@ -230,7 +230,7 @@ class Claim:
     is_dropped: bool = False
     """Whether the person dropped its form before the answer came. It was asked for all the same, and may end either way."""
     has_gone: bool = False
-    """Whether what `goes` went since. One that is there again is about something newer, as "Mark seen" is once another memory is saved."""
+    """Whether what `goes` went since. One that is there again is about something newer, as the button that marks as seen is once another memory is saved."""
     lines: set[str] = field(default_factory=set)
     """What a draft or an objective said at any time: its message at the foot has some of its words."""
 
@@ -2500,8 +2500,8 @@ class Judge:
                 continue
             is_waiting = any(claim.tab == one.tab and claim.is_held for claim in self.claims)
             where = [value for key, value, _ in look.fields if key == one.key]
-            if not where and look.writes:
-                continue  # the view draws its form again once the person is done with another
+            if not where and (look.writes or one.edit in look.behind):
+                continue  # the view draws its form again once the person is done with another, or chooses its row
             if held := [value for _, value, _ in look.fields if one.token in value]:
                 if not any(map(one.is_whole_in, held)):
                     self._in_part(one, "its field", held[0])
@@ -2957,13 +2957,21 @@ def _can_be_compared(judge: Judge, look: Look) -> bool:
 FOLDS = re.compile(r"^(fold |open fills/|all |more |how|commands$|routine$|decisions |earlier |links as |menu |change |rail menu|tick |delete |same delete |remove (?!yes |no )|access look$|others )")
 
 
+def _names(row: str | None) -> str:
+    """The memory of a row in Memories' list: one that is new has two."""
+    return re.sub(r"^row (new|memory) ", "", row or "")
+
+
 def _open_alike(stage: Stage, tab: Tab, fresh: Tab) -> None:
-    """Open and close in the new tab what is open and closed in the other, and
-    narrow the list as it is narrowed there. The menu of an objective whose
-    form is open has nothing to choose, and stays closed."""
+    """Open and close in the new tab what is open and closed in the other,
+    choose the memory that is chosen there, and narrow the list as it is
+    narrowed there. What an address names is chosen by it in the new tab too,
+    so there only the other row of the same memory is pressed. The menu of an
+    objective whose form is open has nothing to choose, and stays closed."""
     if (narrowed := tab.run("() => __walk.value('filter')")) and fresh.run("() => __walk.value('filter')") is not None:
         fresh.run("text => __walk.fill('filter', text)", narrowed)
         stage.pass_time(0.1, only=fresh)
+    is_named = tab.run("() => new URLSearchParams(location.hash.split('?')[1]).has('open')")
     in_hand = {key.replace("objective ", "menu ", 1) for key in tab.run("() => __walk.keysInHand()")}
     if not tab.run("() => __walk.find('access plan')"):
         in_hand.add("access look")  # it isn't gone because it was pressed
@@ -2976,6 +2984,9 @@ def _open_alike(stage: Stage, tab: Tab, fresh: Tab) -> None:
             else k.replace("remove ", "remove yes ", 1) in own if k.startswith("remove ")
             else k not in own or k == "more story" and rows[1] < rows[0] or k.startswith("earlier ") and own[k]["says"] != one["says"])]
         press = [k for k in press if (not re.match(r"links as ", k) or k not in own) and k not in in_hand]
+        chosen = [tab_.run("() => document.querySelector('.list [aria-current]')?.dataset.k") for tab_ in (tab, fresh)]
+        if not press and chosen[0] and chosen[0] != chosen[1] and (not is_named or _names(chosen[0]) == _names(chosen[1])):
+            press = chosen[:1]
         if not press or not fresh.run("k => __walk.click(k)", press[0]):
             return
         stage.pass_time(0.1, only=fresh)

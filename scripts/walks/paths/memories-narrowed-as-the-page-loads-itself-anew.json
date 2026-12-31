@@ -1,0 +1,10 @@
+{
+  "name": "memories are narrowed by a word, and the server of a work account begins anew, so the page loads itself anew: the word is in its field still, and the list as narrow",
+  "walker": "page",
+  "steps": [
+    {"do": "open", "account": "acme", "thread": "thread-bakery"},
+    {"do": "go", "tab": 0, "at": "#/memories"},
+    {"do": "type", "tab": 0, "k": "filter", "text": "labels"},
+    {"do": "server", "what": "starts again"}
+  ]
+}
