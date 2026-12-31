@@ -28,7 +28,7 @@ export function keep(name, value) {
    look, whose page it is, the install's window, and what app.js keeps for the
    way back. */
 export function dropKey() {
-  for (const name of ["key", "look", "elsewhere", "trip", "window"]) keep(name, null);
+  for (const name of ["key", "look", "elsewhere", "trip", "window", "installing"]) keep(name, null);
 }
 export function recall() {
   S.key ??= kept("key");

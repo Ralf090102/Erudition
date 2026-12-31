@@ -13,8 +13,11 @@ import ssl
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
+import update_world
 from playwright.sync_api import Dialog
 from ui_check import *  # noqa: F403
+from ui_checks.views import LOOKS, by_steps, show_steps, until_steps, until_window, window_of
+from update_world import NEXT, NOW
 
 from erudition import door
 from erudition.access import write_lock
@@ -1374,3 +1377,52 @@ def check_look_again_asks_for_a_sync_and_says_what_came(site: Callable[..., Site
     poll(page)
     code_field(page, LAPTOP).wait_for()
     assert its_part(page, "Enter a code").get_by_text("Nothing new.").count() == 0
+
+
+def installs_at_the_laptop(s: Two) -> update_world.Machine:
+    """`my-laptop`'s server is one of a made-up machine whose install waits before each step."""
+    s.kill(LAPTOP)
+    vault, given = s.vaults[LAPTOP], s._environment
+    machine = update_world.Machine(vault.parent, vault)
+    by_steps(machine)
+    own = vault.parent / "runs-from"
+    ui_world.write(own, "sitecustomize.py", f"import sys\nsys.prefix = {str(machine.prefix)!r}\nimport erudition\nerudition.__version__ = {NOW!r}\n")
+
+    def environment(name: str, account: str) -> dict[str, str]:
+        env = given(name, account)
+        return {**env, "PYTHONPATH": f"{own}{os.pathsep}{env['PYTHONPATH']}", "https_proxy": "http://127.0.0.1:9"} if name == LAPTOP else env
+
+    s._environment = environment  # type: ignore[method-assign]
+    s.links[LAPTOP] = s.start(LAPTOP)
+    return machine
+
+
+def check_an_install_shows_its_steps_on_another_machine_too(site: Callable[..., Site], shots: Path) -> None:
+    """v25/03, 3: by "Show steps" alone, without a running time, since the two
+    clocks can differ, and without what is done at the machine itself."""
+    s = two(site)
+    machine = installs_at_the_laptop(s)
+    s.pair()
+    page = s.open(DESK)
+    goes_to(page, LAPTOP)
+    machine.clock_is(time.time() - page.evaluate("Date.now()") / 1000)
+    machine.upgrades(check="server", at="checked", waits=("checked",))
+    run = subprocess.Popen([*update_world.versions.command(machine.prefix), "upgrade", "--to", NEXT], cwd=s.vaults[LAPTOP],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    show_steps(page).wait_for()
+    assert window_of(page) is None
+    show_steps(page).click()
+    window = until_steps(page, "checked")
+    assert (window["title"], window["time"], window["buttons"]) == (f"Installing {NEXT}", "", ["Hide"]), window
+    page.screenshot(path=shots / "window-elsewhere.png")
+    machine.go("checked")
+    window = until_steps(page, "checked", "failed")
+    assert run.wait(20) == 1 and (window["title"], window["buttons"]) == (f"{NEXT} wasn't installed", ["Close"]), window
+    left = {"state": "done", "to": NEXT, "why": None, "details": None, "steps": [{**step, "done": True, "seconds": 1.0} for step in LOOKS["left"]["steps"]],
+            "left": [{"account": "personal", "to_do": [{"line": "erudition bootstrap, since it asks for it", "command": "erudition bootstrap"}]}]}
+    answers(page, "/api/install", lambda doc: doc.update(left))
+    poll(page)
+    until_window(page, f"{NEXT} is in use")
+    window = window_of(page)
+    assert window and window["notes"] == ["To do: erudition bootstrap, since it asks for it.", f"Do this at {LAPTOP}."] and window["buttons"] == ["Close"], window
+    s.expects_no_answers()

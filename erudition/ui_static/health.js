@@ -93,7 +93,7 @@ async function install() {
   if (isBegun) began(said.update.to, isOlder(said.update.to, said.update.installed));
   if (!said.error) await refresh();
   Object.assign(U, {asking: null, sending: false, told: said.error ? {place, ask, text: `${said.error}.`, unanswered: !said.status} : null});
-  passFocus(said.error ? `install ${to} ${place}` : place === "window" ? "steps leave" : `update ${place}`, `${to} ${place}`);
+  passFocus(said.error ? `install ${to} ${place}` : place === "window" ? "steps title" : `update ${place}`, `${to} ${place}`);
   if (said.update && !isBegun && place !== "health") notify(said.update.line);
   draw();
 }

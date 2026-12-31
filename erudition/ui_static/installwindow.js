@@ -111,9 +111,14 @@ function shut(mode = null) {
 const isOver = () => isOpen() && W.doc.state === "done" && !W.doc.left.length && W.doc.to === VERSION;
 const isAtIt = () => document.visibilityState !== "visible" || $("steps").matches(":hover") || $("steps").contains(document.activeElement);
 function closeSoon() {
-  if (isOver() && !isAtIt()) return void (W.closing ||= setTimeout(shut, CLOSES_MS));
+  if (isOver() && !isAtIt()) return void (W.closing ||= setTimeout(ifNobodyIsAtIt, CLOSES_MS));
   clearTimeout(W.closing);
   W.closing = 0;
+}
+/* Nothing tells that the tab was hidden meanwhile. It begins again when it is shown. */
+function ifNobodyIsAtIt() {
+  W.closing = 0;
+  if (!isAtIt()) shut();
 }
 for (const moved of ["pointerenter", "pointerleave", "focusin", "focusout"]) $("steps").addEventListener(moved, () => setTimeout(closeSoon));
 onShown(closeSoon);
