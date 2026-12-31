@@ -453,3 +453,11 @@ It goes by how long the texts are. These have 119 characters on average, of 13 t
 ## Check 8: what isn't there
 
 `check_a_part_that_isnt_there_leaves_no_gap`: without objectives, without Why, without Why and State, without an entry.
+
+## Each new check is red without its rule
+
+22 broken copies of the page, one line each, against the new checks: all red. Among them: what is next leads before what waits, a text of the panel in the page's ink, two filled buttons, a question takes the panel from a draft in hand, a press on the text ticks, a box of 24 px, a ticked one goes to the done ones, two lines for a decision, 60 in a group, bars by their share of the sum, by the browser's day or in red, the days before what leads, an empty half of the panel, a parent that loses a child. Red bars were green at first; the check compares the bars' colours since.
+
+## The walks
+
+`maps/project.json` has the new controls (the bars, a decision, an entry, "More" of an objective, of Why and of State, "n more" of a group), and `maps/around.json` a new event: another program adds a long objective with a day. Once something was ticked on a project's page, the judge leaves out of the comparison with a new tab what is this tab's own by then: "Next", what each group counts, and which of the done ones are shown.
