@@ -68,7 +68,7 @@ A percentage; Cancel; a window that can be moved; a sound or a message of the sy
 
 ## Edge cases
 
-Two tabs of one login that both press Install; the tab closed during the run and opened again; "Hide" pressed while the server is away; an install that begins while the window still shows the last one's failure; going back to a version without the window (its page finds the version it waited for under the key `installing`, whose form stays); a run that ends before the document was loaded once; the tab shown again in the middle of a run (`onShown` in `state.js`, never a listener of its own); a login that ends or loses its access during the run (nothing of the window may stay); the peek or the rail open when it fails; a version number of 12 characters; a reason of 400 characters.
+Two tabs of one login that both press Install; the tab closed during the run and opened again; "Hide" pressed while the server is away; an install that begins while the window still shows the last one's failure (the window goes on with it, whoever began it; one that went because there was nothing left to show doesn't come back by itself); going back to a version without the window (its page finds the version it waited for under the key `installing`, whose form stays); a run that ends before the document was loaded once; the tab shown again in the middle of a run (`onShown` in `state.js`, never a listener of its own); a login that ends or loses its access during the run (nothing of the window may stay); the peek or the rail open when it fails; a version number of 12 characters; a reason of 400 characters.
 
 ## Files
 

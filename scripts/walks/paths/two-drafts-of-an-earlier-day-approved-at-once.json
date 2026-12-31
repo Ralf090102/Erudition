@@ -1,5 +1,5 @@
 {
-  "name": "The last two drafts of an earlier day are approved with one press: the heading of what waits goes with them",
+  "name": "The last two drafts of an earlier day are approved with one press: the heading of what waits stays",
   "walker": "page",
   "steps": [
     {"do": "open", "account": "", "thread": "thread-garden"},

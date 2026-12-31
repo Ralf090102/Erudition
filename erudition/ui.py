@@ -61,7 +61,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import erudition
 from erudition import access, access_plan, accesspage, capture, changes, dailynote, doctor, door, health, home, inputsread, launch, lint, loadtree
-from erudition import logline, memories, memoryuse, objectives, pending, programs, project, projectnote, reader, refusals, roadmap, sessions, shellfiles
+from erudition import logline, memories, memoryuse, objectives, pending, pins, programs, project, projectnote, reader, refusals, roadmap, sessions, shellfiles
 from erudition import syncing, themes
 from erudition import threadgroups, threadpage, updates
 from erudition.access import AccountView
@@ -223,7 +223,9 @@ class Doctor:
     """Runs doctor beside the server, one run at a time, for the personal
     account and each approved account set up on this machine. Only a personal
     page starts it; the shell that started the server may be another
-    account's, so the runs don't inherit which account that is."""
+    account's, so the runs don't inherit which account that is. None begins
+    while an install goes on: that has the new version's doctor look at this
+    machine, and what this server's finds is of a version that is about to go."""
 
     def __init__(self, config: EruditionConfig, limits: Limits, command: tuple[str, ...]):
         self.config, self.limits, self.command = config, limits, command
@@ -266,7 +268,7 @@ class Doctor:
             self._start()
 
     def _start(self) -> None:
-        if not (self.config.vault_path / self.config.manifest_path).is_file():
+        if not (self.config.vault_path / self.config.manifest_path).is_file() or updates.at_work(self.config.vault_path):
             return
         with self.lock:
             if self.running:
@@ -276,7 +278,7 @@ class Doctor:
 
     def _run_all(self) -> None:
         try:
-            problems = [self._run(), *(self._run(account) for account in self._accounts_here())]
+            problems = [self._run(account) for account in (None, *self._accounts_here()) if not updates.at_work(self.config.vault_path)]
             self.problem = next(filter(None, problems), None)
         finally:
             self.running = False
@@ -288,7 +290,7 @@ class Doctor:
         folders = {name: access.account_config_dir(lock, name, host_key()) for name in lock.accounts}
         return [name for name, folder in folders.items() if name != access.PERSONAL and folder and folder.is_dir()]
 
-    def _run(self, account: str | None = None) -> str | None:
+    def _run(self, account: str | None) -> str | None:
         """One run; why it gave no result, else None. Exit 1 with a result
         means a check failed, which is an answer."""
         argv = [*self.command, "--json", "--vault", str(self.config.vault_path), *(["--scope", account] if account else [])]
@@ -1823,7 +1825,7 @@ class Server(_Listener):
     def _builder(self, topic: str, view: AccountView | None) -> changes.Builder:
         kind, _, about = topic.partition(":")
         whole = {"home": self._home, "active": self._active, "objectives": self._objectives, "memories": self._memories_listed,
-                 "memory-tidy": self._to_tidy, "look": self._look}.get(topic)
+                 "memory-tidy": self._to_tidy, "look": self._look, "install": self._install}.get(topic)
         by_kind: dict[str, Callable[[changes.Sources, AccountView | None, str], dict[str, Any]]] = {
             "thread": self._thread, "project": self._project, "settings": self._thread_settings, "note": self._note}
         of_one = by_kind.get(kind) if about else None
@@ -2012,6 +2014,14 @@ class Server(_Listener):
     def _look(self, sources: changes.Sources, view: AccountView | None) -> dict[str, Any]:
         sources.folder(self.config.vault_path / themes.FOLDER)
         return self._with_look(self._settings(view, sources), view)
+
+    def _install(self, sources: changes.Sources, view: AccountView | None) -> dict[str, Any]:
+        """The last install on this machine (`updates.install`), with the pin
+        as Home has it, so that its line and this tell of the same."""
+        vault = self.config.vault_path
+        sources.file(vault / pins.PATH)
+        declared = sources.scan.setup.declared if sources.scan else Vault.of(self.config)
+        return updates.install(vault, declared.pin.version, view.account if view else access.PERSONAL, sources)
 
     def _look_now(self, view: AccountView | None) -> tuple[changes.Sources, AccountView | None]:
         """What an answer nobody keeps is made of, and the viewer with it."""
@@ -2524,7 +2534,7 @@ AT_BOTH = frozenset({
     "/api/note", "/api/image", "/api/project", "/api/decisions", "/api/roadmap", "/api/search", "/api/objectives",
     "/api/memories", "/api/memories/change", "/api/memories/delete", "/api/memories/undo", "/api/memory-tidy", "/api/memory-keep",
     "/api/sync", "/api/settings", "/api/fold-group", "/api/look", "/api/seen", "/api/count", "/api/drafts", "/api/capture",
-    "/api/context-settings", "/api/context-setting", "/api/context-setting/undo", "/api/compact"})
+    "/api/context-settings", "/api/context-setting", "/api/context-setting/undo", "/api/compact", "/api/install"})
 """What a page asks, wherever it is shown, beside its own files. A new route
 goes into one of these three lists (`tests/test_ui_server.py` names one that
 is in none), and until it does the door refuses it. A sync that pushes access
@@ -2637,6 +2647,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/context-settings":
             asked = {name: values[0] for name, values in parse_qs(urlsplit(self.path).query).items()}
             return self._json(self.server.context_settings(asked, view, self._follows()))
+        if path == "/api/install":
+            return self._json(self.server.ask("install", view, follows=self._follows()))
         if path != "/api/home":
             raise Refused(404, "Nothing here.")
         self.server.session.seen()

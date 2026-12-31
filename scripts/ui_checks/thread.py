@@ -9,6 +9,7 @@ import math
 import random
 
 from ui_check import *  # noqa: F403
+from ui_checks import views
 from ui_checks.home import no_text_over_text
 from ui_checks.machines import DESK, LAPTOP, goes_to, two
 from ui_checks.shell import ROOM, kilo, local, settled, with_room
@@ -655,7 +656,7 @@ def check_a_server_that_stops_mid_edit_loses_no_text(site: Callable[..., Site]) 
     s.process.kill()
     s.process.wait(10)
     page.keyboard.press("Enter")
-    page.get_by_text("Not saved: Erudition has stopped.").wait_for()
+    page.get_by_text("Not saved: Erudition doesn't answer.").wait_for()
     assert page.get_by_label("New objective").input_value() == "Write this down"
     assert "comes back by itself." in page.locator("#gone").inner_text()
     s.trouble[:] = [text for text in s.trouble if not re.search("ERR_(CONNECTION|EMPTY)_", text)]
@@ -1646,7 +1647,7 @@ def check_another_thread_without_a_server_says_why(site: Callable[..., Site]) ->
     page.route("**/api/**", lambda route: route.abort())
     page.evaluate("location.hash = '#/thread/thread-garden'")
     page.get_by_text("This thread couldn't be loaded.").wait_for(timeout=3_000)
-    assert "Erudition has stopped." in page.locator("#app").inner_text()
+    assert "Erudition doesn't answer." in page.locator("#app").inner_text()
     page.unroute("**/api/**")
     page.get_by_role("button", name="Try again").click()
     title(page, "Plan the beds")
@@ -2969,6 +2970,29 @@ def check_the_right_column_stays_in_sight(site: Callable[..., Site], shots: Path
     stands("with the bar of a lost server")
     page.screenshot(path=shots / "column-under-the-bar.png")
     s.trouble[:] = [text for text in s.trouble if not re.search("ERR_(CONNECTION|EMPTY)_", text)]
+
+
+def check_the_right_column_ends_above_an_installs_window(site: Callable[..., Site], shots: Path) -> None:
+    """v25/03 and 07 together: the window in the lower right corner stands over
+    the column, whose last row can still be reached above it."""
+    here = views.Installed(site(shop, page_world), views.by_steps)
+    page = here.s.beside(SHOP)
+    with_room(page, 1380)
+    page.locator("#fills .free").wait_for(timeout=12_000)
+    made_up_thread(page)
+    page.locator(KNOWN).wait_for()
+    at = page.evaluate("location.hash")
+    go(page, "#/")
+    views.pressed(page)
+    page.locator("#steps").wait_for()
+    go(page, at)
+    page.locator("#fills .free").wait_for(timeout=12_000)
+    for name in ("Memory and notes", "Conversation", "Connected servers", "System", "Skills"):
+        opens(page, name)
+    for to in (700, 6_000, END):
+        now, top = scrolled(page, to, END), page.locator("#steps").bounding_box()["y"]
+        assert now["scrolls"] and now["last"]["bottom"] <= top, (to, now["last"], top)
+    page.screenshot(path=shots / "column-above-the-window.png")
 
 
 def check_the_right_column_begins_under_another_machines_strip(site: Callable[..., Site]) -> None:

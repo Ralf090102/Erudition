@@ -44,7 +44,7 @@ from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
 from erudition import memories, objectives, projectnote, reader, refusals, roadmap, sessions, syncing, themes, threadpage, ui
 from erudition import arrivals, capture, changes, commands, door, filesight, hook_account, memory_sync, memoryuse, tailscale
-from erudition import hook_digest, project as project_view, shellfiles
+from erudition import hook_digest, project as project_view, shellfiles, updates
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
 from erudition.manifest import load_manifest
@@ -882,6 +882,7 @@ def sweep_page(world: World, account: str, *, until_leak: bool = False) -> None:
         ask(f"settings, {state}", "/api/settings", {"open_in_threads": True})
         ask(f"settings theme, {state}", "/api/settings", {"theme": "vault/PERSONAL-file-7f3a"})
         ask(f"look, {state}", "/api/look", {})
+        ask(f"install, {state}", "/api/install")
         ask(f"count, {state}", "/api/count", {"what": "open"})
         for to in (update_world.NEXT, update_world.OLD, update_world.LATER):
             ask(f"upgrade {to}, {state}", "/api/upgrade", {"to": to})
@@ -1136,6 +1137,7 @@ THREAD_SHOWS = {
     "compact t-{own}": ['{"asked": true}'],
     "compacted": ["{OWN}-compacted-7f3a"],
     "home": ["0.23.0 wasn't installed: it couldn't begin. 0.22.0 is still in use."],
+    "install": ['"state": "failed", "to": "0.23.0", "from": "0.22.0"', '"why": "it couldn\'t begin"'],
     "upgrade 0.21.0": ["Only the personal account goes back to an older version."],
     "settings of {own}": ['"tidy": "off"', "mcp__weather"],
     "note 01-Projects/{Own}/{Own}.md": ["{OWN}-state-7f3a", "{OWN}-path-7f3a"],
@@ -1218,6 +1220,75 @@ def _personal_view(module, name: str, at: int | str, personal: str | None = None
     return call
 
 
+def plant_install(world: World, state: str) -> None:
+    """A machine whose last install came to `state`, with a marker of each
+    account in the reason, in the log and in what every doctor found."""
+    where = "PERSONAL-why-7f3a/ACME-why-7f3a/TUNDRA-why-7f3a"
+    machine, now, then = plant_upgrade(world), update_world.NOW, update_world.NEXT
+    before = machine.versions.state()
+    machine.pins(now if state == "not back" else then)
+    if state == "failed":
+        machine.stepped(machine.says(result="failed", was=now, to=then, check="install"), done=2)
+        log = f"PERSONAL-log-7f3a\n❌ upgrade: {then} wasn't installed: {update_world.versions.WORDS['install']} (/{where}); {now} is still in use\n"
+        (world.vault / ".erudition/upgrade.log").write_text(log, encoding="utf-8")
+    elif state == "installing":
+        machine.clicked(then, before)
+        machine.stepped(machine.says(result="installing", was=now, to=then), done=2)
+    elif state == "not back":
+        at = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+        machine.stepped(machine.says(result="failed", was=now, to=update_world.OLD, previous=update_world.OLD, check="doctor", at=at), done=0)
+    elif state == "done":
+        machine.has(then)
+        machine.uses(then)
+        machine.stepped(machine.says(was=now, to=then, previous=now))
+        for account in SESSIONS:
+            ui_world.doctor_result(world.vault, [ui_world.check("skills", "fail", f"/{where}", "erudition bootstrap"), ui_world.check("notes", "fail", f"/{where}")],
+                                   account=account, by=then)
+
+
+INSTALLS = ("refused", "failed", "installing", "not back", "done")
+
+
+@pytest.mark.parametrize("state", INSTALLS)
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_an_account_is_told_of_an_install_without_a_word_of_another(world, monkeypatch, account, state):
+    """What it is told holds no folder either, of the machine or of anybody."""
+    plant_install(world, state)
+    monkeypatch.setattr(sys, "prefix", str(world.home / "share/erudition/versions" / update_world.NOW))
+    server, ask = page_server(world, account)
+    try:
+        ask("install", "/api/install")
+        said = _answer(world, "install")
+    finally:
+        server.finish()
+    text = json.dumps(said)
+    assert said["state"] == ("failed" if state == "refused" else state)
+    assert (said["details"] is not None) == (state in ("refused", "failed", "not back")) and [one["account"] for one in said["left"]] == [account] * (state == "done")
+    assert page_leaks(world, account) == []
+    assert "7f3a" not in text and "/" not in text and "\\\\" not in text
+    assert [other for other in SESSIONS if other != account and other in text.lower()] == []
+
+
+@pytest.mark.parametrize("state", ["refused", "failed", "done"])
+def test_an_install_told_as_the_owner_is_told_it_is_caught(world, monkeypatch, state):
+    """The same words come to the owner whole, but for the log. The text to
+    hand on quotes nothing of them, and says where the log lies."""
+    plant_install(world, state)
+    monkeypatch.setattr(sys, "prefix", str(world.home / "share/erudition/versions" / update_world.NOW))
+    monkeypatch.setattr(updates, "install", _personal_view(updates, "install", 2, access.PERSONAL))
+    server, ask = page_server(world, "tundra")
+    try:
+        ask("install", "/api/install")
+    finally:
+        server.finish()
+    said = _answer(world, "install")
+    assert "PERSONAL-log-7f3a" not in json.dumps(said)
+    if state == "done":
+        assert {one["account"] for one in said["left"]} == set(SESSIONS)
+    else:
+        assert "PERSONAL-why-7f3a" in said["why"] and "7f3a" not in said["details"] and ".erudition/upgrade.log" in said["details"]
+
+
 PAGE_FILTERS = {
     "whose thread it is": (threadpage, "lookup", 2), "whose sessions and memories": ((threadpage, "config_dirs", 1), (memoryuse, "Listed", 2)),
     "the story": (sessions, "story", 2), "the drafts": (home, "drafts", 2),
@@ -1241,6 +1312,7 @@ PAGE_FILTERS = {
     "a project's waiting": (project_view, "_waiting_page", 2),
     "a project's roadmap": (roadmap, "_may_read", 3),
     "a capture's inbox": (capture, "add", 3),
+    "the last install": (updates, "install", 2, access.PERSONAL),
 }
 """Each filter a route takes, as `(module, name, at)` or with what stands
 for the personal account there; a filter of two or three checks, one

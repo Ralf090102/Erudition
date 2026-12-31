@@ -23,7 +23,7 @@ What a walk goes through (ticket 03, R1): every place of the page, every control
 | settings access | `#/settings/access` | Settings: who may do what | when its tab is shown again |
 | settings machines | `#/settings/machines` | Settings: every machine, whether this one's page is open to the others, and who is paired | the owner's while it is open, a work account's when its tab is shown again |
 | settings about | `#/settings/about` | Settings: version and sign out | when its tab is shown again |
-| out |  | the page without its view: signed out, login ended, no access, or its server has stopped | while it is open |
+| out |  | the page without its view: signed out, login ended, no access, or its server doesn't answer | while it is open |
 | unknown | `#/nowhere` | an address that names nothing | when its tab is shown again |
 | thread | `#/thread/{thread}` | a thread: how full it is, what fills it, its story, its project | while it is open |
 
@@ -409,6 +409,11 @@ Up to three tabs are open, of the owner and of a work account. In every second w
 | `peek title` | the heading of the peek, as `title` |
 | `reader` | what is chosen, which holds the focus only so that the keyboard scrolls it; pressing it does nothing |
 | `share` | a figure that only holds the focus; pressing it does nothing |
+| `steps copy *` | copies what an install left to do, in that window: as `steps show` |
+| `steps details` | copies why an install failed, in that window: as `steps show` |
+| `steps leave` | hides or closes that window: as `steps show` |
+| `steps show` | opens the install's window (installwindow.js), which stands only while an install goes on or has failed: as `install *`. scripts/ui_checks/views.py goes through the whole window |
+| `steps title` | that window's heading, which only holds the focus |
 | `title` | a heading that only holds the focus; pressing it does nothing |
 | `unopened cancel *` | as `fold unopened *` |
 | `unopened delete *` | as `fold unopened *` |

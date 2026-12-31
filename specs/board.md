@@ -380,14 +380,14 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [steps-record](v25/tickets/01-steps-record/prd.md) | ready | 0.26.3 | 1 |
-| 02 | [steps-document](v25/tickets/02-steps-document/prd.md) | ready | 01 | 2 |
-| 03 | [window](v25/tickets/03-window/prd.md) | ready | 02 | 3 |
-| 04 | [server-away](v25/tickets/04-server-away/prd.md) | ready | 03 | 4 |
-| 05 | [release-27](v25/tickets/05-release-27/prd.md) | ready | 01 to 04 | 5 |
-| 06 | [small-fixes](v25/tickets/06-small-fixes/prd.md) | ready | 05 | 6 |
-| 07 | [thread-wide](v25/tickets/07-thread-wide/prd.md) | ready | 06 | 7 |
-| 08 | [memories-reader](v25/tickets/08-memories-reader/prd.md) | ready | 07 | 8 |
+| 01 | [steps-record](v25/tickets/01-steps-record/prd.md) | done: each run of `erudition upgrade` writes its steps into `steps.json` beside the versions, and nothing depends on that file. The critic's four rules without a test and one fault are cured ([evidence](v25/evidence/steps-record.md)) | 0.26.3 | 1 |
+| 02 | [steps-document](v25/tickets/02-steps-document/prd.md) | done: `/api/install` gives the steps to every account, and a doctor run that an install overtook no longer leaves the old version's result ([evidence](v25/evidence/steps-document.md)) | 01 | 2 |
+| 03 | [window](v25/tickets/03-window/prd.md) | done: the critic found a window that came back for a run nobody had begun there, and six seconds that ran on in a hidden tab; both cured ([evidence](v25/evidence/window.md)) | 02 | 3 |
+| 04 | [server-away](v25/tickets/04-server-away/prd.md) | done: the critic found a page held by a typed text that laid a later silence on an install that was over; cured ([evidence](v25/evidence/server-away.md)) | 03 | 4 |
+| 05 | [release-27](v25/tickets/05-release-27/prd.md) | done: real installs in a browser, forth, back and one that fails; the last of them found a page that came back up to five seconds late, cured ([evidence](v25/evidence/release-27.md)) | 01 to 04 | 5 |
+| 06 | [small-fixes](v25/tickets/06-small-fixes/prd.md) | done: open objectives are counted and no share of done ones is shown; one face for small labels; the header's figures don't touch at any width; a group's name stands whole and its card leads with the thread that waits; the focus comes back; two quick ticks stay; a refusal is said once. The critic found a header that a long vault name widened, cured ([evidence](v25/evidence/06-small-fixes.md)) | 05 | 6 |
+| 07 | [thread-wide](v25/tickets/07-thread-wide/prd.md) | done: a wide window shows the thread's story beside what waits and what it holds; a narrow one is as it was. The critics found places that a press moved the page to, cured ([evidence](v25/evidence/thread-wide.md)) | 06 | 7 |
+| 08 | [memories-reader](v25/tickets/08-memories-reader/prd.md) | done: in a wide window Memories is a list with a reader beside it, which the keys go through; reading marks nothing as seen. The critics found forms that lost what was being typed when the view chose anew, cured ([evidence](v25/evidence/memories-reader.md)) | 07 | 8 |
 | 09 | [project-page](v25/tickets/09-project-page/prd.md) | ready | 08 | 9 |
 | 10 | [hints](v25/tickets/10-hints/prd.md) | done (2026-12-31): nine projects counted, one input changed and two notes got their first ones; the eight new lines call in 14 to 45 % of the sessions; a real session got the new hint and one without the word didn't; lint has one new finding, a note's size, which is taken ([evidence](v25/evidence/hints.md)). orchestrated · Opus 5.6 · 0 critic rounds (no code) · pass · 0 conflicts | – | 1 |
 | 11 | [look-ups](v25/tickets/11-look-ups/prd.md) | done (2026-12-31): Claude Code's own memory stays on one machine, nothing since 2026-12-07 replaces a part of Erudition, next look on 2027-03-31 ([evidence](v25/evidence/platform-memory.md)); the merge test has 300 notes instead of 1,200, 44 s at most where it took up to 201, and 20 of 20 runs fail on each system without what it guards ([evidence](v25/evidence/merge-test.md)). orchestrated · Sonnet 5.6 · 0 critic rounds (the trial on CI took their place and moved the number from 75 to 300) · pass · 0 conflicts | – | 10 |
