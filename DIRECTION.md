@@ -21,7 +21,7 @@ Modes: Home and the thread page are Operate; the note reader and the project vie
 
 ## Signature
 
-- **The ridge:** how a thread's context grew, drawn as a hatched mountain with a red line, a drop at each compaction, dots at the costliest moments, each named by its file in the tip and the text alternative, boxed mono labels only for where it compacts, its compactions and now, and a dashed line where it compacts. It is the one picture on the page.
+- **The ridge:** how a thread's context grew, drawn as a hatched mountain with a red line, a drop at each compaction, dots at the costliest moments, each named by its file in the tip and the text alternative, boxed mono labels only for where it compacts, its compactions and now, and a dashed line where it compacts. In a thread's wide form alone, the three largest steps since the last compaction also carry their item's name and size beside the dot ("plan.md +18k"), in the labels' mono, muted and without a box; one without a free place stays in its tip. It is the one picture on the page.
 - **The ruler:** every divider between areas is a measuring edge with ticks, the ridge chart's axis reused. Settings is the exception: tabs across the full width, no rulers.
 
 ## What the accent may mark
@@ -60,6 +60,10 @@ Ask first:
 - **The filled button** is `accentFill` with white text (`accentFillForeground`) in both appearances, as the frames draw it; `accent` stays the canvas form for text and lines.
 - **Error and accent are both red.** A failure is something that waits on you, so it keeps a red close to the accent, and it always carries a word ("Failed", "Couldn't read"): colour alone never says an item failed.
 - **A focus ring on the panel** is drawn in `panelAccent`.
+
+## Settled (the user, 2026-12-31)
+
+- **A thread's page uses a full window.** From 1100 px of room the panel takes the whole width, the numbers at its left and the ridge at its right; under it the Story stands left, and what fills it, the drafts and the project stand in a column at the right that stays in sight. The frames of v17 don't show this form. With less room the page is as they draw it.
 
 ## Open questions
 

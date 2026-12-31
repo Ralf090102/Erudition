@@ -219,11 +219,11 @@ function refit(el) {
 }
 
 export function ridge(points, marks, limit, {ground = "canvas", interactive = false, wide = false} = {}) {
-  const draw = () => plotted(points, marks, limit, wide ? {w: broad.width, h: WIDE_H} : SMALL, wide), {svg, spots} = draw();
+  const anew = () => plotted(points, marks, limit, wide ? {w: broad.width, h: WIDE_H} : SMALL, wide), {svg, spots} = anew();
   const plot = h("div", {class: `ridge on-${ground}`}, svg);
   if (interactive && points.length) tips(plot, spots);
   if (wide) {
-    broad.plot = draw;
+    broad.plot = anew;
     watcher.observe(plot);
   }
   return plot;

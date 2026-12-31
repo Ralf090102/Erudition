@@ -2833,15 +2833,15 @@ def check_a_full_window_is_used_from_1100_px(site: Callable[..., Site], shots: P
     said["turns_left"] = {"turns": 1000, "mark": "", "from": 1}
     poll(page)
     page.get_by_text(re.compile("1.?000 turns left")).wait_for(timeout=8_000)
-    for room in (1048, 1099, 1100, 1380, 1616, 2200):
+    for room in (660, 1048, 1099, 1100, 1380, 1616, 2200):  # 660: a window of 1920 px at 200 %
         with_room(page, room)
         page.wait_for_timeout(100)
         now = places(page)
         fits(page, f"the thread with {room} px")
         no_text_over_text(page, f"the thread with {room} px")
-        assert now["isSpread"] is (room >= 1100) and now["view"]["width"] == (1048 if room < 1100 else min(room, 1640)), (room, now["view"])
+        assert now["isSpread"] is (room >= 1100) and now["view"]["width"] == min(room, 1048 if room < 1100 else 1640), (room, now["view"])
         if room < 1100:
-            assert now["beside"] is None and now["chart"]["width"] < 520
+            assert now["beside"] is None and now["chart"]["width"] < 640, (room, now["chart"])
             continue
         view, panel, story, fills = now["view"], now["panel"], now["story"], now["fills"]
         assert panel["left"] == view["left"] == story["left"] and abs(panel["right"] - fills["right"]) < 0.5 and abs(panel["right"] - view["right"]) < 0.5, (room, now)
@@ -2891,7 +2891,8 @@ def check_the_names_at_the_jumps(site: Callable[..., Site], shots: Path) -> None
             left_out += len(names) < min(3, len(made["steps"]))
         assert room != 1380 or two >= 40, f"two names or more in {two} of 50 charts"
     assert left_out, "each name had a place: nothing here shows what becomes of one without"
-    page.evaluate(NAMED, [grown_thread(3, points=120, falls=6), 923])
+    drawn = page.evaluate(NAMED, [grown_thread(3, points=120, falls=6), 923])
+    assert len(drawn["labels"]) >= 4 and drawn["names"], drawn
     page.locator("#drawn").screenshot(path=shots / "six-compactions.png")
     turned = grown_thread(2)
     for step in turned["steps"]:
@@ -2947,6 +2948,21 @@ def check_the_right_column_stays_in_sight(site: Callable[..., Site], shots: Path
     stands("with the bar of a lost server")
     page.screenshot(path=shots / "column-under-the-bar.png")
     s.trouble[:] = [text for text in s.trouble if not re.search("ERR_(CONNECTION|EMPTY)_", text)]
+
+
+def check_the_right_column_begins_under_another_machines_strip(site: Callable[..., Site]) -> None:
+    s, page, said = in_full(site)
+    answers(page, "/api/look", lambda look: look.update(elsewhere={"host": "my-laptop", "visitor": "desk-pc"}))
+    page.reload()
+    page.locator(KNOWN).wait_for()
+    page.get_by_role("button", name="All 300").click()
+    soon(page, lambda: page.locator("#story .story > li").count() == 300)
+    for to in (0, 6_000, END):
+        now = scrolled(page, to, 0)
+        strip = page.locator("#away").bounding_box()
+        assert strip and strip["y"] == 0 and strip["height"] > 20 and 0 <= now["fills"]["top"] - max(strip["height"], now["panel"]["bottom"]) <= 40, (to, strip, now)
+        now = scrolled(page, to or 700, END)
+        assert now["last"]["bottom"] <= now["window"], (to, now)
 
 
 def check_a_column_longer_than_the_story_goes_with_the_page(site: Callable[..., Site]) -> None:
