@@ -15,7 +15,7 @@ jobs:
   measure:
     name: ${{ matrix.os }}, ${{ matrix.notes }} notes
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.notes == 1200 && 150 || 60 }}
+    timeout-minutes: ${{ matrix.notes == 1200 && 150 || 90 }}
     strategy:
       fail-fast: false
       matrix:
