@@ -2938,6 +2938,45 @@ def check_what_an_account_loses_leaves_the_reader_with_the_list(site: Callable[.
     print(f"  gone after {took:.1f} s")
 
 
+def check_no_word_of_a_lost_decision_stays_on_an_accounts_page(site: Callable[..., Site]) -> None:
+    """Eval 8, also where no next one is told in its place: when nothing at all is left, when the window got narrow after it was
+    chosen, and when the word in the field leaves no row. The whole document, what stands in fields, the tab's storage and its title are searched."""
+    from ui_checks.quiet import narrows
+    title_of_it, words, stays = "Quinces simmer overnight.", ("quinces", "simmer", "overnight"), {}
+    for way in ("nothing is left", "the narrow form", "the word leaves no row"):
+        def change(vault: Path, way: str = way) -> None:
+            lately(13, f"- 2026-03-10: {title_of_it} Why: they soften.\n")(vault)
+            if way == "nothing is left":
+                (vault.parent / "home/.claude-acme/projects/-code-shop/memory/deploy.md").unlink()
+        s = site(change, page_world)
+        page = s.beside("thread-bakery", "acme")
+        page.set_default_timeout(8_000)
+        shell.with_room(page, 1380)
+        go(page, "#/memories")
+        page.locator(".reader").wait_for()
+        chooses(page, title_of_it)
+        assert page.locator("#said").inner_text() == title_of_it
+        if way == "the narrow form":
+            shell.with_room(page, 900)
+            memory(page, "Deploying the shop").locator("summary").click()
+        elif way == "the word leaves no row":
+            page.locator(".list input").fill("soften")
+            soon(page, lambda: listed_rows(page) == [title_of_it])
+        page.evaluate("window.isTheSame = true")
+        narrows(s.vault)
+        began = time.monotonic()
+        soon(page, lambda: "quinces" not in page.locator("#app").inner_text().lower())
+        left = page.evaluate(HELD).lower()
+        took, said = time.monotonic() - began, page.locator("#said").text_content()
+        assert page.evaluate("window.isTheSame") is True, "it is gone by the drawing, and not because the page was loaded anew"
+        assert took < WITHIN / 1000, (way, took)
+        print(f"  {way}: gone after {took:.1f} s, the status says {said!r}")
+        if any(word in left for word in words):
+            stays[way] = said
+        s.close()
+    assert not stays, stays
+
+
 def check_a_text_being_changed_outlives_another_choice(site: Callable[..., Site]) -> None:
     """Prd 8: another choice, a word that doesn't fit, another version, over
     the 1100 px and back, and its memory going."""

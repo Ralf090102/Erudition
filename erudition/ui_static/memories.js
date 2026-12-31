@@ -4,7 +4,7 @@
    fold of a list; from there on (room.js) the list stands at the left and what
    is chosen in it at the right, in full. */
 
-import {S, address, answered, draw, drawSoon, say, edits, holds, inOrder, isOpen, open, routeOf, sending, saved, passFocus, drawAnswer, here} from "./state.js";
+import {S, $, address, answered, draw, drawSoon, say, edits, holds, inOrder, isOpen, open, routeOf, sending, saved, passFocus, drawAnswer, here} from "./state.js";
 import {h, btn, title, muted, bad, fold, row, tag, failed, failure, field, editForm, stateText, GONE} from "./dom.js";
 import {dayOf, shortDay, moment, plain, plural, unique} from "./format.js";
 import {call, read} from "./server.js";
@@ -428,6 +428,7 @@ const NOTHING = "Nothing yet. What agents note down for later shows here.", NONE
 const deleted = () => M.trash.map(gone => h("div", {class: "item"},
   h("div", {class: "row"}, h("div", {}, gone.title, h("span", {class: "small muted"}, ` ${placeName(gone.where)}, ${shortDay(dayOf(new Date(gone.deleted)))}`)), btn("Undo", () => bringBack(gone.undo, {id: gone.undo}), `undo ${gone.undo}`)), told(gone.undo)));
 function drawn() {
+  untell();
   if (!M.list) return [title("What agents remember"), M.error ? failed("The memories couldn't be loaded.", `${M.error}.`, load) : muted("Loading")];
   const tidy = toTidy();
   handOver(tidy.same);
@@ -486,6 +487,19 @@ function takesForm(wide) {
   }
   return wide;
 }
+/* A choice is told by its title, which stays in the page's status only while
+   its row is what the reader shows: an account that lost it would else have it
+   on its page when no other one is told in its place. */
+let spoken = null;
+function tell({title: said}) {
+  spoken = said;
+  say(said);
+}
+function untell(shown = null) {
+  if (spoken === null || spoken === shown) return;
+  if ($("said").textContent === spoken) say("");
+  spoken = null;
+}
 /* The chosen row, or null when the address names what isn't there. What went
    while it was chosen gives its place to the row that came after it, else to
    the one before, and takes it back when it is there again and nobody chose
@@ -506,7 +520,7 @@ function chosenOf(rows) {
   const at = document.activeElement;
   S.focus = at?.closest(".list") ? row.key : at?.closest(".reader") ? "reader" : null;
   if (had && had === row.name) return row;
-  say(row.title);
+  tell(row);
   queueMicrotask(() => besideTo(0));
   writeSoon();
   return row;
@@ -535,7 +549,7 @@ function choose(row, focus = row.key, isPressed = false) {
   Object.assign(C, {row: row.key, name: row.name, own: true, instead: null, fold: lastFold()});
   S.focus = focus;
   besideTo(0);
-  say(row.title);
+  tell(row);
   writeSoon();
   draw();
   const el = document.querySelector(".list [aria-current]");
@@ -646,6 +660,7 @@ function halves() {
   const rows = rowsOf(tidy);
   if (!rows.length) return null;
   const row = chosenOf(rows);
+  untell(row?.title);
   return [title("What agents remember"), troubles(), isUnread() ? stateText(M.new, "new") : null, tidyError(),
     h("div", {class: "memories spread"}, list(rows), h("div", {class: "vr", "aria-hidden": "true"}), reader(row, rows))];
 }

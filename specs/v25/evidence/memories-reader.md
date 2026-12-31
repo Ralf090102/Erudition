@@ -233,6 +233,14 @@ Each cure has a check that was red without it; 11 breaks more, all red once.
 - **An edit is a person's choice** from the moment the focus is in its form, so also in one that was begun before and is shown again. A text whose memory is gone, over what is chosen, isn't: once its memory is back, that is chosen again (`keeps_the_caret`, red with the exception left out).
 - **The saved walk** `memory-edited-beside-the-list-while-another-is-chosen.json` left the text only by "Next", so a page that drops it at a press on another row held 12 of 12 steps. It now presses another row too, and fails there at step 13 of 14. A text dropped in `choose` itself it found before as well, at step 11.
 - **The walks' judge** pressed the chosen row in the new tab also where the address names one, so an address that names another memory was never found. It now presses there only the other row of the same memory. A page broken so is among the teeth (`run.py --teeth --only "names another memory"`): `nothing found` before, `R4 memories/app/In your notes` now.
-- **Not cured**: a title that stays in the page's `status` once nothing at all is left. It can happen, and stands in `specs/backlog.md`.
+- **A lost title in the page's hidden `status`** (`eval.md` 8): an account chooses a decision, which is told by its title, and loses the project. The status keeps a title now only while its row is what the reader shows. `no_word_of_a_lost` searches the whole document, its fields, its title and the tab's storage for the title's words, in the page as it was (not loaded anew):
+
+  | How | Without the cure | With it |
+  |---|---|---|
+  | nothing at all is left | the title | empty |
+  | the window got narrow after the choice, and a fold is open | the title, though other rows are left | empty |
+  | the word in the field leaves no row | "Nothing to tidy", the next row, told in its place | the same |
+
+  The words are gone 1.3 to 1.4 s after the access changed: the page asks once a second, and the check allows 2 s, as `account_loses` does. Whoever goes to another view leaves no title there either: `leaveSearch` in `app.js` empties the status.
 
 Runs: Memories' checks 58 ok, in two halves; those of the thread and the shell that share the code 51 ok; the 40 saved walks that touch Memories hold; a random walk there of seven minutes with the changed judge, `new failures: 0`; `test_ui_static`, `test_walk_map` and `test_code_rules` 197 passed, `-m texts` 11 passed, ruff finds nothing. The other views' page checks weren't run again.
