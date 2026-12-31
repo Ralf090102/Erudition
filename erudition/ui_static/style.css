@@ -210,6 +210,8 @@ td:first-child { min-width: 88px; }
 #app { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; width: 100%; max-width: 880px;
   padding: 24px var(--spacing-page) 90px; }
 .on-home #app { max-width: none; }
+/* A view in its wide form (room.js) grows with the window from its left edge. */
+#page #app:has(> .wide) { max-width: calc(1640px + 2 * var(--spacing-page)); }
 #scrim, #peek-scrim { position: fixed; inset: 0; z-index: 2; background: color-mix(in oklab, var(--canvas) 60%, transparent); }
 /* A note beside the view that names it: over the page and its notices, under
    the toasts, which come later in the page. */
