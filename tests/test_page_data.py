@@ -1005,7 +1005,8 @@ def test_one_new_decision_is_listed_whatever_its_length(vault):
 
 
 def test_a_decision_dated_today_and_one_in_a_spill_note_count_after_the_mark(vault):
-    ui_world.write(vault, "01-Projects/Garden/Garden Decisions.md", "# Garden decisions\n\n- 2026-03-10: raised beds, they drain.\n")
+    """Also one under another item, which the project's page leaves out."""
+    ui_world.write(vault, "01-Projects/Garden/Garden Decisions.md", "# Garden decisions\n\n- Beds\n  - 2026-03-10: raised beds, they drain.\n")
     marked = ui_world.NOW.replace(hour=0)
     count, items = new_of(vault, home.Live(marked=marked))
     assert [(item["title"], item["project"], item["side"]) for item in items] == [("raised beds, they drain.", "Garden", True)] and count == 1

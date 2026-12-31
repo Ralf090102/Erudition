@@ -239,17 +239,16 @@ class _Project:
         the order the notes have them. None without the section."""
         if not _has_section(self.note, "Decisions"):
             return None
-        listed = [*decisionline.of_note(self.rel, [self.note.lines[index] for index, _ in self.note.section("Decisions")])]
+        listed = [*decisionline.of_project(self.note)]
         for rel in self.spill_notes():
             try:
                 text = self.files.text(rel)
             except OSError:
                 continue
             listed += decisionline.of_note(rel, text.split("\n")[lint.parse_frontmatter(text)[1]:])
-        found = [{"id": one.id, "date": one.day, "aside": one.aside, "decision": one.decided, "why": one.why, "beat": one.beat, "line": one.line}
-                 for one in listed]
-        dated = sorted((item for item in found if item["date"]), key=lambda item: item["date"], reverse=True)
-        return dated + [item for item in found if not item["date"]]
+        listed.sort(key=lambda one: one.day or "", reverse=True)
+        return [{"id": one.id, "date": one.day, "aside": one.aside, "decision": one.decided, "why": one.why, "beat": one.beat, "line": one.line}
+                for one in listed]
 
     def spill_notes(self) -> list[str]:
         folder = self.rel.rpartition("/")[0]

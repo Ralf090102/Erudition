@@ -14,6 +14,8 @@ from collections import Counter
 from collections.abc import Iterable, Iterator
 from functools import cached_property
 
+from erudition import lint
+
 ID_DIGITS = 16
 
 _ITEM = re.compile(r"(?P<indent>\s*)[-*+]\s+(?!\[[ xX]\])(?P<text>\S.*)")
@@ -79,6 +81,12 @@ class Decision:
         ends = [start for start, _, _ in labels] + [len(said)]
         parts = {label: said[begins:end].strip() or None for (_, begins, label), end in zip(labels, ends[1:], strict=True)}
         return aside, said[:ends[0]].rstrip(), parts.get(_WHY), parts.get(_BEAT)
+
+
+def of_project(note: lint.Note, nested: bool = False) -> Iterator[Decision]:
+    """The decisions under the `## Decisions` of a project's note."""
+    written = note.lines
+    return of_note(note.rel, [written[index] for index, _ in note.section("Decisions")], nested)
 
 
 def of_note(rel: str, lines: Iterable[str], nested: bool = False) -> Iterator[Decision]:

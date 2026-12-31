@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+import json
 import os
 import re
 import shlex
@@ -186,6 +187,44 @@ def tab_of(server: ui.Server) -> Any:
     page = page_speed.Page()
     page.port, (page.key, _) = server.server_port, server.session.log_in(server.session.new_token("personal"))
     return page
+
+
+def two_hundred_new(vault: Path) -> None:
+    """Decisions of this week in the Bakery's note, each as long as a real
+    one."""
+    note, today = vault / BAKERY, dt.datetime.now().astimezone().date()
+    new = "".join(f"- {today - dt.timedelta(days=n % 5)} (user): Number {n}. Why: {'a reason that is told at length ' * 8}. Beat: {'another way ' * 8}.\n"
+                  for n in range(200))
+    note.write_text(note.read_text(encoding="utf-8").replace("## Decisions\n", f"## Decisions\n{new}"), encoding="utf-8", newline="\n")
+
+
+def memories_after_a_change(built: Path, server: ui.Server) -> list[float]:
+    """What the memories took after each of ten changes of the note with two
+    hundred new decisions, which each show at once."""
+    two_hundred_new(built)
+    page, note, took = tab_of(server), built / BAKERY, []
+    text = note.read_text(encoding="utf-8")
+    page.load("/api/memories", {})
+    for turn in range(10):
+        note.write_text(text.replace("Number 0.", f"Turn {turn}."), encoding="utf-8", newline="\n")
+        began = time.process_time()
+        new = page.load("/api/memories", {})[0]["new"]
+        took.append(time.process_time() - began)
+        assert f"Turn {turn}." in [item["title"] for item in new["items"]]
+        assert 200 <= new["total"] <= 210 and len(new["items"]) >= 150 and len(json.dumps(new, ensure_ascii=False).encode()) < 100_000
+    return took
+
+
+def test_the_memories_show_a_change_among_two_hundred_new_decisions(built, server):
+    """The time is the next test's."""
+    memories_after_a_change(built, server)
+
+
+@pytest.mark.speed
+def test_the_memories_with_two_hundred_new_decisions_are_there_in_no_time(built, server, within):
+    """In the time that Home has, the other document that reads every
+    project's decisions."""
+    within(sorted(memories_after_a_change(built, server))[5], page_speed.HOME_MS / 1000 * slower(), "the memories")
 
 
 def reads_every_note(monkeypatch) -> None:

@@ -605,18 +605,17 @@ class _Home:
         page."""
         spills = [rel for rel in self.scan.notes if "decisions" in rel.rpartition("/")[2][:-3].casefold()]
 
-        def new(rel: str, lines: list[str], project: str) -> Iterator[dict[str, Any]]:
-            for one in decisionline.of_note(rel, lines, nested=True):
-                if one.day and is_new(one.day):
-                    yield _new_decision(one, project)
+        def new(found: Iterator[decisionline.Decision], project: str) -> Iterator[dict[str, Any]]:
+            return (_new_decision(one, project) for one in found if one.day and is_new(one.day))
 
         for entry in self._rail_entries():
-            note = self.scan.notes.get(entry.rel)
             folder = entry.rel.rpartition("/")[0]
             for rel in spills:
                 if rel.rpartition("/")[0] == folder and rel != entry.rel and self.note(rel) is not None:
-                    yield from ({**item, "side": True} for item in new(rel, self.scan.notes[rel].lines, entry.name))
-            yield from new(entry.rel, [note.lines[i] for i, _ in note.section("Decisions")] if note else [], entry.name)
+                    spilled = decisionline.of_note(rel, self.scan.notes[rel].lines, nested=True)
+                    yield from ({**item, "side": True} for item in new(spilled, entry.name))
+            if note := self.scan.notes.get(entry.rel):
+                yield from new(decisionline.of_project(note, nested=True), entry.name)
 
     def projects(self) -> dict[str, Any]:
         entries = sorted(self.project_entries, key=lambda entry: _STATUS_ORDER.get(entry.status, 2))
