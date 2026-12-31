@@ -119,6 +119,53 @@ def parse_line(line: str) -> ParsedLine | None:
     return ParsedLine(m["project"], m["body"], source, account or "", m["id"] or "")
 
 
+def is_draft(line: ParsedLine) -> bool:
+    """Whether a line under `## Log (pending)` waits for the user. Every draft
+    has an id, and a commit line has one too but goes straight to the Log."""
+    return bool(line.id) and line.source != "auto:git"
+
+
+def put_right(text: str) -> str:
+    """A Daily's `text` as its writers left it, where git's union merge of two
+    machines' notes mixed its sections up: Log lines under the pending heading
+    go to the end of the Log in their order, a draft whose id is in the Log
+    was approved and goes, and a second pending section right behind the first
+    joins it. Any other line stays. Its readers and its writers both go by this."""
+    lines = text.split("\n")
+    heads = dailynote.pending_headings(lines)
+    if not heads:
+        return text
+    start, end = dailynote.section(lines, "Log") or (0, 0)
+    logged = {parsed.id for line in lines[start:end] if (parsed := parse_line(line.strip()))}
+    stuck: list[str] = []
+    later: list[str] = []
+    moved: set[int] = set()
+    for head in heads:
+        for i in dailynote.body(lines, head):
+            parsed = parse_line(lines[i].strip())
+            if parsed and not is_draft(parsed):
+                stuck.append(lines[i])
+            elif parsed and parsed.id in logged:
+                pass
+            elif head != heads[0]:
+                later.append(lines[i])
+            else:
+                continue
+            moved.add(i)
+        if head != heads[0]:
+            above = next(i for i in range(head - 1, -1, -1) if lines[i].strip())
+            moved.update(range(above + 1, head + 1))
+    if not moved:
+        return text
+    lines = [line for i, line in enumerate(lines) if i not in moved]
+    for line in later:
+        lines = dailynote.insert_pending(lines, line)
+    text = "\n".join(lines)
+    for line in stuck:
+        text = dailynote.insert_log_line(text, line)
+    return text
+
+
 _SUBJECT_RE = re.compile(r"^- \[\[([^\]|#]+)")
 
 
@@ -142,7 +189,7 @@ def read_log_lines(
             text = scan.text(rel) if scan else dailynote.read(Path(vault) / rel)[0]
         except (OSError, UnicodeDecodeError):
             continue
-        lines = text.split("\n")
+        lines = put_right(text).split("\n")
         bounds = dailynote.section(lines, "Log")
         if bounds is None:
             continue
@@ -258,6 +305,7 @@ def _log(vault: Path, interface: Interface, draft: Draft, replace: bool) -> LogR
         existed = target.is_file()
         if existed:
             text, newline = dailynote.read(target)
+            text = put_right(text)
         else:
             raw = _from_template(Path(vault), interface, day, target.stem)
             newline = "\r\n" if "\r\n" in raw else "\n"

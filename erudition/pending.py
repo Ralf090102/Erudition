@@ -3,7 +3,9 @@
 The digest writes each session's line here, never straight into `## Log`:
 a session line is a model's summary, so the user approves, edits or
 discards it first. Lines have the normal Log-line shape, so approving one is
-a move. The section sits right after `## Log` and disappears once empty.
+a move. The section sits right after `## Log`. Its heading stays once it is
+empty: it keeps the last draft and the Log's last line apart, so git merges
+a note where one machine resolved the drafts and another logged a line.
 
 Writes share `append_log_line`'s per-machine lock, its checks and its `^id`
 dedup (an id anywhere in the note counts). A pending line whose id comes
@@ -102,14 +104,6 @@ def _without(lines: list[str], drop: list[int]) -> list[str]:
     return [line for i, line in enumerate(lines) if i not in gone]
 
 
-def _without_empty_section(lines: list[str]) -> list[str]:
-    """`lines` without an emptied pending section; a file that ended with a
-    newline still does."""
-    ended = lines[-1] == ""
-    kept = dailynote.drop_empty_pending(lines)
-    return [*kept, ""] if ended and kept and kept[-1] != "" else kept
-
-
 def _write(vault: Path, target: Path, text: str, newline: str) -> None:
     dailynote.write_atomic(vault, target, text.replace("\n", newline), newline="")
 
@@ -128,7 +122,7 @@ def add_pending(vault: Path, interface: Interface, draft: Draft) -> LogResult:
             text, newline = dailynote.read(target)
         else:
             text, newline = logline._from_template(Path(vault), interface, day, target.stem), "\n"
-        lines = text.split("\n")
+        lines = logline.put_right(text).split("\n")
         copies = _copies(lines, draft.id) if draft.id else []
         if copies:
             at, *extra = copies
@@ -164,7 +158,7 @@ def list_pending(
         except (OSError, UnicodeDecodeError) as exc:
             errors.append(f"⚠️ {rel}: {exc}")
             continue
-        lines = text.split("\n")
+        lines = logline.put_right(text).split("\n")
         start, end = dailynote.section(lines, PENDING) or (0, 0)
         drafts: dict[str, Pending] = {}
         for line in lines[start + 1 : end]:
@@ -179,7 +173,7 @@ def pending_id(line: str) -> str | None:
     """The `^id` of a line in `## Log (pending)`, or None for a line that
     `list_pending` and `resolve_pending` can't see (lint L14 flags those)."""
     parsed = logline.parse_line(line.strip())
-    return parsed.id or None if parsed else None
+    return parsed.id if parsed and logline.is_draft(parsed) else None
 
 
 def scope_lines(lines: list[Pending], view: AccountView, projects_root: str = "01-Projects") -> list[Pending]:
@@ -387,7 +381,7 @@ def resolve_pending(
                 report.failed |= {i: f"{rel} can't be read ({exc.__class__.__name__})"
                                   for i in wanted if i in by_id and by_id[i].path == rel}
                 continue
-            lines = text.split("\n")
+            lines = logline.put_right(text).split("\n")
             resolved: list[tuple[str, str, str | None]] = []
             for id in [i for i in wanted if i in by_id and by_id[i].path == rel]:
                 copies = _copies(lines, id)
@@ -406,7 +400,7 @@ def resolve_pending(
                 resolved.append((id, draft, final))
             if expected is not None and not resolved:
                 continue
-            updated = "\n".join(_without_empty_section(lines))
+            updated = "\n".join(lines)
             try:
                 _write(vault, target, updated, newline)
             except OSError as exc:

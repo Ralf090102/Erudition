@@ -190,8 +190,8 @@ def test_a_daily_whose_pending_lines_were_all_purged_still_ends_in_a_line_break(
     for args in (("approve",), ("purge", "tundra", "--apply")):
         done = access_world.cli(world, "access", *args, "--yes")
         assert done.returncode == 0, done.stdout + done.stderr
-    assert ends.read_text(encoding="utf-8") == "## Log\n- [[Fitness]] swam (manual)\n"
-    assert plain.read_text(encoding="utf-8") == "## Log\n- [[Fitness]] swam (manual)"
+    assert ends.read_text(encoding="utf-8") == "## Log\n- [[Fitness]] swam (manual)\n\n## Log (pending)\n"
+    assert plain.read_text(encoding="utf-8") == "## Log\n- [[Fitness]] swam (manual)\n\n## Log (pending)"
 
 
 def test_dailynote_read_retries_while_a_rename_is_in_flight(tmp_path, monkeypatch):

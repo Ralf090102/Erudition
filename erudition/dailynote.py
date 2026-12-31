@@ -337,6 +337,11 @@ def _end(lines: list[str], start: int) -> int:
     return next((i for i in range(start + 1, len(lines)) if _HEADING_RE.match(lines[i])), len(lines))
 
 
+def body(lines: list[str], start: int) -> list[int]:
+    """The indexes of the lines that hold text below the heading at `start`."""
+    return _body(lines, start, _end(lines, start))[1:]
+
+
 def _body(lines: list[str], start: int, end: int) -> list[int]:
     """The indexes of a section's lines that hold text, its heading first."""
     return [i for i in range(start, end) if lines[i].strip()]
@@ -362,6 +367,18 @@ def section(lines: list[str], name: str) -> tuple[int, int] | None:
     return None if start is None else (start, _end(lines, start))
 
 
+def pending_headings(lines: list[str]) -> list[int]:
+    """The index of the pending heading, and of each that a merge left right
+    behind its section. One further down is another section's text."""
+    found: list[int] = []
+    at = find_heading(lines, PENDING)
+    while at is not None:
+        found.append(at)
+        end = _end(lines, at)
+        at = end if end < len(lines) and lines[end].strip() == f"## {PENDING}" else None
+    return found
+
+
 def insert_pending(lines: list[str], line: str) -> list[str]:
     pending = section(lines, PENDING)
     if pending:
@@ -377,20 +394,3 @@ def insert_pending(lines: list[str], line: str) -> list[str]:
         block.append("")
     lines[after:after] = block
     return lines
-
-
-def drop_empty_pending(lines: list[str]) -> list[str]:
-    """`lines` without an empty `## Log (pending)` section; the blank lines
-    left at the join collapse into one (none at the end). A file that ended
-    in a line break still does."""
-    bounds = section(lines, PENDING)
-    if bounds is None or len(_body(lines, *bounds)) > 1:
-        return lines
-    (start, end), ended = bounds, lines[-1] == ""
-    del lines[start:end]
-    while start > 0 and not lines[start - 1].strip() and (start == len(lines) or not lines[start].strip()):
-        del lines[start - 1]
-        start -= 1
-    if start < len(lines) and start > 0 and lines[start - 1].strip() and _HEADING_RE.match(lines[start]):
-        lines.insert(start, "")
-    return [*lines, ""] if ended and lines and lines[-1] != "" else lines

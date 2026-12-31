@@ -22,7 +22,7 @@ it too.
 | L11 | the threads file over 5 lines | warn |
 | L12 | `### Now` with more than 5 open items | warn |
 | L13 | a project folder without `<P>.md` | warn |
-| L14 | a `## Log (pending)` line without a `^id`, which `list_pending` can't see | warn |
+| L14 | a `## Log (pending)` line without a draft's `^id`, which `list_pending` can't see | warn |
 | L15 | a `touched_by` entry or a Log tag's account the manifest doesn't declare | error |
 | L16 | a project note's `### Inputs` (`inputs`): a line that can't be read, a target that isn't there | warn |
 | L17 | a note whose name or text holds a client term, a word of `erudition-client-terms.txt` in an account's Claude config folder | error |
@@ -1305,7 +1305,7 @@ def _pending_lines(note: Note, seen: Seen) -> Found:
         if tag:
             yield from _tag_account(seen, tag, seen.short(raw))
         if raw and not pending.pending_id(raw):
-            yield "warn", "L14", f"pending line list_pending can't see (no ^id): {seen.short(raw)}"
+            yield "warn", "L14", f"pending line list_pending can't see (no draft's ^id): {seen.short(raw)}"
 
 
 def _linked(scan: VaultScan) -> set[str | None]:

@@ -620,8 +620,7 @@ def purge(vault: Path, account: str, apply: bool = False, yes: bool = False, ask
             tagged = {i for name in ("Log", dailynote.PENDING) if (span := dailynote.section(rows, name))
                       for i in range(span[0] + 1, span[1]) if _tagged(rows[i], account)}
             kept = [row for i, row in enumerate(rows) if i not in tagged]
-            dailynote.write_atomic(vault, target, "\n".join(dailynote.drop_empty_pending(kept)).replace("\n", newline),
-                                   newline="")
+            dailynote.write_atomic(vault, target, "\n".join(kept).replace("\n", newline), newline="")
         for rel in notes:
             target = vault / rel
             text, newline = dailynote.read(target)
