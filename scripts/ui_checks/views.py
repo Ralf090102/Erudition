@@ -2853,6 +2853,11 @@ def check_a_text_being_changed_outlives_another_choice(site: Callable[..., Site]
     only.fill("different things")
     assert sorted(listed_rows(page)) == sorted([MENU, "Garden tools", "Garden tools"])
     only.fill("")
+    shell.with_room(page, 900)
+    text.wait_for()
+    shell.with_room(page, 1380)
+    page.locator(".reader").wait_for()
+    assert chosen(page) == MENU and text.count() == 0
     chooses(page, "Garden tools")
     assert text.input_value() == "In my words"
     text.press("End")
@@ -2863,11 +2868,6 @@ def check_a_text_being_changed_outlives_another_choice(site: Callable[..., Site]
         page.locator(".memory" if room == 900 else ".reader").first.wait_for()
         assert caret(page) == before and text.count() == 1, (room, caret(page))
     chooses(page, MENU)
-    shell.with_room(page, 900)
-    text.wait_for()
-    shell.with_room(page, 1380)
-    page.locator(".reader").wait_for()
-    assert chosen(page) == MENU and text.count() == 0
     (folder / "tools.md").unlink()
     page.locator(".reader .gone").wait_for()
     assert chosen(page) == MENU and text.input_value() == "In my words" and row(page, "Garden tools").count() == 0
