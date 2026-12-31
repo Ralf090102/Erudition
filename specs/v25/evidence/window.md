@@ -16,9 +16,11 @@ They use a real browser and a real server whose `erudition upgrade` is the stand
 
 ## 2. A failure at each step
 
-`the_window_says_at_which_step_an_install_failed`: ok, for `published`, `fetched`, `installed`, `checked` and `in use`, as the owner and as `acme`, each but the first by "Try again" in the window. The reason is that of Home's line. The copied text begins with that line and names the failed step; `acme`'s has no path, and its reason none either.
+`the_window_says_at_which_step_an_install_failed`: ok, for `published`, `fetched`, `installed`, `checked` and `in use`, as the owner and as `acme`, each but the first by "Try again" in the window. The reason is that of Home's line. The copied text names the failed step and no path, the owner's neither; only `acme`'s reason in the window has none.
 
 `the_window_of_a_run_without_steps_has_its_reason`: ok. One that refused before it wrote anything, and one that goes back: `acme` has no "Try again" there.
+
+`the_window_draws_the_steps_that_the_document_has`: ok. Seven steps, then six without `installed`, then seven again.
 
 `page` and `tidied` can't fail in the window: once `in use` is done, the version is in use and the document says so.
 
