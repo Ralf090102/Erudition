@@ -4,13 +4,13 @@ The old file is the `CLAUDE.md` of 93b7e58f: 6,609 words, loaded by every sessio
 
 | File | Words | At most |
 |---|---|---|
-| `CLAUDE.md` | 1,070 (before: 6,609) | 3,000 |
+| `CLAUDE.md` | 1,069 (before: 6,609) | 3,000 |
 | `erudition/CLAUDE.md` | 1,703 | 2,000 |
-| `erudition/ui_static/CLAUDE.md` | 924 | 1,500 |
+| `erudition/ui_static/CLAUDE.md` | 923 | 1,500 |
 | `tests/CLAUDE.md` | 528 | 1,500 |
 | `scripts/CLAUDE.md` | 203 | 1,500 |
 | `.github/CLAUDE.md` | 369 | 1,500 |
-| together | 4,797 | 4,800 |
+| together | 4,795 | 4,800 |
 
 ## 1. The size
 
@@ -204,7 +204,7 @@ A rule that concerns one function or one module alone stands in its docstring no
 | 83 | the command and the Stop use one function | moved | `erudition/lint.py`: “The command and the Stop both get them” |
 | 84 | files outside the vault: `filesight.py` | moved | `erudition/CLAUDE.md`: “`filesight.py` says which files outside the vault a viewer may know of; any new place that names one asks it”; `erudition/filesight.py`: “as its path is written and with the links on it followed” |
 | 84 | `shellfiles.place` or `reach` | moved | `erudition/CLAUDE.md`: “becomes a path only through `shellfiles.place` or `reach`” |
-| 85 | what a tab asks without its key | moved | `erudition/ui_static/CLAUDE.md`: “A tab asks only `/api/hello` and a quiet page's `/api/ping` without its key”; `erudition/ui.py`: “The word that a quiet page's `/api/ping` carries in place of the key” |
+| 85 | what a tab asks without its key | moved | `erudition/ui_static/CLAUDE.md`: “Once logged in, a tab asks only `/api/hello` and a quiet page's `/api/ping` without its key”; `erudition/ui.py`: “The word that a quiet page's `/api/ping` carries in place of the key” |
 | 85 | `ask()` proves the server; the farewell and `_LEAVING` | moved | `erudition/ui_static/CLAUDE.md`: “goes through `ask()`, which proves the server first”; `erudition/ui_static/CLAUDE.md`: “which the server takes for `_LEAVING` in `ui.py` only” |
 | 85 | `CHANGING`, `LOOKED_AT` | moved | `erudition/ui_static/CLAUDE.md`: “joins `CHANGING` in `server.js`, else it isn't asked again when its answer is lost”; `erudition/ui_static/CLAUDE.md`: “joins `LOOKED_AT` in `tests/test_ui_static.py`” |
 | 85 | `failure`; `inOrder` | moved | `erudition/ui_static/CLAUDE.md`: “with `failure` in `dom.js`, which knows "not saved" from "may be saved"”; `erudition/ui_static/CLAUDE.md`: “with `inOrder` in `state.js`” |
@@ -263,7 +263,7 @@ A rule that concerns one function or one module alone stands in its docstring no
 | 115 | how a red one is told, and what the issue may hold | moved | `.github/CLAUDE.md`: “in a public issue here (`scripts/mac_report.py`): names of tests, the version and a link, nothing else of the run's text”; `scripts/mac_report.py`: “closes the open issue and names the run” |
 | 115 | read its last run before a ticket | shortened | `CLAUDE.md`: “read the last run of `Daily Mac` (the whole suite on macOS). A red one is cured at its cause in the next PR, unless GitHub lost the Mac” |
 | 119 | a finished part is a release of its own | kept | `CLAUDE.md`: “A finished part of a version is a release of its own, once its own checks are green” |
-| 119 | what comes before it, with its evidence | kept | `CLAUDE.md`: “CI runs neither the page checks, nor the walks, nor the speed on a Mac”; `CLAUDE.md`: “a new walk of 20 minutes when a view changed”; `CLAUDE.md`: “a fresh reviewer who gets the diff and the ticket”; `CLAUDE.md`: “what else `plan.md` says” |
+| 119 | what comes before it, with its evidence | kept | `CLAUDE.md`: “CI runs no page check, no random walk, and no speed on a Mac”; `CLAUDE.md`: “a new walk of 20 minutes when a view changed”; `CLAUDE.md`: “a fresh reviewer who gets the diff and the ticket”; `CLAUDE.md`: “what else `plan.md` says” |
 | 120 | a changed install: the whole suite and `install_proof.py` | shortened | `CLAUDE.md`: “has the whole suite run on the Mac, and all of `scripts/install_proof.py`”; `scripts/install_proof.py`: “A real install, watched from outside” |
 | 120 | whose window a person sees during an install | moved | `erudition/installsteps.py`: “is that of the version they had before it” |
 | 121 | no release waits for a whole run on macOS | kept | `CLAUDE.md`: “No release waits for a whole run on macOS: its PR runs only `upgrade` there, and `Daily Mac` starts by itself on the tag” |
@@ -279,9 +279,9 @@ A rule that concerns one function or one module alone stands in its docstring no
 | 128 | a test's fault | kept | `CLAUDE.md`: “If it is a test's: cure it in the next PR, and tell the user in one sentence” |
 | 129 | a failed or missing Release run | kept | `CLAUDE.md`: “the README's Recovery section (rerun, or dispatch Release on the full merge SHA from `main`)” |
 
-### Rules that aren't quite true today
+### Rules of the old file that weren't quite true
 
-They stayed as they were in meaning. For the reviewer:
+The builder left them as they were and named them; the coordinator then corrected the first three.
 
 1. Line 119, "CI runs neither the page checks, nor the walks": the job `walks` of `tests.yml` plays the saved paths and the broken pages on each full run. Only the random walk is by hand alone.
 2. Line 88, "`machines.js` has the one [timer] beside it": `home.js` asks again by a timer while doctor runs, and `sync.js` while a sync does.
@@ -291,7 +291,7 @@ They stayed as they were in meaning. For the reviewer:
 
 ## 4. A fresh reader
 
-Not part of this file's checks: the ten questions were written from the old file before a word was changed, and somebody who saw neither answers them from the new files.
+The ten questions were written from the old file before a word was changed: three on tests, CI and the walks, three on the page, two on hooks and installs, one on the vault's files, one on a release that has to be taken back. Five rest on an exception or a half sentence inside a long bullet. A session of Sonnet that had seen neither the old file nor `specs/` answered them in this checkout, with reading tools alone, and named file and line for each. **All ten agree with the old file.** It opened each folder's file by itself, and followed two of them on into a docstring.
 
 ## 5. Neither the wheel nor the page's server has one
 

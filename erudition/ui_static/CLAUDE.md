@@ -18,7 +18,7 @@ They add to `erudition/CLAUDE.md`. The page draws what the server's modules made
 
 ## Asking the server
 
-- A tab asks only `/api/hello` and a quiet page's `/api/ping` without its key. All that carries the key goes through `ask()`, which proves the server first. A closing tab sends its farewell instead, which the server takes for `_LEAVING` in `ui.py` only.
+- Once logged in, a tab asks only `/api/hello` and a quiet page's `/api/ping` without its key. All that carries the key goes through `ask()`, which proves the server first. A closing tab sends its farewell instead, which the server takes for `_LEAVING` in `ui.py` only.
 - In the browser's storage only the entry `key` may hold the key. `.erudition/ui-logins.json` holds hashes, each good at its own `port`.
 - A new route that changes something joins `CHANGING` in `server.js`, else it isn't asked again when its answer is lost; one that only looks joins `LOOKED_AT` in `tests/test_ui_static.py`.
 - `read` is for a document that is only looked at, and gives up after `READ_MS`. `call` is for what a person did: it waits, and holds back the reload for another version.
@@ -26,7 +26,7 @@ They add to `erudition/CLAUDE.md`. The page draws what the server's modules made
 
 ## Staying current
 
-- `live.js` is the one place where the page asks whether anything changed; no view gets a refresh timer. (`machines.js` has the one beside it, while a code is open or a lost answer of the switch is awaited.)
+- `live.js` is the one place where the page asks whether anything changed; no view gets a refresh timer. (`home.js`, `sync.js` and `machines.js` have one while a doctor, a sync or a code is awaited.)
 - A view that stays current names its documents in `follows(route)` (`name`, `held`, `load`, `lost`), loads them through `loading(name, read(…))` and passes on the `limit` it is given.
 - What a view shows without following it (a roadmap, a tree, a search) is loaded with `read`, and its answer told to `live.beside(name, said, load, isWanted, every)`, which asks again for what the server couldn't give.
 - After five minutes untouched a page is quiet: it asks for news every quarter of a minute, and each second (`/api/ping`, which reads no file of the vault) only whether its login stands and by which `rights`. Another account in the page's thread, an ended login or pairing and narrowed rights show within that second, quiet or not (`scripts/ui_checks/quiet.py`): a route or a pace that changes this is wrong.

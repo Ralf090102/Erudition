@@ -42,7 +42,7 @@ For tests, walks and page checks alike:
 
 Before a release:
 
-- A finished part of a version is a release of its own, once its own checks are green. CI runs neither the page checks, nor the walks, nor the speed on a Mac, so these come first, with their output in `specs/vN/evidence/`:
+- A finished part of a version is a release of its own, once its own checks are green. CI runs no page check, no random walk, and no speed on a Mac, so these come first, with their output in `specs/vN/evidence/`:
   - the ticket's Claude-runs checks;
   - on the Mac the tests of the changed modules, `pytest -m speed -n 0` (CI holds no time on macOS), and three seeds of `stalls` for a new test that waits;
   - all page checks, with a look at the screenshots;
