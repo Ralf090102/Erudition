@@ -16,9 +16,9 @@ A real install proves the window, 0.27.0 goes out, and the first install after i
    | `page` | the page's address answers with the new version |
    | `tidied` | the command's process has ended |
 2. **The same with "Go back", with a version that fails its check, and on Windows** in CI's job `upgrade`, without the browser there.
-3. **The release** by `CLAUDE.md`'s "Releasing": `release/0.27.0`, a fresh reviewer, the checks, the merge, the Release run, `erudition pin 0.27.0`, and the look at `Daily Mac` after it.
+3. **The release** with all that `plan.md` lists under "What each release needs". `CLAUDE.md`'s "Releasing" then says that a finished part of a version is a release of its own, once its own checks are green, and which those are.
 4. **The install of 0.27.0 is the user's.** It still looks as in 0.26.x, and they are told so beforehand.
-5. **The first install with the window** is the one after 0.27.0, whatever that version is for. It is watched on both machines. v25 is closed when it has been seen, or on the user's word before it.
+5. **The first install with the window** is that of 0.27.1 (06). It is watched on both machines.
 6. **The backlog** loses the entry "An install shows how far it is" and the two that 04 cures.
 
 ## Non-goals

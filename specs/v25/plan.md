@@ -4,17 +4,19 @@ status: planning
 build: sequential
 ---
 
-# v25: an install shows its steps (Erudition 0.27.0)
+# v25: an install shows its steps, and a full window is used (Erudition 0.27.0 to 0.30.0)
 
 ## Goal
 
-Whoever presses Install sees in a small window which step the install is at, that it goes on, and how it ended, until the new version is in use.
+Whoever presses Install sees which step the install is at until the new version is in use, and in a full window a thread, the memories and a project show what matters first and use the room they have.
 
-**Proof from outside:** an install between two builds of this repo in a temporary home, with the page open in a real browser. A script that knows nothing of Erudition reads from the disk when each step came, and the window's steps are compared with that. After the release the owner watches one real install on each machine.
+**Proof from outside:** for the install, one between two builds of this repo in a temporary home, with the page open in a real browser: a script that knows nothing of Erudition reads from the disk when each step came, and the window's steps are compared with that. For the three views, the owner on their own two windows and their own data, with one question for each view.
 
 ## Where it comes from
 
 The user, 2026-12-31, after installing 0.26.2 on both machines: "installed (though it would be better if theres like a pop-up window which shows the installation progress)". Today the page says "Installing 0.26.2. This page comes back by itself." and nothing more until the new version's page says that it is in use.
+
+The same day, with screenshots of a full window: "the thread view in full screen has a lot of deadspace. The mobile view (dimensions) are correct though", "memories as well, maybe we can do more with the right side?", "projects view is really just a wall of text so we might need to get creative on that", and "tackle remaining objectives that you can do automatically that wouldn't take a lot of time. Sort of a cleanup". Of nine drawings, three for each view, the user picked one each.
 
 ## What is known
 
@@ -28,6 +30,9 @@ The user, 2026-12-31, after installing 0.26.2 on both machines: "installed (thou
 - The page's server answers during most of the run. It is usually away only between `page stopped` and `page started`, near the end. Two rare runs restart it earlier too: one that first finishes a run that was cut short, and a first move whose target is damaged.
 - **The version in use does the installing.** 0.26.x writes no steps, so the install of 0.27.0 itself looks as it does today. The window is first seen in full at the install after it.
 - What the old version wrote is read by the new version's page, so the record's form has to hold from one version to the next.
+- The thread view ends at 1120 px and Memories at 880, while the user's windows are 1680 and 1916 px wide. The space under a thread's right column is empty too: it ends after about 480 px, and the story goes on for thousands.
+- Memories shows new decisions whole, with their reasons run into them. The project's page already takes a decision apart.
+- "0 of 20" stays near 0 on every project, since done objectives are moved out of the note.
 
 ## In scope
 
@@ -38,14 +43,45 @@ The user, 2026-12-31, after installing 0.26.2 on both machines: "installed (thou
 | 03 window | The window, where it opens, how it ends, and its place in `DESIGN.md` |
 | 04 server-away | What the page says while its server is away is true in every tab, and the same in every place |
 | 05 release-27 | The proof with a real install, 0.27.0, and the first install that shows the window |
+| 06 small-fixes | "20 open" where "0 of 20" stood, one face in the heads of sections, six small faults |
+| 07 thread-wide | A thread in a full window: the chart across, under it the story and, always in sight, what fills the context |
+| 08 memories-reader | Memories as a list and a reader |
+| 09 project-page | A project led by one panel: what waits or comes next, and the last 28 days. The rest is one line until it is opened |
+| 10 hints | The look at the hints on real prompts, due since 2026-12-30 (texts of the vault) |
+| 11 look-ups | Whether Claude Code has a memory of its own that moves, and whether one slow test still is |
+| 12 shorter-claude-md | Half of what every session in this repo loads |
+| 13 smoke-run | The installed version on the real vault |
 
 ## Order
 
-01 to 05, one at a time: 02 reads what 01 writes, 03 shows what 02 gives, and 03 and 04 share files. One pull request holds 01 to 04 and `release/0.27.0` holds 05. 0.26.3 went out first (#248, 2026-12-31), and v25 is built on top of it.
+One at a time: 02 reads what 01 writes, 03 shows what 02 gives, 03 and 04 share files, and 06 to 09 all change the page. 0.26.3 went out first (#248, 2026-12-31), and v25 is built on top of it.
+
+| Release | Tickets | Pull requests |
+|---|---|---|
+| 0.27.0 | 01 to 05 | one for 01 to 04, then `release/0.27.0` |
+| 0.27.1 | 06 | `release/0.27.1` |
+| 0.28.0 | 07 | `release/0.28.0` |
+| 0.29.0 | 08 | `release/0.29.0` |
+| 0.30.0 | 09 | `release/0.30.0` |
+| none | 11 and 12 | one |
+| none | 10 and 13 | 10 changes the vault alone and may be done at any time |
+
+If another thread takes one of these numbers, the later ones move up.
+
+### What each release needs
+
+CI doesn't run the page checks, the walks or the speed on a Mac, so each release's own checks are these, in this order:
+
+1. The ticket's Claude-runs checks, with their output in `specs/v25/evidence/`.
+2. The whole suite once on the Mac with two workers, `pytest -m speed -n 0` on the quiet Mac, and each new test that waits with three seeds of `stalls`.
+3. All page checks, and the screenshots of every view looked at, not only of the one that changed.
+4. The walks: each new control in `maps/`, `run.py --saved` green, and one new walk of 20 minutes with two walkers.
+5. A fresh reviewer who gets the diff, the ticket and nothing of what was thought, with the limits for this Mac in the brief. Their findings are cured, and a finding above the bar gets a second look by another fresh one.
+6. The pull request's checks, the merge, the Release run, the pin, and the look at `Daily Mac` 80 minutes later (`CLAUDE.md`, "Releasing").
 
 ## Decisions
 
-The user settled D1 to D10 on 2026-12-31 in two rounds ("yes to all, release 0.26.3 first"; "Accept everything").
+The user settled D1 to D10 on 2026-12-31 in two rounds ("yes to all, release 0.26.3 first"; "Accept everything"), and D14 to D20 the same day in a third ("T2 because in T1 the space under the graph will be empty, unless you can address that, then T1 is good. Go with M1 and P1. Q14 - accept. Q15 - accept. Q16 - accept").
 
 | # | Decision | Why | Beat |
 |---|---|---|---|
@@ -62,8 +98,18 @@ The user settled D1 to D10 on 2026-12-31 in two rounds ("yes to all, release 0.2
 | D11 | The record is a file of its own, `steps.json` beside `state.json`. Writing it never fails, stops or holds up an install | `state.json` decides what is in use and what a cut-short run is finished to; a display must not touch it | more keys in `state.json` |
 | D12 | The record holds only what was done. Whether a run goes on, failed or was cut short is read from `state.json` and the run, as today | a killed run can't write that it was killed | a result in the record |
 | D13 | The page gets the steps as a document of its own, not inside Home's | it changes about ten times in ten seconds, and Home is the dearest document of the page | steps inside `home.update` |
+| D14 | A thread: the panel with the chart over the whole width, the story under it, and what fills the context in a column that stays in sight (drawing T2) | the space under a chart in a column could only be hidden: a taller chart fills it on one window and leaves it on a higher one | three columns with the panel at the left (T1); a column of the thread's files (T3) |
+| D15 | Memories: a list and a reader (M1) | a decision is read in two seconds, and its reason when one wants it | a column for each project (M2); two halves of the old list (M3) |
+| D16 | A project: one panel with what waits or comes next, beside the last 28 days (P1) | the page has one thing that leads, as `DESIGN.md` asks of each view | a time ruler (P2); a board (P3) |
+| D17 | Under 1100 px a thread and Memories stay as they are | the user calls a thread's narrow form right, and beside a chat there is no second half to use | one new form for every width |
+| D18 | Each part is released when it is finished and its own checks are green | a fault is found beside one change, and nobody waits for the slowest part | one release at the end |
+| D19 | Of the open objectives, those are done that need nobody else: 06, 10, 11 and 12. Calibrating the skill `fallback-audit` waits | the user's "a sort of cleanup"; that one needs an answer key that somebody else writes | all of them |
+| D20 | "Whatever writes is tested with an interruption halfway", which was agreed as the next version, comes right after v25 | it is large, and the page's faults are met every day | inside v25; before it |
+| D21 | In the thread's right column the drafts and the project's card stand under "What fills it", and the column stays while the story scrolls (mine, from the user's reason for D14) | the same empty space would else come back beside a long story | a right column that ends after 480 px |
 
 ## Coverage
+
+### The install (01 to 04)
 
 | | 01 steps-record | 02 steps-document | 03 window | 04 server-away |
 |---|---|---|---|---|
@@ -79,21 +125,39 @@ The user settled D1 to D10 on 2026-12-31 in two rounds ("yes to all, release 0.2
 | Files | `prd.md` | `prd.md` | `prd.md` | `prd.md` |
 | Depends on | – | 01 | 02 | 03 |
 
+### The page's views (06 to 09)
+
+| | 06 small-fixes | 07 thread-wide | 08 memories-reader | 09 project-page |
+|---|---|---|---|---|
+| What one sees and does | the table and 2 to 8 | the drawing and 1 to 8 | the drawing and 1 to 11 | the drawing and 1 to 10 |
+| Non-goals | its own section | its own section | its own section | its own section |
+| Data and state | nothing new | what each large step added | up to 200 new ones, a decision's parts, what is chosen in the address | `due`, the order, `next`, 28 numbers |
+| Empty | 0 open, no objectives | no chart, no context, no project | nothing at all, nothing new, no hit | no objectives, no entry in 28 days |
+| Loading, error | as today | as today | the table "States" | as today |
+| Overflow | a name of 60 letters, 3 digits | 300 events, 60 rows, 2200 px | 250 new, 40 KB, 200 letters | 60 objectives, 480 entries, 3,000 characters |
+| Edge cases | its own section | its own section | its own section | its own section |
+| Checks, files | `eval.md`, `prd.md` | `eval.md`, `prd.md` | `eval.md`, `prd.md` | `eval.md`, `prd.md` |
+| Depends on | 05 | 06 | 07 | 08 |
+
+05, 10, 11, 12 and 13 show nothing on the page: their behaviour, non-goals, checks and files are in their `prd.md` and `eval.md`, and the states of a page are n/a.
+
 ## Non-goals
 
 A percentage; Cancel; steps for an install that uv makes without the versions' folders (an Erudition from before 0.22.0); a history of installs; a window for a sync or any other work; two entries of the backlog's "Updates, rare" that have nothing to do with this (a doctor's warning that a lowered pin made untrue, and a cut `0.25.0.dev12`).
+
+For the views: another content or look beside a chat; wider forms of Log, Health, Search, Settings and a note; new colours, faces or dividers; reminders. Of the open objectives: `erudition verify`, the skill `codebase-audit`, what waits for 2027-01-06 and 2027-02-01, and what only the user can do.
 
 ## Needed from the user
 
 At the sign-off:
 
-1. **The plan and the drawing** of the window in its states.
-2. **Merging v25's pull requests, releasing 0.27.0 and pinning it** without asking again, once the checks and a fresh reviewer are green, as in v23 and v24. Installing stays the user's.
+1. **The plan and the drawings:** the install's window in its states, and the three views.
+2. **Merging v25's pull requests, releasing 0.27.0 to 0.30.0 and pinning each** without asking again, once a release has what "What each release needs" lists, as in v23 and v24. Installing stays the user's.
 3. **When it is built.** The user on 2026-12-31: "just write the specs dont build it". Nothing is built before their word.
 
-## The critic's round
+## The critics' rounds
 
-A fresh critic read the plan against the code on 2026-12-31: fifteen findings, all taken. What would have gone wrong: a run with nothing to do would have erased the steps of a failure that still stood; two runs at once could have shown one's end with the other's steps; the way to know a run by its process would never have worked on Windows; and "done" was defined nowhere. Cut: a third fault of 04 that isn't one (a hidden tab does ask), and the log's lines in "Copy details", which name folders and accounts and would end up in public places.
+A fresh critic read 01 to 05 against the code on 2026-12-31: fifteen findings, all taken. What would have gone wrong: a run with nothing to do would have erased the steps of a failure that still stood; two runs at once could have shown one's end with the other's steps; the way to know a run by its process would never have worked on Windows; and "done" was defined nowhere. Cut: a third fault of 04 that isn't one (a hidden tab does ask), and the log's lines in "Copy details", which name folders and accounts and would end up in public places.
 
 ## Amendments
 

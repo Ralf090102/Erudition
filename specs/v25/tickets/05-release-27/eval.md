@@ -8,8 +8,8 @@
 4. **Claude-runs.** 0.26.3 (from PyPI) installs the build in a temporary home with its page open: it looks as today, the new page comes back, and no empty window opens. Then the build goes back to 0.26.3.
 5. **Claude-runs.** Doctor and `erudition upgrade --check` say the same as before in a home with a `steps.json`.
 6. **Claude-runs.** The Release run for the merge says "releasing 0.27.0" and is green, PyPI has it, and `Daily Mac` on `v0.27.0` was read.
-7. **User-checks, each machine:** at the next version, press Install and watch the window until it closes. Does it say what you wanted to know?
+7. **User-checks, each machine:** at 0.27.1, press Install and watch the window until it closes. Does it say what you wanted to know?
 
 ## Done when
 
-1 to 6 are written down with their output, 0.27.0 is installed on both machines (the user's), and 7 has the user's word.
+1 to 6 are written down with their output. 7 is asked with 0.27.1 and holds up nothing: what the user finds there is polish of 03.

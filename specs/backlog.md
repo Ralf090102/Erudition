@@ -10,6 +10,10 @@ What is open and worth keeping, by theme, each thing once. Sorted anew on 2026-1
 - **After 2027-01-02, if at all:** a daily message with two or three proposals for the next piece of work. First only the message, and a threat model before any reply may start something.
 - **2027-02-01:** do the four working rules of v21/17 help? Count the corrections again with `scripts/corrections.py`, over as many days as `specs/v21/evidence/corrections.md` did. A cause that still comes up on more than half as many days as in December gets an automatic check.
 
+## The next version
+
+- **After v25:** whatever writes is tested with an interruption halfway (agreed by the owner, and on 2026-12-31 put after v25: its D20).
+
 ## Waits for something else
 
 - **T3 Code:** "Compact now" can meet a question that opens at that moment, and T3 Code's `thread send` can't refuse then. Take it up when it can.
@@ -47,10 +51,10 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 
 ## Groups of threads
 
-- One of "3 more open" that is opened by the keyboard doesn't get the focus back on Back: that list is folded again by then.
-- In a folded group "Waiting on you" stands under the fullest thread's title, also when another one of the group waits.
+- One of "3 more open" that is opened by the keyboard doesn't get the focus back on Back: that list is folded again by then. In [v25](v25/plan.md), ticket 06.
+- In a folded group "Waiting on you" stands under the fullest thread's title, also when another one of the group waits. In [v25](v25/plan.md), ticket 06.
 - An account that times it can tell that the owner is looking at a page: a quiet thread of the account, whose project has nothing else of the account's on Home, shows its group after 60 s if the owner looks at a page and has a thread of the same project on Home, and after 600 s else. No name and no number is told.
-- In the panel a group's name of 30 characters loses its last few at most widths from 700 to 1920 px. The tip has it whole.
+- In the panel a group's name of 30 characters loses its last few at most widths from 700 to 1920 px. The tip has it whole. In [v25](v25/plan.md), ticket 06.
 - No test sees when a page's goodbye counts as asking for the lists, or when the lists near Home no longer go first.
 - After more than ten minutes without T3 Code a group can stay one thread short for up to 18 minutes, not ten: when the first list it didn't give was that of a project which has only that quiet thread in the group. Cure: once T3 Code gives something again, the failure that began the silence is taken back.
 - A T3 Code that is gone for good, or too old to know of groups, is asked for as many lists as a good one, up to 136 an hour at about a second of processor time each. Cure: ask less often once a silence has lasted ten minutes, until the first answer.
@@ -64,7 +68,7 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 
 Each has its path in `scripts/walks/paths/open/`, and why it waits stands in v22's `09-walks/cures.md`.
 
-- **`R1-4`**: the word that the memories are narrowed by goes when the page loads itself anew.
+- **`R1-4`**: the word that the memories are narrowed by goes when the page loads itself anew. In [v25](v25/plan.md), ticket 08.
 - **`R2-14`**: the owner deletes a memory of an account that just lost its access, and reads "There is no such memory".
 - **`R2-16`**: what a server refuses while the page is about to load itself anew is seen by nobody (a draft, day or night).
 - **`R2-21`**: Undo of a move puts an objective last when the one after it is in the note twice. What it should do is to be decided.
@@ -83,7 +87,7 @@ Each has its path in `scripts/walks/paths/open/`, and why it waits stands in v22
 - **`R4-12`, `R4-25`**: the server doesn't tell the open page of a thread that something changed when the thread's account lost its access, or when no session has begun in it; the latter looks every ten seconds.
 - **`R4-13`, `R4-41`**: "1 selected" stands beside a draft whose neighbour went, in a thread and on Home. The bar stays on purpose, so that it doesn't go from under the hand; the draft that is left has no checkbox to take the choice back.
 - **`R4-28`**: "See what changes", pressed in the very second in which what waits is taken back and comes again, says "Nothing: access is this way already" and stays so.
-- **From set H's reader, none with a path:** why an objective failed is said twice for up to three seconds once its closed "Later" group is opened. The message at the foot goes after six seconds, also in a tab that nobody looks at, and the note doesn't say it again. It can name an objective that the account ticked just before its project was taken away. "This is gone. Your text is still here to copy." stands on Home also when the thread runs on and only Compact went. When two settings are saved together and one row has said something since, a screen reader hears no "Saved" for the other.
+- **From set H's reader, none with a path:** why an objective failed is said twice for up to three seconds once its closed "Later" group is opened (in [v25](v25/plan.md), ticket 06). The message at the foot goes after six seconds, also in a tab that nobody looks at, and the note doesn't say it again. It can name an objective that the account ticked just before its project was taken away. "This is gone. Your text is still here to copy." stands on Home also when the thread runs on and only Compact went. When two settings are saved together and one row has said something since, a screen reader hears no "Saved" for the other.
 
 ## Another machine's page
 
@@ -104,7 +108,7 @@ From the security review of v22/01 and 06 and from 06's critic. None of them sho
 - **"Look again"** can say "Nothing new." too early: by an answer of `/api/home` from before the press, or by the old document when that answer is an error. And the sentence stays when a page arrives later.
 - **"This machine isn't paired any more"** can outlive a new pairing where the visitor couldn't write its file and the pairing was made in another tab; in that case Settings also shows no field for a code until the machine's name is pressed again.
 - After signing out at home first, the other machine's page still says that the login at home stays.
-- No check sees it when pairing one machine ends another machine's sentence, when Back to `?open=` jumps to that memory, or when a held sync without files is told as one with files.
+- No check sees it when pairing one machine ends another machine's sentence, when Back to `?open=` jumps to that memory (in [v25](v25/plan.md), ticket 08), or when a held sync without files is told as one with files.
 - **A switch's file that is held just after it changed** (v22's sweep): if another program holds `ui-machines.json` for more than five seconds before the server has read what it says now, the logins of the other machines' open tabs end, and a doctor run at that moment tells them that the page is closed. The next press on the machine's name opens it again; the address comes back with the next doctor run or server start.
 
 ## Tests and tools
@@ -115,7 +119,7 @@ From the security review of v22/01 and 06 and from 06's critic. None of them sho
 - **Updates, rare (v22/08 D2):** a hidden tab that never saw the install begin says "stopped" until the server is back; after 90 s without a server the bar says "has stopped" while Home still says "Installing … comes back by itself"; a warning of doctor's that a lowered pin made untrue stays until its next run; a version of the form `0.25.0.dev12` is cut in the sidebar (releases are `x.y.z`); no page check covers the bar "Installing … on <machine>" on another machine's page.
 - **A start of the page, rare (v22/08 D3's reader, all as in 0.24.1):** a start that meets a server which is just ending waits 1 to 3 s, since each holds what the other wants (`ui.json` and the start's lock); a server that was told to stop still gives out a login link, so once in 24 tries nobody was left to answer it; a program at the old port that drips its answer holds a start for over 45 s, because `_ask` has a limit for each piece and none for the whole; a server paused for longer than 20 s is joined by a second one, and so is a paused one of another version or a work account's, whose word to stop is lost: with a full queue it isn't told, and else `_control` answers first and stops second, so an asker that has hung up keeps it alive (`session.stopped.set()` in a `finally` gave 5 s and one server where it was 20 s and two). On the Mac a start that waits for the old server's port asks `ps` every 50 ms when that one began, for up to 20 s; once per wait would do.
 - **The tests' floor against the real Tailscale (v22/09's eleventh reader):** a server that a test starts through the real command (`tests/test_thread_hook.py`, `tests/test_upgrade.py`, the `wheels` tests, `scripts/attack.py`) has no `tailscale.installed` that says None. Of these `attack.py` alone turns the switch on, with the stand-in in its page's server and a sandbox that starts no real `tailscale`; another that did would start the machine's own. In the page checks Chromium also takes another certificate whose sender adds the run's made-up root to it.
-- **Two objectives ticked at once on a project's page, as in 0.24.1:** when the list is read for the first tick while the second has no answer, the second box shows unticked for a moment and takes a click. Both are saved. Leaving the project and coming back while a tick is out does the same.
+- **Two objectives ticked at once on a project's page, as in 0.24.1:** when the list is read for the first tick while the second has no answer, the second box shows unticked for a moment and takes a click. Both are saved. Leaving the project and coming back while a tick is out does the same. In [v25](v25/plan.md), ticket 06.
 - **Test runs, rare (v22/08 D2):** a test's own background work that runs for over a minute can lose its files; what clears a test's folder changes the mode of an outside file that is hard-linked into it, and of the folder's target when it is itself a link; the page checks' clean-up ends a dead server by its number alone, so after a killed run another program that got the number is ended.
 - **On Windows** with very long paths and no `core.longpaths`, the memory mirror keeps old copies; nothing is lost.
 - **Pages that stay current, left (v22/08 D1):** a note that is open in the side panel and a work account's open Machines tab don't follow the disk; `look.js` still makes a first request of its own at each page start.
@@ -142,7 +146,7 @@ From the security review of v22/01 and 06 and from 06's critic. None of them sho
 - **A note one peeks at, and the hits of a search, don't follow their files** (as in 0.25.0; the reader of v23/14): when a note is moved out of an account's folders while the account's page shows it beside another view, its text stays there until it is closed. The account had been given it already. Cure: the peek names its note's document as `note.js` does, and the search asks again when the look changed.
 - **A lock file whose holder was killed is known by its name and its age** (as in 0.25.0; the reader of #230). What follows: a `repo-stop` within 30 seconds of a sync that was killed before it wrote its name waits five seconds, says nothing and leaves its note to the next Stop; a digest killed there blocks the runs of the next ten minutes, which the backfill catches up; and a lock whose number the system gave to another program counts as held until it is 30 seconds old, so a start in that time has its fetch at the next one. Cure for all: the system's own lock, as `versions._lock` has it, which ends with its process.
 - **Two of v23's speed targets, a few points short on the Mac** ([Stop](v23/evidence/stop.md), [quiet tabs](v23/evidence/quiet-tabs.md)). The owner's own Stop with the remote on the same disk takes 78 to 80% of 0.25.0's time where 75 was the goal: what is left is one git after another, and lint and the Dashboard, which read the vault. 18 quiet tabs take 27 to 28% of what 18 used ones do where 25 was the goal, and 17 beside a used one 40 to 44 where 40 was: each still sends a small question every second and a real one every quarter of a minute. First step for both: a time profile (flame graph) on the quiet Mac, before anything is changed.
-- **The figures in Home's band run into each other in a window 900 px wide** (as in 0.26.1; seen in a screenshot of v24/05): with the sidebar beside it, "Working" reaches over the line to "Waiting".
+- **The figures in Home's band run into each other in a window 900 px wide** (as in 0.26.1; seen in a screenshot of v24/05): with the sidebar beside it, "Working" reaches over the line to "Waiting". In [v25](v25/plan.md), ticket 06.
 - **A copy of a vault made while the vault's address file names none** (the reader of 0.26.2): 0.26.0 left files without the vault's name, and a page whose file was held as it opened writes the name at its next start only. A copy made before that isn't known for one and keeps the first one's logins. The page could try again while it runs.
 - **Health draws each fix as a command** (as in 0.26.1; the same reader): "Copy command" stands beside sentences too, such as "add it or fix [bootstrap] skills_dir". Home tells the two apart (`_COMMAND` in `erudition/home.py`).
 - **Coming back to a Home that stayed open in T3 Code is no visit** (the reader of v23's quiet tabs): T3 Code never says that such a tab was hidden, so its lines stay "new" until Home is opened or loaded again. First see what a tab is told when a person opens its thread; then the first touch of a quiet Home could count as the visit.
