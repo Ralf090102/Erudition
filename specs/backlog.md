@@ -58,7 +58,7 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 
 ## The page, wishes
 
-- **An install shows how far it is** (the owner, 2026-12-31, after installing 0.26.2 on both machines): a window with the steps of the install. Today the page says "Installing 0.26.2. This page comes back by itself.", then nothing until the new version's page says that it is in use. The window has to outlive the server, which is replaced halfway: the tab keeps the steps while none answers, and the new version's page goes on with them. The run tells its steps nowhere yet but in its log (`.erudition/upgrade.log`), so it needs a place for them that both versions read; a failed step stays on the screen with its reason.
+- **An install shows how far it is** (the owner, 2026-12-31, after installing 0.26.2 on both machines): a window with the steps of the install. Today the page says "Installing 0.26.2. This page comes back by itself.", then nothing until the new version's page says that it is in use. The window has to outlive the server, which is replaced halfway: the tab keeps the steps while none answers, and the new version's page goes on with them. The run tells its steps nowhere yet but in its log (`.erudition/upgrade.log`), so it needs a place for them that both versions read. An install that failed says why and offers "Try again" today, which stays.
 
 ## The page, by the walker
 

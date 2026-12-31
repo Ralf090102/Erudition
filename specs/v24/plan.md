@@ -86,4 +86,4 @@ A fresh critic read the plan on 2026-12-30: fifteen findings, all taken. What wo
 
 ## Post-release
 
-- 2026-12-31, 04: the issue about a red macOS run is assigned to the repo's owner. GitHub's mail about the trial issue never came, since it tells nobody who neither watches the repo nor is assigned ([evidence](evidence/mac-after.md)).
+- 2026-12-31, 04: the issue about a red macOS run is assigned to the repo's owner. GitHub's mail about the trial issue never came, since it tells nobody who neither watches the repo nor is assigned; the mail about the next one did ([evidence](evidence/mac-after.md)).
