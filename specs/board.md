@@ -375,3 +375,13 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 | 04 | [mac-after](v24/tickets/04-mac-after/prd.md) | done (#243), and its first run after a release was green (06): on a throwaway branch a red macOS run opened the issue, one with a part that was held up commented on it, and a green one closed it; nothing but names of tests, the version and links stands there. Check 6 failed at first: GitHub told the owner nothing of that issue, so no mail came. Since #247 it is assigned to the owner, and the mail about the next trial arrived ([evidence](v24/evidence/mac-after.md)) | 01 | 4 |
 | 05 | [small-fixes](v24/tickets/05-small-fixes/prd.md) | done (#244): each of the five was brought about first and has a test that was red before. "Paired machines" was read off the page in two zones beside 0.26.1; 630 page checks and 298 walks; the reviewer's four findings are cured, two older ones are in the backlog ([evidence](v24/evidence/small-fixes.md)) | – | 5 |
 | 06 | [release-26-2](v24/tickets/06-release-26-2/prd.md) | released (#244, 0.26.2 of 2026-12-30): 23 min 36 s from the last push to PyPI, where 0.26.1 took 1 h 10 min and a full macOS run before it; `Tests` on `main` took 53 s for 19 min 27 s, and each of the four cells ran every one of its tests exactly once ([times](v24/evidence/times.md)). The macOS run after it was green, and both machines have it since 2026-12-31, by the owner's word | 01–05 | 6 |
+
+## v25: an install shows its steps (Erudition 0.27.0; planned 2026-12-31, not signed off; sequential)
+
+| # | Ticket | Status | Depends on | Wave |
+|---|---|---|---|---|
+| 01 | [steps-record](v25/tickets/01-steps-record/prd.md) | ready | 0.26.3 | 1 |
+| 02 | [steps-document](v25/tickets/02-steps-document/prd.md) | ready | 01 | 2 |
+| 03 | [window](v25/tickets/03-window/prd.md) | ready | 02 | 3 |
+| 04 | [server-away](v25/tickets/04-server-away/prd.md) | ready | 03 | 4 |
+| 05 | [release-27](v25/tickets/05-release-27/prd.md) | ready | 01 to 04 | 5 |
