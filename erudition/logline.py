@@ -119,6 +119,60 @@ def parse_line(line: str) -> ParsedLine | None:
     return ParsedLine(m["project"], m["body"], source, account or "", m["id"] or "")
 
 
+def commit_count(line: str | None) -> int | None:
+    m = re.match(r"^- \[\[[^\]]+\]\] (\d+) commits?\b", line or "")
+    return int(m.group(1)) if m else None
+
+
+def _is_automated(line: str) -> bool:
+    parsed = parse_line(line.strip())
+    return parsed is not None and parsed.source.startswith("auto:")
+
+
+def put_right(text: str, interface: Interface) -> str:
+    """A Daily's `text` as its writers left it, where git's union merge of two
+    machines' notes mixed its sections up. A Log line under the pending heading
+    goes to the end of the Log, with the indented lines below it. What the Log
+    has already goes away: a line with the same id or, without one, the same
+    words, so a draft that was approved too; of two commit lines the higher
+    count stays. A second pending heading right behind the first section goes.
+    Any other line stays where it is. The readers and the writers of a Daily
+    both go by this."""
+    lines = text.split("\n")
+    if dailynote.find_heading(lines, dailynote.PENDING) is None:
+        return text
+    fenced = dailynote.fenced(lines)
+    if not (heads := dailynote.pending_headings(lines, fenced)):
+        return text
+    start, end = dailynote.section(lines, "Log") or (0, 0)
+    moved: list[str] = []
+    logged = {parsed.id or lines[i].strip(): (lines, i) for i in range(start, end) if (parsed := parse_line(lines[i].strip()))}
+    gone = {i for head in heads[1:] for i in dailynote.with_blank_lines_above(lines, head)}
+    stop = dailynote.section_end(lines, heads[-1])
+    for i in range(heads[0] + 1, stop):
+        parsed = parse_line(lines[i])
+        block = range(i, next((n for n in range(i + 1, stop) if n in heads or not re.match(r"\s+\S", lines[n])), stop))
+        if parsed is None or not fenced.isdisjoint(block) or any(_is_automated(lines[n]) for n in block[1:]):
+            continue
+        is_commits, key = parsed.source == "auto:git", parsed.id or lines[i].strip()
+        if key in logged:
+            if len(block) > 1:
+                continue
+            place, at = logged[key]
+            if is_commits and (commit_count(lines[i]) or 0) > (commit_count(place[at]) or 0):
+                place[at] = lines[i]
+        elif interface.log.allows(parsed.source) and (is_commits and parsed.id or not parsed.source.startswith("auto:")):
+            logged[key] = (moved, len(moved))
+            moved += [lines[n] for n in block]
+        else:
+            continue
+        gone.update(block)
+    if not gone:
+        return text
+    text = "\n".join(line for i, line in enumerate(lines) if i not in gone)
+    return dailynote.insert_log_line(text, "\n".join(moved)) if moved else text
+
+
 _SUBJECT_RE = re.compile(r"^- \[\[([^\]|#]+)")
 
 
@@ -142,7 +196,7 @@ def read_log_lines(
             text = scan.text(rel) if scan else dailynote.read(Path(vault) / rel)[0]
         except (OSError, UnicodeDecodeError):
             continue
-        lines = text.split("\n")
+        lines = put_right(text, interface).split("\n")
         bounds = dailynote.section(lines, "Log")
         if bounds is None:
             continue
@@ -229,7 +283,7 @@ def existing_line(vault: Path, interface: Interface, date: str, id: str) -> str 
     except FileNotFoundError:
         return None
     pattern = re.compile(rf"^\s*- .*\^{re.escape(id)}\s*$")
-    return next((line.strip() for line in text.split("\n") if pattern.match(line)), None)
+    return next((line.strip() for line in put_right(text, interface).split("\n") if pattern.match(line)), None)
 
 
 def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogResult:
@@ -258,6 +312,7 @@ def _log(vault: Path, interface: Interface, draft: Draft, replace: bool) -> LogR
         existed = target.is_file()
         if existed:
             text, newline = dailynote.read(target)
+            text = put_right(text, interface)
         else:
             raw = _from_template(Path(vault), interface, day, target.stem)
             newline = "\r\n" if "\r\n" in raw else "\n"
