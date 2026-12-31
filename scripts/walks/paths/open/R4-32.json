@@ -1,6 +1,6 @@
 {
   "name": ["R4", "settings home/the bar, while its access can't be read", ""],
-  "also": [["R4", "settings appearance/the bar, while its access can't be read", ""], ["R4", "settings context/the bar, while its access can't be read", ""], ["R4", "settings access/the bar, while its access can't be read", ""], ["R4", "settings machines/the bar, while its access can't be read", ""], ["R4", "search/the bar, while its access can't be read", ""]],
+  "also": [["R4", "settings appearance/the bar, while its access can't be read", ""], ["R4", "settings context/the bar, while its access can't be read", ""], ["R4", "settings access/the bar, while its access can't be read", ""], ["R4", "settings machines/the bar, while its access can't be read", ""], ["R4", "search/the bar, while its access can't be read", ""], ["R3", "search, while its access can't be read", ""]],
   "walker": "page",
   "steps": [
     {"do": "open", "account": "acme", "thread": "thread-bakery"},

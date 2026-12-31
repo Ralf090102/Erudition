@@ -280,10 +280,12 @@ setInterval(() => { if (!S.out && isOpen()) words(P.time, timeOf(W.doc)); }, SEC
 /* The foot of the page that it takes, its distance to the edge with it, is
    `--foot`: by that the view's end can be scrolled above it. A
    message that would lie over it stands above it, and it leaves room for that
-   and for the bar at the top. */
+   and for the bar at the top. The column beside (room.js) ends above it too,
+   unless the page is so wide that the two don't meet. */
 function place() {
-  const el = $("steps"), toasts = $("toasts"), at = toasts.getBoundingClientRect();
-  const isMet = !el.hidden && at.width > 0 && at.right + GAP > el.getBoundingClientRect().left;
+  const el = $("steps"), toasts = $("toasts"), at = toasts.getBoundingClientRect(), beside = $("app").querySelector(".beside");
+  const meets = ({width, right}) => !el.hidden && width > 0 && right + GAP > el.getBoundingClientRect().left, isMet = meets(at);
+  if (beside) beside.style.setProperty("--foot", el.hidden || meets(beside.getBoundingClientRect()) ? "" : "0px");
   el.style.setProperty("--kept-free", `${$("gone").offsetHeight + (isMet ? at.height + GAP : 0)}px`);
   toasts.classList.toggle("above", isMet);
   document.documentElement.style.setProperty("--foot", `${el.hidden ? 0 : el.offsetHeight + parseFloat(getComputedStyle(el).bottom)}px`);

@@ -325,9 +325,12 @@ class Try:
                 return None
         look = self.looks[number]
         place = self.judge.map.place_of(look.at)["name"]  # type: ignore[index]
-        if WAITS_FOR_TEXT in look.out and judge.no_more.get(number):
+        gone, fields = judge.no_more.get(number, set()), {key for key, value, _ in look.fields if value and key != "#q"}
+        can_be_saved = "#capture-text" in fields or bool(fields) and look.at not in gone or judge.is_unsaved(number, look, gone)
+        """Whether the page waits for another text than that of what is gone."""
+        if WAITS_FOR_TEXT in look.out and gone and not can_be_saved:
             return Finding("R4", "any, as what was being changed is gone", "the page is there again once the person is done with the text", f"it still says “{look.out[:120]}”, and nothing takes that text any more")
-        if WAITS_FOR_TEXT in look.out and (UNAPPLIED.intersection(look.keys()) or any(value for key, value, _ in look.fields if key != "#q") or judge.is_unsaved(number, look)):
+        if WAITS_FOR_TEXT in look.out and (UNAPPLIED.intersection(look.keys()) or fields or judge.is_unsaved(number, look)):
             self.told[number] = look.at
             return None
         if look.out and not (WAITS_FOR_TEXT in look.out and look.open):  # it waits for that answer too

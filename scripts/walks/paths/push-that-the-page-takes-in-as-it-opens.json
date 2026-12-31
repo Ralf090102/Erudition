@@ -1,0 +1,8 @@
+{
+  "name": "Another machine has pushed, and a page opens: its server syncs by itself, and the rules of a work account follow what came in",
+  "walker": "page",
+  "steps": [
+    {"do": "outside", "what": "another machine pushes", "n": 15055},
+    {"do": "open", "account": "acme", "thread": "thread-bakery"}
+  ]
+}
