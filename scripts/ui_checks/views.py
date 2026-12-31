@@ -2878,7 +2878,7 @@ PLACES = """() => {
   const ends = [...document.querySelectorAll("#app *")].filter(el => el.checkVisibility() && !el.children.length && el.getBoundingClientRect().height);
   return {window: box(steps), toasts: [...document.querySelectorAll("#toasts .toast")].map(box), end: Math.max(...ends.map(el => el.getBoundingClientRect().bottom)),
     wide: steps.scrollWidth - steps.clientWidth, page: {right: document.documentElement.clientWidth, bottom: innerHeight},
-    told: getComputedStyle(document.documentElement).getPropertyValue("--install-window")};
+    told: getComputedStyle(document.documentElement).getPropertyValue("--foot")};
 }"""
 
 
