@@ -72,7 +72,26 @@ The limit is 2.5 s. The first of the seven steps isn't counted: the watch begins
 
 ## 11. The random walks
 
-WALKS
+`env -u CLAUDE_CONFIG_DIR uv run --with playwright python scripts/walks/run.py --walks 300 --walkers 2`, on this branch as it was before `--foot` and the last changes to the checks:
+
+```
+285 walks, 12476 steps
+```
+
+With 14 whole ones of an earlier run that is 299; none broke off. The run was stopped by hand shortly before the two hours that its command had.
+
+None of the failures is about the window. 12 have a name that no path of `paths/open/` has. Each was played again on the branch that this one began from (`v25/02-steps-document`) and fails there in the same way; six of them, one of each kind, were played on `v0.26.3` too, with the same end. So they are older faults:
+
+| What was found | How many |
+|---|---|
+| An account's deny rule is written after another machine pushed, while the page does something else | 7 |
+| A line for the inbox is refused beside a draft that isn't shown, and the page says that it is done | 1 |
+| A draft is approved, and the page says "already handled elsewhere" | 1 |
+| The date of a pairing made about midnight is wrong | 1 |
+| A text typed into a memory is gone once that memory is deleted, two presses later. Not looked into: this may be the rule asking too much | 1 |
+| A search shows a note while the account's access can't be read | 1 |
+
+The saved paths were played on 04's last commit, which has all of this one: `server-away.md`.
 
 ## 12. An idle page
 
@@ -111,7 +130,10 @@ Each against a page that breaks its rule, in a copy of the repo:
 | a page without a window | another key in the storage | never happened |
 | a typed text | closes before the reload | None |
 | another machine | has a running time | 'time': '0:02' |
+| the steps that the document has | draws a list of its own | the window has seven lines, the one that was taken out among them |
 
 ## The other checks
 
-OTHERS
+- The page checks: `server-away.md` has the run of all of them, on 04's branch.
+- `pytest tests/test_updates.py tests/test_doctor.py tests/test_ui_static.py tests/test_walk_map.py tests/test_code_rules.py`, `ruff check erudition tests`, `mypy erudition` and `mypy --platform linux erudition`: `server-away.md` too.
+- One fault of the checks themselves came up in the last run: three of them read the window as soon as the page's reload was asked for, while the old document was still there. They wait for the new document now (`documents` in `views.py`).
