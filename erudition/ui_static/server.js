@@ -8,7 +8,7 @@
 import {S, $, edits, holds, isOnlyForGone, isWaiting} from "./state.js";
 import {time, unsure} from "./format.js";
 
-const BEAT_MS = 5_000, QUIET_BEATS = 6, HELLO_MS = 10_000, CHANGE_MS = 12_000, SAVED_MS = 500, MISSED = 3;
+const BEAT_MS = 5_000, AWAY_MS = 1_000, QUIET_BEATS = 6, HELLO_MS = 10_000, CHANGE_MS = 12_000, SAVED_MS = 500, MISSED = 3;
 /* As long as `erudition upgrade` waits at most for the page's server to end
    and for the next one to start (upgrade.py), and a little more. */
 const INSTALL_MS = 90_000;
@@ -400,10 +400,12 @@ export const count = what => ask("/api/count", {what}, {keepalive: true, leaving
 export const linkToken = () => new URLSearchParams(location.hash.slice(1)).get("login");
 /* Another account's session can start in this tab's thread at any time, and
    its agent sees the tab: a tab beside a thread asks often, in every view. So
-   does a visible one that waits for its server to come back. While a visible
-   tab has its server, live.js asks oftener than this. */
+   does a visible one that waits for its server to come back, and each second
+   while an install has it: that is over in a moment. While a visible tab has
+   its server, live.js asks oftener than this. */
 let beats = 0;
 setInterval(() => {
   const due = ++beats % QUIET_BEATS === 0;
   if (document.visibilityState === "visible" ? S.gone : due || S.thread && !S.gone) ping();
 }, BEAT_MS);
+setInterval(() => { if (S.gone && installLeft() > 0 && document.visibilityState === "visible") ping(); }, AWAY_MS);

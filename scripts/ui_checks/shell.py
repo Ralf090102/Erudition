@@ -468,6 +468,35 @@ def check_a_server_that_an_install_takes_away_has_not_stopped(site: Callable[...
     without_a_server(s)
 
 
+def check_a_tab_whose_server_an_install_took_away_asks_each_second(site: Callable[..., Site]) -> None:
+    """The server is away for a second or two then. After the 90 seconds, and
+    while the tab is hidden, it asks as seldom as any other."""
+    here = Installed(site(shop, page_world), ready)
+    s, page, asked = here.s, here.tab("#/"), list[str]()
+    pressed_install(page)
+    page.locator("#steps").get_by_role("button", name="Hide").wait_for()
+    s.kill()
+    page.on("request", lambda request: asked.append(request.url.removeprefix(s.origin)))
+    come_back(page)
+    page.locator("#steps").get_by_text("This page comes back by itself.").wait_for()
+
+    def asks_in(seconds: int) -> int:
+        asked.clear()
+        for _ in range(seconds):
+            s.context.clock.run_for(1_000)
+            page.wait_for_timeout(60)
+        return asked.count("/api/hello")
+
+    assert 18 <= asks_in(20) <= 22
+    page.evaluate(SEE, False)
+    assert asks_in(30) <= 2, "a hidden tab asks each second"
+    page.evaluate(SEE, True)
+    s.context.clock.run_for(60_000)
+    bar(page, f"Erudition hasn't come back since the install of {NEXT} began. Run `erudition ui` again.").wait_for()
+    assert 3 <= asks_in(20) <= 5, "it asks each second for good"
+    without_a_server(s)
+
+
 def check_no_answer_to_the_install_button_is_said_until_the_server_is_back(site: Callable[..., Site]) -> None:
     here = Installed(site(shop, page_world), ready)
     page = here.tab()

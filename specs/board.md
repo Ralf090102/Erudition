@@ -384,7 +384,7 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 | 02 | [steps-document](v25/tickets/02-steps-document/prd.md) | done: `/api/install` gives the steps to every account, and a doctor run that an install overtook no longer leaves the old version's result ([evidence](v25/evidence/steps-document.md)) | 01 | 2 |
 | 03 | [window](v25/tickets/03-window/prd.md) | done: the critic found a window that came back for a run nobody had begun there, and six seconds that ran on in a hidden tab; both cured ([evidence](v25/evidence/window.md)) | 02 | 3 |
 | 04 | [server-away](v25/tickets/04-server-away/prd.md) | done: the critic found a page held by a typed text that laid a later silence on an install that was over; cured ([evidence](v25/evidence/server-away.md)) | 03 | 4 |
-| 05 | [release-27](v25/tickets/05-release-27/prd.md) | ready | 01 to 04 | 5 |
+| 05 | [release-27](v25/tickets/05-release-27/prd.md) | done: real installs in a browser, forth, back and one that fails; the last of them found a page that came back up to five seconds late, cured ([evidence](v25/evidence/release-27.md)) | 01 to 04 | 5 |
 | 06 | [small-fixes](v25/tickets/06-small-fixes/prd.md) | ready | 05 | 6 |
 | 07 | [thread-wide](v25/tickets/07-thread-wide/prd.md) | ready | 06 | 7 |
 | 08 | [memories-reader](v25/tickets/08-memories-reader/prd.md) | ready | 07 | 8 |
