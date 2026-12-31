@@ -1003,7 +1003,7 @@ def check_typing_survives_a_refresh(site: Callable[..., Site]) -> None:
     s.page.keyboard.press(LINE_START)
     s.page.keyboard.type("We ")
     with s.page.expect_response("**/api/home"):
-        s.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        come_back(s.page)
     s.page.wait_for_timeout(300)
     s.page.keyboard.type("all ")
     assert s.page.get_by_label("What happened").input_value() == "We all Labelled the photos"
@@ -1057,7 +1057,7 @@ def check_undo_changes_nothing(site: Callable[..., Site]) -> None:
     draft(s, "Planned").get_by_role("button", name="Approve").click()
     draft(s, "Labelled").get_by_role("button", name="Discard").click()
     with s.page.expect_response("**/api/home"):
-        s.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        come_back(s.page)
     s.page.wait_for_timeout(300)
     assert draft(s, "Labelled").count() == draft(s, "Planned").count() == 0, "a refresh brought a waiting draft back"
     for _ in range(2):

@@ -980,7 +980,7 @@ def check_a_tab_that_is_shown_again_shows_how_it_stands(site: Callable[..., Site
     row.wait_for()
     remove_all(s)
     s.tell(LAPTOP, "switch", on=False)
-    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    come_back(page)
     page.locator('[data-k="machine pages"]:not(:checked)').wait_for(timeout=4_000)
     row.wait_for(state="hidden")
     s.expects_no_answers()

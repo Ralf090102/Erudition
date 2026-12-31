@@ -533,11 +533,17 @@ def answers(page: Page, path: str, change: Callable[[dict], object]) -> None:
     page.route(re.compile(rf"{re.escape(path)}(\?.*)?$"), handle)
 
 
+SEE = """seen => { for (const [name, value] of [['visibilityState', seen ? 'visible' : 'hidden'], ['hidden', !seen]])
+        Object.defineProperty(document, name, {value, configurable: true}); document.dispatchEvent(new Event('visibilitychange')); }"""
+"""Hides or shows the tab. Headless Chromium never hides one: the check sets what the page reads and sends the browser's
+event."""
+
+
 def come_back(page: Page) -> None:
-    """What a browser sends when a hidden tab is shown again. A tab that
-    reloads at that moment has already asked by itself."""
+    """The tab was hidden and is shown again. One that reloads at that moment
+    has already asked by itself."""
     try:
-        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        page.evaluate(f"() => {{ const see = {SEE}; see(false); see(true); }}")
     except PlaywrightError as error:
         if "because of a navigation" not in str(error):
             raise
@@ -971,10 +977,7 @@ def requests_of(page: Page) -> list[tuple[float, str]]:
 
 
 def set_seen(page: Page, seen: bool) -> None:
-    """Hides or shows the tab. Headless Chromium never hides one: the check
-    sets what the page reads and sends the browser's event."""
-    page.evaluate("""seen => { for (const [name, value] of [['visibilityState', seen ? 'visible' : 'hidden'], ['hidden', !seen]])
-        Object.defineProperty(document, name, {value, configurable: true}); document.dispatchEvent(new Event('visibilitychange')); }""", seen)
+    page.evaluate(SEE, seen)
 
 
 def log_line(site: Site, words: str) -> None:

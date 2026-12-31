@@ -14,7 +14,7 @@ A tab in T3 Code that isn't on the screen is watched for 10 minutes, and what it
 
 ## Behaviour
 
-1. **Touched** means: the pointer moves or presses, the wheel or a finger scrolls, a key is pressed, the window gets the focus, the tab becomes visible. Only what a person did counts (`isTrusted`); what the page does itself doesn't. A page that was just loaded counts as touched.
+1. **Touched** means: the pointer moves or presses, the wheel or a finger scrolls, a key is pressed, a tab that was hidden is shown. The window's focus makes a quiet page ask once and no more (changed on 2026-12-30: T3 Code lends it to hidden tabs, plan's Amendments). Only what a person did counts (`isTrusted`); what the page does itself doesn't. A page that was just loaded counts as touched.
 2. Five minutes after the last touch the tab is **quiet**: it asks every 15 s whether anything changed, at the quarters of the clock's minute, so that all quiet tabs of a machine ask together.
 3. A touch ends that: the tab asks at once and goes on every second. What changed meanwhile is there within about two seconds, and nothing moves under the pointer or the caret that wouldn't today.
 4. **A tab doesn't get quiet** while something a person began on it isn't finished: a sync, doctor's run, an install, a compaction that was asked for, a line that is being sent, an open edit.
