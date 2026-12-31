@@ -34,7 +34,7 @@ A decision with all of them:
 What to know when drawing it:
 
 - **How many go beyond** is `total - items.length`, as today. `total` counts all. Up to 200 are named, and fewer when their lines are so long that the part would pass 100 KB: at 400 letters a line about 180 are. So "All n" says `items.length`, and the button "Mark all n seen" says `total`.
-- **The mark** takes a moment and a day: `at` of the newest memory listed and `decided`, the day of the newest decision listed. When there are more than are listed and one of the two kinds isn't among the listed, that kind stays new after the press.
+- **The mark** takes a moment and a day: `at` of the newest memory listed and `decided`, the day of the newest decision listed. All that is older counts as seen with it, listed or not. When there are more than are listed and one of the two kinds isn't among the listed at all, that kind stays new after the press, so the button then takes fewer than it names.
 - **The field "Only those with…"** finds a decision by its whole line: that is `at`, `aside`, `title`, `why` and `beat` together. No key repeats the line.
 - **A memory in `new.items`** has no text, project or description. They are in the same answer under `memories`, by the same `id`.
 - **A line that has a day, but neither "Why:" nor "Beat:"**, is `title` whole. One without a day is never new.
