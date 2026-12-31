@@ -25,9 +25,9 @@
 
 /* A message that would lie over it stands above it, and the end of every view
    can be scrolled above it. */
-#toasts.above { bottom: calc(var(--install-window) + 8px); }
-#app { padding-bottom: max(90px, calc(var(--install-window, 0px) + 16px)); }
-.on-project #app { padding-bottom: var(--install-window, 0px); }
+#toasts.above { bottom: calc(var(--foot) + 8px); }
+#app { padding-bottom: max(90px, calc(var(--foot, 0px) + 16px)); }
+.on-project #app { padding-bottom: var(--foot, 0px); }
 
 /* Beside a line about an install: "Show steps". */
 .with-steps { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }

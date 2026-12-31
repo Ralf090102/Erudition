@@ -268,7 +268,7 @@ addEventListener("away-told", () => { if (isOpen()) drawNotes(W.doc); });
 setInterval(() => { if (!S.out && isOpen()) words(P.time, timeOf(W.doc)); }, SECOND_MS);
 
 /* The foot of the page that it takes, its distance to the edge with it, is
-   `--install-window`: by that the view's end can be scrolled above it. A
+   `--foot`: by that the view's end can be scrolled above it. A
    message that would lie over it stands above it, and it leaves room for that
    and for the bar at the top. */
 function place() {
@@ -276,7 +276,7 @@ function place() {
   const isMet = !el.hidden && at.width > 0 && at.right + GAP > el.getBoundingClientRect().left;
   el.style.setProperty("--kept-free", `${$("gone").offsetHeight + (isMet ? at.height + GAP : 0)}px`);
   toasts.classList.toggle("above", isMet);
-  document.documentElement.style.setProperty("--install-window", `${el.hidden ? 0 : el.offsetHeight + parseFloat(getComputedStyle(el).bottom)}px`);
+  document.documentElement.style.setProperty("--foot", `${el.hidden ? 0 : el.offsetHeight + parseFloat(getComputedStyle(el).bottom)}px`);
 }
 const sizes = new ResizeObserver(place);
 for (const id of ["steps", "toasts", "gone"]) sizes.observe($(id));
