@@ -109,7 +109,7 @@ class Steps:
                 "at": self.at.isoformat(timespec="milliseconds"), "plan": self.plan, "done": self._done(), "again": self.again}) + "\n"
             if text != self.said:
                 self.said = text
-                _put_once(self.versions.home / NAME, text)
+                _put_once(self.versions.home / NAME, text.encode())
 
     def _done(self) -> list[dict[str, str | float]]:
         done: list[dict[str, str | float]] = []
@@ -121,13 +121,13 @@ class Steps:
         return done
 
 
-def _put_once(path: Path, text: str) -> None:
+def _put_once(path: Path, data: bytes) -> None:
     """Replace the file in one step, as `versions.put` does, but without a wait
     for a program that holds it, and without a wait for the disk."""
     temp = path.with_name(f".{path.name}-{secrets.token_hex(4)}.new")
     try:
-        with open(temp, "x", encoding="ascii") as file:
-            file.write(text)
+        with open(temp, "xb") as file:
+            file.write(data)
         os.replace(temp, path)
     finally:
         with contextlib.suppress(OSError):

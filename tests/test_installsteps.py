@@ -381,6 +381,23 @@ def test_a_run_that_is_killed_leaves_the_steps_it_has_done_and_the_next_one_begi
     assert sorted(os.listdir(machine.home)) == ["current", "state.json", "steps.json", "upgrade.lock", "versions"]
 
 
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("asked", [[], ["--back"]], ids=["an install", "a step back"])
+def test_a_run_that_only_finishes_a_killed_one_writes_no_record(machine, capsys, asked):  # noqa: F811
+    """What it does is the end of another run, which has no record of it: then a page shows no steps."""
+    moved_on(machine, capsys, "0.10.5", OLD)
+    if not asked:
+        _set_pin(machine.world, NEW)
+    machine.release(NEW)
+    ended_at(machine, "switched", *asked)
+    before = (machine.home / "steps.json").read_bytes()
+
+    code, out = machine.upgrade(capsys, *asked)
+
+    assert code == 0 and out[0].startswith("↷ upgrade: finished an earlier run"), out
+    assert (machine.home / "steps.json").read_bytes() == before and done(json.loads(before)) == (BACK[:1] if asked else INSTALL[:4])
+
+
 KILLED_AS_IT_WRITES = """
 import os, sys
 from pathlib import Path
@@ -470,6 +487,8 @@ def test_a_record_that_cannot_be_written_changes_nothing_of_the_install(machine,
     assert set(os.listdir(machine.home)) == before | {"state.json", "upgrade.lock"} | steps and bool(steps) == (error is None)
     if case == "a folder":
         assert os.listdir(machine.home / "steps.json") == ["mine"]
+    if case == "read-only":
+        (machine.home / "steps.json").chmod(0o644)
     if case == "a link":
         assert (machine.home / "elsewhere").read_text(encoding="utf-8") == "mine" and not (machine.home / "steps.json").is_symlink()
 
@@ -508,6 +527,26 @@ def test_a_record_that_another_program_holds_is_tried_once_at_each_write(machine
     assert len(tries) == len(set(tries)) == 8, "both states, and each step after the first, which the first state has"
     assert (machine.home / "steps.json").read_bytes() == before and machine.says() == f"erudition {NEW}"
     assert sorted(os.listdir(machine.home)) == ["current", "state.json", "steps.json", "upgrade.lock", "versions"]
+
+
+def test_a_write_waits_neither_for_a_program_that_holds_the_file_nor_for_the_disk(tmp_path, monkeypatch):
+    """As on Windows, where `state.json` is tried 200 times and is on the disk before it has its name."""
+    run, begun, tries = Played(tmp_path, monkeypatch), State("installing", OLD, NEW), []
+
+    def refused(source, target):
+        tries.append(Path(target).name)
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(versions, "WINDOWS", True)
+    monkeypatch.setattr(versions, "HELD_SECONDS", 0)
+    monkeypatch.setattr(os, "fsync", lambda fd: tries.append("waits for the disk"))
+    run.steps.begin(run.versions, begun)
+    with monkeypatch.context() as held:
+        held.setattr(os, "replace", refused)
+        run.steps.tells(begun)
+    assert tries == ["steps.json"] and os.listdir(tmp_path) == []
+    run.at(2, "fetched")
+    assert tries == ["steps.json"] and run.record()["states"] == [begun.at]
 
 
 @pytest.mark.timeout(300)
