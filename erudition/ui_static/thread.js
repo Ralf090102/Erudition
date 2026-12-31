@@ -1,6 +1,8 @@
 /* A thread's page, drawn for 400 px beside a chat first: its state and
    title, the panel of how full it is, what fills it, its story, then its
-   project and drafts. */
+   project and drafts. In a full window (room.js) the panel takes the whole
+   width, and what fills it, the drafts and the project stand in a column
+   beside the story that stays in sight. */
 
 import {S, address, draw, drawSoon, passFocus, say} from "./state.js";
 import {h, btn, title, card, muted, bad, failed, failure, reason} from "./dom.js";
@@ -15,6 +17,7 @@ import {storyPart} from "./story.js";
 import {draftsCard, editsWithout} from "./drafts.js";
 import {block, feed, mark, unsaved} from "./objectives.js";
 import {syncLine, isTrouble, watch} from "./sync.js";
+import {isWide} from "./room.js";
 import {seen, unsent} from "./compact.js";
 
 const TREE_MS = 5_000, STEP = 30;
@@ -275,15 +278,15 @@ function view() {
   if (!id()) return [title("No thread"), h("p", {class: "muted"}, "This tab was opened without a thread. Home lists the recent ones.")];
   const t = current(), doc = t.doc;
   if (!doc) return t.error ? [title("This thread"), failed("This thread couldn't be loaded.", `${t.error}.`, load), typedFor(id(), t, null), editsWithout([], false)] : [title("This thread"), muted("Loading")];
-  const context = doc.context, own = live(id(), t);
-  return h("div", {class: "thread"}, top(doc), question(doc), stateLine(doc),
+  const context = doc.context, own = live(id(), t), wide = isWide(), fills = context ? filling(context, t, own) : null;
+  const side = [draftsCard(doc.drafts, doc.project?.name, !doc.problems.some(problem => problem.part === "drafts")), doc.project ? projectCard(doc.project) : null];
+  const beside = wide && [fills, ...side].some(Boolean) ? h("section", {class: "beside", "aria-label": "Beside the story"}, fills, side) : null;
+  return h("div", {class: wide ? "thread spread" : "thread"}, top(doc), question(doc), stateLine(doc),
     t.error ? bad(`Not up to date: ${t.error}.`) : null,
     typedFor(id(), t, doc), doc.problems.map(problem => bad(`${PARTS[problem.part] ?? problem.part} couldn't be read. `, h("span", {class: "muted"}, problem.message))),
     isTrouble(doc.sync) ? h("section", {class: "card", "aria-label": "Sync"}, syncLine(doc.sync)) : null,
-    h("div", {class: "sheet"}, context ? panel(doc, t.asking, own) : null, context ? filling(context, t, own) : null,
-      doc.state === "ok" || doc.story.events.length || doc.story.commands.length ? story(doc, t) : null,
-      h("div", {class: "thread-side"}, draftsCard(doc.drafts, doc.project?.name, !doc.problems.some(problem => problem.part === "drafts")),
-        doc.project ? projectCard(doc.project) : null)),
+    h("div", {class: "sheet"}, context ? panel(doc, t.asking, own, wide) : null, wide ? beside : fills,
+      doc.state === "ok" || doc.story.events.length || doc.story.commands.length ? story(doc, t) : null, wide ? null : h("div", {class: "thread-side"}, side)),
     isTrouble(doc.sync) ? null : h("footer", {}, syncLine(doc.sync)));
 }
 /* What was typed here for something the page doesn't draw any more: the

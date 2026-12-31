@@ -54,6 +54,8 @@ Red there: `AssertionError: ('false', 'title')`.
 
 Red there: in all four, for example `the answer to Holiday menu page first: ['Photos of the cakes'] stood without its tick, the other (False, None)`.
 
+Two more after the critic's round: `check_a_tick_that_is_written_but_not_answered_takes_no_second_press` (red without the line in `readBack` that finds the objective on its new line: `(2, False, 'true')`, a second change went out) and `check_undo_before_the_list_was_read_again_empties_the_box` (red without the loop in `tick` that takes over the first tick's lines).
+
 ## Check 8: the reason once
 
 `check_why_an_objective_failed_is_said_once_when_its_group_opens` (`views.py`) opens and closes the group four times after the refusal: at the foot while it is closed, beside the objective while it is open.
@@ -70,6 +72,15 @@ Red there: `(True, ['Not saved: Another program is writing to the vault. Try aga
 | `pytest -m texts` | 11 passed |
 
 Home, a project and a thread were looked at on screenshots at 400, 900, 1280 and 1920 px, by day and by night.
+
+## The critic's round
+
+A fresh critic held the eight checks and broke the code in 20 ways. What they found, and what became of it:
+
+- **The page scrolled sideways on Settings with a longer vault's name** (from 28 letters at 1100 px), by a line of the cure of 3 that wasn't needed. The line is gone, and `check_a_vaults_long_name_leaves_the_band_its_width` holds it: red with the line, `a vault's name of 30 letters at 1100 at 1100 px is 1194 px wide`.
+- Two orders of ticks that no check held: under check 7.
+- Check 4 failed once under load, because the panel was drawn anew between two of its questions. It asks in one go now.
+- In the backlog: two objectives of the same text, as before v25.
 
 ## Checks 9 and 10
 

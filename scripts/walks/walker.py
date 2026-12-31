@@ -640,7 +640,7 @@ class Walk:
                 places = [place["name"] for place in self.one.map.places if "at" in place]
                 step["at"] = self.address(lot, lot.choice(places), self.account(tab))
             case "window":
-                step["width"] = lot.choice((390, 700, 1280))
+                step["width"] = lot.choice((390, 700, 1280, 1500))
             case "key":
                 step["key"] = one["key"]
             case "select":

@@ -496,6 +496,8 @@ No sentence headline: the top of a view is its name at text size and up to four 
 
 Spacing steps are 2, 4, 8, 12, 16, 22 and 28 px; a page has 36 px sides in a full window and 16 px at 400 px. The ground is plain, and the **ruler** is the one divider between areas: a 1 px edge in the rule role with ticks every 10 px (7 px deep, faint) and every 50 px (14 px deep), the ridge chart's axis reused. Settings uses tabs across the full width and no rulers. The page works from 400 px to a full window with no sideways scrolling. The header band sets three or more counts beside the name; with less than 760 px of room they have a row of their own under it, and under 900 px of window two rows.
 
+A view with a **wide form** has it from 1100 px of room (the window without the rail and the page's two sides), and grows with the window up to 1640 px from its left edge; lines of text stay at most 880 px long. A thread's wide form: the panel over the whole width, its first half 380 px, a hairline between the two, the chart 220 px high with letters of 9 px at every width; under it the Story, and beside it a column of 36 % of the width, from 420 to 600 px, that stays 16 px under the window's upper edge and scrolls by itself when it is the higher one.
+
 ## Elevation & Depth
 
 Nothing is raised. Depth comes from value: the canvas, the outlined card one step off it, and the panel at the far end. Hatching (135°, 1 px lines every 4 to 6 px) marks what is held back: the reserve on the context bar and the area under the ridge.
@@ -521,6 +523,7 @@ What changes by itself never moves under a person: while one types, selects, hol
 - **Group card:** a thread card with a twisty before its name. Open, it spans the row and holds its threads' cards on the canvas colour. No divider of its own.
 - **Panel:** the contrasting region, 18 px padding, one a view.
 - **Context bar:** 10 px high, 2 px gaps between five parts, then the hatched reserve; a legend under it.
+- **Name at a jump:** in the wide form's chart, DM Mono 9 px in `panel-muted` with a rim of the panel's ground, up to 28 characters and its size, beside the step's dot. It lies over no label, dot, other name or edge.
 - **Timeline:** a 1 px line with 9 px dots, the time in a 50 px mono column; the newest dot is filled with the accent, the rest are rings.
 - **Story:** a file outside the vault is its name in text and its folder muted after " · ", never a link. In "How it got here" a shell command's file without a known place stands in quotes, without a link. Routine commands are mono in muted text, in their places by time; the underlined text button that brings them ends the list.
 - **Text the page didn't write** (names, folders, commands, Log lines) stands in `<bdi>`.

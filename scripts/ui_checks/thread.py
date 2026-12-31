@@ -4,8 +4,11 @@ Run by scripts/ui_check.py, which gives every name used here."""
 
 from __future__ import annotations
 
+import random
+
 from ui_check import *  # noqa: F403
-from ui_checks.shell import settled
+from ui_checks.home import no_text_over_text
+from ui_checks.shell import ROOM, kilo, settled, with_room
 from ui_checks.views import peek_of, peeks
 
 
@@ -2463,8 +2466,9 @@ def check_the_subagents_rows_at_every_width(site: Callable[..., Site], shots: Pa
                     .filter(el => el.getBoundingClientRect().right > right || el.scrollWidth > el.clientWidth + 1).map(el => el.textContent); }""")
             assert cut == [] and page.locator(".how .own").count() == 10, (width, cut)
             if width >= 760:
-                panel, story, side = (page.locator(f".sheet > {at}").bounding_box() for at in (".thread-panel", "#story", ".thread-side"))
-                gaps = [below["y"] - above["y"] - above["height"] for above, below in ((panel, story), (story, side))]
+                panel, story, side = page.evaluate("""() => ['.thread-panel', '#story', '.thread-side'].map(at => {
+                    const {top, bottom} = document.querySelector(`.sheet > ${at}`).getBoundingClientRect(); return [top, bottom]; })""")
+                gaps = [below[0] - above[1] for above, below in ((panel, story), (story, side))]
                 assert max(gaps) < 60, f"a long tree pushes the panel, the story and the project apart: {gaps} at {width}"
             page.screenshot(path=shots / f"subagents-{scheme}-{width}.png", full_page=True)
         s.close()
@@ -2686,3 +2690,542 @@ def check_an_older_selection_holds_no_answer_back(site: Callable[..., Site]) -> 
             assert not checked(weather) and page.evaluate("String(getSelection())"), "it was drawn over what was selected since"
             page.evaluate("getSelection().removeAllRanges()")
         soon(page, lambda: checked(weather))
+
+
+# --- a full window (v25/07) --------------------------------------------------------
+
+FILES = ("plan.md", "backlog.md", "prices.py", "test_order_form.py", "Bakery.md", "README.md", "a-ticket-with-a-rather-long-name-for-a-file.md")
+SAID = ("Read 3 files", "make bread", "Changed the order form, and the page that says when the shop is open", "Read plan.md", "Fixed the prices")
+
+
+def grown_thread(seed: int, points: int | None = None, falls: int | None = None) -> dict:
+    """A made-up context, the same for the same `seed`: how it grew by small
+    steps and a few large ones, and what each step since the last compaction
+    brought in. It compacts wherever it is full, and `falls` times anywhere:
+    two in five never do, the others up to four times."""
+    rng = random.Random(seed)
+    count, limit = points or rng.randint(20, 160), rng.choice((167_000, 367_000))
+    at = dt.datetime(2026, 3, 9, 6, 0, tzinfo=dt.timezone.utc)
+    cuts = set(rng.sample(range(5, count - 4), (0 if rng.random() < 0.4 else rng.randint(1, 4)) if falls is None else falls))
+    size, growth, steps, compactions = rng.randint(18_000, 40_000), [], [], 0
+    for n in range(count):
+        adds = rng.randint(8_000, 30_000) if rng.random() < 0.12 else rng.randint(150, 2_500)
+        at += dt.timedelta(seconds=rng.randint(20, 400)) if rng.random() < 0.97 else dt.timedelta(hours=3)
+        if n in cuts or size + adds > limit:
+            growth.append([at.isoformat(), size])
+            size, steps, compactions = rng.randint(14_000, 34_000), [], compactions + 1
+        elif n:
+            size += adds
+            file = rng.choice(FILES)
+            steps.append({"at": at.isoformat(), "tokens": size, "growth": adds, "unscaled": False, "more": 0, "items": [
+                {"name": "Reply", "kind": "reply", "tokens": adds // 20, "source": "estimate"},
+                {"name": "Read", "kind": "file", "tokens": adds - adds // 20, "source": "estimate", "target": f"specs/v2/{file}", "target_kind": "path"}]})
+        growth.append([at.isoformat(), size])
+    return {"tokens": size, "limit": limit, "window": limit + 33_000, "share": round(size / limit, 4), "growth": growth, "steps": steps, "compactions": compactions}
+
+
+def events_of(count: int) -> list[dict]:
+    """`count` things that happened, newest first, ten minutes apart."""
+    now = dt.datetime(2026, 3, 10, 6, 0, tzinfo=dt.timezone.utc)
+    return [{"kind": "logged", "at": (now - dt.timedelta(minutes=10 * n)).isoformat(), "project": "Bakery", "what": f"{SAID[n % len(SAID)]}, {n}", "outcome": ""}
+            for n in range(count)]
+
+
+def made_up_thread(page: Page, events: int = 300, seed: int | None = 7, whole: bool = True, **more: object) -> dict:
+    """The page's thread with a story of `events` and a made-up context.
+    What comes back is put over each answer: change it and the next answer
+    has the change; a context of None is none. `seed` None leaves the context
+    as it is."""
+    said: dict = {"story": {"events": events_of(events), "more": False, "commands": [], "commands_more": 0}, "context": {}, **more}
+    if seed is not None:
+        grown = grown_thread(seed)
+        steps = grown.pop("steps")
+        said["context"] = {**grown, "steps": steps}
+
+    def put(document: dict) -> None:
+        document.update({key: value for key, value in said.items() if key != "context"})
+        if said["context"] is None:
+            document["context"] = None
+        context = document.get("context")
+        if context and said["context"]:
+            rest = {key: value for key, value in said["context"].items() if key != "steps"}
+            context.update(rest)
+            if context.get("messages") and "steps" in said["context"]:
+                context["messages"]["steps"] = said["context"]["steps"]
+
+    answers(page, "/api/thread", put)
+    poll(page)
+    page.locator("#story .story > li").nth(min(events, 30) - 1).wait_for(timeout=8_000)
+    if whole and events > 30:
+        page.get_by_role("button", name=f"All {events}").click()
+        page.locator("#story .story > li").nth(events - 1).wait_for()
+    return said
+
+
+NAMED = """async ([thread, width]) => {
+  const {panel} = await import('/context.js'), {S} = await import('/state.js');
+  let box = document.getElementById('drawn');
+  if (!box) {
+    box = document.body.appendChild(document.createElement('div'));
+    box.id = 'drawn';
+  }
+  box.className = 'thread spread';
+  box.style.width = `${width + 380 + 32 + 22 + 23}px`;
+  const {steps, ...context} = thread;
+  const sheet = document.createElement('div');
+  sheet.className = 'sheet';
+  sheet.append(panel({context: {...context, messages: {steps, items: []}}, turns_left: null, frees: null}, false, null, true));
+  box.replaceChildren(sheet);
+  await document.fonts.ready;
+  await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const plot = box.querySelector('.ridge'), at = plot.getBoundingClientRect();
+  const boxOf = el => { const {left, top, right, bottom} = el.getBoundingClientRect(); return [left - at.left, top - at.top, right - at.left, bottom - at.top]; };
+  return {width: at.width, high: at.height, names: [...plot.querySelectorAll('text.jump')].map(el => [el.textContent, ...boxOf(el)]),
+    labels: [...plot.querySelectorAll('.label rect')].map(el => ['label', ...boxOf(el)]), dots: [...plot.querySelectorAll('circle')].map(el => ['dot', ...boxOf(el)]),
+    tips: [...plot.querySelectorAll('.at')].map(el => el.dataset.label), sizes: [...new Set([...plot.querySelectorAll('text')].map(el => parseFloat(getComputedStyle(el).fontSize) * el.getScreenCTM().a))]};
+}"""
+"""Draws the wide panel of a made-up thread with a chart `width` px wide, and
+says where its letters are."""
+
+
+def in_full(site: Callable[..., Site], room: int = 1380, events: int = 300, seed: int | None = 7, **more: object) -> tuple[Site, Page, dict]:
+    """The thread's tab with `room` px, a story of `events` and what fills it drawn."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    with_room(page, room)
+    page.locator("#fills .free").wait_for(timeout=12_000)
+    said = made_up_thread(page, events, seed, **more)
+    page.locator(KNOWN).wait_for()
+    return s, page, said
+
+
+PLACES = """() => {
+  const of = selector => { const el = typeof selector === 'string' ? document.querySelector(selector) : selector; if (!el) return null;
+    const {left, top, right, bottom, width, height} = el.getBoundingClientRect(); return {left, top, right, bottom, width, height}; };
+  const beside = document.querySelector('.beside'), rows = beside ? [...beside.querySelectorAll('li, p, button')].filter(el => el.checkVisibility()) : [];
+  return {view: of('.thread'), panel: of('.thread-panel'), chart: of('.thread-panel .ridge svg'), figure: of('.thread-panel .numeral'), said: of('.thread-panel .of'),
+    story: of('#story'), fills: of('.fills'), drafts: of('#needs'), project: of('#project'), beside: of(beside), last: of(rows.at(-1)), gone: of('#gone'),
+    column: beside?.scrollTop ?? null, whole: beside?.scrollHeight ?? 0, scrolls: !!beside && beside.scrollHeight > beside.clientHeight + 1, page: scrollY, window: innerHeight, isSpread: document.querySelector('.thread').classList.contains('spread')};
+}"""
+"""Where the parts of a thread's page stand, how far the page and the right column are scrolled, and whether that scrolls by itself."""
+
+
+def places(page: Page) -> dict:
+    return page.evaluate(PLACES)
+
+
+def scrolled(page: Page, to: float, column: float | None = None) -> dict:
+    """The page scrolled to `to`, and the right column to `column`."""
+    page.evaluate("""([to, column]) => { scrollTo(0, to); if (column !== null) document.querySelector('.beside').scrollTop = column; }""", [to, column])
+    page.wait_for_timeout(100)
+    return places(page)
+
+
+END = 1_000_000
+
+
+def check_a_full_window_is_used_from_1100_px(site: Callable[..., Site], shots: Path) -> None:
+    """v25/07, prd 1, 2 and 5: the panel and the right column end at one
+    edge, the view is as wide as its room up to 1640 px, and lines end at
+    880 px. The chart's letters have 9 px at every width."""
+    question = "Which of the two? " * 33
+    s, page, said = in_full(site, waiting={"question": question}, problems=[{"part": "drafts", "message": "the note is held " * 20}])
+    said["context"].update(share=1, compactions=3)
+    said["turns_left"] = {"turns": 1000, "mark": "", "from": 1}
+    poll(page)
+    page.get_by_text(re.compile("1.?000 turns left")).wait_for(timeout=8_000)
+    for room in (660, 1048, 1099, 1100, 1380, 1616, 2200):  # 660: a window of 1920 px at 200 %
+        with_room(page, room)
+        page.wait_for_timeout(100)
+        now = places(page)
+        fits(page, f"the thread with {room} px")
+        no_text_over_text(page, f"the thread with {room} px")
+        assert now["isSpread"] is (room >= 1100) and now["view"]["width"] == min(room, 1048 if room < 1100 else 1640), (room, now["view"])
+        if room < 1100:
+            assert now["beside"] is None and now["chart"]["width"] < 640, (room, now["chart"])
+            continue
+        view, panel, story, fills = now["view"], now["panel"], now["story"], now["fills"]
+        assert panel["left"] == view["left"] == story["left"] and abs(panel["right"] - fills["right"]) < 0.5 and abs(panel["right"] - view["right"]) < 0.5, (room, now)
+        assert abs(fills["width"] - min(max(0.36 * view["width"], 420), 600)) < 1 and story["right"] <= fills["left"] - 28, (room, now)
+        assert abs(story["top"] - fills["top"]) < 1 and story["top"] > panel["bottom"], (room, now)
+        assert fills["bottom"] < now["drafts"]["top"] < now["drafts"]["bottom"] < now["project"]["top"], (room, now)
+        assert now["said"]["left"] >= now["figure"]["right"] or now["said"]["top"] >= now["figure"]["bottom"] - 12, (room, now["figure"], now["said"])
+        lines = page.evaluate("""() => [...document.querySelectorAll('.thread > :not(.sheet, footer), #story .story > li')].map(el => el.getBoundingClientRect().width)""")
+        assert len(lines) > 300 and max(lines) <= 880, (room, max(lines))
+        plot = page.evaluate("""() => { const svg = document.querySelector('.thread-panel .ridge svg'), {width, height} = svg.getBoundingClientRect();
+            return [width, height, svg.viewBox.baseVal.width, [...new Set([...svg.querySelectorAll('text')].map(el => parseFloat(getComputedStyle(el).fontSize) * el.getScreenCTM().a))]]; }""")
+        assert abs(plot[0] - plot[2]) < 0.1 and abs(plot[1] - 220) < 0.1 and all(abs(size - 9) < 0.01 for size in plot[3]), (room, plot)
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        with_room(page, 1380)
+        scrolled(page, 0, 0)
+        page.screenshot(path=shots / f"thread-in-full-{scheme}.png")
+
+
+def check_the_names_at_the_jumps(site: Callable[..., Site], shots: Path) -> None:
+    """v25/07, prd 4: in 50 made-up charts at each width no name lies over a
+    label, a dot, another name or the edge, and each says its step's largest
+    item and that item's size. One that has no place is left out, and its
+    dot's tip says it."""
+    s = site(normal)
+    page = s.page
+    page.set_viewport_size({"width": 1900, "height": 900})
+    left_out = 0
+    for room, width in ((1100, 643), (1380, 923), (1616, 1159), (2200, 1183)):
+        two = 0
+        for seed in range(50):
+            made = grown_thread(seed)
+            drawn = page.evaluate(NAMED, [made, width])
+            assert (drawn["width"], drawn["high"], drawn["sizes"]) == (width, 220, [9]), (seed, drawn)
+            wanted = {}
+            for step in sorted(made["steps"], key=lambda one: -one["growth"])[:3]:
+                item = step["items"][-1]
+                name = item["target"].rpartition("/")[2]
+                wanted[f"{name if len(name) <= 28 else name[:15] + '\u2026' + name[-12:]} +{kilo(item['tokens']) if item['tokens'] >= 1000 else item['tokens']}"] = name
+            names, boxes = drawn["names"], [*drawn["names"], *drawn["labels"], *drawn["dots"]]
+            assert {name for name, *_ in names} <= set(wanted), (seed, names, wanted)
+            assert set(wanted.values()) <= set(drawn["tips"]), (seed, drawn["tips"])
+            clash = [(a, b) for i, a in enumerate(names) for b in boxes[i + 1:] if a[1] < b[3] and b[1] < a[3] and a[2] < b[4] and b[2] < a[4]]
+            assert not clash, (room, seed, clash)
+            assert all(left >= -0.5 and right <= width + 0.5 and top >= 0 and bottom <= 220 for _, left, top, right, bottom in names), (room, seed, names)
+            two += len(names) >= 2
+            left_out += len(names) < min(3, len(made["steps"]))
+        assert room != 1380 or two >= 40, f"two names or more in {two} of 50 charts"
+    assert left_out, "each name had a place: nothing here shows what becomes of one without"
+    drawn = page.evaluate(NAMED, [grown_thread(3, points=120, falls=6), 923])
+    assert len(drawn["labels"]) >= 4 and drawn["names"], drawn
+    page.locator("#drawn").screenshot(path=shots / "six-compactions.png")
+    turned = grown_thread(2)
+    for step in turned["steps"]:
+        step["items"][-1]["target"] = "specs/\u202eplan.md"
+    page.evaluate(NAMED, [turned, 923])
+    order = page.evaluate("""() => { const text = document.querySelector('#drawn text.jump'), item = text.querySelector('tspan').getNumberOfChars(), at = n => text.getStartPositionOfChar(n).x;
+        const own = [...Array(item).keys()].map(at); return [Math.max(...own), ...[...Array(text.getNumberOfChars() - item).keys()].map(n => at(item + n))]; }""")
+    assert order == sorted(order), f"a name that turns what follows it turned its size: {order}"
+
+
+def check_the_right_column_stays_in_sight(site: Callable[..., Site], shots: Path) -> None:
+    """v25/07, prd 6: beside a story of 300 events what fills it begins under
+    the window's upper edge, the last row of the column can be reached, and
+    so it is with every group unfolded, with the bar of a lost server and
+    with room taken at the page's foot. Beside 1 and 5 events the column
+    doesn't scroll by itself."""
+    s, page, said = in_full(site)
+
+    def stands(what: str, foot: int = 0) -> None:
+        for to in (0, 6_000, END):
+            now = scrolled(page, to, 0)
+            above = now["gone"]["bottom"] if now["gone"]["height"] else 0
+            assert -1 <= now["fills"]["top"] - max(above, now["panel"]["bottom"]) <= 40, (what, to, now)
+            now = scrolled(page, max(to, 700), END)
+            assert above <= now["last"]["top"] and now["last"]["bottom"] <= now["window"] - foot, (what, to, now)
+
+    stands("as it opens")
+    page.screenshot(path=shots / "column-scrolled.png")
+    scrolled(page, 0, 0)
+    for name in ("Memory and notes", "Conversation", "Connected servers", "System", "Skills"):
+        opens(page, name)
+    assert page.locator("#fills .twisty[aria-expanded=true]").count() >= 5
+    stands("unfolded")
+    page.emulate_media(media="print")
+    now = places(page)
+    assert not now["scrolls"] and now["last"]["bottom"] <= now["story"]["bottom"], ("what is printed is cut", now)
+    page.emulate_media(media="screen")
+    page.evaluate("document.documentElement.style.setProperty('--foot', '320px')")
+    stands("with something at the foot", 320)
+    page.evaluate("document.documentElement.style.removeProperty('--foot')")
+
+    now = scrolled(page, 3_000, 0)
+    page.mouse.move(now["fills"]["left"] + 100, 400)
+    page.mouse.wheel(0, 200)
+    page.wait_for_timeout(300)
+    turned = places(page)
+    assert turned["column"] == 200 and turned["page"] == 3_000, turned
+    scrolled(page, 3_000, END)
+    page.wait_for_timeout(500)
+    page.mouse.wheel(0, 200)
+    page.wait_for_timeout(300)
+    assert places(page)["page"] == 3_200, "the page doesn't go on at the column's end"
+
+    s.process.kill()
+    s.process.wait(10)
+    page.locator("#gone").wait_for(timeout=12_000)
+    stands("with the bar of a lost server")
+    page.screenshot(path=shots / "column-under-the-bar.png")
+    s.trouble[:] = [text for text in s.trouble if not re.search("ERR_(CONNECTION|EMPTY)_", text)]
+
+
+def check_the_right_column_begins_under_another_machines_strip(site: Callable[..., Site]) -> None:
+    s, page, said = in_full(site)
+    answers(page, "/api/look", lambda look: look.update(elsewhere={"host": "my-laptop", "visitor": "desk-pc"}))
+    page.reload()
+    page.locator(KNOWN).wait_for()
+    page.get_by_role("button", name="All 300").click()
+    soon(page, lambda: page.locator("#story .story > li").count() == 300)
+    for to in (0, 6_000, END):
+        now = scrolled(page, to, 0)
+        strip = page.locator("#away").bounding_box()
+        assert strip and strip["y"] == 0 and strip["height"] > 20 and 0 <= now["fills"]["top"] - max(strip["height"], now["panel"]["bottom"]) <= 40, (to, strip, now)
+        now = scrolled(page, to or 700, END)
+        assert now["last"]["bottom"] <= now["window"], (to, now)
+
+
+def check_a_column_longer_than_the_story_goes_with_the_page(site: Callable[..., Site]) -> None:
+    s, page, said = in_full(site, events=1)
+    for count in (1, 5):
+        said["story"]["events"] = events_of(count)
+        poll(page)
+        soon(page, lambda count=count: page.locator("#story .story > li").count() == count)
+        for to in (0, END):
+            now = scrolled(page, to)
+            assert not now["scrolls"] and now["beside"]["height"] > now["story"]["height"], (count, to, now)
+        assert now["last"]["bottom"] <= now["window"], (count, now)
+
+
+def check_nothing_jumps_while_both_are_scrolled(site: Callable[..., Site]) -> None:
+    """v25/07, prd 8: news come, a group is unfolded and an objective is
+    ticked, with the mouse and with the keyboard: the page and the right
+    column stay where they were. From a note, Back finds both again."""
+    s, page, said = in_full(site)
+    scrolled(page, 0, 0)
+    opens(page, "Memory and notes")
+    opens(page, "Conversation")
+    was = scrolled(page, 5_000, 200)
+    assert (was["page"], was["column"]) == (5_000, 200), was
+
+    def stays(what: str) -> None:
+        page.wait_for_timeout(200)
+        now = places(page)
+        assert (now["page"], now["column"]) == (was["page"], was["column"]), (what, now["page"], now["column"])
+
+    def news(tokens: int) -> None:
+        said["context"].update(tokens=tokens, share=round(tokens / said["context"]["limit"], 4))
+        said["story"]["events"] = [{**events_of(1)[0], "at": "2026-03-10T07:30:00Z", "what": f"News at {tokens}"}, *events_of(300)]
+        poll(page)
+        page.get_by_text(f"News at {tokens}").wait_for(state="attached", timeout=8_000)
+
+    news(50_000)
+    stays("news")
+    spot = page.locator("#fills .twisty", has_text="Connected servers")
+    spot.click()
+    assert spot.get_attribute("aria-expanded") == "true"
+    stays("a group is unfolded")
+    spot.press("Enter")
+    assert spot.get_attribute("aria-expanded") == "false" and focused(page) == "open fills/servers"
+    stays("a group is folded with the keyboard")
+    news(60_000)
+    assert focused(page) == "open fills/servers"
+    stays("news while the focus is in the column")
+    was = scrolled(page, 5_000, END)
+    objective(page, "Holiday menu").get_by_role("checkbox").check()
+    toast(page, "Ticked.")
+    stays("an objective is ticked")
+    was = scrolled(page, 5_000, 150)
+    go(page, f"#/note/{OVEN}")
+    page.go_back()
+    page.locator(KNOWN).wait_for()
+    stays("Back from a note")
+
+
+def check_a_group_that_outgrows_the_story_stays_under_the_pointer(site: Callable[..., Site]) -> None:
+    """The column goes with the page once it is the longer one. That waits
+    until both stand at their beginning, so nothing moves under the hand."""
+    s, page, said = in_full(site, events=12)
+    now, count = scrolled(page, 0), 12
+    while now["story"]["height"] < now["whole"] + 20:
+        count += 1
+        said["story"]["events"] = events_of(count)
+        poll(page)
+        soon(page, lambda: page.locator("#story .story > li").count() == count)
+        now = places(page)
+        assert count < 30, now
+    scrolled(page, END, 0)
+    spot = page.locator("#fills .twisty", has_text="Memory and notes")
+    before = spot.bounding_box()
+    spot.click()
+    page.wait_for_timeout(200)
+    after = places(page)
+    assert after["whole"] > after["story"]["height"] and after["scrolls"], (count, after)
+    assert before and spot.bounding_box() == before, (before, spot.bounding_box())
+    now = scrolled(page, 0, 0)
+    assert not now["scrolls"], now
+    assert scrolled(page, 600)["page"] == 600
+    seen = spot.bounding_box()
+    said["story"]["events"] = events_of(29)
+    poll(page)
+    soon(page, lambda: page.locator("#story .story > li").count() == 29)
+    page.wait_for_timeout(200)
+    assert places(page)["scrolls"], places(page)
+    now = spot.bounding_box()
+    assert seen and now and abs(now["y"] - seen["y"]) < 1, ("the column that begins to stay shows something else", seen, now)
+
+
+def check_a_half_typed_text_moves_with_its_part(site: Callable[..., Site]) -> None:
+    """The window is drawn over 1100 px and back while somebody types what
+    the compaction should keep, or in a draft: text, focus and cursor stay."""
+    s, page, said = in_full(site)
+
+    def moves(field: Locator, text: str) -> None:
+        page.keyboard.type(text)
+        for _ in range(3):
+            page.keyboard.press("ArrowLeft")
+        key = focused(page)
+        for room in (1000, 1380, 600, 1200):
+            with_room(page, room)
+            page.wait_for_timeout(100)
+            now = page.evaluate("[document.activeElement.value, document.activeElement.selectionStart, document.activeElement.selectionEnd]")
+            assert places(page)["isSpread"] is (room >= 1100) and focused(page) == key and now == [text, len(text) - 3, len(text) - 3], (room, focused(page), now)
+            box = field.bounding_box()
+            assert box and 0 <= box["y"] and box["y"] + box["height"] <= 900, (room, box)
+
+    field = page.locator("input[data-k^='compact text']")
+    field.focus()
+    moves(field, "Keep the prices")
+    field.fill("")
+    page.locator("#needs").get_by_role("button", name="Edit").first.click()
+    page.keyboard.press("ControlOrMeta+a")
+    moves(page.get_by_label("What happened"), "In my own words")
+
+
+TABBED = """() => { const at = document.activeElement; if (!at || at === document.body) return null;
+  const part = at.closest('.thread-panel, .fills, #needs, #project, #story'), box = at.getBoundingClientRect();
+  return [part ? part.id || part.classList[0] : at.closest('footer') ? 'foot' : at.closest('.thread') ? 'top' : 'frame', at.dataset.k ?? at.tagName, box.top, box.bottom]; }"""
+
+
+def check_tab_follows_what_is_seen_in_every_form(site: Callable[..., Site]) -> None:
+    """From the panel to the right column and then into the story; the
+    drafts and the project come before the story in the wide form alone.
+    What the focus comes to is in sight, and axe finds nothing."""
+    s, page, said = in_full(site, events=12)
+    column = ["fills", "needs", "project", "story"]
+    for room, wanted in ((400, ["fills", "story", "needs", "project"]), (900, ["fills", "story", "needs", "project"]), (1380, column)):
+        with_room(page, room)
+        said["story"]["events"] = events_of(300 if room == 1380 else 12)
+        said["story"]["commands"] = [{"kind": "command", "at": "2026-03-10T05:59:30Z", "said": "make bread", "failed": False}]
+        poll(page)
+        page.locator("#story").get_by_role("button", name="Show commands").or_(page.get_by_role("button", name="Hide commands")).wait_for(timeout=8_000)
+        for scheme in ("light", "dark"):
+            page.emulate_media(color_scheme=scheme)
+            no_findings(page)
+        page.evaluate("scrollTo(0, 0)")
+        page.locator("button[data-k^='compact ']").focus()
+        parts, seen = ["thread-panel"], []
+        for _ in range(60):
+            page.keyboard.press("Tab")
+            at = page.evaluate(TABBED)
+            if not at or at[0] in ("foot", "frame"):
+                break
+            assert at[2] >= -1 and at[3] <= 901, (room, at)
+            seen.append(at[1])
+            if parts[-1] != at[0]:
+                parts.append(at[0])
+        assert parts == ["thread-panel", *wanted], (room, parts, seen)
+    region = page.get_by_role("region", name="Beside the story")
+    assert region.locator(".fills").count() == region.locator("#needs").count() == region.locator("#project").count() == 1
+
+
+def check_no_half_of_the_panel_is_empty(site: Callable[..., Site], shots: Path) -> None:
+    """v25/07, prd 3: without a chart compacting stands at the right. Without
+    both, the number, the bar and the legend take the whole width. Without a
+    context there is no panel, and without anything beside it the story is
+    alone."""
+    s, page, said = in_full(site, events=40)
+    halves = """() => [...document.querySelector('.thread-panel').children].map(el => { const {left, right, top, bottom} = el.getBoundingClientRect(); return [el.className, left, right, top, bottom, el.textContent.length]; })"""
+
+    def drawn(name: str, without: str) -> list:
+        poll(page)
+        soon(page, lambda: page.locator(without).count() == 0)
+        page.wait_for_timeout(100)
+        no_text_over_text(page, name)
+        scrolled(page, 0)
+        page.screenshot(path=shots / f"panel-{name}.png")
+        return page.evaluate(halves) if page.locator(".thread-panel").count() else []
+
+    said["context"]["growth"] = []
+    left, right = drawn("without-a-chart", ".thread-panel .ridge")
+    assert left[0] == "how-full" and right[0] == "compacting" and right[1] > left[2] and right[5] > 20, (left, right)
+    said["frees"] = None
+    said["context"].update(limit=None, share=None, compact=False)
+    parts = drawn("without-both", ".thread-panel .compacting")
+    panel = places(page)["panel"]
+    assert [part[0].split()[0] for part in parts] == ["figure", "bar", "legend-row"], parts
+    assert all(a[2] < b[1] and a[3] < b[4] and b[3] < a[4] for a, b in zip(parts, parts[1:], strict=False)), parts
+    assert parts[0][1] <= panel["left"] + 17 and parts[-1][2] >= panel["right"] - 60, (parts, panel)
+    said["context"].update(growth=grown_thread(7)["growth"])
+    left, right = drawn("without-compacting", ".thread-panel > .figure")
+    assert left[0] == "how-full" and right[0] == "grew", (left, right)
+
+    said["context"] = None
+    assert drawn("without-a-context", ".thread-panel") == []
+    now = scrolled(page, 0)
+    assert now["story"]["left"] == now["view"]["left"] and now["drafts"]["left"] > now["story"]["right"] and abs(now["story"]["top"] - now["beside"]["top"]) < 8, now
+    said.update(drafts=[], project=None)
+    drawn("alone", ".beside")
+    now = places(page)
+    assert now["story"]["width"] == now["view"]["width"], now
+
+
+def check_a_scrollbar_that_takes_room_changes_no_form(site: Callable[..., Site]) -> None:
+    """Where scrollbars take room, the form that needs one would lose the
+    room that it was chosen for, and get it back without it."""
+    s = site(shop, page_world)
+    browser = s.context.browser.browser_type.launch(ignore_default_args=["--hide-scrollbars"])  # type: ignore[union-attr]
+    try:
+        context = browser.new_context(viewport={"width": 1400, "height": 900}, reduced_motion="reduce")
+        context.clock.install(time=ui_world.NOW)
+        page = context.new_page()
+        page.goto(s.new_link())
+        page.wait_for_selector("#app[aria-busy=false]")
+        page.evaluate("""() => { const sheet = new CSSStyleSheet(); sheet.replaceSync('html::-webkit-scrollbar { width: 15px; }'); document.adoptedStyleSheets = [sheet]; }""")
+        go(page, f"#/thread/{SHOP}")
+        said = made_up_thread(page, 300)
+        page.locator(KNOWN).wait_for()
+        for events, bar in ((300, 15), (1, 0), (300, 15)):
+            said["story"]["events"] = events_of(events)
+            poll(page)
+            soon(page, lambda events=events: page.locator("#story .story > li").count() == events)
+            page.set_viewport_size({"width": 1400, "height": 900 if bar else 2000})
+            page.evaluate("""() => { window.drawn = 0; new MutationObserver(() => { window.drawn += 1; }).observe(document.getElementById('app'), {childList: true, subtree: true}); }""")
+            page.wait_for_timeout(500)
+            took = page.evaluate("innerWidth - document.documentElement.clientWidth")
+            assert took == bar and page.evaluate(ROOM) == 1100 - bar, (events, took, page.evaluate(ROOM))
+            assert places(page)["isSpread"] and page.evaluate("window.drawn") <= 3, (events, page.evaluate("window.drawn"))
+            fits(page, "the thread beside a scrollbar")
+    finally:
+        browser.close()
+
+
+def check_an_account_sees_at_a_jump_what_its_tip_has(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside("thread-bakery", "acme")
+    with_room(page, 1380)
+    page.locator(".thread-panel .ridge").wait_for(timeout=12_000)
+    names = page.evaluate("[...document.querySelectorAll('.thread-panel text.jump tspan')].map(el => el.textContent)")
+    tips = page.evaluate("[...document.querySelectorAll('.thread-panel .ridge .at')].map(el => el.dataset.label)")
+    assert names and all(any(tip == name or "\u2026" in name and tip.startswith(name.split("\u2026")[0]) for tip in tips) for name in names), (names, tips)
+
+
+def check_a_note_opens_over_the_right_column(site: Callable[..., Site]) -> None:
+    """The reader lies over the column that stays, and closing it finds both as they were."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    with_room(page, 1380)
+    page.locator("#fills .free").wait_for(timeout=12_000)
+    said = made_up_thread(page, 300)
+    said["story"]["events"][60:60] = [{"kind": "read", "at": said["story"]["events"][60]["at"], "path": OVEN}]
+    poll(page)
+    link = page.locator("#story").get_by_role("link", name="Oven")
+    link.wait_for()
+    scrolled(page, 0, 0)
+    opens(page, "Memory and notes")
+    was = scrolled(page, 3_000, 60)
+    assert (was["page"], was["column"]) == (3_000, 60), was
+    link.click()
+    peek_of(page).get_by_role("link", name="Open note").wait_for()
+    for down in (100, 500):
+        assert page.evaluate("([x, y]) => !!document.elementFromPoint(x, y).closest('#peek')", [was["beside"]["right"] - 60, was["beside"]["top"] + down]), "the column lies over the reader"
+    page.wait_for_timeout(300)
+    page.keyboard.press("Escape")
+    soon(page, lambda: peek_of(page).count() == 0)
+    now = places(page)
+    assert (now["page"], now["column"]) == (was["page"], was["column"]) and now["beside"]["left"] == was["beside"]["left"], now

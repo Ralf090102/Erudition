@@ -1,0 +1,77 @@
+# The thread's page uses a full window (v25/07)
+
+## `room.js`, which 08 uses too
+
+`erudition/ui_static/room.js` says which form a view is drawn in. It has one function:
+
+```js
+import {isWide} from "./room.js";
+```
+
+- `isWide()` is true from 1100 px of room on. The room is the width of `#main` less the page's two sides of 36 px. A scrollbar that takes room counts as room: a form higher than the window would else take away what it was chosen for.
+- A view calls it each time it is drawn, in `view()`. That is all: when the room crosses 1100 px, the page is drawn anew by itself, also while a text is half typed (it has to be an open edit then). A view that didn't call it since it was entered isn't drawn by that.
+- The view's own element, the one that stands in `#app`, says `spread` in its class then. `style.css` lets the view grow up to 1640 px, from its left edge. (The first commit said `wide`, which is the class of a note's tables: their ground came with it.)
+- No line in `ui.py`: its `static_files` reads the whole folder when the server starts.
+- In page checks, `with_room(page, 1100)` of `scripts/ui_checks/shell.py` makes a window that leaves a view that much.
+
+Check: `ui_check.py --only room_says`. Red without the file (`Failed to fetch dynamically imported module`), red while the answer was kept over a drawing (`[1, 1, 0]`: drawn again at 900 px after 1000 px), and red when a view that never asked was drawn. It counts the drawings that `room.js` starts, since the page also draws when news come.
+
+Since that commit the file also keeps the second column. An element of the class `beside`, with the first column's element right after it in the page, stays in sight and scrolls by itself while the first one is the longer of the two; `app.js` puts it back where it was after each drawing and on the way back to the view. A view without such an element is none of its business. `--gone` is the height of the bar of a lost server.
+
+**Left for ticket 03:** `--foot`, on the page's root element, is the room that something over the page's lower edge takes from the column. Nobody sets it yet; the page check sets it by hand to 320 px.
+
+## The checks
+
+All are in `scripts/ui_checks/thread.py` under "a full window (v25/07)", run with `ui_check.py --only <words>`. The made-up threads: a story of 1, 5 or 300 Log lines ten minutes apart, put over the page's own answers (`made_up_thread`), and a context made from a seed (`grown_thread`): 20 to 160 steps, one in eight of 8k to 30k tokens and the others of up to 2.5k, a limit of 167k or 367k, compacted where it is full, and in three threads of five up to four times more at any place; each step's largest item is a file with a short or a long name.
+
+Each check was red once against a copy of the page with one line broken, 21 breaks in all; below, what was broken.
+
+### 1. Below 1100 px nothing moved
+
+A script took every box in the band and the view (place, size, letters, colour, border) and a picture of the whole page, from 0.27.1 (ticket 06's build, with the critic's line for Settings) and from this one, in turn: the thread at 400, 699, 700, 900, 1048 and 1099 px, unfolded at 400, 900 and 1048, "How it got here" at 400 and 1048, with 100 % and 1,000 turns and without a chart at 400, 700 and 1048, and Home in windows of 400, 900, 1280 and 1920 px.
+
+`thread-1048: 418 and 418 boxes, 0 other; pixels that differ: None`, and so for all 18, but for Home at 1920: no box, 31 pixels by one step of grey, which two runs of the old build differ in as well. One run of three met the line "Syncing…" at one width in the old build.
+
+### 2. The panel over both columns
+
+`full_window`: at 660 (1920 px at 200 %), 1048, 1099, 1100, 1380, 1616 and 2200 px, with a share of 100 %, 1,000 turns and a question of 600 characters. Red with the panel over the story alone, and with a view that grew on over 1640 px.
+
+### 3. The column stays
+
+`right_column_stays`: 300 events at the start, in the middle and at the end, as it opens, with every group unfolded, with 320 px taken at the foot and with the bar of a lost server; the mouse wheel over it scrolls it, and the page goes on at its end. `another_machines_strip`: the same under the strip of another machine's page. On paper the column stands whole beside the story. Red without the room at the page's end, without `--gone`, without `--foot`, without the strip, and without the rule for paper.
+
+### 4. One and five events
+
+`column_longer`. Red when the column always scrolled by itself.
+
+### 5. The chart's letters and names
+
+`names_at`: 50 charts (seeds 0 to 49) at each of four widths, 200 in all: letters of 9 px, 220 px high, no name over a label, a dot, another name or the edge; each name is the step's largest item and that item's size, and every dot's tip says it. Two names or more at 1100, 1380, 1616 and 2200 px of room: 40, 42, 43 and 43 of 50. A name that has no place is left out (in some of the 200 it is, and the check wants that). One with six compactions, one with a name that turns the direction of writing. Red with names over labels, and with the name's direction let out.
+
+### 6. An account
+
+`account_sees_at`: each name at a jump is a tip's. Red with one more letter in the name. `pytest tests/test_canary_v6.py`: see the end.
+
+### 7. Nothing jumps
+
+`nothing_jumps`: page at 5,000 px, column at 200: news, a group unfolded with the mouse and folded with the keyboard, news with the focus in the column, an objective ticked, a note and Back. `outgrows`: a group that makes the column the longer one moves nothing under the pointer, nor does a story that becomes the longer one. Red without each of the four lines that keep the places.
+
+### 8. Tab, a half-typed text, axe
+
+`tab_follows`: at 400, 900 and 1380 px; what the focus comes to is in the window; axe finds nothing, day and night. `half_typed`: a wish for the compaction and a draft, over 1000, 1380, 600 and 1200 px: text, focus, cursor, and the field in sight. Red with the column after the story, without the cursor put back, and without the field brought into sight.
+
+### 9. No empty half
+
+`no_half`: without a chart, without both, without Compacting, without a context, and without anything beside the story. Red when one part alone took the first half.
+
+### 10. The edge cases
+
+1, 5, 300 events: 3 and 4. All groups unfolded: 3. No context, no project, no drafts: 9. The long question, 200 % zoom: 2. Another machine: 3. Six compactions, the account: 5 and 6. The reader over the column: `note_opens_over`. From 1500 to 1000 px while a text is typed: 8. Beside the ticket's list: `scrollbar_that`, where scrollbars take 15 px of the room, no form is drawn for ever anew (red when the room was taken without them). The walks' windows have a fourth width, 1500 px, so the release's walk goes through the wide form.
+
+### 11. How long a drawing takes
+
+300 events, all shown, at 1380 px of room: the browser's own count of the main thread's time for a drawing (script, layout and paint), 0.27.1 and this one in turns, 80 turns of 8 drawings each, beside other work.
+
+`80 turns: median old 31.6 new 32.7 = 1.034; lower quartile 30.5 31.7 = 1.040; median of the turns' ratios 1.039; sums 1.035`
+
+Entering the view from the Log, 30 turns: `ratio of medians 1.015`.

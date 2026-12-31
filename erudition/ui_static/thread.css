@@ -1,6 +1,8 @@
 /* A thread's page, drawn for 400 px beside a chat first: the top, the
    panel, what fills it and the story behind rulers, then the project.
-   From 700 px of room the panel and what fills it stand side by side. */
+   From 700 px of room the panel and what fills it stand side by side. From
+   1100 px on (room.js) it has its wide form: the panel over the whole width,
+   the story under it, and a column beside the story that stays in sight. */
 .on-thread #app { max-width: 1120px; }
 .thread { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--spacing-lg); container-type: inline-size; }
 .thread-top { display: grid; gap: 6px; }
@@ -20,12 +22,31 @@
 .thread .rt::before { justify-self: stretch; }
 .thread-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--spacing-lg); }
 @container (min-width: 700px) {
-  .sheet { grid-template: "panel fills" "story fills" "side fills" 1fr / minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--spacing-gutter); }
-  .sheet > .thread-panel { grid-area: panel; }
-  .sheet > .fills { grid-area: fills; }
-  .sheet > #story { grid-area: story; }
-  .sheet > .thread-side { grid-area: side; }
+  .thread:not(.spread) > .sheet { grid-template: "panel fills" "story fills" "side fills" 1fr / minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--spacing-gutter); }
+  .thread:not(.spread) > .sheet > .thread-panel { grid-area: panel; }
+  .thread:not(.spread) > .sheet > .fills { grid-area: fills; }
+  .thread:not(.spread) > .sheet > #story { grid-area: story; }
+  .thread:not(.spread) > .sheet > .thread-side { grid-area: side; }
 }
+.spread > :not(.sheet, footer) { max-width: 880px; }
+.spread > .sheet { grid-template-columns: minmax(0, 1fr) clamp(420px, 36%, 600px); grid-auto-flow: dense; column-gap: var(--spacing-gutter); }
+.spread .thread-panel { grid-column: 1 / -1; }
+.spread .beside { grid-column: 2; }
+.spread .sheet:not(:has(> .beside)) > #story { grid-column: 1 / -1; }
+.spread .sheet:not(:has(> #story)) > .beside { grid-column: 1; max-width: 612px; }
+.spread #story > * { max-width: 880px; }
+.spread #story > .section-head { margin-top: calc(-1 * var(--spacing-sm)); }
+/* The column has room round it for a focus ring, which its scrolling would
+   cut. `--foot` is the room that something over the page's lower edge takes. */
+.beside { --ring: 6px; position: sticky; top: calc(var(--strip, 0px) + var(--gone, 0px) + 16px - var(--ring)); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--spacing-lg);
+  margin: calc(-1 * var(--ring)); padding: var(--ring); overflow-y: auto; scrollbar-gutter: stable; }
+.beside.stays { max-height: calc(100vh - var(--strip, 0px) - var(--gone, 0px) - var(--foot, 0px) - 32px + 2 * var(--ring)); }
+/* At the page's end it reaches past the story, beside the foot of the page. */
+.beside.stays:not(:last-child) { margin-bottom: -50vh; }
+@media print {
+  .beside.stays { position: static; max-height: none; overflow: visible; }
+}
+.spread:has(.beside + #story) > footer { margin-right: calc(clamp(420px, 36%, 600px) + var(--spacing-gutter)); }
 
 /* The story's end: the way to its routine commands, and what became of asking. */
 .thread .routine { display: grid; justify-items: start; gap: 6px; }
@@ -63,6 +84,14 @@
 .thread-panel form.compact > p.muted { color: var(--panel-muted); }
 .thread-panel form.compact > p.bad { color: var(--panel-accent); }
 .thread-panel button:hover { background: color-mix(in oklab, var(--panel-text) 8%, transparent); }
+
+/* In the wide form its two halves stand side by side, the hairline between
+   them upright. With nothing for the second one, its parts stand in a row. */
+.spread .thread-panel:has(> .how-full) { grid-template-columns: 380px minmax(0, 1fr); column-gap: var(--spacing-xl); }
+.spread .how-full { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--spacing-md); align-content: start; }
+.spread .how-full + * { border-top: 0; padding-top: 0; border-left: 1px solid color-mix(in oklab, var(--panel-text) 18%, transparent); padding-left: var(--spacing-xl); }
+.spread .thread-panel:not(:has(> .how-full)) { grid-template-columns: 380px minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--spacing-xl); align-items: center; }
+.spread .thread-panel .figure { flex-wrap: wrap; }
 
 /* What fills it: the five groups, then their items, then what is free. */
 .thread .tree { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
