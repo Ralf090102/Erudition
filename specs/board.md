@@ -376,7 +376,7 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 | 05 | [small-fixes](v24/tickets/05-small-fixes/prd.md) | done (#244): each of the five was brought about first and has a test that was red before. "Paired machines" was read off the page in two zones beside 0.26.1; 630 page checks and 298 walks; the reviewer's four findings are cured, two older ones are in the backlog ([evidence](v24/evidence/small-fixes.md)) | – | 5 |
 | 06 | [release-26-2](v24/tickets/06-release-26-2/prd.md) | released (#244, 0.26.2 of 2026-12-30): 23 min 36 s from the last push to PyPI, where 0.26.1 took 1 h 10 min and a full macOS run before it; `Tests` on `main` took 53 s for 19 min 27 s, and each of the four cells ran every one of its tests exactly once ([times](v24/evidence/times.md)). The macOS run after it was green, and both machines have it since 2026-12-31, by the owner's word | 01–05 | 6 |
 
-## v25: an install shows its steps, and a full window is used (Erudition 0.27.0 to 0.30.0; planned 2026-12-31, not signed off; sequential)
+## v25: an install shows its steps, and a full window is used (Erudition 0.27.0 to 0.30.0; signed off 2026-12-31, not begun: the user says when; sequential)
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|

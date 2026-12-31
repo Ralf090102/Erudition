@@ -149,13 +149,15 @@ A percentage; Cancel; steps for an install that uv makes without the versions' f
 
 For the views: another content or look beside a chat; wider forms of Log, Health, Search, Settings and a note; new colours, faces or dividers; reminders. Of the open objectives: `erudition verify`, the skill `codebase-audit`, what waits for 2027-01-06 and 2027-02-01, and what only the user can do.
 
-## Needed from the user
+## Signed off, not begun
 
-At the sign-off:
+The user signed the plan off on 2026-12-31 ("dont build yet but let me know if the plan is finalized. Accept all"):
 
-1. **The plan and the drawings:** the install's window in its states, and the three views.
-2. **Merging v25's pull requests, releasing 0.27.0 to 0.30.0 and pinning each** without asking again, once a release has what "What each release needs" lists, as in v23 and v24. Installing stays the user's.
-3. **When it is built.** The user on 2026-12-31: "just write the specs dont build it". Nothing is built before their word.
+1. **The plan and the drawings:** the install's window in its states, and the three views, with "only the box ticks" (D22). Built one ticket at a time.
+2. **Merging v25's pull requests, releasing 0.27.0 to 0.30.0 and pinning each** without asking again, once a release has what "What each release needs" lists, as in v23 and v24: yes. Installing stays the user's.
+3. **When it is built:** not yet. `status` stays `planning`, which keeps the ticket gate shut, until the user says to begin. That word sets it to `building`, and nothing else is asked again. It holds for 10 and 11 too, which change no code.
+
+Whoever begins looks first at what `main` got since 0.26.3 (`c54ce292`), and holds the statements about today's code in a ticket against it before building that ticket.
 
 ## The critics' rounds
 
