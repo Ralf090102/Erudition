@@ -1,6 +1,6 @@
 ---
 version: v26
-status: planning
+status: building
 build: orchestrated
 ---
 
@@ -97,7 +97,7 @@ The user settled D1 to D15 on 2027-01-01 in two rounds ("accept all", both times
 | D9 | Merged Dailies are repaired at the next sync, for every merge since the last look, also one that Obsidian's git made | a merge driver has to be set up on each machine and for each program, and a plain `git pull` goes past it | a merge driver; a repair right after Erudition's own merge only |
 | D10 | Both machines decided the same draft: any decision beats none, an edited text beats one approved as it was, approved beats discarded | what a person typed is the dearest, and a line too many is easier to see than one that is missing | the later decision wins |
 | D11 | An interruption is told only when it couldn't be repaired or the user has to do something | a repaired one needs nobody | a line for each |
-| D12 | Every moment on Linux for each pull request, for at most one minute more of its time. Every moment on Windows and on a Mac daily and before each release. 03 measures it first, and if it doesn't fit, the user is asked. Put to the user at the sign-off, so that the build needn't stop: then each pull request plays every moment of a kill and a third of the other three ways in turn | a pull request takes minutes since v24 | every moment on all three each time |
+| D12 | Every moment on Linux for each pull request, for at most one minute more of its time. Every moment on Windows and on a Mac daily and before each release. 03 measures it first. If it doesn't fit, each pull request plays every moment of a kill and a third of the other three ways in turn, and all of them daily and before each release (the user's word at the sign-off, 2027-01-02) | a pull request takes minutes since v24 | every moment on all three each time |
 | D13 | At least 1,000 random kills on each machine | with no fault in 1,000, a fault in more than 3 of 1,000 would have shown with 95 % | 100 |
 | D14 | The releases in parts, as in the table | a finished part doesn't wait for the slowest one (v25's D18) | one release |
 | D15 | Claude merges, releases and pins each part without asking again. Installing stays the user's | as in v23 to v25 | – |
