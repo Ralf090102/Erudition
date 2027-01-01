@@ -19,6 +19,13 @@ What is open and worth keeping, by theme, each thing once. Sorted anew on 2026-1
 - **T3 Code:** "Compact now" can meet a question that opens at that moment, and T3 Code's `thread send` can't refuse then. Take it up when it can.
 - **The launch:** what a stranger's first run lacks. v22/04 measured it and says what each thing takes ([v22/evidence/stranger.md](v22/evidence/stranger.md), "What a launch needs"); a launch plan cures it (`erudition init`). Two small ones could go before it: neither `doctor` nor `bootstrap` says what makes a folder a vault; and the `session-start` hook gives nothing outside the vault, without a word.
 - **Before strangers install Erudition:** a vault whose config names another `manifest_path` has no accounts, no pin and no mapped projects for `access`, `bootstrap`, `upgrade` and the guard. Support it or take the key out.
+- **A place in the official MCP registry, so that strangers find Erudition** (looked at on 2027-01-01: it is in none of the registry, Glama, PulseMCP and the three `awesome-mcp-servers` lists). One small ticket, best with the launch. Licence, PyPI and the description's length (88 of 100 characters) fit already; the registry's pages name no minimum of stars or users. What is missing:
+  - **`uvx erudition-mcp` fails** ("An executable named `erudition-mcp` is not provided"), and that is how a client starts a server from PyPI. Cure: `erudition-mcp` as a second command beside `erudition`. It changes what an install puts in place, so it needs the whole suite on the Mac and all of `scripts/install_proof.py`.
+  - `<!-- mcp-name: io.github.Ralf090102/erudition -->` in the README, which the registry looks for on PyPI, so a release has to carry it first.
+  - A `server.json` with `ERUDITION_VAULT_PATH` as required: without a vault 0.30.0 ends before it answers, with an empty folder it lists its 15 tools.
+  - A job in the Release workflow after `publish` that signs in by OIDC, and a check that `server.json` has the version of `__version__`. An entry can't be changed once it is out, only hidden.
+
+  Later, if at all: Glama (`glama.json`, a Dockerfile with an empty vault, and the owner's own sign-in), which the largest list, `punkpeye/awesome-mcp-servers`, asks for before a PR. That list merged 21 PRs in December 2026 of 4,334 opened. Of the other two, one is archived and one takes only a form on its site.
 - **The first real offboarding:** `erudition scope remove`, a command that takes an account or a zone away. Today it is done by hand.
 - **A second provider in use:** its sessions as a source for the page and the digest.
 - **A real near-miss:** the guard stops `rm -r`, a dropped database table or a cloud deletion.
