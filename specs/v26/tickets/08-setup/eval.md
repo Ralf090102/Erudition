@@ -9,6 +9,8 @@
 5. **Claude-runs, on Windows in CI.** A skill's folder with a file that is held, moved across two disks (`D:` and `C:`): nothing is lost.
 6. **Claude-runs, in a made-up home.** `bootstrap` of the built wheel over a home that 0.30.0's own `bootstrap` made: the second run changes nothing.
 
+7. **Claude-runs.** What this ticket's moments cost a pull request, added to `evidence/moments-cost.md`.
+
 ## Done when
 
-All six are written down in `evidence/setup.md`, and each line of the area's `NOT_PLAYED` says why it can't be played.
+All seven are written down in `evidence/setup.md`, and each line of the area's `NOT_PLAYED` says why it can't be played.

@@ -32,8 +32,8 @@ A server of 0.32.0 on the other machine, for each step of 1; the pairing's code 
 
 ## Files
 
-**May touch:** `erudition/door.py`, `erudition/ui.py`, `erudition/threadpage.py`, `erudition/sessions.py`, `erudition/updates.py`, `erudition/upgrade.py`, `erudition/versions.py`, `erudition/installsteps.py`, `erudition/doctor.py`, `erudition/ui_static/`, `tests/operations/page.py`, `tests/test_door.py`, `tests/test_ui_accounts.py`, `tests/test_ui_server.py`, `tests/test_ui_routes.py`, `tests/test_ui_static.py`, `tests/test_page_data.py`, `tests/test_threadpage.py`, `tests/test_sessions.py`, `tests/test_updates.py`, `tests/test_upgrade.py`, `tests/test_versions.py`, `tests/test_doctor.py`, `tests/test_canary_v6.py`, `scripts/ui_checks/`, `specs/v26/`.
-**Must not touch:** `erudition/bootstrap.py`, `erudition/access_cli.py`, `erudition/access_plan.py`, `erudition/contextsettings.py`, `erudition/dailynote.py`, `erudition/launcher/`, `README.md`, `specs/board.md`, `specs/backlog.md`.
+**May touch:** `erudition/door.py`, `erudition/ui.py`, `erudition/threadpage.py`, `erudition/sessions.py`, `erudition/updates.py`, `erudition/upgrade.py`, `erudition/versions.py`, `erudition/installsteps.py`, `erudition/doctor.py`, `erudition/ui_static/`, `tests/operations/page.py`, `tests/operations/page.seen`, `tests/test_door.py`, `tests/test_ui_accounts.py`, `tests/test_ui_server.py`, `tests/test_ui_routes.py`, `tests/test_ui_static.py`, `tests/test_page_data.py`, `tests/test_threadpage.py`, `tests/test_sessions.py`, `tests/test_updates.py`, `tests/test_upgrade.py`, `tests/test_versions.py`, `tests/test_doctor.py`, `tests/test_canary_v6.py`, `scripts/ui_checks/`, `specs/v26/`.
+**Must not touch:** `tests/moments.py`, `erudition/bootstrap.py`, `erudition/access_cli.py`, `erudition/access_plan.py`, `erudition/contextsettings.py`, `erudition/dailynote.py`, `erudition/launcher/`, `README.md`, `specs/board.md`, `specs/backlog.md`.
 
 In `erudition/ui_static/` only the words of 4's third point change.
 

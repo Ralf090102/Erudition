@@ -10,6 +10,8 @@
 6. **Claude-runs.** All page checks, with the screenshots of Settings looked at, and `scripts/walks/run.py --saved`.
 7. **Claude-runs.** `NOT_PLAYED` in all areas: each line read once more, with its reason judged by a fresh reader.
 
+8. **Claude-runs.** What this ticket's moments cost a pull request, added to `evidence/moments-cost.md`, and the sum for 04 to 09 beside D12.
+
 ## Done when
 
-All seven are written down in `evidence/page-installs.md`.
+All eight are written down in `evidence/page-installs.md`.

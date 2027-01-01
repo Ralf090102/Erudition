@@ -18,12 +18,24 @@ The table "Ticket 06" in [writes.md](../../writes.md), played by the hooks' comm
 
    A kill in between tells it at the next turn that can, and for lint only while the finding still stands. Twice is allowed, never is not. Lint's baseline itself is written as today, with the findings that are still to be told marked in it; a state that an older version wrote has no marks and nothing to tell.
 2. **What a merge brought** is written down although the program was ended right after git was done. The record of the running merge (`.erudition/merge-running.json`) goes only once the arrivals are written. The next run that finds the record and the upstream's commit in the branch writes them down, once.
-3. **A conflicting merge** that was ended before its `git merge --abort`: the next sync ends it (D23), if the record names the very two commits that the open merge joins, and every file in conflict still holds what git wrote there. Else all stays as it is, and the line of today comes ("finish or abort it"). Nothing is committed while a merge is open, as today.
+3. **A conflicting merge** that was ended before its `git merge --abort`: the next sync ends it (D23), if all of this holds:
+   - the record names the very two commits that the open merge joins
+   - at least one file is unmerged, and each of them holds what git writes there for these two commits, apart from the words behind the markers
+   - every other file is in the index as git's merge has it, so that nobody staged anything since
+
+   What git writes there is asked of git itself (`git merge-tree --write-tree`, since 2.38). Else, and with an older git, all stays as it is, and the line of today comes ("finish it there"). As today nothing is committed while a file is unmerged or holds markers; a merge in which somebody solved everything is concluded by the next Stop.
 4. **Undoing a merge that was cut off** is itself interrupted at every moment, and the next run ends it.
-5. **A lock that a killed git left** (D22). Before a git of Erudition's that takes the index's lock starts (`add`, `commit`, `merge`, `reset`, `checkout-index`), Erudition writes down that it runs: its own process, by number and beginning, and the time. After git it takes that away. A run that finds such a note whose process is gone, an `index.lock` that is no older than the note, no younger than ten minutes, and no open file of any running git (where the system can tell), removes the lock and goes on. It says nothing, unless it can't be removed. In every other case it says as today which file to delete and when.
+5. **A lock that a killed git left** (D22). A git that Erudition started can outlive it, so what counts is git's own process.
+   - Before a git that takes the index's lock starts (`add`, `commit`, `merge`, `reset`, `checkout-index`), a note goes into `.erudition/git-running/`, one file for each git, with the time; as soon as git runs, its number is added. After git the file goes.
+   - The lock is removed only if a note names a git that is gone (no process has its number, or one that began more than two seconds after that number was noted), the lock isn't older than that note and is at least ten minutes old by its own time, and no git at all runs on this machine that began before the lock was made. The system is asked for that only when all else holds.
+   - Then the run goes on and says nothing. In every other case, and where a note has no number because Erudition was killed in that very moment, it says as today which file to delete and when.
+   - Gits that only read (`status`, `diff`) are started with `GIT_OPTIONAL_LOCKS=0`, so that they never take that lock.
 6. **A note that is held while git merges** (Windows): git's own refusal leaves the note, the merge isn't done, the next sync does it, and the message names the note.
-7. **Files that are held** (backlog, as in 05), each played first: what a sync knows about a step that hung lately isn't forgotten; a session isn't given the same hint twice; a folder of memories that can't be listed deletes no copy from the mirror; a Daily that is a link to a folder or to itself holds the sync with a line that names it, and an account is told that the sync is held, not that "a Daily line needs fixing".
-8. **The mirror** deletes only what it wrote and what is gone in the vault, at every moment, as today.
+7. **What the tools say of drafts whose note is held** (from 05, backlog, "The agents' tools and files that are held"), each played first:
+   - `list_pending`, `erudition pending` and Home say that drafts may be missing when a project's note couldn't be read. Of a Daily they say so today already. The personal account is told the note's name, and an account too if it may read that note; else it gets the number of notes, as today.
+   - `resolve_pending` says of an id that it can't look up now "can't be looked up now: a note is in use", with the name by the same rule, never "not found", and doesn't put it among the refusals.
+8. **Files that are held** (backlog, as in 05), each played first: what a sync knows about a step that hung lately isn't forgotten; a session isn't given the same hint twice; a folder of memories that can't be listed deletes no copy from the mirror; a Daily that is a link to a folder or to itself holds the sync with a line that names it, and an account is told that the sync is held, not that "a Daily line needs fixing".
+9. **The mirror** deletes only what it wrote and what is gone in the vault, at every moment, as today.
 
 ## Non-goals
 
@@ -31,12 +43,12 @@ What a merge makes of Dailies (07); a second sync beside obsidian-git's; how lon
 
 ## Edge cases
 
-Git older than 2.38; a repo with a `post-merge` hook; `merge.autostash`; the vault as a linked worktree and as a submodule; a commit signed by a key that asks; obsidian-git running at the same second; the clock set back between two runs; an account's hook whose rights were taken away in between; a remote on a disk that isn't there; the number of a dead process given to another.
+Git older than 2.38; a repo with a `post-merge` hook; `merge.autostash`; the vault as a linked worktree and as a submodule; a commit signed by a key that asks; obsidian-git running at the same second; the clock set back between two runs; an account's hook whose rights were taken away in between; a remote on a disk that isn't there; the number of a dead process given to another; two gits of Erudition's at once; a git that still waits for a key after Erudition was killed.
 
 ## Files
 
-**May touch:** `erudition/hooks.py`, `erudition/hook_start.py`, `erudition/hook_stop.py`, `erudition/hook_repo.py`, `erudition/hook_inputs.py`, `erudition/hook_account.py`, `erudition/lint.py`, `erudition/arrivals.py`, `erudition/syncing.py`, `erudition/git_utils.py`, `erudition/catchup.py`, `erudition/memory_sync.py`, `erudition/refusals.py`, `erudition/health.py`, `erudition/launch.py`, `tests/operations/hooks.py`, `tests/test_hooks.py`, `tests/test_hooks_scope.py`, `tests/test_hook_inputs.py`, `tests/test_lint.py`, `tests/test_lint_scope.py`, `tests/test_catchup.py`, `tests/test_syncing.py`, `tests/test_sync_cut_off.py`, `tests/test_git_sync.py`, `tests/test_git_utils.py`, `tests/test_memory_mirror.py`, `tests/test_refusals.py`, `tests/test_health.py`, `tests/test_written_back.py`, `tests/test_canary_v6.py`, `specs/v26/`.
-**Must not touch:** `erudition/guard.py`, `erudition/hook_guard.py`, `erudition/shellread.py`, `erudition/ui_static/`, `README.md`, `specs/board.md`, `specs/backlog.md`.
+**May touch:** `erudition/hooks.py`, `erudition/hook_start.py`, `erudition/hook_stop.py`, `erudition/hook_repo.py`, `erudition/hook_inputs.py`, `erudition/hook_account.py`, `erudition/lint.py`, `erudition/arrivals.py`, `erudition/syncing.py`, `erudition/git_utils.py`, `erudition/catchup.py`, `erudition/memory_sync.py`, `erudition/refusals.py`, `erudition/health.py`, `erudition/launch.py`, `erudition/pending.py`, `erudition/server.py`, `erudition/home.py`, `tests/operations/hooks.py`, `tests/operations/hooks.seen`, `tests/test_pending.py`, `tests/test_server.py`, `tests/test_home.py`, `tests/test_hooks.py`, `tests/test_hooks_scope.py`, `tests/test_hook_inputs.py`, `tests/test_lint.py`, `tests/test_lint_scope.py`, `tests/test_catchup.py`, `tests/test_syncing.py`, `tests/test_sync_cut_off.py`, `tests/test_git_sync.py`, `tests/test_git_utils.py`, `tests/test_memory_mirror.py`, `tests/test_refusals.py`, `tests/test_health.py`, `tests/test_written_back.py`, `tests/test_canary_v6.py`, `specs/v26/`.
+**Must not touch:** `tests/moments.py`, `erudition/guard.py`, `erudition/hook_guard.py`, `erudition/shellread.py`, `erudition/ui_static/`, `README.md`, `specs/board.md`, `specs/backlog.md`.
 
 ## Depends on
 

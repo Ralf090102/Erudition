@@ -56,7 +56,7 @@ Read in the code and not yet played: some twenty more faults, listed with everyt
 | 5 | 08 and 09 side by side | 0.33.0 |
 | 6 | 11 | none, or 0.33.1 with what it finds |
 
-06 and 07 both work on the sync, so they come one after the other. If another thread takes one of these numbers, the later ones move up. `README.md`, `specs/board.md` and `__version__` belong to the coordinator alone, who changes them once a wave is merged.
+06 and 07 both work on the sync, so they come one after the other. If another thread takes one of these numbers, the later ones move up. `README.md`, `specs/board.md`, `specs/backlog.md` and `__version__` belong to the coordinator alone, who changes them once a wave is merged.
 
 ### How 04 to 09 work
 
@@ -65,7 +65,7 @@ Each of them has a list of operations and a list of faults read in the code.
 1. The operations join the tool of 03, and every moment is played against today's code. The result goes into `evidence/<ticket>.md`: each fault with the moment, what happened and what should have.
 2. A fault from the list that doesn't show up is struck out there, with what was played. A fault that nobody had listed is judged by D4.
 3. What is above the bar is cured, and the play is the test that was red before.
-4. What is below it goes to the backlog, with its moment, and stays in the tool's list of known faults, so that it is noticed when it goes away.
+4. What is below it goes to the backlog, with its moment (the ticket writes the lines into its evidence, the coordinator puts them into `specs/backlog.md`), and stays in the tool's list of known faults, so that it is noticed when it goes away.
 
 ### What each release needs
 
@@ -75,14 +75,14 @@ As in v25, in this order:
 2. On the Mac: the tests of the changed modules, every moment of every operation, `pytest -m speed -n 0`, and three seeds of `stalls` for a new test that waits. Before 0.33.0 the whole suite and all of `scripts/install_proof.py`, since 09 changes how a version is installed.
 3. On Windows: every moment of every operation, by the release's pull request.
 4. All page checks with a look at the screenshots, and `scripts/walks/run.py --saved`. No view changes in v26, so no new walk.
-5. The hooks' cost beside the release before (`scripts/hook_speed.py`): no hook takes more than 5 % longer.
+5. **The budget:** the hooks' cost beside 0.30.0, always that one, so that four releases don't add up (`scripts/hook_speed.py --beside`, from 03): no hook takes more than 5 % or 10 ms longer, whichever is more.
 6. From 0.31.0 on, 10's script on the Mac against the built wheel: 1,000 kills.
 7. A fresh reviewer who gets the diff, the ticket and nothing of what was thought, with this Mac's limits in the brief.
 8. The pull request's checks, the merge, the Release run, the pin, and the look at `Daily Mac` 80 minutes later.
 
 ## Decisions
 
-The user settled D1 to D15 on 2027-01-01 in two rounds ("accept all", both times). D16 to D24 are mine, from what the trials and the code showed.
+The user settled D1 to D15 on 2027-01-01 in two rounds ("accept all", both times). D16 to D26 are mine, from what the trials, the code and the critic showed.
 
 | # | Decision | Why | Beat |
 |---|---|---|---|
@@ -97,19 +97,21 @@ The user settled D1 to D15 on 2027-01-01 in two rounds ("accept all", both times
 | D9 | Merged Dailies are repaired at the next sync, for every merge since the last look, also one that Obsidian's git made | a merge driver has to be set up on each machine and for each program, and a plain `git pull` goes past it | a merge driver; a repair right after Erudition's own merge only |
 | D10 | Both machines decided the same draft: any decision beats none, an edited text beats one approved as it was, approved beats discarded | what a person typed is the dearest, and a line too many is easier to see than one that is missing | the later decision wins |
 | D11 | An interruption is told only when it couldn't be repaired or the user has to do something | a repaired one needs nobody | a line for each |
-| D12 | Every moment on Linux for each pull request, for at most one minute more of its time. Every moment on Windows and on a Mac daily and before each release. 03 measures it first, and if it doesn't fit, the user is asked | a pull request takes minutes since v24 | every moment on all three each time |
+| D12 | Every moment on Linux for each pull request, for at most one minute more of its time. Every moment on Windows and on a Mac daily and before each release. 03 measures it first, and if it doesn't fit, the user is asked. Put to the user at the sign-off, so that the build needn't stop: then each pull request plays every moment of a kill and a third of the other three ways in turn | a pull request takes minutes since v24 | every moment on all three each time |
 | D13 | At least 1,000 random kills on each machine | with no fault in 1,000, a fault in more than 3 of 1,000 would have shown with 95 % | 100 |
 | D14 | The releases in parts, as in the table | a finished part doesn't wait for the slowest one (v25's D18) | one release |
 | D15 | Claude merges, releases and pins each part without asking again. Installing stays the user's | as in v23 to v25 | – |
-| D16 | A draft that the digest wrote, and that is neither waiting nor in the Log of its Daily any more, was discarded. If the Daily itself isn't there, nothing is concluded | one rule read from the note covers the kill, a line deleted by hand and a decision made on the other machine | writing the digest's file before the note: a kill in between would lose a draft that was never written |
+| D16 | A draft that the digest wrote, and that is neither waiting nor in the Log of its Daily any more, was discarded. If the Daily itself isn't there, or git is at work, nothing is concluded | one rule read from the note covers the kill, a line deleted by hand and a decision made on the other machine | writing the digest's file before the note: a kill in between would lose a draft that was never written |
 | D17 | A waiting line that isn't the one the digest wrote last was changed by a person, and stays as it is when the session goes on | today it is overwritten | a second draft beside it |
 | D18 | What a hook has to tell counts as told once its answer is written out. A kill in between tells it twice | twice is better than never | marking it before, as today |
 | D19 | `save_memory` called again with the same text says "Written" and adds the missing line in `MEMORY.md` | a retry is what an agent does after an error, and today's answer "already exists" ends it there | a repair by lint |
-| D20 | The moments are played in copies of one warm process (`fork`) on Linux and on the Mac, and in a process of their own on Windows | a start of Python is nearly all of the 0.7 s that a play took in the trial | a start for each play everywhere |
+| D20 | The moments are played in copies of one warm process (`fork`) on Linux and, if it holds there, on the Mac, and in a process of their own on Windows | a start of Python is nearly all of the 0.7 s that a play took in the trial | a start for each play everywhere |
 | D21 | Held files are played on every system by a stand-in that refuses, and on Windows in CI also with a file that is really held, once for each operation | the stand-in can't know Windows' rules | the stand-in alone |
-| D22 | An `index.lock` that a killed git of Erudition's left is removed after ten minutes, when nothing else can own it | today each later sync fails until somebody deletes it by hand | leaving it, with the advice |
-| D23 | An open merge that Erudition began is ended by the next sync only while every file in conflict holds what git wrote there | somebody may have begun to solve it by hand | always; never |
+| D22 | An `index.lock` that a killed git of Erudition's left is removed after ten minutes, when that git is gone by its own number and no older git runs at all | today each later sync fails until somebody deletes it by hand. A git outlives the Erudition that started it, so Erudition's own end says nothing | leaving it, with the advice; going by Erudition's own process |
+| D23 | An open merge that Erudition began is ended by the next sync only while everything in it is as git left it, in the files and in the index | somebody may have begun to solve it by hand | always; never |
 | D24 | A missing verdict (one of the numbers in `erudition digest --stats`) after a kill is below the bar | nothing in a note depends on it, and curing it could count a decision twice | a third file to keep in step |
+| D25 | What a line of a merged Daily should be is worked out along the Daily's commits, and each repair is a commit of its own | judged by each merge's two sides alone, one of 45 made-up histories ended wrong; so, 30 of 1,500,000, and the six of them that were read are meant so ([trial](evidence/trial.md)) | the table of the first plan |
+| D26 | A full disk is played by the system's own limit for a file's size, on Linux and on the Mac | git and SQLite fail by themselves then, at any moment | a stand-in for Python's writes, which git and SQLite don't see; a small disk made for each play |
 
 ## Coverage
 
@@ -132,7 +134,7 @@ v26 draws nothing new: what one sees are lines in a brief, in a tool's answer, i
 |---|---|---|---|---|---|
 | What one sees and does | a warning that isn't lost | the table "What holds after a merge" | a second run that finishes the first | a pairing that is whole or not there | n/a: a script for us |
 | Non-goals | its own section | its own section | its own section | its own section | its own section |
-| Data and state | what is still to be told; the running git | the commit it looked up to | none new | none new | the script's own list |
+| Data and state | what is still to be told; each running git | where it began and the commit it looked up to | none new | none new | the script's own list |
 | Empty | no remote, no git | no merge, no Daily in it | an empty home | no page yet | n/a |
 | Loading | n/a | n/a | n/a | as today | n/a |
 | Error | each step says what it left | git can't tell: nothing is changed | each step says what it left | as today | "What it prints" |
@@ -146,6 +148,17 @@ v26 draws nothing new: what one sees are lines in a brief, in a tool's answer, i
 ## Non-goals
 
 Power loss and a damaged disk; two people typing in the same note at once (the README's "Write safety" stays); what Obsidian, obsidian-git or T3 Code do when they are interrupted; undoing what a user did on purpose; a history of interruptions; a merge driver; a repair of merges from before 0.32.0; everything that D6 names.
+
+## The critic's round
+
+A fresh reader without my reasoning went through the plan on 2027-01-01 and had 30 findings. Those about the code were looked up there; none is open.
+
+- **Changed the design:** 07's rule for a merged Daily (the second machine undid what was approved after the first one's repair; rows were missing; edited lines of the Log doubled): now D25, played as a model. 05: a renewal killed halfway froze its draft, a decision made while the summariser was asked was undone, a session past midnight was drafted twice. 06: the lock of a git that still runs could have been deleted (D22), and an open merge was judged by its text alone (D23). 02: an answer without a thread's name would have passed as the session's own.
+- **Made the checks see more:** counts and texts in 07's histories, the time of the last change in 10's, programs with a session of their own in 10, what R12 reads, known faults judged by full runs only, a full disk for git and SQLite too (D26).
+- **Costs:** every budget is measured against 0.30.0, with a mode of `scripts/hook_speed.py` that 03 adds; each ticket adds what its moments cost a pull request.
+- **Moved:** what the tools say of held drafts from 05 to 06, since its code is 04's in the same wave; what 08 and 09 need of the tool into 03; lines for the backlog to the coordinator.
+- **Not taken:** to play the full disk once for each operation instead of at every moment. With D26 it costs no more than the other ways, and moments that can't differ are left out. To cut D22: a lock that somebody has to delete by hand is above the bar (D4), so it stays, by git's own number.
+- **The critic tried and couldn't break:** D13's number, the way back to 0.30.1, D18, the order of the waves.
 
 ## Amendments
 

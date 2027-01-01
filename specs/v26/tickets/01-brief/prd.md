@@ -4,7 +4,7 @@ A work account's session starts with the newest gotchas and decisions of its pro
 
 ## Why
 
-`_gotchas` and `_last_decisions` in `erudition/brief.py` read only bullets that stand in the project's note. Once a section outgrows the note, its lines go to a note beside it and the section says `Spilled to [[Shop-Gotchas]] (size rule, 2026-12-08).` From then on the brief has nothing. One project's 28 gotchas have been missing since 2026-12-16. Where bullets do stand in the note, the brief shows the first ones, which are the oldest.
+`_gotchas` and `_last_decisions` in `erudition/brief.py` read only bullets that stand in the project's note. Once a section outgrows the note, its lines go to a note beside it and the section says `Spilled to [[Shop-Gotchas]] (size rule, 2026-12-08).` From then on the brief has nothing. One project's 28 gotchas have been missing since 2026-12-16. Where gotchas do stand in the note, the brief shows the first ones, which are the oldest. Of decisions it shows the last three that stand there.
 
 ## Behaviour
 
@@ -17,7 +17,7 @@ A work account's session starts with the newest gotchas and decisions of its pro
 7. **The last line** is there when any is left out or clipped, as today: `- (47 more, and full text in [[Shop-Gotchas]])`. It links the section of the project's note when that has bullets of its own (`[[Shop#Gotchas]]`), and every note that items were taken from, separated by commas.
 8. **Decisions shown:** the newest three, newest first, each clipped to 120 characters. No last line, as today.
 9. **The whole brief** stays within 4,000 bytes and is cut from the bottom, as today.
-10. **A note that can't be read** (held, not UTF-8) counts as not there, and its name goes into the last line all the same, since it may be read a moment later.
+10. **A note that can't be read** (held, not UTF-8) counts as not there, and its name goes into the last line all the same, since it may be read a moment later. If there are no other gotchas, the section stands with that line alone: `- (more in [[Shop-Gotchas]])`. Decisions, which have no last line, are then left out.
 
 ## What it looks like
 
