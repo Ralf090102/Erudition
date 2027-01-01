@@ -19,6 +19,13 @@ What is open and worth keeping, by theme, each thing once. Sorted anew on 2026-1
 - **T3 Code:** "Compact now" can meet a question that opens at that moment, and T3 Code's `thread send` can't refuse then. Take it up when it can.
 - **The launch:** what a stranger's first run lacks. v22/04 measured it and says what each thing takes ([v22/evidence/stranger.md](v22/evidence/stranger.md), "What a launch needs"); a launch plan cures it (`erudition init`). Two small ones could go before it: neither `doctor` nor `bootstrap` says what makes a folder a vault; and the `session-start` hook gives nothing outside the vault, without a word.
 - **Before strangers install Erudition:** a vault whose config names another `manifest_path` has no accounts, no pin and no mapped projects for `access`, `bootstrap`, `upgrade` and the guard. Support it or take the key out.
+- **A place in the official MCP registry, so that strangers find Erudition** (looked at on 2027-01-01: it is in none of the registry, Glama, PulseMCP and the three `awesome-mcp-servers` lists). One small ticket, best with the launch. Licence, PyPI and the description's length (88 of 100 characters) fit already; the registry's pages name no minimum of stars or users. What is missing:
+  - **`uvx erudition-mcp` fails** ("An executable named `erudition-mcp` is not provided"), and that is how a client starts a server from PyPI. Cure: `erudition-mcp` as a second command beside `erudition`. It changes what an install puts in place, so it needs the whole suite on the Mac and all of `scripts/install_proof.py`.
+  - `<!-- mcp-name: io.github.Ralf090102/erudition -->` in the README, which the registry looks for on PyPI, so a release has to carry it first.
+  - A `server.json` with `ERUDITION_VAULT_PATH` as required: without a vault 0.30.0 ends before it answers, with an empty folder it lists its 15 tools.
+  - A job in the Release workflow after `publish` that signs in by OIDC, and a check that `server.json` has the version of `__version__`. An entry can't be changed once it is out, only hidden.
+
+  Later, if at all: Glama (`glama.json`, a Dockerfile with an empty vault, and the owner's own sign-in), which the largest list, `punkpeye/awesome-mcp-servers`, asks for before a PR. That list merged 21 PRs in December 2026 of 4,334 opened. Of the other two, one is archived and one takes only a form on its site.
 - **The first real offboarding:** `erudition scope remove`, a command that takes an account or a zone away. Today it is done by hand.
 - **A second provider in use:** its sessions as a source for the page and the digest.
 - **A real near-miss:** the guard stops `rm -r`, a dropped database table or a cloud deletion.
@@ -70,6 +77,8 @@ The user set its rare forms aside on 2026-12-25, but for three that are being cl
 
 Each has its path in `scripts/walks/paths/open/`, and why it waits stands in v22's `09-walks/cures.md`.
 
+- **A Markdown link in a note's line is shown as it is written** (`[PR #7](https://…)`), in an objective, a decision, State and the big "Next" of a project's page; `plain` in `erudition/ui_static/format.js` takes only wiki links, bold and code marks away. As in 0.26.2, but 0.30.0 writes it as the page's largest text (seen on the real vault, [smoke](v25/evidence/smoke.md)). Cure: `plain` keeps a link's words, as it does for a wiki link. No path, the walker's vault has no such line: give it one.
+- **On the PC, Inputs asked again take 193 to 204 ms** for 82 sessions, where `scripts/page_speed.py` asks for under 200; on the Mac 49 to 53 ms for 200 sessions. Nothing there changed since 0.26.2 ([smoke](v25/evidence/smoke.md)). Find out what takes the time on Windows, or give the script that machine's pace (`--slower`).
 - **`R1-5`**: Sign out takes with it what is typed and not saved, and nobody asks: a line in “Add to inbox”, never sent or sent and refused, and the words in a draft's open form. Each time, also at the first press. The walk itself sees it only where no server is left (two random walks), and says nothing of it else. Cure: Sign out stops for such a text and says so in its own words, as it does for a draft that wasn't saved (`startOver` in `server.js` empties the field and turns off the browser's question; `allArrived` in `capture.js` doesn't look at the field).
 - **`R2-14`**: the owner deletes a memory of an account that just lost its access, and reads "There is no such memory".
 - **`R2-16`**: what a server refuses while the page is about to load itself anew is seen by nobody (a draft, day or night).
