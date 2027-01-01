@@ -12,7 +12,10 @@ What is open and worth keeping, by theme, each thing once. Sorted anew on 2026-1
 
 ## The next version
 
-- **After v25:** whatever writes is tested with an interruption halfway (agreed by the owner, and on 2026-12-31 put after v25: its D20).
+- **v26, planned on 2027-01-01** (`specs/v26/plan.md`): whatever writes is played with an interruption at every moment. It also takes the entries below about merged Dailies, `bootstrap` as in 0.24.1, and files that another program holds; each leaves this file when its ticket is done. Put off from it, by the owner's word of the same day:
+  - **A front layer and a deep layer,** so that a session gets the passage it needs and never a whole note, spec or code file: large enough for a version of its own, and another theme.
+  - **`bootstrap` links the agent folders of skills,** and `doctor` checks them: another theme. Until then the `council-member` links are made by hand.
+  - **Declared inputs in area notes,** and for a note that covers an organisation (also under "Waits for a day").
 
 ## Waits for something else
 

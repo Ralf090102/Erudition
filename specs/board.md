@@ -393,3 +393,19 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 | 11 | [look-ups](v25/tickets/11-look-ups/prd.md) | done (2026-12-31): Claude Code's own memory stays on one machine, nothing since 2026-12-07 replaces a part of Erudition, next look on 2027-03-31 ([evidence](v25/evidence/platform-memory.md)); the merge test has 300 notes instead of 1,200, 44 s at most where it took up to 201, and 20 of 20 runs fail on each system without what it guards ([evidence](v25/evidence/merge-test.md)). orchestrated · Sonnet 5.6 · 0 critic rounds (the trial on CI took their place and moved the number from 75 to 300) · pass · 0 conflicts | – | 10 |
 | 12 | [shorter-claude-md](v25/tickets/12-shorter-claude-md/prd.md) | done (2027-01-01): a session starts with 1,069 words of rules, where it had 6,609, and gets a folder's own when it opens a file there. Each of the 109 old paragraphs is in a ledger with the place where it stands now, a fresh reader answered ten questions from the new files alone, and a test holds the length ([evidence](v25/evidence/claude-md.md)) | 06 to 09 | 10 |
 | 13 | [smoke-run](v25/tickets/13-smoke-run/prd.md) | done (2027-01-01): both machines went from 0.26.2 to 0.30.0, so their install had no window yet; ten views on the real vault are as their tickets say, the hooks cost what they did, and the tabs stay quiet. No fault of v25; two older things went to the backlog ([evidence](v25/evidence/smoke.md)) | 01 to 12 | 11 |
+
+## v26: whatever interrupts it, nothing is lost (Erudition 0.30.1 to 0.33.0; planned 2027-01-01, not signed off; orchestrated)
+
+| # | Ticket | Status | Depends on | Wave |
+|---|---|---|---|---|
+| 01 | [brief](v26/tickets/01-brief/prd.md) | ready | – | 1 |
+| 02 | [saved-answers](v26/tickets/02-saved-answers/prd.md) | ready | – | 1 |
+| 03 | [moments](v26/tickets/03-moments/prd.md) | ready | – | 1 |
+| 04 | [notes](v26/tickets/04-notes/prd.md) | ready | 03 | 2 |
+| 05 | [drafts](v26/tickets/05-drafts/prd.md) | ready | 03 | 2 |
+| 06 | [hooks-sync](v26/tickets/06-hooks-sync/prd.md) | ready | 04, 05 | 3 |
+| 07 | [merged-dailies](v26/tickets/07-merged-dailies/prd.md) | ready | 06 | 4 |
+| 08 | [setup](v26/tickets/08-setup/prd.md) | ready | 07 | 5 |
+| 09 | [page-installs](v26/tickets/09-page-installs/prd.md) | ready | 07 | 5 |
+| 10 | [outside-proof](v26/tickets/10-outside-proof/prd.md) | ready | 02 | 2 |
+| 11 | [smoke-run](v26/tickets/11-smoke-run/prd.md) | ready | 01 to 10 | 6 |
