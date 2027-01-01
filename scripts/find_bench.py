@@ -202,15 +202,9 @@ def search_notes(vault: Path, query: str) -> Answer:
 
 
 def _note(block: str) -> Result:
-    """Lines that don't follow each other in the note get a mark between them, so that no words are read across a gap."""
+    """Without the lines' numbers, which would stand between words that go over two lines."""
     path, *lines = block.split("\n")
-    shown, last = [], 0
-    for line in lines:
-        if numbered := re.match(r"  L(\d+): ", line):
-            at = int(numbered[1])
-            shown += ["…"] * (at != last + 1) + [line[numbered.end():]]
-            last = at
-    return Result(path, "\n".join(shown))
+    return Result(path, "\n".join(re.sub(r"^  L\d+: ", "", line) for line in lines))
 
 
 @functools.cache
@@ -260,7 +254,7 @@ class Score(NamedTuple):
     def holds(self, key: str, what: str) -> bool:
         return sum(getattr(one, what) for one in self.each[key]) >= ENOUGH
 
-    def count(self, what: str) -> str:
+    def tally(self, what: str) -> str:
         return f"{sum(self.holds(key, what) for key in self.each)} of {len(self.each)}"
 
 
@@ -302,8 +296,8 @@ def score_table(name: str, scores: dict[str, Score], first: float) -> str:
         return lambda score: f"{pick([one.seconds for one in score.single]) * 1000:.1f} ms"
 
     rows = [
-        line("found", lambda score: score.count("found")),
-        line("right note", lambda score: score.count("right_note")),
+        line("found", lambda score: score.tally("found")),
+        line("right note", lambda score: score.tally("right_note")),
         line("single queries that found", lambda score: f"{sum(one.found for one in score.single)} of {len(score.single)}"),
         line("queries it couldn't read", lambda score: str(sum(one.unread for one in score.single))),
         line("queries it searched otherwise than typed", lambda score: str(sum(one.otherwise for one in score.single))),
@@ -371,7 +365,7 @@ def prove_command(_: argparse.Namespace) -> int:
         }
         scores = {name: play(search, vault, asked, typed) for name, search in searches.items()}
     print(table(["a search that gives", "found", "right note"],
-                [[name, score.count("found"), score.count("right_note")] for name, score in scores.items()]))
+                [[name, score.tally("found"), score.tally("right_note")] for name, score in scores.items()]))
     return 0
 
 

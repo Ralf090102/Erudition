@@ -195,6 +195,13 @@ def test_a_query_that_fts5_cant_read_is_told_though_todays_search_takes_it_for_a
     assert row(printed, "queries it searched otherwise than typed") == ["1"]
 
 
+def test_words_over_two_lines_are_found_when_todays_search_shows_both(bench, folder):
+    for number, query in ((1, "bakery flour"), (2, "Tuesday Monday")):
+        queries = json.loads((folder / f"queries-{number}.json").read_text(encoding="utf-8"))
+        (folder / f"queries-{number}.json").write_text(json.dumps({**queries, "q1": query}), encoding="utf-8")
+    assert row(bench("play", "find_bench.search_notes"), "found") == ["2 of 2"]
+
+
 def test_the_scorer_is_proved_by_four_made_searches(bench):
     printed = bench("prove")
     assert [row(printed, name) for name in ("the right passage", "nothing", "the right passage in sixth place", "the right note with other lines")] == [
@@ -218,6 +225,16 @@ def test_check_counts_the_shares_and_names_what_is_wrong(bench, folder):
     assert "q1: goes over more than one paragraph or list item" in printed
     assert "q2: goes over more than one paragraph or list item" in printed
     assert "q3: isn't in its file" in printed
+
+
+def test_check_compares_the_words_of_the_second_reader(bench, folder):
+    """He may copy more or less of the sentence, and break the lines otherwise."""
+    words = {"q1": "The bakery opens on a Tuesday", "q2": "It stands in the back room.", "q3": "A loaf\ncosts four coins.",
+             "q4": "- Two people knead at night.", "q5": ""}
+    (folder / "second-reader.json").write_text(json.dumps(words), encoding="utf-8")
+    printed = bench("check", code=1)
+    assert row(printed, "same words found by the second reader") == ["3", "all"]
+    assert "q2: the second reader" in printed and "q5: the second reader" in printed
 
 
 def test_the_lot_gives_twenty_and_forty_once(bench, folder):
