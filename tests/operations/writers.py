@@ -9,9 +9,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
-from moments import PACKAGE, SYSTEMS, WRITING_GITS
-
-LISTS = Path(__file__).resolve().parent
+from moments import OPERATIONS as LISTS
+from moments import PACKAGE, SYSTEMS, WRITING_GITS, areas, named_in
 
 METHODS = {"write_text", "write_bytes", "unlink", "mkdir", "rmdir", "rename", "touch", "symlink_to", "hardlink_to", "truncate"}
 """Of a path or an open file, whatever the thing before the dot is."""
@@ -51,8 +50,8 @@ def writes(call: ast.Call) -> bool:
     if isinstance(call.func, ast.Attribute):
         if name == "replace":  # a text's takes two, and that of a dataclass or a time names what it replaces
             return len(call.args) == 1 and not call.keywords and not isinstance(call.args[0], ast.Starred)
-        if name == "open" and before not in ("os", "io"):
-            return _is_mode_to_write(call, 0)
+        if name == "open" and before not in ("os", "io"):  # what reads the sessions of a program has an `open` too, which takes a path
+            return _is_mode_to_write(call, 0) and not (call.args and not isinstance(call.args[0], ast.Constant))
         if name in METHODS:
             return True
     if name == "open":
@@ -124,6 +123,21 @@ def write_seen(operation: str, area: str, system: str, functions: set[str], fold
             kept.append(Seen(function, operation, now))
     lines = [f"{one.function}\t{one.operation}" + ("" if one.systems == SYSTEMS else f"\t{', '.join(one.systems)}") for one in kept]
     (folder / f"{area}.seen").write_bytes("".join(f"{line}\n" for line in sorted(lines)).encode())
+
+
+def wrong_with_the_areas(folder: Path = LISTS) -> list[str]:
+    """R12: an area without its list, a list without its area, and a folder in which none is found, where nothing would be held."""
+    there, where = areas(folder), "R12 tests/operations/"
+    if not there:
+        return [f"{where}: no area is found, so nothing is played. An area is a module with a list OPERATIONS"]
+    lists = {path.stem for path in folder.glob("*.seen")}
+    found = [f"{where}{area}.py: it has no list {area}.seen. Make it with `pytest tests/test_moments.py --write-seen`, or empty while it has no operation"
+             for area in there if area not in lists]
+    found += [f"{where}{name}.seen: there is no area {name}.py, which has a list OPERATIONS" for name in sorted(lists - set(there))]
+    for area in there:
+        if missing := sorted({"KNOWN", "NOT_PLAYED"} - named_in(folder / f"{area}.py")):
+            found.append(f"{where}{area}.py: it says nothing of {', '.join(missing)}. Each area has both, and they may be empty")
+    return found
 
 
 def not_forgotten(package: dict[str, int], seen: dict[str, list[Seen]], not_played: dict[str, dict[str, str]]) -> list[str]:

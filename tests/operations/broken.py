@@ -1,5 +1,6 @@
 """Operations that are wrong on purpose, one for each rule, and one that is right: what `moments.py` has to find, and how.
-Two more are Erudition's own, and hold the ways in by the page and by the second account."""
+Two more are Erudition's own, and hold the ways in by the page and by the second account.
+It has no list `OPERATIONS`, so it is no area."""
 
 from __future__ import annotations
 
@@ -178,7 +179,7 @@ def writes_outside(stage: Stage) -> str:
 
 
 DONE, NOT = (r"^Written",), ()
-OPERATIONS = [
+BROKEN = [
     Operation("is right", NOTEBOOK, is_right, DONE, touches=(NEW,)),
     Operation("writes in place", NOTEBOOK, writes_in_place, DONE, touches=(GARDEN,)),
     Operation("changes a second note", NOTEBOOK, changes_a_second_note, DONE, touches=(NEW,)),

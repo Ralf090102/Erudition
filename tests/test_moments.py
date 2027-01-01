@@ -16,8 +16,8 @@ from pathlib import Path
 import pytest
 
 import moments
-from moments import AREAS, SYSTEM, Fault, Known, Moment, Operation, Player
-from operations import broken, writers
+from moments import SYSTEM, Fault, Known, Moment, Operation, Player
+from operations import writers
 
 BROKEN = "operations.broken"
 WAYS = ("killed", "moved", "held", "full")
@@ -301,8 +301,3 @@ def written(log: str | None, what: dict[str, object]) -> None:
     if log:
         with open(log, "a", encoding="utf-8") as file:
             file.write(json.dumps(what) + "\n")
-
-
-def test_the_areas_are_those_of_the_lists():
-    folder = Path(broken.__file__).parent
-    assert {path.stem for path in folder.glob("*.seen")} == set(AREAS)

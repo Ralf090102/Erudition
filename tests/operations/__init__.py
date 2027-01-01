@@ -1,4 +1,4 @@
-"""The operations that `tests/moments.py` plays, a file for each area:
+"""The operations that `tests/moments.py` plays, a file for each area, such as
 
     notes   notes, Log lines, memories, captures, objectives, pins, rendered views
     drafts  drafts, decisions, the digest
@@ -7,7 +7,7 @@
     setup   `bootstrap`, access, the switches for skills and servers
     page    the page's own files, pairing, installs
 
-Each has
+A module here is an area by its list OPERATIONS, and is played, listed and held to R12 from then on. Each has
 
     OPERATIONS  a list of `moments.Operation`
     KNOWN       faults that aren't cured yet, as `moments.Known`

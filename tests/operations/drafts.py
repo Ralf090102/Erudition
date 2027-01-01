@@ -21,4 +21,8 @@ KNOWN: list[Known] = [
     for way, events in (("killed", _BEFORE_THE_STATE), ("moved", _BEFORE_THE_STATE), ("held", _BEFORE_THE_STATE[3:]), ("full", _BEFORE_THE_STATE[1:3]))
     for event in events
 ]
-NOT_PLAYED: dict[str, str] = {}
+NOT_PLAYED: dict[str, str] = dict.fromkeys((
+    "digest.py _run_lock",
+    "gitsource.py store_counted",
+    "summarise.py work_dir",
+), "ticket 05 plays it")

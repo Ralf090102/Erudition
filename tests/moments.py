@@ -56,7 +56,7 @@ from typing import Any, NamedTuple
 
 TESTS = Path(__file__).resolve().parent
 PACKAGE = TESTS.parent / "erudition"
-AREAS = ("notes", "drafts", "hooks", "merges", "setup", "page")
+OPERATIONS = TESTS / "operations"
 SYSTEMS = ("Linux", "macOS", "Windows")
 SYSTEM = {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux")
 HOST = "testbox"
@@ -1482,9 +1482,24 @@ def of(module: str) -> Any:
 
 
 def named(name: str, module: str) -> Operation:
-    return next(operation for operation in of(module).OPERATIONS if operation.name == name)
+    """Of an area, or of whoever else has a list of operations, as `broken.py`."""
+    return next(one for made in vars(of(module)).values() if isinstance(made, list) for one in made if isinstance(one, Operation) and one.name == name)
+
+
+def named_in(path: Path) -> set[str]:
+    """What a module names at its top."""
+    import ast
+
+    targets = [target for node in ast.parse(path.read_text(encoding="utf-8")).body
+               for target in (node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else [])]
+    return {target.id for target in targets if isinstance(target, ast.Name)}
+
+
+def areas(folder: Path = OPERATIONS) -> list[str]:
+    """Every module there that has a list `OPERATIONS`, which is what makes it an area."""
+    return [path.stem for path in sorted(folder.glob("*.py")) if "OPERATIONS" in named_in(path)]
 
 
 def all_operations(system: str = SYSTEM) -> list[tuple[str, Operation]]:
     """Each with the module of its area."""
-    return [(f"operations.{area}", operation) for area in AREAS for operation in of(f"operations.{area}").OPERATIONS if system in operation.systems]
+    return [(f"operations.{area}", operation) for area in areas() for operation in of(f"operations.{area}").OPERATIONS if system in operation.systems]
