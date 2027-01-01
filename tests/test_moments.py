@@ -1,0 +1,298 @@
+"""Erudition's operations, interrupted at every moment (`moments.py`), and what that tool has to find.
+
+The tool is held to operations that are wrong on purpose (`operations/broken.py`) in every run of the tests. Erudition's own are
+played with `--moments all`, a part of them with `third-<n>` or `ends`, and one moment with `--moment`; CI does so in jobs of
+their own. Nothing of this machine is played with: a made-up vault, home and remote, and Erudition's own code and git for real."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from collections.abc import Iterator
+from fnmatch import fnmatchcase
+from pathlib import Path
+
+import pytest
+
+import moments
+from moments import AREAS, SYSTEM, Fault, Known, Moment, Operation, Player
+from operations import broken, writers
+
+BROKEN = "operations.broken"
+WAYS = ("killed", "moved", "held", "full")
+NOBODY = "nobody"
+"""The way of a fault that is there though nothing interrupts."""
+REAL_HOME = Path.home()
+pytestmark = pytest.mark.xdist_group("moments of the broken")
+
+
+@pytest.fixture(scope="session")
+def player(tmp_path_factory) -> Iterator[Player]:
+    one = Player(tmp_path_factory.mktemp("moments") / "with a blank")
+    yield one
+    one.end()
+
+
+def _of_this_machine() -> dict[str, tuple[int, int]]:
+    """Each file that Erudition, its installs or git could have written in the real home, with its size and time. What a
+    session of Claude Code writes there all the time, and the page's own files, isn't among them."""
+    places = [REAL_HOME / name for name in (".gitconfig", ".config/git", ".config/erudition/erudition.toml", ".local/bin", ".local/share/uv/tools",
+                                            ".claude/settings.json", ".claude/CLAUDE.md", ".claude/skills", ".claude-work/.claude/settings.json", ".claude-work/.claude/CLAUDE.md")]
+    found = {}
+    for place in places:
+        for path in (place, *(place.iterdir() if place.is_dir() else ())):
+            if path.exists():
+                now = path.stat()
+                found[str(path)] = (now.st_size, now.st_mtime_ns)
+    return found
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _this_machine_stays_as_it_is() -> Iterator[None]:
+    before = _of_this_machine()
+    yield
+    assert _of_this_machine() == before, "a play wrote into the home of this machine"
+
+
+# --- the tool, held to operations whose faults are known -----------------------------------------------------------------
+
+
+def found_in(player: Player, name: str) -> dict[str, set[str]]:
+    """By the id of each moment that wasn't as it should be, the rules that it broke."""
+    operation = moments.named(name, BROKEN)
+    assert player.undisturbed(operation, BROKEN).faults == []
+    found = {one.id: player.play(operation, BROKEN, one) for one in player.moments(operation, BROKEN)[0]}
+    return {moment: {fault.rule for fault in faults} for moment, faults in found.items() if faults}
+
+
+WRONG = {
+    "writes in place": ("R1", {"killed/1+half", "full/1"}),
+    "changes a second note": ("R2", {"killed/3", "killed/5", "killed/6", "killed/8", "moved/3", "moved/4", "moved/5", "moved/6", "moved/7", "moved/8", "held/5", "held/8", "full/4", "full/7"}),
+    "says so too early": ("R3", {"moved/1", "moved/2", "held/2", "full/1"}),
+    "counts twice": ("R4", {"killed/3", "killed/5", "killed/4+half", "moved/3", "moved/4", "full/4"}),
+    "leaves a temp file": ("R5", {"killed/2", "moved/2", "held/2", "full/1"}),
+    "makes the vault": ("R6", {"moved/1"}),
+    "tells the account": ("R7", {"killed/3", "moved/3", "moved/4", "held/4"}),
+}
+
+
+@pytest.mark.parametrize("name", WRONG)
+def test_a_wrong_operation_is_found_by_its_rule_and_no_other(player, name):
+    rule, where = WRONG[name]
+    found = found_in(player, name)
+    assert set().union(*found.values()) == {rule}
+    if SYSTEM != "Windows":  # platform: there some folders can't be moved, and one file more is really held
+        assert set(found) == where
+
+
+def test_a_right_operation_is_found_right(player):
+    assert found_in(player, "is right") == {}
+
+
+def test_half_a_file_is_found_though_nothing_dies_between_two_events(player):
+    """At its only event nothing is written yet, and after it all is."""
+    found = found_in(player, "writes in place")
+    assert "killed/1" not in found
+    assert "killed/2" not in found
+    assert found["killed/1+half"] == {"R1"}
+
+
+@pytest.mark.skipif(SYSTEM == "Windows", reason="Windows has no largest size for a process's files")
+@pytest.mark.parametrize(("name", "way", "said"), [("starts a git", "full/2", "File too large"), ("opens a database", "full/1", "disk I/O error")])
+def test_git_and_a_database_fail_by_themselves_on_a_full_disk(player, name, way, said):
+    operation = moments.named(name, BROKEN)
+    moment = next(one for one in player.moments(operation, BROKEN)[0] if one.id == way)
+    assert player.play(operation, BROKEN, moment) == []
+    assert said in player.answered
+
+
+def test_an_operation_without_a_file_event_is_ended_before_its_answer(player):
+    operation = moments.named("writes nothing", BROKEN)
+    assert [one.id for one in player.moments(operation, BROKEN)[0]] == ["killed/1"]
+    assert found_in(player, "writes nothing") == {}
+
+
+def test_events_that_come_in_another_order_are_found_by_their_name(player):
+    assert found_in(player, "by threads") == {}
+
+
+def test_what_hangs_is_ended_and_told(player, monkeypatch):
+    monkeypatch.setattr(moments, "HANGS", 1.0)
+    with pytest.raises(AssertionError, match="gave no answer"):
+        player.undisturbed(moments.named("hangs", BROKEN), BROKEN)
+
+
+@pytest.mark.skipif(not moments.FORKS, reason="platform: a process of its own doesn't show on Windows what it left behind")
+def test_what_goes_on_for_ever_is_ended_and_told(player, monkeypatch):
+    monkeypatch.setattr(moments, "HANGS", 1.0)
+    found = player.undisturbed(moments.named("outlives", BROKEN), BROKEN).faults
+    assert [fault.rule for fault in found] == ["hangs"]
+    assert "went on for 1 seconds" in found[0].told
+
+
+def test_a_play_writes_nowhere_but_in_its_own_folder(player):
+    found = player.undisturbed(moments.named("writes outside", BROKEN), BROKEN).faults
+    assert "outside" in {fault.rule for fault in found}
+    assert not (player.base / "outside.txt").exists()
+
+
+def test_what_cant_differ_is_played_once_and_counted(player):
+    """Its second event is a rename onto nothing: no file to hold, and no byte after it."""
+    played, left_out = player.moments(moments.named("is right", BROKEN), BROKEN)
+    of_way = {way: [one.number for one in played if one.way == way] for way in WAYS}
+    assert of_way["killed"] == [1, 2, 3, 4]
+    assert of_way["moved"] == [1, 2, 3]
+    assert set(of_way["held"]) == {2}
+    assert of_way["full"] == [1]
+    assert left_out == {"killed": 0, "held": 2, "full": 2}
+
+
+# --- which of Erudition's own are played ------------------------------------------------------------------------------------
+
+
+def chosen(found: list[Moment], which: str) -> list[Moment]:
+    """The part of one way's moments that `which` names."""
+    if which == "all" or not found:
+        return found
+    if which == "ends":
+        return [one for at, one in enumerate(found) if at in (0, len(found) // 2, len(found) - 1)]
+    if third := re.fullmatch(r"third-([012])", which):
+        return [one for at, one in enumerate(found) if one.way == "killed" or at % 3 == int(third[1])]
+    raise pytest.UsageError(f"--moments is all, third-0, third-1, third-2 or ends, not {which!r}")
+
+
+def test_three_pull_requests_play_every_moment():
+    killed = [Moment("killed", at, "") for at in range(7)]
+    held = [Moment("held", at, "") for at in range(7)]
+    assert all(chosen(killed, f"third-{n}") == killed for n in range(3))
+    parts = [chosen(held, f"third-{n}") for n in range(3)]
+    assert sorted(one for part in parts for one in part) == held
+    assert [one.number for one in chosen(held, "ends")] == [0, 3, 6]
+
+
+def is_known(entry: Known, operation: str, moment: Moment, fault: Fault) -> bool:
+    return (entry.operation, entry.way, entry.rule) == (operation, moment.way, fault.rule) and SYSTEM in entry.systems \
+        and fnmatchcase(moment.event, entry.event) and fnmatchcase(fault.file, entry.file)
+
+
+def no_longer(known: list[Known], operation: str, way: str, there: list[Moment], found: dict[Moment, list[Fault]]) -> list[Known]:
+    """The entries that no moment showed, as far as all at which they could show were played."""
+    gone = []
+    for entry in known:
+        if (entry.operation, entry.way) != (operation, way) or SYSTEM not in entry.systems:
+            continue
+        its = [one for one in there if fnmatchcase(one.event, entry.event)]
+        if not its or entry.always and set(its) <= set(found) and not any(is_known(entry, operation, one, fault) for one in its for fault in found[one]):
+            gone.append(entry)
+    return gone
+
+
+def test_a_known_fault_that_is_gone_is_told_once_all_its_moments_were_played():
+    there = [Moment("killed", 1, "open a#1"), Moment("killed", 2, "open b#1")]
+    fault = Fault("R4", "a", "")
+    known = Known("x", "killed", "R4", "open *", "ticket 05")
+    assert no_longer([known], "x", "killed", there, {there[0]: [], there[1]: [fault]}) == []
+    assert no_longer([known], "x", "killed", there, {there[0]: [], there[1]: []}) == [known]
+    assert no_longer([known], "x", "killed", there, {there[0]: []}) == []
+    moved_on = Known("x", "killed", "R4", "remove *", "ticket 05")
+    assert no_longer([moved_on], "x", "killed", there, {}) == [moved_on]
+    other = tuple(system for system in moments.SYSTEMS if system != SYSTEM)
+    assert no_longer([Known("x", "killed", "R4", "open *", "ticket 05", other)], "x", "killed", there, {one: [] for one in there}) == []
+
+
+# --- what Erudition's own write ------------------------------------------------------------------------------------------------
+
+
+def seen_by(player: Player, operation: Operation, module: str) -> set[str]:
+    """The functions of `erudition/` that wrote when nobody interrupted it. Each event that writes has one that R12 sees."""
+    found: set[str] = set()
+    for event in player.undisturbed(operation, module).events:
+        here = set(event.places) & writers.of_erudition().keys()
+        assert here or event.label.startswith("start ") and not event.writes, f"{event.label}: R12 takes none of {event.places} for one that writes"
+        found |= here
+    return found
+
+
+def test_what_an_operation_writes_is_on_its_list(player):
+    """In the ordinary run for the cheapest one, and wherever the moments are played for each."""
+    operation = moments.named("append a Log line", "operations.notes")
+    assert seen_by(player, operation, "operations.notes") == writers.seen_by(operation.name, "notes", SYSTEM)
+
+
+# --- Erudition's own ------------------------------------------------------------------------------------------------------------
+
+
+def pytest_generate_tests(metafunc):
+    if metafunc.function is not test_every_moment:
+        return
+    option = metafunc.config.getoption
+    one = option("--moment")
+    found = []
+    for module, operation in moments.all_operations():
+        for way in WAYS if option("--moments") or one else ():
+            if not one or one.startswith(f"{operation.name}/{way}"):
+                found.append(pytest.param(module, operation, way, id=f"{operation.name}/{way}"))
+        if option("--write-seen") and not option("--moments") and not one:
+            found.append(pytest.param(module, operation, "seen", id=f"{operation.name}/seen"))
+    if one and not found:
+        raise pytest.UsageError(f"no operation is named as in {one!r}")
+    metafunc.parametrize(("module", "operation", "way"), found)
+
+
+def test_every_moment(player, request, module, operation, way):
+    option = request.config.getoption
+    area = module.rpartition(".")[2]
+    undisturbed = player.undisturbed(operation, module)
+    seen = seen_by(player, operation, module)
+    if option("--write-seen"):
+        writers.write_seen(operation.name, area, SYSTEM, seen)
+    if way == "seen":
+        return
+    entries = [entry for entry in moments.of(module).KNOWN if entry.operation == operation.name and not option("--moment")]
+    nobody = Moment(NOBODY, 0, "")
+    red = [] if option("--moment") else [
+        told(operation, nobody, fault) for fault in undisturbed.faults if not any(is_known(entry, operation.name, nobody, fault) for entry in entries)]
+    if (listed := writers.seen_by(operation.name, area, SYSTEM)) != seen and way == "killed":
+        red.append(f"{operation.name} wrote by other functions than tests/operations/{area}.seen says: new {sorted(seen - listed)}, gone {sorted(listed - seen)}. "
+                   "Write the list again with `pytest tests/test_moments.py --write-seen`")
+    every, left_out = player.moments(operation, module)
+    there = [one for one in every if one.way.partition(" ")[0] == way]
+    to_play = [one for one in there if f"{operation.name}/{one.id}" == option("--moment")] if option("--moment") else chosen(there, option("--moments"))
+    if option("--moment") and not to_play:
+        pytest.fail(f"{operation.name} has no such moment; its moments: {', '.join(one.id for one in there)}")
+    found: dict[Moment, list[Fault]] = {}
+    for one in to_play:
+        begun = time.monotonic()
+        faults = player.play(operation, module, one)
+        took = time.monotonic() - begun
+        new = [fault for fault in faults or [] if not any(is_known(entry, operation.name, one, fault) for entry in entries)]
+        red += [told(operation, one, fault) for fault in new]
+        if faults is not None:
+            found[one] = faults
+        written(option("--moments-log"), {"operation": operation.name, "moment": one.id, "event": one.event, "took": round(took, 3), "refused": faults is None,
+                                          "found": sorted({f"{fault.rule} {fault.file}" for fault in faults or []}), "new": len(new)})
+    for name in sorted({one.way for one in there}):
+        red += [f"KNOWN says that {operation.name}/{name} breaks {entry.rule} at {entry.event!r} ({entry.cured_by}), and it doesn't any more: take the entry out"
+                for entry in no_longer(entries, operation.name, name, there, found)]
+    written(option("--moments-log"), {"operation": operation.name, "way": way, "moments": len(there), "played": len(to_play), "left out": left_out.get(way, 0)})
+    print(f"{operation.name}/{way}: {len(to_play)} of {len(there)} moments played, {left_out.get(way, 0)} left out since they can't differ")
+    assert not red, "\n\n" + "\n\n".join(red)
+
+
+def told(operation: Operation, moment: Moment, fault: Fault) -> str:
+    """A red play: what it was, the rule, what differs, and how to play it again."""
+    name = f"{operation.name}/{moment.id}"
+    again = f'\n   again: uv run pytest tests/test_moments.py --moment "{name}"' if moment.way != NOBODY else ""
+    return f"{name}, just before: {moment.event or 'nothing interrupted it'}\n   {fault.rule}: {fault.told}{again}"
+
+
+def written(log: str | None, what: dict[str, object]) -> None:
+    if log:
+        with open(log, "a", encoding="utf-8") as file:
+            file.write(json.dumps(what) + "\n")
+
+
+def test_the_areas_are_those_of_the_lists():
+    folder = Path(broken.__file__).parent
+    assert {path.stem for path in folder.glob("*.seen")} == set(AREAS)

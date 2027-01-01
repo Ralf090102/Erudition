@@ -1,0 +1,12 @@
+dailynote.py _opened_anew	a Stop with a remote
+dailynote.py _replace_while	a Stop with a remote
+dailynote.py write_atomic	a Stop with a remote
+dailynote.py write_bytes_atomic	a Stop with a remote
+git_utils.py _push	a Stop with a remote
+git_utils.py commit_all	a Stop with a remote
+lint.py write_state	a Stop with a remote
+logline.py _remove_lock	a Stop with a remote
+logline.py file_lock	a Stop with a remote
+memory_sync.py mirror	a Stop with a remote
+render.py _write	a Stop with a remote
+syncing.py lock	a Stop with a remote

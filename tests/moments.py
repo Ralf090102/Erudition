@@ -1,0 +1,1471 @@
+"""Plays any operation that writes, interrupts it at every moment in four ways, and says what was lost, doubled or wrongly told.
+
+An OPERATION is one thing that a person, an agent or a hook does (`Operation`); they stand in `operations/<area>.py`. A
+MOMENT is the instant just before one file event of it, and the one after the last, before its answer is out. File events
+are those that Python tells an audit hook: a file made, emptied or opened for writing, renamed, linked, removed or cut; a
+folder made or removed; a program started; a database opened. A PLAY is one operation, interrupted once at one moment in
+one way, and what follows.
+
+    killed  the process ends there, and no `finally` runs. A file that is written in place is also left with half of what it
+            got (`7+half`), and a git that writes is ended together with the process after a part of its time (`7+50%`)
+    moved   the vault's folder is renamed, and the operation goes on; so is each folder of `Operation.moves` (`moved home/x`)
+    held    from then on nobody can open, rename or remove the file that the event is about. On Windows also once with a file
+            that is really held (`7+real`)
+    full    from then on no byte can be written into any file, while files can still be made, renamed and removed
+
+Then the vault is at its place again, the file free and the disk empty. Half a minute goes by, what follows comes, and the
+next Stop. What has to hold:
+
+    R1 right after it every note is, as a whole, what it was before or what it is afterwards
+    R2 no note changed that the operation has nothing to do with
+    R3 what was answered is true
+    R4 after what follows, all is as if nobody had interrupted
+    R5 nothing is left behind: no temp file after an hour, no lock that stops the next one
+    R6 a folder that was moved isn't made again at its old place
+    R7 nothing that an account may read, and no answer to it, holds a word that it may not know
+
+What a play finds is told once, by the first rule that saw it. Moments that can't differ are played once.
+
+It has two halves. `Player` is in the process of the tests: it lays out the world, has the steps of a play run, and judges.
+`inside` is in the process that runs them, with a home, a config and a temp folder of its own. Where there is `fork` that
+one loads Erudition once and makes a copy of itself for each step; on Windows each step is a process of its own."""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import functools
+import importlib
+import io
+import json
+import os
+import re
+import select
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from fnmatch import fnmatchcase
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, NamedTuple
+
+TESTS = Path(__file__).resolve().parent
+PACKAGE = TESTS.parent / "erudition"
+AREAS = ("notes", "drafts", "hooks", "merges", "setup", "page")
+SYSTEMS = ("Linux", "macOS", "Windows")
+SYSTEM = {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux")
+HOST = "testbox"
+FORKS = hasattr(os, "fork") and os.environ.get("MOMENTS_EACH_ALONE") != "1"
+"""Whether the steps run in copies of one warm process. `MOMENTS_EACH_ALONE=1` plays them as Windows does."""
+HANGS = 20.0
+"""The most seconds that a step may take, and that what it started may go on after it."""
+MOST_SAID = 1_000_000
+PARTS = (25, 50, 75)
+"""How far a git that writes gets before it is ended with the process, in percent of the time it took undisturbed."""
+WRITING_GITS = {"add", "am", "apply", "checkout", "checkout-index", "cherry-pick", "clone", "commit", "commit-tree", "fetch", "gc", "init", "merge", "mv",
+                "pull", "push", "read-tree", "rebase", "reset", "restore", "revert", "rm", "switch", "update-index", "update-ref", "write-tree"}
+DEAD = 77
+"""What a step ends with that was killed on purpose."""
+
+
+# --- what an operation says ------------------------------------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class Stage:
+    """The folder in which a play happens, and its places. All paths an operation names are below `root`."""
+
+    root: Path
+
+    @property
+    def vault(self) -> Path:
+        return self.root / "vault"
+
+    @property
+    def home(self) -> Path:
+        return self.root / "home"
+
+    @property
+    def remote(self) -> Path:
+        return self.root / "remote.git"
+
+    @property
+    def code(self) -> Path:
+        return self.root / "code"
+
+    @property
+    def work(self) -> Path:
+        """The config folder of the second account."""
+        return self.home / ".claude-work" / ".claude"
+
+    def write(self, rel: str, text: str) -> Path:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8"))
+        return path
+
+    def git(self, *args: str, at: str = "vault") -> str:
+        """For whoever builds a world or looks at one. It has the stage's own home, so no config of this machine."""
+        git = shutil.which("git")
+        assert git, "git isn't installed"
+        env = {**environment(self), "GIT_OPTIONAL_LOCKS": "0"}
+        done = subprocess.run([git, "-C", str(self.root / at), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              env=env, stdin=subprocess.DEVNULL, timeout=60, check=False)
+        if done.returncode:
+            raise AssertionError(f"git {' '.join(args)} in {at}: {done.stderr.strip()}")
+        return done.stdout
+
+
+@dataclasses.dataclass(frozen=True)
+class World:
+    """Where an operation starts. `build` makes it once, in a process with the stage's home; each play gets a copy."""
+
+    name: str
+    build: Callable[[Stage], object]
+    account: str = ""
+    """Who runs the operation and the Stop after it: the second account by its name, or the personal one."""
+    env: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    """`{root}` in a value is the stage's folder."""
+    loads: tuple[str, ...] = ("erudition.server",)
+    """What the warm process loads once the world is there. A world without a config can't have the server."""
+    hidden: Mapping[str, tuple[str, ...]] = dataclasses.field(default_factory=dict)
+    """For each account the made-up words that only notes hold which it may not read (R7)."""
+
+
+Step = Callable[[Stage], str]
+"""Something that somebody does, and what was answered: `tool`, `command`, `hook` and `page` make one."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Operation:
+    name: str
+    world: World
+    run: Step
+    done: tuple[str, ...]
+    """What an answer holds that says it is done, as patterns. Any other answer says that it isn't. A hook's `{}` claims
+    nothing, so there `done` is empty, `unsure` takes all, and `is_there` says whether it worked."""
+    unsure: tuple[str, ...] = ()
+    """What an answer holds that says what isn't known, or names what is done and what isn't. It is asked first."""
+    touches: tuple[str, ...] = ()
+    """The notes that it may change, as `vault/Daily/*`. Here and below `*` stands for folders too."""
+    ready: Callable[[Stage], object] | None = None
+    """What is there before its first moment, in the process that runs it, such as a stand-in for a program."""
+    again: bool = True
+    """Whether the same is done again when it was killed or wasn't answered with `done`."""
+    then: Step | None = None
+    """What comes next by itself, also when nobody interrupted, such as the next digest."""
+    is_there: Callable[[Stage], bool | None] | None = None
+    """Whether its effect is there; None where a part is. Else the notes say so, and one that changes no note isn't held to
+    R3 without this."""
+    moves: tuple[str, ...] = ()
+    """Further folders that `moved` also moves, each in plays of its own, as `home/.claude-work/.claude`."""
+    asks: Callable[[Stage], Iterable[str]] | None = None
+    """What is asked after each event while nobody interrupts, after each interruption and at the end: what is wrong there."""
+    whole: tuple[str, ...] = ()
+    """Files that aren't notes and that R1 and R2 hold to the same, as `home/.claude/settings.json`."""
+    readable: tuple[str, ...] = ()
+    """Files besides notes and its config folder that the second account reads (R7), as `vault/.erudition/catch-up.log`."""
+    apart: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    """Files that may differ from a run that nobody interrupted, each with why."""
+    threads: bool = False
+    """Its events come in another order each time, so a moment goes by its event and not by its number."""
+    systems: tuple[str, ...] = SYSTEMS
+
+
+@dataclasses.dataclass(frozen=True)
+class Known:
+    """A fault that isn't cured yet. It is red once it no longer shows up, in a run that played all moments it can show at."""
+
+    operation: str
+    way: str
+    rule: str
+    event: str
+    """As a red play names it, and `*` stands for anything: `rename to vault/.erudition/digest-state.json#1`."""
+    cured_by: str
+    """The ticket, or the backlog's line."""
+    systems: tuple[str, ...] = SYSTEMS
+    always: bool = True
+    """False for one that depends on how far a git came when it was ended, or that a ticket cures which may not change this
+    file: then it may stay when it is gone."""
+    file: str = "*"
+    """What the fault is about, where one event has two faults that are cured apart."""
+
+
+# --- the ways in -----------------------------------------------------------------------------------------------------
+
+
+def tool(name: str, **given: Any) -> Step:
+    """An agent's call of an MCP tool, and the text it gets."""
+
+    def call(stage: Stage) -> str:
+        import asyncio
+
+        from erudition import server
+
+        try:
+            answer: Any = asyncio.run(server.mcp.call_tool(name, given))
+        except Exception as exc:  # noqa: BLE001
+            return f"{type(exc).__name__}: {exc}"
+        blocks = answer[0] if isinstance(answer, tuple) else answer
+        return "\n".join(getattr(block, "text", "") for block in blocks)
+
+    return call
+
+
+def command(*args: str, stdin: str = "") -> Step:
+    """`erudition <args>`: what it prints and, unless that is 0, what it ended with. `{root}` in an argument is the stage's folder."""
+
+    def call(stage: Stage) -> str:
+        from erudition import cli
+
+        said, code = io.StringIO(), 0
+        given, sys.stdin = sys.stdin, io.StringIO(stdin.replace("{root}", stage.root.as_posix()))
+        try:
+            with contextlib.redirect_stdout(said):
+                cli.main([arg.replace("{root}", str(stage.root)) for arg in args])
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1 if exc.code else 0
+        finally:
+            sys.stdin = given
+        return said.getvalue().strip() + (f"\n(ended with {code})" if code else "")
+
+    return call
+
+
+def hook(name: str, account: str = "", **given: Any) -> Step:
+    """A hook as Claude Code runs it, with `given` as its JSON, and what it answers."""
+    return command("hook", name, *(["--scope", account] if account else []), stdin=json.dumps(given))
+
+
+def page(path: str, body: Mapping[str, Any], account: str = "personal", **headers: str) -> Step:
+    """What a button of the page asks the server: its status and its answer. The server and the login are there before the
+    first moment. It takes no look of its own at T3 Code, doctor or new versions."""
+    return _Page(path, body, account, headers)
+
+
+class _Page:
+    def __init__(self, path: str, body: Mapping[str, Any], account: str, headers: Mapping[str, str]) -> None:
+        self.path, self.body, self.account, self.headers = path, body, account, headers
+
+    def ready(self, stage: Stage) -> None:
+        from erudition import door, ui
+        from erudition.config import from_machine
+
+        never = 1e9
+        limits = ui.Limits(tick=never, look_every=never, look_lively=never, t3_every=never, t3_lists=never, doctor_look=never, version_look=never,
+                           door_look=never, split_after=never)
+        self.server = ui.Server(from_machine(), limits, ("true",), started_as=self.account, way=door.Way(tailscale=lambda: None) if _way_takes_it(door) else None)
+        threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
+        token = self.server.login_link(self.account).split("#login=")[1]
+        self.server.syncer.ask = lambda *_, **__: None  # type: ignore[method-assign]
+        self.key = json.loads(self._ask("/api/login", {"token": token}, {})[1])["key"]
+
+    def _ask(self, path: str, body: Mapping[str, Any], headers: Mapping[str, str]) -> tuple[int, str]:
+        import http.client
+
+        host = f"127.0.0.1:{self.server.server_port}"
+        connection = http.client.HTTPConnection(host, timeout=HANGS)
+        try:
+            connection.request("POST", path, json.dumps(body), {"Origin": f"http://{host}", "Content-Type": "application/json", **headers})
+            answer = connection.getresponse()
+            return answer.status, answer.read().decode()
+        finally:
+            connection.close()
+
+    def __call__(self, stage: Stage) -> str:
+        status, text = self._ask(self.path, self.body, {"X-Erudition-Key": self.key, **self.headers})
+        return f"{status} {text}"
+
+
+def _way_takes_it(door: Any) -> bool:
+    return "tailscale" in getattr(door.Way, "__dataclass_fields__", {})
+
+
+# --- the process that runs a step ------------------------------------------------------------------------------------
+
+OPENS_TO_WRITE = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+TOKEN = re.compile(r"[0-9a-f]{16,}")
+HEARD = {"open", "os.rename", "os.remove", "os.link", "os.symlink", "os.truncate", "os.mkdir", "os.rmdir", "sqlite3.connect", "subprocess.Popen"}
+
+
+class Event(NamedTuple):
+    """One file event, as the uninterrupted run tells it."""
+
+    label: str
+    file: str
+    """The file that it is about, below the stage's folder: where a rename leads, if something is there, else what is renamed."""
+    is_there: bool
+    writes: bool
+    """Whether bytes are written after it, so that a full disk differs."""
+    places: tuple[str, ...]
+    """The functions of `erudition/` on the way to it, the innermost first."""
+    state: str
+    """All files of the stage at that moment, as one sum."""
+    half: int
+    """Where a file that was opened in place is cut to leave half of what it got; -1 for none."""
+    took: float
+    """How long a git took that writes; 0 for any other event."""
+
+
+def _git_word(argv: Sequence[Any]) -> str:
+    """The command of git's in an argv, without what stands before it (`-C <folder>`, `-c <setting>`, `--no-…`)."""
+    words = iter([str(word) for word in argv][1:])
+    for word in words:
+        if word in ("-C", "-c"):
+            next(words, None)
+        elif not word.startswith("-"):
+            return word
+    return ""
+
+
+WAIT_FOR_FILES = {str(PACKAGE / name) for name in ("dailynote.py", "logline.py", "git_utils.py", "versions.py")}
+"""The modules that wait for nothing but a file or a lock, which in a play stays as it is."""
+
+
+class _Clock(threading.local):
+    """Their pauses take a thousandth of a second, and the rest is only added to the clock of the thread that waits."""
+
+    ahead = 0.0
+
+    def __init__(self) -> None:
+        self.sleep, self.monotonic = time.sleep, time.monotonic
+
+    def begin(self) -> None:
+        time.sleep, time.monotonic = self._slept, lambda: self.monotonic() + self.ahead
+
+    def _slept(self, seconds: float) -> None:
+        if seconds > 0.001 and sys._getframe(1).f_code.co_filename in WAIT_FOR_FILES:
+            self.ahead += seconds - 0.001
+            seconds = 0.001
+        self.sleep(seconds)
+
+
+class Ear:
+    """Hears the file events of the step that runs in this process, and interrupts it at the moment it was told."""
+
+    def __init__(self, stage: Stage, asked: Mapping[str, Any], asks: Callable[[Stage], Iterable[str]] | None, tell: Callable[[dict[str, Any]], None]) -> None:
+        self.stage, self.asked, self.asks, self.tell = stage, asked, asks, tell
+        self.root = os.path.abspath(stage.root) + os.sep
+        self.as_claude_writes_it = re.sub("[^A-Za-z0-9]", "-", os.path.realpath(stage.root))
+        """Claude Code names a project's folder by the whole path of it, which is another one on each machine."""
+        self.way, self.at, self.more = asked.get("way"), asked.get("at", 0), asked.get("more", "")
+        self.events: list[list[Any]] = []
+        self.wrong: dict[str, str] = {}
+        self.wholes: dict[str, list[str]] = {}
+        self.counted: dict[str, int] = {}
+        self.held = ""
+        self.is_on = False
+        self.half_of: tuple[str, int] | None = None
+        self.of_thread = threading.local()
+        self.lock = threading.RLock()
+        self.sleep, self.monotonic = time.sleep, time.monotonic
+        self.gits: dict[int, tuple[int, float]] = {}
+
+    def only_guards(self) -> None:
+        """For a step that nobody interrupts and nobody counts: it writes nowhere but on the stage either."""
+        sys.addaudithook(self._guards)
+        _stand_in_for_programs(self)
+
+    def _guards(self, event: str, args: tuple[Any, ...]) -> None:
+        if event not in HEARD or event == "subprocess.Popen" or event == "open" and not (isinstance(args[2], int) and args[2] & OPENS_TO_WRITE):
+            return
+        for at in (0, 1) if event in ("os.rename", "os.link", "os.symlink") else (0,):
+            self._is_on_the_stage(event, self._path(event, args, at))
+
+    def _is_on_the_stage(self, label: str, path: str) -> None:
+        if path and not path.startswith(self.root) and path != os.path.abspath(os.devnull):
+            self.tell({"outside": f"{label} {path}"})
+            raise PermissionError(13, "A play writes nowhere but in its own folder", path)
+
+    def begin(self) -> None:
+        sys.addaudithook(self._hears)
+        _stand_in_for_programs(self)
+        self.is_on = True
+
+    def _hears(self, event: str, args: tuple[Any, ...]) -> None:
+        if event not in HEARD or not self.is_on or getattr(self.of_thread, "is_mine", False):
+            return
+        self.of_thread.is_mine = True
+        try:
+            with self.lock:
+                self._heard(event, args)
+        finally:
+            self.of_thread.is_mine = False
+
+    def _heard(self, event: str, args: tuple[Any, ...]) -> None:
+        kind = event.removeprefix("os.")
+        if event == "subprocess.Popen":
+            return self._starts([str(args[0]), *map(str, list(args[1])[1:])] if isinstance(args[1], (list, tuple)) else [str(args[0])])
+        paths = [path for path in (self._path(event, args, at) for at in ((0, 1) if event in ("os.rename", "os.link", "os.symlink") else (0,))) if path]
+        if not paths or paths[0] == os.path.abspath(os.devnull):
+            return None
+        opens = event == "open" and isinstance(args[2], int) and args[2] & OPENS_TO_WRITE
+        # platform: a file made through `opener` is told twice, by io.open and by the os.open in it.
+        is_second = opens and args[1] is None and getattr(self.of_thread, "last", None) == (paths[0], "by mode")
+        if event != "open" or opens:
+            self.of_thread.last = (paths[0], "by mode" if event == "open" and args[1] is not None else kind)
+            if not is_second:
+                about = paths[-1] if os.path.lexists(paths[-1]) else paths[0]
+                label = {"rename": "rename to", "link": "link to", "symlink": "link to", "sqlite3.connect": "database"}.get(kind, kind)
+                self._moment(f"{label} {self._named(paths[-1])}", about, bool(opens) or event == "sqlite3.connect", event == "open", paths)
+        if self.held and self.held in paths and os.path.lexists(self.held):
+            if event == "sqlite3.connect":
+                import sqlite3
+
+                raise sqlite3.OperationalError("unable to open database file")
+            raise PermissionError(13, "It is being used by another process (played)", self.held)
+        return None
+
+    def _path(self, event: str, args: tuple[Any, ...], at: int) -> str:
+        path = args[at]
+        if event == "os.symlink" and at == 0:
+            return ""
+        if isinstance(path, int):
+            return ""
+        name = os.fsdecode(path) if isinstance(path, (str, bytes, os.PathLike)) else ""
+        if name == ":memory:" or not name:
+            return ""
+        below = {"os.rename": 2, "os.link": 2, "os.remove": 1, "os.rmdir": 1, "os.mkdir": 2, "os.symlink": 2}.get(event)
+        if below is not None and not os.path.isabs(name):
+            number = args[below + at] if event in ("os.rename", "os.link") else args[below] if len(args) > below else -1
+            if isinstance(number, int) and number >= 0:
+                name = os.path.join(_folder_of(number), name)
+        return os.path.abspath(name)
+
+    def _named(self, path: str) -> str:
+        return TOKEN.sub("*", path[len(self.root):].replace(self.as_claude_writes_it, "-stage").replace(os.sep, "/")) if path.startswith(self.root) else path
+
+    def _starts(self, argv: list[str]) -> None:
+        name = Path(argv[0]).stem.lower()
+        writes = name == "git" and _git_word(argv) in WRITING_GITS
+        said = _git_word(argv) if name == "git" else ""
+        self._moment(f"start {name} {said}".strip(), "", writes, False, [], is_git=writes)
+
+    # --- a moment ---
+
+    def _moment(self, label: str, about: str, writes: bool, is_open: bool, paths: list[str], is_git: bool = False) -> None:
+        number = self.counted["all"] = self.counted.get("all", 0) + 1
+        of_label = self.counted[label] = self.counted.get(label, 0) + 1
+        for path in paths:
+            self._is_on_the_stage(label.partition(" ")[0], path)
+        if self.way is None:
+            return self._writes_down(label, about, writes, is_open, is_git)
+        if self.half_of and self.way == "killed":
+            self._cut_in_half()
+        is_it = f"{label}#{of_label}" == self.asked["event"] if self.asked.get("threads") else number == self.at
+        if is_it:
+            if not self.asked.get("threads") and f"{label}#{of_label}" != self.asked["event"]:
+                self.tell({"otherwise": f"{label}#{of_label}"})
+            self._interrupts(about, paths)
+        return None
+
+    def _interrupts(self, about: str, paths: list[str]) -> None:
+        if self.way == "killed" and self.more == "half":
+            self.half_of = (about, int(self.asked["cut"]))
+        elif self.way == "killed" and self.more.endswith("%"):
+            self.ends_git_after = float(self.asked["cut"])
+        elif self.way == "killed":
+            self.die()
+        elif self.way == "moved":
+            self._moves(self.stage.root / self.asked["folder"])
+        elif self.way == "held":
+            self.tell({"reached": True})
+            if self.more == "real":
+                _hold(about)
+            else:
+                self.held = about
+        elif self.way == "full":
+            self.tell({"reached": True})
+            _fill_the_disk()
+
+    def _moves(self, folder: Path) -> None:
+        try:
+            os.rename(folder, aside(folder))
+        except OSError as exc:
+            # platform: Windows renames no folder in which a file is open.
+            self.tell({"refused": f"{type(exc).__name__}"})
+            os._exit(DEAD)
+        self.tell({"reached": True})
+
+    def _cut_in_half(self) -> None:
+        assert self.half_of
+        os.truncate(*self.half_of)
+        self.die()
+
+    ends_git_after = -1.0
+
+    def die(self) -> None:
+        self.tell({"reached": True})
+        os._exit(DEAD)
+
+    def git_runs(self, process: subprocess.Popen[Any], argv: Any) -> None:
+        """A git that writes has begun: when nobody interrupts, its time is taken; else it may be the one that ends with this
+        process, at the latest when it is over."""
+        if not self.is_on or _git_word(argv) not in WRITING_GITS:
+            return
+        if self.way is None:
+            self.gits[id(process)] = (len(self.events) - 1, self.monotonic())
+        elif self.ends_git_after >= 0:
+            after, self.ends_git_after = self.ends_git_after, -1.0
+            self.gits[id(process)] = (-1, 0.0)
+            threading.Thread(target=self._dies_with, args=(process, after), daemon=True).start()
+
+    def git_ended(self, process: subprocess.Popen[Any]) -> None:
+        if (found := self.gits.pop(id(process), None)) is None:
+            return
+        if self.way is not None:
+            self.is_on = False
+            self.die()
+        self.events[found[0]][7] = self.monotonic() - found[1]
+
+    def _dies_with(self, process: subprocess.Popen[Any], after: float) -> None:
+        self.sleep(after)
+        self.is_on = False
+        self.tell({"reached": True})
+        if sys.platform == "win32":
+            process.kill()
+            os._exit(DEAD)
+        with contextlib.suppress(OSError):
+            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+        os.killpg(0, signal.SIGKILL)
+
+    def ends(self) -> None:
+        """The moment after the last event, before the answer is out."""
+        with self.lock:
+            self.is_on = False
+            if self.way == "killed" and self.half_of:
+                self._cut_in_half()
+            if self.way == "killed" and self.at == self.counted.get("all", 0) + 1:
+                self.die()
+            if self.way is None:
+                self._looks_back()
+
+    # --- while nobody interrupts ---
+
+    def _writes_down(self, label: str, about: str, writes: bool, is_open: bool, is_git: bool) -> None:
+        self._looks_back()
+        size = os.path.getsize(about) if is_open and os.path.isfile(about) else 0
+        self.before_it = (about, size, is_open, label)
+        self.events.append([label, self._named(about) if about else "", bool(about) and os.path.lexists(about), writes, _places(), sum_of(self.stage.root), -1, 0.0])
+        return None
+
+    before_it: tuple[str, int, bool, str] | None = None
+
+    def _looks_back(self) -> None:
+        """What the last event did, now that it is over."""
+        if self.before_it is None:
+            return
+        (about, size, is_open, label), self.before_it = self.before_it, None
+        if is_open and os.path.isfile(about):
+            now = os.path.getsize(about)
+            is_added = now > size and size > 0
+            self.events[-1][6] = (size + (now - size) // 2 if is_added else now // 2) if now and now != size or now and not is_added else -1
+        if label.startswith("rename to vault/"):
+            with contextlib.suppress(OSError):
+                file = label.removeprefix("rename to ")
+                self.wholes.setdefault(file, []).append((self.stage.root / file).read_bytes().decode("utf-8", "replace"))
+        for said in self.asks(self.stage) if self.asks else ():
+            self.wrong.setdefault(said, f"after {label}")
+
+
+def _folder_of(number: int) -> str:
+    """The path of an open folder, which `shutil.rmtree` names its files by."""
+    if sys.platform == "darwin":
+        import fcntl
+
+        return os.fsdecode(fcntl.fcntl(number, fcntl.F_GETPATH, b"\0" * 1024).rstrip(b"\0"))
+    return os.readlink(f"/proc/self/fd/{number}")
+
+
+def _places() -> list[str]:
+    """The functions of `erudition/` that led here, the innermost first, each as its file and its outermost name."""
+    found: list[str] = []
+    frame, package = sys._getframe(1), str(PACKAGE) + os.sep
+    while frame is not None:
+        code = frame.f_code
+        if code.co_filename.startswith(package):
+            name = f"{code.co_filename[len(package):].replace(os.sep, '/')} {code.co_qualname.partition('.<locals>')[0]}"
+            if name not in found:
+                found.append(name)
+        frame = frame.f_back
+    return found
+
+
+def sum_of(root: Path) -> str:
+    """One sum of every file and folder below `root`: where it is, its number, its size and when it was written."""
+    import hashlib
+
+    found: list[str] = []
+    folders = [str(root)]
+    while folders:
+        with contextlib.suppress(OSError), os.scandir(folders.pop()) as entries:
+            for entry in entries:
+                with contextlib.suppress(OSError):
+                    now = entry.stat(follow_symlinks=False)
+                    is_folder = stat.S_ISDIR(now.st_mode)
+                    found.append(f"{entry.path}|{now.st_mode}" if is_folder else f"{entry.path}|{now.st_mode}|{now.st_ino}|{now.st_size}|{now.st_mtime_ns}")
+                    if is_folder:
+                        folders.append(entry.path)
+    return hashlib.blake2b("\n".join(sorted(found)).encode("utf-8", "surrogatepass"), digest_size=8).hexdigest()
+
+
+def aside(folder: Path) -> Path:
+    return folder.with_name(f"{folder.name} moved")
+
+
+def _fill_the_disk() -> None:
+    if sys.platform != "win32":
+        import resource
+
+        # platform: Python leaves the signal ignored, so a write fails with EFBIG; what it starts is told to do so too (`_Started`).
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+        return
+    _refuse_pythons_writes()
+
+
+def _refuse_pythons_writes() -> None:
+    """Windows has no largest size for a process's files. There each file that Python opens from now on takes no byte; git and
+    SQLite, which open their own, aren't played."""
+    import builtins
+
+    real_open, real_write = io.open, os.write
+
+    class Full(io.FileIO):
+        def write(self, data: Any) -> int:
+            raise OSError(28, "No space left on device (played)")
+
+    def opened(file: Any, mode: str = "r", buffering: int = -1, encoding: str | None = None, errors: str | None = None, newline: str | None = None,
+               closefd: bool = True, opener: Any = None) -> Any:
+        if not set(mode) & set("wax+") or isinstance(file, int):
+            return real_open(file, mode, buffering, encoding, errors, newline, closefd, opener)
+        raw = Full(file, mode.replace("b", "").replace("t", ""), closefd, opener)
+        if buffering == 0:
+            return raw
+        buffered: Any = io.BufferedRandom(raw) if "+" in mode else io.BufferedWriter(raw)
+        return buffered if "b" in mode else io.TextIOWrapper(buffered, encoding, errors, newline)
+
+    def write(number: int, data: Any) -> int:
+        if stat.S_ISREG(os.fstat(number).st_mode):
+            raise OSError(28, "No space left on device (played)")
+        return real_write(number, data)
+
+    builtins.open = io.open = opened  # type: ignore[assignment]
+    os.write = write
+
+
+def _hold(path: str) -> None:
+    """Opens a file so that Windows lets nobody else open, rename or remove it, until this process ends."""
+    if sys.platform != "win32":
+        raise AssertionError("only Windows holds a file so")
+    import ctypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    kernel.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    handle = kernel.CreateFileW(path, 0x80000000, 0, None, 3, 0, None)
+    if handle in (None, ctypes.c_void_p(-1).value):
+        raise AssertionError(f"{path} can't be held ({ctypes.get_last_error()})")
+
+
+def _stand_in_for_programs(ear: Ear) -> None:
+    """Git's time is taken, or it is ended; what starts behind a hook is only told, since the play runs it when its turn comes."""
+    from erudition import launch
+
+    class Started(subprocess.Popen):  # type: ignore[type-arg]
+        def __init__(self, args: Any, *given: Any, **more: Any) -> None:
+            if ear.way == "full" and sys.platform != "win32":
+                # platform: `restore_signals` gives the program the signal's default back, which ends it in place of refusing the write.
+                more["restore_signals"] = False
+            super().__init__(args, *given, **more)
+            if isinstance(args, (list, tuple)) and Path(str(args[0])).stem.lower() == "git":
+                ear.git_runs(self, args)
+
+        def wait(self, timeout: float | None = None) -> int:
+            code = super().wait(timeout)
+            ear.git_ended(self)
+            return code
+
+    def begun(argv: list[str], *_: Any, env: Mapping[str, str] | None = None, **__: Any) -> Any:
+        sys.audit("subprocess.Popen", argv[0], argv, None, None)
+        words = argv[argv.index("erudition") + 1:] if "erudition" in argv else argv[1:]
+        given = {name: value for name, value in (env or os.environ).items() if os.environ.get(name) != value}
+        gone = [name for name in os.environ if env is not None and name not in env]
+        ear.tell({"behind": words, "env": given, "without": gone})
+        return SimpleNamespace(pid=0, poll=lambda: None, wait=lambda timeout=None: 0, returncode=None)
+
+    subprocess.Popen = Started  # type: ignore[misc]
+    launch.subprocess = SimpleNamespace(**{**vars(subprocess), "Popen": begun})  # type: ignore[attr-defined]
+
+
+def _nobody_else() -> None:
+    """What of this machine no play may reach."""
+    from erudition import tailscale
+
+    tailscale.installed = lambda: None  # type: ignore[assignment]
+
+
+def _runs(stage: Stage, asked: Mapping[str, Any], number: int) -> None:
+    """One step, in this process, which ends with it. What it tells goes into the pipe `number`, one JSON a line."""
+    def tell(what: dict[str, Any]) -> None:
+        data = (json.dumps(what) + "\n").encode()
+        while data:
+            data = data[os.write(number, data):]
+
+    operation = named(asked["operation"], asked["module"])
+    _nobody_else()
+    ear = Ear(stage, asked, operation.asks, tell)
+    is_played = asked["step"] == "run" and "way" in asked
+    if not is_played:
+        ear.only_guards()
+    if asked["step"] == "build":
+        operation.world.build(stage)
+        tell({"answer": ""})
+        return
+    step: Step
+    if asked["step"] == "behind":
+        os.environ.update(asked["env"])
+        for name in asked["without"]:
+            os.environ.pop(name, None)
+        step = command(*asked["args"])
+    else:
+        step = {"run": operation.run, "then": operation.then or operation.run, "stop": next_stop(operation.world)}[asked["step"]]
+    if asked["step"] in ("run", "then"):
+        for make in (operation.ready, getattr(step, "ready", None)):
+            if make is not None:
+                make(stage)
+    if is_played:
+        ear.begin()
+    if asked.get("way") or not is_played:
+        _Clock().begin()
+    try:
+        answer = step(stage)
+    except Exception as exc:  # noqa: BLE001
+        answer = f"{type(exc).__name__}: {exc}"
+    if is_played:
+        ear.ends()
+    tell({"answer": answer[:MOST_SAID], "events": ear.events, "wrong": ear.wrong, "wholes": ear.wholes})
+
+
+def next_stop(world: World) -> Step:
+    """The end of the next turn in the vault, by whoever the world is of."""
+    def call(stage: Stage) -> str:
+        os.environ["CLAUDE_PROJECT_DIR"] = str(stage.vault)
+        return hook("stop", world.account, cwd=str(stage.vault), session_id="0000-later")(stage)
+    return call
+
+
+def inside() -> None:
+    """The process that runs the steps: `python -c … <stage> <module> <operation>`, with a request a line on its stdin."""
+    sys.dont_write_bytecode = True
+    stage, module, name = Stage(Path(sys.argv[1])), sys.argv[2], sys.argv[3]
+    world = named(name, module).world
+    if len(sys.argv) > 4:
+        asked = json.loads(sys.stdin.read())
+        if asked["step"] == "run":
+            _loads(world)
+        _runs(stage, asked, 1 if sys.platform == "win32" else os.dup(1))
+        os._exit(0)
+    importlib.import_module("erudition.cli")
+    is_loaded = False
+    for line in sys.stdin:
+        asked = json.loads(line)
+        if asked["step"] != "build" and not is_loaded:
+            _loads(world)
+            is_loaded = True
+        print(json.dumps(_in_a_copy(stage, asked)), flush=True)
+
+
+def _loads(world: World) -> None:
+    for module in ("erudition.hooks", "erudition.launch", *world.loads):
+        importlib.import_module(module)
+
+
+def _in_a_copy(stage: Stage, asked: Mapping[str, Any]) -> dict[str, Any]:
+    if sys.platform == "win32":
+        raise AssertionError("Windows makes no copies of a process")
+    told, tells = os.pipe()
+    said, says = os.pipe()
+    child = os.fork()
+    if child == 0:
+        try:
+            os.setsid()
+            os.close(told)
+            os.close(said)
+            nothing = os.open(os.devnull, os.O_RDONLY)
+            for number, copy in ((nothing, 0), (says, 1), (says, 2)):
+                os.dup2(number, copy)
+            # platform: a stream that was made for a file asks the pipe in its place where it stands, and fails.
+            sys.stdout, sys.stderr = (io.TextIOWrapper(io.FileIO(number, "w", closefd=False), "utf-8", "replace", write_through=True) for number in (1, 2))
+            _runs(stage, asked, tells)
+        except BaseException:  # noqa: BLE001
+            import traceback
+
+            traceback.print_exc()
+            sys.stderr.flush()
+            os._exit(1)
+        os._exit(0)
+    os.close(tells)
+    os.close(says)
+    return _waited_for(child, told, said, asked["limit"])
+
+
+def _waited_for(child: int, told: int, said: int, limit: float) -> dict[str, Any]:
+    """What the copy told and said until it ended. What it started goes on as in life, and is ended when its time is over."""
+    got: dict[int, bytearray] = {told: bytearray(), said: bytearray()}
+    until, code, is_open = time.monotonic() + limit, None, {told, said}
+    while True:
+        ready = select.select(list(is_open), [], [], 0.002 if code is not None else min(0.05, max(0.0, until - time.monotonic())))[0] if is_open else []
+        for number in ready:
+            data = os.read(number, 65536)
+            if not data:
+                is_open.discard(number)
+            elif len(got[number]) < MOST_SAID or number == told:
+                got[number] += data
+        if code is None:
+            ended, status = os.waitpid(child, 0 if not is_open else os.WNOHANG)
+            if ended:
+                code = os.waitstatus_to_exitcode(status)
+        if code is not None and not ready and (not is_open or not _is_any_left(child)):
+            break
+        if time.monotonic() > until:
+            break
+    outlives = code is not None and _is_any_left(child)
+    with contextlib.suppress(OSError):
+        os.killpg(child, signal.SIGKILL)
+    if code is None:
+        os.waitpid(child, 0)
+    os.close(told)
+    os.close(said)
+    return {"told": [json.loads(line) for line in got[told].decode().splitlines()], "said": got[said].decode("utf-8", "replace"), "code": code, "outlives": outlives}
+
+
+def _is_any_left(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except OSError:
+        return False
+    return True
+
+
+# --- who plays ---------------------------------------------------------------------------------------------------------
+
+
+def environment(stage: Stage, world: World | None = None) -> dict[str, str]:
+    """What a program of a play finds: nothing of the machine but its programs and its day."""
+    kept = {name: os.environ[name] for name in ("PATH", "TZ", "SYSTEMROOT", "SystemRoot", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE")
+            if name in os.environ}
+    home, temp = stage.home, stage.root / "temp"
+    mine = {
+        "HOME": str(home), "USERPROFILE": str(home), "APPDATA": str(home / "AppData" / "Roaming"), "LOCALAPPDATA": str(home / "AppData" / "Local"),
+        "TMPDIR": str(temp), "TEMP": str(temp), "TMP": str(temp), "LANG": "C.UTF-8", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
+        "ERUDITION_VAULT_PATH": str(stage.vault), "ERUDITION_HOST": HOST, "T3CODE_CLI_PATH": str(stage.root / "no-t3"),
+        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"), "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "maintenance.auto", "GIT_CONFIG_VALUE_0": "false", "GIT_CONFIG_KEY_1": "gc.auto", "GIT_CONFIG_VALUE_1": "0",
+    }
+    if world is not None and world.account:
+        mine |= {"CLAUDE_CONFIG_DIR": str(stage.work), "ERUDITION_SCOPE": world.account}
+    more = {name: value.replace("{root}", str(stage.root)) for name, value in (world.env if world else {}).items()}
+    return {**kept, **mine, **more}
+
+
+START = "import sys; sys.path.insert(0, {tests!r}); import moments; moments.inside()"
+
+
+class Answer(NamedTuple):
+    """How a step ended."""
+
+    text: str | None
+    """None when it was killed before its answer."""
+    told: list[dict[str, Any]]
+    said: str
+    code: int | None
+    outlives: bool = False
+
+    def told_of(self, name: str) -> Any:
+        return next((one[name] for one in self.told if name in one), None)
+
+
+class Runner:
+    """Has the steps of one world run, each in a process of its own: a copy of a warm one where the system makes those."""
+
+    def __init__(self, stage: Stage, operation: Operation, module: str, log: Path) -> None:
+        self.stage, self.operation, self.module, self.log = stage, operation, module, log
+        self.warm: subprocess.Popen[str] | None = None
+
+    def _argv(self, *more: str) -> list[str]:
+        return [sys.executable, "-c", START.format(tests=str(TESTS)), str(self.stage.root), self.module, self.operation.name, *more]
+
+    def step(self, operation: Operation, step: str, **asked: Any) -> Answer:
+        request = json.dumps({"operation": operation.name, "module": self.module, "step": step, "limit": HANGS, **asked})
+        return self._in_a_copy(request) if FORKS else self._alone(request)
+
+    def _in_a_copy(self, request: str) -> Answer:
+        if self.warm is None:
+            env = environment(self.stage, self.operation.world)
+            (self.stage.root / "temp").mkdir(parents=True, exist_ok=True)
+            with self.log.open("ab") as log:
+                self.warm = subprocess.Popen(self._argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True, encoding="utf-8", env=env,
+                                             cwd=self.stage.root.parent)
+        assert self.warm.stdin and self.warm.stdout
+        self.warm.stdin.write(request + "\n")
+        self.warm.stdin.flush()
+        line = self.warm.stdout.readline()
+        if not line:
+            raise AssertionError(f"the warm process ended with {self.warm.wait()}:\n{self.log.read_text(encoding='utf-8', errors='replace')[-3000:]}")
+        return self._answer(**json.loads(line))
+
+    def _alone(self, request: str) -> Answer:
+        # platform: on Windows a program gets no other pipe than the three, so what it tells comes by stdout.
+        process = subprocess.Popen(self._argv("once"), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   env=environment(self.stage, self.operation.world), cwd=self.stage.root.parent, start_new_session=sys.platform != "win32")
+        code: int | None
+        try:
+            told, said = process.communicate(request.encode(), HANGS)
+            code = process.returncode
+        except subprocess.TimeoutExpired:
+            process.kill()
+            told, said = process.communicate()
+            code = None
+        lines = [line for line in told.decode("utf-8", "replace").splitlines() if line.startswith("{")]
+        return self._answer([json.loads(line) for line in lines], said.decode("utf-8", "replace")[:MOST_SAID], code, False)
+
+    def _answer(self, told: list[dict[str, Any]], said: str, code: int | None, outlives: bool) -> Answer:
+        return Answer(next((one["answer"] for one in told if "answer" in one), None), told, said, code, outlives)
+
+    def end(self) -> None:
+        if self.warm is not None:
+            assert self.warm.stdin and self.warm.stdout
+            self.warm.stdin.close()
+            self.warm.wait(10)
+            self.warm.stdout.close()
+            self.warm = None
+
+
+class Fault(NamedTuple):
+    rule: str
+    file: str
+    told: str
+
+
+class Moment(NamedTuple):
+    way: str
+    """With the folder, for one of `Operation.moves`."""
+    number: int
+    event: str
+    more: str = ""
+
+    @property
+    def id(self) -> str:
+        return f"{self.way}/{self.number}{'+' if self.more else ''}{self.more}"
+
+
+END = "the end"
+
+
+class State(NamedTuple):
+    """What a play left: the notes and the other files of the stage, by their paths, and what git says."""
+
+    notes: dict[str, str]
+    others: dict[str, str]
+    git: dict[str, str]
+
+
+TIMES = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?|(?<![\d.-])1[789]\d{8}(\d{3}|\d{9})?(\.\d+)?(?![\d-])|\b\d\d:\d\d(:\d\d)?\b")
+IS_TEMP = re.compile(r"(^|/)(\.write-|\.memory-|\.mirror-|\.ui-)[^/]*$|\.tmp$|\.unfinished(/|$)")
+IS_LOCK = re.compile(r"^(?!vault/System/).*\.lock(\.takeover)?$")
+VIEWS = ("vault/Dashboard.md", "vault/Memory/CURRENT.md", "vault/System/Installed.md")
+"""What Erudition renders at any turn's end from the notes."""
+DERIVED = (*VIEWS, "vault/.erudition/lint.json", "vault/.erudition/hotspots.json")
+"""What is made from the notes: it says nothing more where a note is wrong already."""
+LOOSE = ("*.log", "*/temp/*", "*.sqlite*", "*.db", "*.db-*", "*/log.lock", "*/.erudition/.gitignore")
+"""No files that R4 compares: logs say what happened, which differs, and a database is asked by whoever plays one."""
+
+
+def plain(text: str) -> str:
+    """A text without the moments and the random names in it, which differ between two runs."""
+    return TOKEN.sub("<number>", TIMES.sub("<time>", text.replace("\r\n", "\n")))
+
+
+def _as_lines(rel: str, text: str) -> str:
+    if rel.endswith(".json"):
+        with contextlib.suppress(ValueError):
+            return plain(json.dumps(json.loads(text), indent=1, sort_keys=True, ensure_ascii=False))
+    return plain(text)
+
+
+def matches(rel: str, patterns: Iterable[str]) -> bool:
+    return any(fnmatchcase(rel, pattern) for pattern in patterns)
+
+
+def files_of(root: Path) -> Iterator[tuple[str, Path]]:
+    """Every file of the stage but those in a repo of git's own."""
+    folders = [root]
+    while folders:
+        with contextlib.suppress(OSError), os.scandir(folders.pop()) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    if entry.name != ".git" and not entry.name.endswith(".git"):
+                        folders.append(Path(entry.path))
+                else:
+                    yield Path(entry.path).relative_to(root).as_posix(), Path(entry.path)
+
+
+def differs(old: str | None, new: str | None) -> str:
+    """The first two lines that differ."""
+    was, now = (old or "").split("\n"), (new or "").split("\n")
+    for at in range(max(len(was), len(now))):
+        one, other = was[at] if at < len(was) else "(nothing)", now[at] if at < len(now) else "(nothing)"
+        if one != other:
+            return f"line {at + 1}\n      should be: {one[:300] if old is not None else '(no file)'}\n      is:        {other[:300] if new is not None else '(no file)'}"
+    return "(no line differs)"
+
+
+class Undisturbed(NamedTuple):
+    """The run that nobody interrupted: what there was before, right after it, and in the end."""
+
+    events: list[Event]
+    before: State
+    after: State
+    final: State
+    wholes: dict[str, set[str]]
+    faults: list[Fault]
+
+
+class Player:
+    """Plays operations of `module` in `base`, which is this process's own. One at a time."""
+
+    def __init__(self, base: Path) -> None:
+        self.base = base
+        self.stage = Stage(base / "a stage")
+        self.runners: dict[tuple[str, str], Runner] = {}
+        self.answered: str | None = None
+        """What the last play was answered at its interruption."""
+        self.known: dict[tuple[str, str], Undisturbed] = {}
+        base.mkdir(parents=True, exist_ok=True)
+
+    def end(self) -> None:
+        for runner in self.runners.values():
+            runner.end()
+        for folder in (self.stage.root, self.base / "worlds"):
+            cleared(folder)
+
+    # --- the world ---
+
+    def lay(self, operation: Operation, module: str) -> Runner:
+        """The operation's world as it was built, at the one place where every play of this process happens."""
+        world = operation.world
+        key = (module, world.name)
+        kept = self.base / "worlds" / f"{module}.{world.name}"
+        cleared(self.stage.root)
+        if key not in self.runners:
+            for folder in (self.stage.vault, self.stage.home, self.stage.root / "temp"):
+                folder.mkdir(parents=True)
+            runner = Runner(self.stage, operation, module, self.base / "said.log")
+            built = runner.step(operation, "build")
+            if built.text is None:
+                raise AssertionError(f"the world {world.name!r} wasn't built:\n{built.said[-3000:]}")
+            shutil.copytree(self.stage.root, kept, symlinks=True)
+            self.runners[key] = runner
+        else:
+            shutil.copytree(kept, self.stage.root, symlinks=True)
+        return self.runners[key]
+
+    def looks(self, operation: Operation, with_git: bool = False) -> State:
+        notes: dict[str, str] = {}
+        others: dict[str, str] = {}
+        for rel, path in files_of(self.stage.root):
+            try:
+                text = path.read_bytes().decode("utf-8", "replace") if not path.is_symlink() else f"link to {os.readlink(path)}"
+            except OSError as exc:
+                text = f"can't be read: {type(exc).__name__}"
+            is_note = rel.startswith("vault/") and not rel.startswith("vault/.erudition/") and not IS_TEMP.search(rel) or matches(rel, operation.whole)
+            (notes if is_note else others)[rel] = _as_lines(rel, text)
+        return State(notes, others, self._git_says() if with_git else {})
+
+    def _git_says(self) -> dict[str, str]:
+        if not (self.stage.vault / ".git").exists():
+            return {}
+        git = self.stage.git
+        said = {"git status": git("status", "--porcelain", "-uall"), "committed files": git("ls-tree", "-r", "--name-only", "HEAD") if (head := commit_of(self.stage, "HEAD", "vault")) else ""}
+        folder = self.stage.vault / ".git"
+        said["open in git"] = "\n".join(name for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "index.lock", "HEAD.lock")
+                                        if (folder / name).exists())
+        if self.stage.remote.exists():
+            branch = git("symbolic-ref", "--short", "HEAD").strip()
+            there = commit_of(self.stage, f"refs/heads/{branch}", "remote.git")
+            said["the remote"] = "has all" if there == head else "lacks a commit"
+        return {name: plain(text) for name, text in said.items()}
+
+    # --- nobody interrupts ---
+
+    def undisturbed(self, operation: Operation, module: str) -> Undisturbed:
+        key = (module, operation.name)
+        if key not in self.known:
+            self.known[key] = self._undisturbed(operation, module)
+        return self.known[key]
+
+    def _undisturbed(self, operation: Operation, module: str) -> Undisturbed:
+        runner = self.lay(operation, module)
+        before = self.looks(operation)
+        answer = runner.step(operation, "run", way=None)
+        found = Judge(self, operation)
+        if answer.text is None:
+            raise AssertionError(f"{operation.name} gave no answer though nobody interrupted it:\n{answer.said[-3000:]}")
+        told = next(one for one in answer.told if "answer" in one)
+        events = [Event(*[tuple(part) if isinstance(part, list) else part for part in event]) for event in told["events"]]
+        renamed = {event.file for event in events if event.label.startswith("rename to")} | _sources(events)
+        events = [event._replace(half=-1) if event.file in renamed or IS_TEMP.search(event.file) else event for event in events]
+        after = self.looks(operation)
+        wholes = {rel: {_as_lines(rel, text) for text in texts} for rel, texts in told["wholes"].items()}
+        for said, where in told["wrong"].items():
+            found.add("asked", said, f"{said} ({where})")
+        found.ended(answer)
+        found.nothing_else_changed(before, after)
+        if operation.is_there is not None and operation.is_there(self.stage) is not True:
+            raise AssertionError(f"{operation.name}: nobody interrupted it, and its effect isn't there. It answered {answer.text[:500]!r}\n{answer.said[-1500:]}")
+        if operation.done and self.says(operation, answer.text) != "done":
+            found.add("R3", "", f"nobody interrupted it, and the answer doesn't say that it is done: {answer.text[:500]!r}")
+        found.nobody_reads(answer)
+        stopped = self._goes_on(runner, operation, answer, None)[-1]
+        if not (stopped.text or "").startswith("{"):
+            raise AssertionError(f"the Stop after {operation.name} doesn't work: {stopped.text}\n{stopped.said[-3000:]}")
+        return Undisturbed(events, before, after, self.looks(operation, with_git=True), wholes, found.faults)
+
+    def says(self, operation: Operation, answer: str) -> str:
+        for name, patterns in (("unsure", operation.unsure), ("done", operation.done)):
+            if any(re.search(pattern, answer) for pattern in patterns):
+                return name
+        return "not"
+
+    def _goes_on(self, runner: Runner, operation: Operation, answer: Answer, judge: Judge | None) -> list[Answer]:
+        """What follows: the programs that were started behind it, the same again if nobody heard that it is done, what comes by
+        itself, and the next Stop."""
+        answers = []
+        for one in [told for told in answer.told if "behind" in told]:
+            answers.append(runner.step(operation, "behind", args=one["behind"], env=one["env"], without=one["without"]))
+        time_goes_by(self.stage, 30)
+        if judge is not None and operation.again and (answer.text is None or self.says(operation, answer.text) != "done"):
+            answers.append(runner.step(operation, "run"))
+            judge.is_true(answers[-1], is_again=True)
+        if operation.then is not None:
+            answers.append(runner.step(operation, "then"))
+        answers.append(runner.step(operation, "stop"))
+        if (self.stage.vault / ".git" / "index.lock").exists():
+            time_goes_by(self.stage, 11 * 60)
+            answers.append(runner.step(operation, "stop"))
+        return answers
+
+    # --- the plays ---
+
+    def moments(self, operation: Operation, module: str) -> tuple[list[Moment], dict[str, int]]:
+        """Every moment in every way that can differ from the others, and how many were left out in each way."""
+        events = self.undisturbed(operation, module).events
+        counted: dict[str, int] = {}
+        labels = []
+        for event in events:
+            counted[event.label] = counted.get(event.label, 0) + 1
+            labels.append(f"{event.label}#{counted[event.label]}")
+        found = [Moment("killed", at, labels[at - 1]) for at, event in enumerate(events, 1) if at == 1 or event.state != events[at - 2].state]
+        left_out = {"killed": len(events) - len(found)}
+        found += [Moment("killed", len(events) + 1, END)]
+        found += [Moment("killed", at, labels[at - 1], "half") for at, event in enumerate(events, 1) if event.half >= 0]
+        found += [Moment("killed", at, labels[at - 1], f"{part}%") for at, event in enumerate(events, 1) if event.took for part in PARTS]
+        for folder in ("vault", *operation.moves):
+            found += [Moment("moved" if folder == "vault" else f"moved {folder}", at, label) for at, label in enumerate(labels, 1)]
+        held = [Moment("held", at, labels[at - 1]) for at, event in enumerate(events, 1) if event.is_there and not event.label.startswith(("mkdir", "rmdir"))]
+        full = [Moment("full", at, labels[at - 1]) for at, event in enumerate(events, 1)
+                if event.writes and (SYSTEM != "Windows" or event.label.startswith("open"))]
+        if SYSTEM == "Windows" and held:
+            replaces = [one for one in held if one.event.startswith("rename to vault/") and "/.erudition/" not in one.event]
+            held.append((replaces or held)[0]._replace(more="real"))
+        left_out |= {"held": len(events) - len({one.number for one in held}), "full": len(events) - len(full)}
+        return found + held + full, left_out
+
+    def play(self, operation: Operation, module: str, moment: Moment) -> list[Fault] | None:
+        """What was wrong; None when the system refused to be played so."""
+        known = self.undisturbed(operation, module)
+        event = known.events[moment.number - 1] if moment.number <= len(known.events) else None
+        folder = moment.way.partition(" ")[2] or "vault"
+        cut = 0.0 if event is None else event.half if moment.more == "half" else event.took * int(moment.more[:-1]) / 100 if moment.more.endswith("%") else 0.0
+        runner = self.lay(operation, module)
+        answer = runner.step(operation, "run", way=moment.way.partition(" ")[0], at=moment.number, event=moment.event, more=moment.more, cut=cut, folder=folder,
+                             threads=operation.threads)
+        if answer.told_of("refused"):
+            return None
+        self.answered = answer.text
+        judge = Judge(self, operation, known)
+        judge.ended(answer)
+        if other := answer.told_of("otherwise"):
+            judge.add("order", "", f"its events come in another order each time: here {other} came, and {moment.event} when nobody interrupted. Say threads=True")
+        if not answer.told_of("reached") and not operation.threads:
+            judge.add("order", "", "the moment never came")
+        judge.nothing_made_anew(folder if moment.way.startswith("moved") else "")
+        now = self.looks(operation)
+        judge.notes_are_whole(now, is_by_git=moment.more.endswith("%"))
+        judge.nothing_else_changed(known.before, now)
+        judge.is_true(answer, now)
+        judge.asked()
+        judge.nobody_reads(answer)
+        answers = self._goes_on(runner, operation, answer, judge)
+        for one in answers:
+            judge.ended(one)
+        judge.asked()
+        judge.nobody_reads(*answers)
+        judge.nothing_is_left(*self._afterwards(runner, operation, known))
+        judge.as_if_nobody_had(answers)
+        return judge.faults
+
+    def _left(self, is_it: re.Pattern[str]) -> set[str]:
+        return {rel for rel, _ in files_of(self.stage.root) if is_it.search(rel) and not rel.startswith("temp/")}
+
+    def _afterwards(self, runner: Runner, operation: Operation, known: Undisturbed) -> tuple[State, set[str], set[str]]:
+        """How it ended; the locks that are still there though one who needs them came by; the temp files that an hour and a
+        turn more left."""
+        final = self.looks(operation, with_git=True)
+        step = "run" if operation.again or operation.then is None else "then"
+        locks = self._left(IS_LOCK) - known.final.others.keys()
+        if locks:
+            runner.step(operation, step)
+            locks &= self._left(IS_LOCK)
+        temps = self._left(IS_TEMP)
+        if temps:
+            time_goes_by(self.stage, 3700)
+            runner.step(operation, step)
+            self.stage.write("vault/An hour later.md", "Something was written.\n")
+            runner.step(operation, "stop")
+            temps &= self._left(IS_TEMP)
+        return final, locks, temps
+
+
+def _sources(events: Iterable[Event]) -> set[str]:
+    """The temp files among them, by what `Ear` named them for."""
+    return {event.file for event in events if IS_TEMP.search(event.file)}
+
+
+def commit_of(stage: Stage, name: str, at: str) -> str:
+    """Nothing when there is none of that name."""
+    with contextlib.suppress(AssertionError):
+        return stage.git("rev-parse", "-q", "--verify", name, at=at).strip()
+    return ""
+
+
+def cleared(folder: Path) -> None:
+    def once_more(do: Callable[[str], object], path: str, _: object) -> None:
+        # platform: Windows deletes no read-only file, as git's objects are.
+        with contextlib.suppress(OSError):
+            os.chmod(path, 0o700)
+            do(path)
+
+    for _ in range(50):
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(folder, onexc=once_more)
+        else:
+            shutil.rmtree(folder, onerror=once_more)
+        if not os.path.lexists(folder):
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"{folder} can't be cleared")
+
+
+EPOCH = re.compile(rb"(?<![\d.-])(1[789]\d{8})(?=(\.\d+)?(?![\d]))")
+ISO = re.compile(rb"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
+
+
+def time_goes_by(stage: Stage, seconds: int) -> None:
+    """Everything here becomes that much older: when a file was written, and each moment that Erudition's own files name. So the
+    next step finds what it would find that much later, by any clock it asks."""
+    import datetime as dt
+
+    def earlier(found: re.Match[bytes]) -> bytes:
+        try:
+            return (dt.datetime.fromisoformat(found[0].decode()) - dt.timedelta(seconds=seconds)).isoformat().encode()
+        except (ValueError, OverflowError):
+            return found[0]
+
+    own = stage.vault / ".erudition"
+    for _, path in files_of(stage.root):
+        with contextlib.suppress(OSError):
+            if path.is_symlink():
+                continue
+            now = path.stat()
+            if path.is_relative_to(own) and path.suffix in (".json", ".jsonl", ".log"):
+                was = path.read_bytes()
+                text = EPOCH.sub(lambda found: str(int(found[1]) - seconds).encode(), ISO.sub(earlier, was))
+                if text != was:
+                    path.write_bytes(text)
+            os.utime(path, ns=(now.st_atime_ns - seconds * 10**9, now.st_mtime_ns - seconds * 10**9))
+    for lock in (stage.vault / ".git").glob("*.lock"):
+        now = lock.stat()
+        os.utime(lock, ns=(now.st_atime_ns - seconds * 10**9, now.st_mtime_ns - seconds * 10**9))
+
+
+class Judge:
+    """Holds what a play left to the rules. Each file is told once, by the first rule that saw it."""
+
+    def __init__(self, player: Player, operation: Operation, known: Undisturbed | None = None) -> None:
+        self.player, self.operation, self.known = player, operation, known
+        self.faults: list[Fault] = []
+        self.may_change = (*operation.touches, *operation.whole, *VIEWS)
+
+    def add(self, rule: str, file: str, told: str) -> None:
+        if not any(one.file == file and file for one in self.faults) and not any(one[:2] == (rule, file) for one in self.faults):
+            self.faults.append(Fault(rule, file, told))
+
+    def ended(self, answer: Answer) -> None:
+        if answer.code is None:
+            self.add("hangs", "", f"it was ended after {HANGS:.0f} seconds:\n{answer.said[-1500:]}")
+        elif answer.text is None and answer.code not in (DEAD, -9):
+            self.add("crash", "", f"its process ended with {answer.code}:\n{answer.said[-1500:]}")
+        if outside := answer.told_of("outside"):
+            self.add("outside", "", f"it writes outside the play's own folder: {outside}")
+        if answer.outlives:
+            self.add("hangs", "", f"a program that it started went on for {HANGS:.0f} seconds")
+
+    def nothing_made_anew(self, folder: str) -> None:
+        """R6, and the vault is put back."""
+        stage = self.player.stage
+        for name in ("vault", *self.operation.moves):
+            place = stage.root / name
+            if aside(place).exists():
+                if os.path.lexists(place):
+                    left = sorted(rel for rel, _ in files_of(place))
+                    self.add("R6", name, f"{name} was made again at its old place, with {', '.join(left[:5]) or 'nothing in it'}")
+                    cleared(place)
+                os.rename(aside(place), place)
+
+    def notes_are_whole(self, now: State, is_by_git: bool) -> None:
+        """R1. Where git itself was ended, the next sync has to put it right, which R4 holds."""
+        assert self.known
+        if is_by_git:
+            return
+        before, after = self.known.before.notes, self.known.after.notes
+        for rel in sorted({*before, *after, *now.notes}):
+            is_now = now.notes.get(rel)
+            if is_now not in (before.get(rel), after.get(rel)) and is_now not in self.known.wholes.get(rel, ()) and matches(rel, self.may_change):
+                nearer = before.get(rel) if before.get(rel) == after.get(rel) or is_now is None else after.get(rel)
+                self.add("R1", rel, f"{rel} is neither what it was nor what it should become: {differs(nearer, is_now)}")
+
+    def nothing_else_changed(self, before: State, now: State) -> None:
+        """R2."""
+        for rel in sorted({*before.notes, *now.notes}):
+            if before.notes.get(rel) != now.notes.get(rel) and not matches(rel, self.may_change):
+                self.add("R2", rel, f"{rel} has nothing to do with it, and changed: {differs(before.notes.get(rel), now.notes.get(rel))}")
+
+    def is_there(self, now: State | None = None) -> bool | None:
+        assert self.known
+        if self.operation.is_there is not None:
+            return self.operation.is_there(self.player.stage)
+        before, after = self.known.before.notes, self.known.after.notes
+        notes = (now or self.player.looks(self.operation)).notes
+        at_work = {notes.get(rel) == after.get(rel) if notes.get(rel) in (before.get(rel), after.get(rel)) else None for rel in self._mine()}
+        return at_work.pop() if len(at_work) == 1 else None
+
+    def _mine(self) -> list[str]:
+        """The notes that the operation changed when nobody interrupted it."""
+        assert self.known
+        before, after = self.known.before.notes, self.known.after.notes
+        return [rel for rel in {*before, *after} if before.get(rel) != after.get(rel) and matches(rel, self.operation.touches)]
+
+    def is_true(self, answer: Answer, now: State | None = None, is_again: bool = False) -> None:
+        """R3. That something done again is there twice is no lie: R4 sees it."""
+        assert self.known
+        if answer.text is None or (said := self.player.says(self.operation, answer.text)) == "unsure":
+            return
+        if self.operation.is_there is None and not self._mine():
+            return
+        is_there = self.is_there(now)
+        if is_there is not (said == "done") and not (is_again and said == "done" and is_there is None):
+            notes = (now or self.player.looks(self.operation)).notes
+            should = self.known.after.notes if said == "done" else self.known.before.notes
+            wrong = next((rel for rel in sorted({*should, *notes}) if should.get(rel) != notes.get(rel) and matches(rel, self.operation.touches)), "")
+            told = {True: "it is there", False: "it isn't there", None: "a part of it is there"}[is_there]
+            self.add("R3", wrong, f"the answer says {'that it is done' if said == 'done' else 'that it is not done'}, and {told}: {answer.text[:300]!r}"
+                                  + (f"\n      {wrong}: {differs(should.get(wrong), notes.get(wrong))}" if wrong else ""))
+
+    def asked(self) -> None:
+        for said in self.operation.asks(self.player.stage) if self.operation.asks else ():
+            self.add("asked", said, said)
+
+    def nobody_reads(self, *answers: Answer) -> None:
+        """R7."""
+        world, stage = self.operation.world, self.player.stage
+        for account, words in world.hidden.items():
+            for answer in answers:
+                if account == world.account and (word := next((word for word in words if word in (answer.text or "") + answer.said), None)):
+                    self.add("R7", f"answer to {account}", f"an answer to {account} holds {word!r}: {(answer.text or answer.said)[:300]!r}")
+            for rel, path in self._read_by(account):
+                with contextlib.suppress(OSError):
+                    text = path.read_bytes().decode("utf-8", "replace")
+                    if word := next((word for word in words if word in text), None):
+                        line = next(line for line in text.splitlines() if word in line)
+                        self.add("R7", rel, f"{rel}, which {account} may read, holds {word!r}: {line[:300]}")
+        del stage
+
+    def _read_by(self, account: str) -> Iterator[tuple[str, Path]]:
+        from erudition import access
+
+        stage = self.player.stage
+        lock = access.load_lock(stage.vault)
+        view = access.AccountView(account, lock, stage.vault) if isinstance(lock, access.AccessTable) and account in lock.accounts else None
+        config = stage.work.relative_to(stage.root).as_posix() + "/"
+        for rel, path in files_of(stage.root):
+            below = rel.removeprefix("vault/")
+            is_note = below != rel and not below.startswith(".erudition/") and view is not None and view.may(below, "read")
+            if is_note or rel.startswith(config) or matches(rel, self.operation.readable):
+                yield rel, path
+
+    def nothing_is_left(self, final: State, locks: set[str], temps: set[str]) -> None:
+        """R5."""
+        assert self.known
+        for rel in sorted(temps):
+            self.add("R5", rel, f"{rel} is still there after an hour and another turn")
+        for rel in sorted(locks):
+            self.add("R5", rel, f"{rel} stopped the next one after half a minute: {final.others.get(rel, '')[:200]!r}")
+        for name in final.git.get("open in git", "").splitlines():
+            if name.endswith(".lock"):
+                self.add("R5", "open in git", f"git's {name} is still there, so no later commit works")
+        committed = {*final.git.get("committed files", "").splitlines()} - {*self.known.final.git.get("committed files", "").splitlines()}
+        for rel in sorted(committed):
+            if IS_TEMP.search(rel):
+                self.add("R5", "committed files", f"{rel} was committed, which is none of the vault's")
+        self.final = final
+
+    def as_if_nobody_had(self, answers: list[Answer]) -> None:
+        """R4."""
+        assert self.known
+        loose = (*LOOSE, *self.operation.apart)
+        def but_views(notes: dict[str, str]) -> dict[str, str]:
+            return {rel: text for rel, text in notes.items() if rel not in VIEWS}
+
+        def views(notes: dict[str, str]) -> dict[str, str]:
+            return {rel: text for rel, text in notes.items() if rel in VIEWS}
+
+        old, new = self.known.final.notes, self.final.notes
+        for should, is_now in ((but_views(old), but_views(new)), (views(old), views(new)), (self.known.final.others, self.final.others), (self.known.final.git, self.final.git)):
+            for rel in sorted({*should, *is_now}):
+                if should.get(rel) != is_now.get(rel) and not matches(rel, loose) and not IS_TEMP.search(rel) and not (self.faults and rel in DERIVED):
+                    said = next((answer.text for answer in reversed(answers) if answer.text and answer.text != "{}"), "")
+                    self.add("R4", rel, f"{rel} isn't as if nobody had interrupted: {differs(should.get(rel), is_now.get(rel))}"
+                                        + (f"\n      the last answer: {said[:300]!r}" if said else ""))
+
+
+# --- the operations there are ------------------------------------------------------------------------------------------
+
+
+@functools.cache
+def of(module: str) -> Any:
+    return importlib.import_module(module)
+
+
+def named(name: str, module: str) -> Operation:
+    return next(operation for operation in of(module).OPERATIONS if operation.name == name)
+
+
+def all_operations(system: str = SYSTEM) -> list[tuple[str, Operation]]:
+    """Each with the module of its area."""
+    return [(f"operations.{area}", operation) for area in AREAS for operation in of(f"operations.{area}").OPERATIONS if system in operation.systems]
