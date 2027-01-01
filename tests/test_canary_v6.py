@@ -43,7 +43,7 @@ from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
 from erudition import memories, objectives, projectnote, reader, refusals, roadmap, sessions, syncing, themes, threadpage, ui
-from erudition import arrivals, capture, changes, commands, door, filesight, hook_account, memory_sync, memoryuse, tailscale
+from erudition import arrivals, brief, capture, changes, commands, door, filesight, hook_account, memory_sync, memoryuse, tailscale
 from erudition import hook_digest, project as project_view, shellfiles, updates
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
@@ -198,7 +198,35 @@ def _hook(world: World, surface: str, argv: list[str], stdin: dict) -> int:
     return code
 
 
+MOVED_TO = {"PERSONAL": "05-Self", "TUNDRA": "01-Projects/Tundra", "ACME": "01-Projects/Acme"}
+
+
+@contextlib.contextmanager
+def moved_sections(world: World):
+    """For a while each project note says that its gotchas and decisions were
+    moved, to a note in a zone of each owner, all three linked."""
+    notes = {path: path.read_bytes() for path in world.vault.glob("01-Projects/**/*.md") if path.stem == path.parent.name}
+    moved = {owner: world.vault / folder / f"Moved-{owner.title()}.md" for owner, folder in MOVED_TO.items()}
+    for owner, path in moved.items():
+        _write(path, f"- {snap.TODAY.isoformat()} {owner}-moved-7f3a\n")
+    links = ", ".join(f"[[{path.stem}]]" for path in moved.values())
+    for path, data in notes.items():
+        path.write_bytes(data + f"\n## Gotchas\nSpilled to {links}.\n\n## Decisions\nSpilled to {links}.\n".encode())
+    try:
+        yield
+    finally:
+        for path, data in notes.items():
+            path.write_bytes(data)
+        for path in moved.values():
+            path.unlink()
+
+
 def sweep_hooks(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
+    with moved_sections(world):
+        _sweep_hooks(world, mp, account)
+
+
+def _sweep_hooks(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
     launched: list[list[str]] = []
     mp.setattr(hook_digest, "_launch", lambda argv, vault, env=None: launched.append(argv))
     for scoped in ([], ["--scope", account]):
@@ -1056,6 +1084,27 @@ def world(tmp_path, monkeypatch):
 SURFACES = {"read_note", "list_notes", "search_notes", "recent_log", "append_log_line", "list_pending",
             "resolve_pending", "save_memory", "sync_memory", "scope_info", "session-start", "stop", "session-end",
             "digest", "ticket-gate", "git-guard", "thread-filter", "access", "zone", "scope", "bootstrap", "doctor", "cli", "page", "lint"}
+
+
+def _briefs(world: World, mp: pytest.MonkeyPatch, account: str) -> str:
+    """What `account`'s sessions start with, in every repo."""
+    mp.setenv("CLAUDE_CONFIG_DIR", str(world.config(account)))
+    sweep_hooks(world, mp, account)
+    return "\n".join(text for surface, text, _ in world.outputs if surface.startswith("session-start"))
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_a_brief_takes_moved_lines_from_the_accounts_own_zones_only(world, monkeypatch, account):
+    briefs = _briefs(world, monkeypatch, account)
+    assert "Gotchas:" in briefs and f"{account.upper()}-moved-7f3a" in briefs
+    assert _forbidden(account, briefs) == []
+
+
+def test_a_brief_that_follows_a_link_into_any_zone_is_caught(world, monkeypatch):
+    follow = brief._linked_note
+    anything = SimpleNamespace(may=lambda rel, action: True)
+    monkeypatch.setattr(brief, "_linked_note", lambda vault, view, *link: follow(vault, anything, *link))
+    assert "PERSONAL-moved-7f3a" in _forbidden("tundra", _briefs(world, monkeypatch, "tundra"))
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)
