@@ -78,6 +78,8 @@ What it doesn't cover: a page that is loaded anew still counts as touched for fi
 
 **What else changes with it:** a tab on Home or the Log counted as visited at each of those events, so lines lost their "new" with nobody there. That ends. In return a Home that stays open in T3 Code counts a visit only when it is opened, loaded or refreshed, and its lines stay "new" for longer. The views that don't follow the news by themselves (a search, Settings but for the owner's machines) were read again at each of those events too, by accident; in T3 Code they now stay as they are until they are opened again. The release's walks showed that: the walker told a tab that it is shown without hiding it first, as T3 Code does, and one saved path was red for it until the walker hid the tab before. All of this was measured with tabs that were never shown: what T3 Code says to a tab when a person opens its thread isn't known.
 
+**Seen with the cure installed, 2027-01-01 (0.30.0):** the tabs stayed quiet for the 25 minutes they were watched ([v25's smoke](../../v25/evidence/smoke.md)).
+
 ### The PC, 2026-12-31, with 0.26.2
 
 Installed by the page's button in the morning. Measured between 10:31 and 10:35 (UTC+8), 1 to 23% busy, one account after the other.
