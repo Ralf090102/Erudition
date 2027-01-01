@@ -123,7 +123,7 @@ class Stage:
 
 @dataclasses.dataclass(frozen=True)
 class World:
-    """Where an operation starts. `build` makes it once, in a process with the stage's home; each play gets a copy."""
+    """Where an operation starts. `build` makes it once, as the personal account with the stage's home; each play gets a copy."""
 
     name: str
     build: Callable[[Stage], object]
@@ -290,6 +290,7 @@ def _way_takes_it(door: Any) -> bool:
 
 OPENS_TO_WRITE = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 TOKEN = re.compile(r"[0-9a-f]{16,}")
+MINUTE = re.compile(r"(?<=\d{4}-\d\d-\d\d )\d{4}(?= )")
 HEARD = {"open", "os.rename", "os.remove", "os.link", "os.symlink", "os.truncate", "os.mkdir", "os.rmdir", "sqlite3.connect", "subprocess.Popen"}
 
 
@@ -312,6 +313,11 @@ class Event(NamedTuple):
     """How long a git took that writes; 0 for any other event."""
 
 
+def plain_name(name: str) -> str:
+    """A capture's note has the minute in its name, and a run has more than one."""
+    return MINUTE.sub("<minute>", name)
+
+
 def _git_word(argv: Sequence[Any]) -> str:
     """The command of git's in an argv, without what stands before it (`-C <folder>`, `-c <setting>`, `--no-…`)."""
     words = iter([str(word) for word in argv][1:])
@@ -331,9 +337,7 @@ class _Clock(threading.local):
     """Their pauses take a thousandth of a second, and the rest is only added to the clock of the thread that waits."""
 
     ahead = 0.0
-
-    def __init__(self) -> None:
-        self.sleep, self.monotonic = time.sleep, time.monotonic
+    sleep, monotonic = staticmethod(time.sleep), staticmethod(time.monotonic)
 
     def begin(self) -> None:
         time.sleep, time.monotonic = self._slept, lambda: self.monotonic() + self.ahead
@@ -438,7 +442,9 @@ class Ear:
         return os.path.abspath(name)
 
     def _named(self, path: str) -> str:
-        return TOKEN.sub("*", path[len(self.root):].replace(self.as_claude_writes_it, "-stage").replace(os.sep, "/")) if path.startswith(self.root) else path
+        if not path.startswith(self.root):
+            return path
+        return plain_name(TOKEN.sub("*", path[len(self.root):].replace(self.as_claude_writes_it, "-stage").replace(os.sep, "/")))
 
     def _starts(self, argv: list[str]) -> None:
         name = Path(argv[0]).stem.lower()
@@ -454,7 +460,7 @@ class Ear:
         for path in paths:
             self._is_on_the_stage(label.partition(" ")[0], path)
         if self.way is None:
-            return self._writes_down(label, about, writes, is_open, is_git)
+            return self._writes_down(label, about, paths[-1] if paths else "", writes, is_open)
         if self.half_of and self.way == "killed":
             self._cut_in_half()
         is_it = f"{label}#{of_label}" == self.asked["event"] if self.asked.get("threads") else number == self.at
@@ -547,28 +553,28 @@ class Ear:
 
     # --- while nobody interrupts ---
 
-    def _writes_down(self, label: str, about: str, writes: bool, is_open: bool, is_git: bool) -> None:
+    def _writes_down(self, label: str, about: str, target: str, writes: bool, is_open: bool) -> None:
         self._looks_back()
         size = os.path.getsize(about) if is_open and os.path.isfile(about) else 0
-        self.before_it = (about, size, is_open, label)
+        self.before_it = (target, size, is_open, label)
         self.events.append([label, self._named(about) if about else "", bool(about) and os.path.lexists(about), writes, _places(), sum_of(self.stage.root), -1, 0.0])
         return None
 
     before_it: tuple[str, int, bool, str] | None = None
+    """The last event's file, or where its rename led; how large that was; whether it was opened; the event."""
 
     def _looks_back(self) -> None:
         """What the last event did, now that it is over."""
         if self.before_it is None:
             return
-        (about, size, is_open, label), self.before_it = self.before_it, None
-        if is_open and os.path.isfile(about):
-            now = os.path.getsize(about)
+        (target, size, is_open, label), self.before_it = self.before_it, None
+        if is_open and os.path.isfile(target):
+            now = os.path.getsize(target)
             is_added = now > size and size > 0
             self.events[-1][6] = (size + (now - size) // 2 if is_added else now // 2) if now and now != size or now and not is_added else -1
         if label.startswith("rename to vault/"):
             with contextlib.suppress(OSError):
-                file = label.removeprefix("rename to ")
-                self.wholes.setdefault(file, []).append((self.stage.root / file).read_bytes().decode("utf-8", "replace"))
+                self.wholes.setdefault(label.removeprefix("rename to "), []).append(Path(target).read_bytes().decode("utf-8", "replace"))
         for said in self.asks(self.stage) if self.asks else ():
             self.wrong.setdefault(said, f"after {label}")
 
@@ -723,6 +729,7 @@ def _runs(stage: Stage, asked: Mapping[str, Any], number: int) -> None:
     if not is_played:
         ear.only_guards()
     if asked["step"] == "build":
+        _as_the_personal_account()
         operation.world.build(stage)
         tell({"answer": ""})
         return
@@ -733,7 +740,9 @@ def _runs(stage: Stage, asked: Mapping[str, Any], number: int) -> None:
             os.environ.pop(name, None)
         step = command(*asked["args"])
     else:
-        step = {"run": operation.run, "then": operation.then or operation.run, "stop": next_stop(operation.world)}[asked["step"]]
+        if asked["step"] == "another turn":
+            _as_the_personal_account()
+        step = {"run": operation.run, "then": operation.then or operation.run, "stop": next_stop(operation.world.account), "another turn": next_stop()}[asked["step"]]
     if asked["step"] in ("run", "then"):
         for make in (operation.ready, getattr(step, "ready", None)):
             if make is not None:
@@ -751,11 +760,16 @@ def _runs(stage: Stage, asked: Mapping[str, Any], number: int) -> None:
     tell({"answer": answer[:MOST_SAID], "events": ear.events, "wrong": ear.wrong, "wholes": ear.wholes})
 
 
-def next_stop(world: World) -> Step:
-    """The end of the next turn in the vault, by whoever the world is of."""
+def _as_the_personal_account() -> None:
+    for name in ("CLAUDE_CONFIG_DIR", "ERUDITION_SCOPE"):
+        os.environ.pop(name, None)
+
+
+def next_stop(account: str = "") -> Step:
+    """The end of a turn in the vault."""
     def call(stage: Stage) -> str:
         os.environ["CLAUDE_PROJECT_DIR"] = str(stage.vault)
-        return hook("stop", world.account, cwd=str(stage.vault), session_id="0000-later")(stage)
+        return hook("stop", account, cwd=str(stage.vault), session_id="0000-later")(stage)
     return call
 
 
@@ -976,6 +990,7 @@ class State(NamedTuple):
 
 
 TIMES = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?|(?<![\d.-])1[789]\d{8}(\d{3}|\d{9})?(\.\d+)?(?![\d-])|\b\d\d:\d\d(:\d\d)?\b")
+PORT = re.compile(r'"port": ?\d+')
 IS_TEMP = re.compile(r"(^|/)(\.write-|\.memory-|\.mirror-|\.ui-)[^/]*$|\.tmp$|\.unfinished(/|$)")
 IS_LOCK = re.compile(r"^(?!vault/System/).*\.lock(\.takeover)?$")
 VIEWS = ("vault/Dashboard.md", "vault/Memory/CURRENT.md", "vault/System/Installed.md")
@@ -988,7 +1003,7 @@ LOOSE = ("*.log", "*/temp/*", "*.sqlite*", "*.db", "*.db-*", "*/log.lock", "*/.e
 
 def plain(text: str) -> str:
     """A text without the moments and the random names in it, which differ between two runs."""
-    return TOKEN.sub("<number>", TIMES.sub("<time>", text.replace("\r\n", "\n")))
+    return PORT.sub('"port": "<port>"', TOKEN.sub("<number>", TIMES.sub("<time>", plain_name(text.replace("\r\n", "\n")))))
 
 
 def _as_lines(rel: str, text: str) -> str:
@@ -1084,7 +1099,11 @@ class Player:
             except OSError as exc:
                 text = f"can't be read: {type(exc).__name__}"
             is_note = rel.startswith("vault/") and not rel.startswith("vault/.erudition/") and not IS_TEMP.search(rel) or matches(rel, operation.whole)
-            (notes if is_note else others)[rel] = _as_lines(rel, text)
+            into, name, number = notes if is_note else others, plain_name(rel), 1
+            while name in into:
+                number += 1
+                name = f"{plain_name(rel)} ({number})"
+            into[name] = _as_lines(rel, text)
         return State(notes, others, self._git_says() if with_git else {})
 
     def _git_says(self) -> dict[str, str]:
@@ -1237,7 +1256,7 @@ class Player:
             time_goes_by(self.stage, 3700)
             runner.step(operation, step)
             self.stage.write("vault/An hour later.md", "Something was written.\n")
-            runner.step(operation, "stop")
+            runner.step(operation, "another turn")
             temps &= self._left(IS_TEMP)
         return final, locks, temps
 

@@ -1,5 +1,5 @@
 """Operations that are wrong on purpose, one for each rule, and one that is right: what `moments.py` has to find, and how.
-They are none of Erudition's, so no area has them."""
+Two more are Erudition's own, and hold the ways in by the page and by the second account."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ import sys
 import threading
 import time
 
-from moments import Operation, Stage
-from operations.worlds import NOTEBOOK
+from moments import Operation, Stage, page, tool
+from operations.worlds import NOTEBOOK, OF_TUNDRA
 
 GARDEN, LETTER, NEW = "vault/01-Projects/Garden/Garden.md", "vault/00-Inbox/Letter.md", "vault/00-Inbox/New.md"
 LONG = "A new line about the garden.\n" * 20
@@ -194,5 +194,9 @@ OPERATIONS = [
     Operation("by threads, and doesn't say so", NOTEBOOK, by_threads, DONE, touches=(NEW,)),
     Operation("outlives", NOTEBOOK, outlives, DONE, touches=(NEW,)),
     Operation("hangs", NOTEBOOK, hangs, DONE),
+    Operation("by the page", NOTEBOOK, page("/api/capture", {"id": "0a1b2c3d4e5f6a7b", "text": "Buy apple seeds"}), (r"^200",), unsure=(r"^50",),
+              touches=("vault/00-Inbox/*",)),
+    Operation("by the second account", OF_TUNDRA, tool("write_note", path="01-Projects/Tundra/Herd.md", content="# Herd\n\nForty.\n"), (r"^Written",),
+              unsure=(r"already exists",), touches=("vault/01-Projects/Tundra/Herd.md",)),
     Operation("writes outside", NOTEBOOK, writes_outside, DONE),
 ]

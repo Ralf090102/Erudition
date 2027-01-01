@@ -113,6 +113,16 @@ def test_an_operation_without_a_file_event_is_ended_before_its_answer(player):
     assert found_in(player, "writes nothing") == {}
 
 
+@pytest.mark.parametrize("name", ["by the page", "by the second account"])
+def test_the_page_and_the_second_account_are_played_too(player, name):
+    """One moment of each way in the middle, where the note is there and its index isn't."""
+    operation = moments.named(name, BROKEN)
+    assert player.undisturbed(operation, BROKEN).faults == []
+    played = player.moments(operation, BROKEN)[0]
+    of_ways = [[one for one in played if one.way == way] for way in WAYS]
+    assert {one.id: player.play(operation, BROKEN, one) or [] for way in of_ways for one in way[len(way) // 2:][:1]} == {way[len(way) // 2].id: [] for way in of_ways}
+
+
 def test_events_that_come_in_another_order_are_found_by_their_name(player):
     assert found_in(player, "by threads") == {}
 

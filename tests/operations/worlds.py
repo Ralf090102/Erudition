@@ -140,12 +140,13 @@ def _synced(stage: Stage) -> None:
     stage.git("remote", "add", "origin", str(stage.remote))
     stage.git("push", "-q", "-u", "origin", "main")
     for _ in range(2):
-        said = next_stop(SYNCED)(stage)
+        said = next_stop()(stage)
         assert said == "{}", said
     assert not stage.git("status", "--porcelain"), "a Stop left something uncommitted"
     stage.write("vault/01-Projects/Garden/Garden.md", NOTES["01-Projects/Garden/Garden.md"] + "- [ ] Water the quince\n")
 
 
 NOTEBOOK = World("a vault without git", vault, hidden=HIDDEN)
+OF_TUNDRA = World("the same vault, by the second account", vault, account="tundra", hidden=HIDDEN)
 WITH_A_DRAFT = World("a draft that waits", _with_a_draft, hidden=HIDDEN)
 SYNCED = World("a vault with a remote", _synced, hidden=HIDDEN, loads=())
