@@ -1030,19 +1030,42 @@ def test_a_folder_with_nothing_left_is_listed_again_only_once_it_changes(world, 
     assert "tool-results" in listed_folders and json.loads(later.read_text(encoding="utf-8"))["items"] == []
 
 
-@pytest.mark.parametrize("left", ["young", "a folder changed just now"])
-def test_a_folder_with_something_left_is_listed_at_the_next_start(world, capsys, left):
-    path = answer_file(world, thread("claudeAgent", "p-home"), minutes=9 if left == "young" else 11)
-    if left == "young":
-        aged(path.parent, 20)
+def recorded(world) -> dict:
+    return json.loads((world.vault / ".erudition/t3-answers/acme.json").read_text(encoding="utf-8")).get("folders", {})
+
+
+def test_a_folder_with_a_young_answer_is_listed_at_the_next_start(world, capsys):
+    path = answer_file(world, thread("claudeAgent", "p-home"), minutes=9)
+    aged(path.parent, 20)
     session_start(world, capsys, world.code / "Work-App")
+    assert "WORK-" in path.read_text(encoding="utf-8")
     aged(path, 11)
-    if left == "young":
-        assert "WORK-" in path.read_text(encoding="utf-8")
-        session_start(world, capsys, world.code / "Work-App")
+    session_start(world, capsys, world.code / "Work-App")
     assert words(world.home / ".claude-acme") == []
-    state = json.loads((world.vault / ".erudition/t3-answers/acme.json").read_text(encoding="utf-8"))
-    assert "-code/session" not in state.get("folders", {})
+
+
+def test_a_folder_that_changed_just_now_is_not_recorded(world, capsys):
+    """A file added within the same tick of the disk's clock would not change its time."""
+    answer_file(world, thread())
+    for _ in range(2):
+        session_start(world, capsys, world.code / "Work-App")
+    assert "-code/session" not in recorded(world)
+
+
+@pytest.mark.parametrize("answer", ["a run", "a thread read"])
+def test_this_sessions_own_thread_counts_for_nothing(world, capsys, answer):
+    """Another account ran it, in a project that is closed to this one. The
+    filter, asked by this session, would show its conversation."""
+    world.knows(t_this=["p-home", "claudeAgent"])
+    tool, given = "t3_thread_wait", fixture("thread_calls")["wait"] | {"threadId": "t-this"}
+    if answer == "a thread read":
+        tool, given = "t3_thread_read", thread(project="p-home", threadId="t-this")
+        given["recentRuns"][1]["providerInstanceId"] = "claudeAgent"
+        for item in given["items"]:
+            item["sourceThreadId"] = "t-this"
+    path = answer_file(world, given, tool)
+    session_start(world, capsys, world.code / "Work-App")
+    assert words(world.home / ".claude-acme") == [] and path.stat().st_size > 0
 
 
 def test_a_held_answer_keeps_its_folder_on_the_list_to_look_at(world, capsys, monkeypatch):
