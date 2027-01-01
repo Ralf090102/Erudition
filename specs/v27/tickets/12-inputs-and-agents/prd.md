@@ -25,7 +25,7 @@ An area that doesn't exist, or whose note is held; a project with several areas;
 
 ## Files
 
-**May touch:** `erudition/inputs.py`, `erudition/hook_inputs.py`, `erudition/inputsread.py`, `erudition/projectnote.py`, `erudition/lint.py`, `erudition/bootstrap.py`, `erudition/doctor.py`, `tests/test_inputs.py`, `tests/test_hook_inputs.py`, `tests/test_inputsread.py`, `tests/test_lint.py`, `tests/test_bootstrap.py`, `tests/test_bootstrap_scope.py`, `tests/test_doctor.py`, `tests/test_canary_v6.py`, `specs/v27/`.
+**May touch:** `erudition/inputs.py`, `erudition/hook_inputs.py`, `erudition/inputsread.py`, `erudition/projectnote.py`, `erudition/lint.py`, `erudition/bootstrap.py`, `erudition/doctor.py`, `tests/test_inputs.py`, `tests/test_hook_inputs.py`, `tests/test_inputsread.py`, `tests/test_lint.py`, `tests/test_bootstrap.py`, `tests/test_bootstrap_scope.py`, `tests/test_doctor.py`, `tests/test_canary_v6.py`, `tests/operations/agents.py` (new), `tests/operations/agents.seen` (new), `specs/v27/`.
 **Must not touch:** `erudition/hooks.py`, `erudition/server.py`, `erudition/ui.py`, `README.md`, `specs/board.md`.
 
 ## Depends on

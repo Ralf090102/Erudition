@@ -51,25 +51,25 @@ v26 is built at the same time and owns its files until its wave is on `main`. So
 
 | Wave | Tickets | Waits for | Release |
 |---|---|---|---|
-| 1 | 01, 02, 03, 04, 05 side by side | nothing | the next free number with 02 and 03 |
-| 2 | 06 | 04, 05 | – |
-| 3 | 07 and 08 side by side | v26's 06 and 07 (0.32.0) on `main` | the next free number with both |
-| 4 | 09 and 10 side by side | v26's 08 and 09 (0.33.0) on `main` | the next free number with both |
+| 1 | 01, 02, 03, 04, 05 side by side | nothing; the release: v26's 03 on `main` | the next free number with 02 and 03 |
+| 2 | 06, and beside it the trial that 09 begins with | 04, 05 | – |
+| 3 | 07 and 08 side by side | v26's 06 and 07 (0.32.0) on `main` | the next free number with 07 |
+| 4 | 09, if its trial passed, and 10 side by side | v26's 08 and 09 (0.33.0) on `main` | the next free number with 08, 09 and 10 |
 | 5 | 11, if it is built; then 12, if there is time | 06; the owner | the next free number |
 | 6 | 13 | all that is built | – |
 | 7 | 14 | the last release | none, or one with what it finds |
 
-**Before wave 1** the coordinator commits to `v27/plan`: the entries `verify` and `jobs` in `erudition/cli.py`, with `erudition/verify.py` and `erudition/jobs/__init__.py` as stand-ins whose `run(args: list[str]) -> int` says "not built yet" and gives 2, and `jobs` among the commands that only the personal account runs. So 02 and 03 share no file.
+**Before wave 1** the coordinator commits to `v27/plan`: the entries `verify` and `jobs` in `erudition/cli.py`, with `erudition/verify.py` and `erudition/jobs/__init__.py` as stand-ins whose `run(args: list[str]) -> int` says "not built yet" and gives 2. `jobs` refuses a work account by itself, since one form of it is for everybody (03's 2). So 02 and 03 share no file.
 
 `README.md`, `specs/board.md`, `specs/backlog.md`, `erudition/cli.py` and `__version__` belong to the coordinator alone. On the board it writes only v27's part.
 
-**Releases.** Each takes the next free number when it is ready; if v26 and v27 are ready at the same time, v26 goes first. What each one needs stands in the root's `CLAUDE.md`, "Releasing", and in `specs/v26/plan.md`, "What each release needs", 1, 2, 4, 5, 7 and 8. Once v26's tool for interruptions is on `main` (its 03), whatever writes here joins it before its release.
+**Releases.** Each takes the next free number when it is ready; if v26 and v27 are ready at the same time, v26 goes first. What each one needs stands in the root's `CLAUDE.md`, "Releasing", and in `specs/v26/plan.md`, "What each release needs", 1, 2, 4, 5, 7 and 8. v26's 03 brings a rule that fails for every new function that writes and isn't played with an interruption. So 02, 03, 07, 08, 09, 10 and 12 each have a file of their own below `tests/operations/`, and the coordinator settles with v26's that such files are found by themselves and how much of its one minute they may take. The budget for hooks is measured outside a repo with a named check; what 08 costs inside one stands in its eval.
 
 **Where it runs.** The Mac has 16 GB and v26 uses it too. Whole suites, `stalls` and builders of 03, 06 and 08 run on the PC, one heavy run at a time on each machine.
 
 ## Decisions
 
-The owner settled D1 to D19 on 2027-01-02 in two rounds ("accept all", both times). D20 to D32 are mine, from what the code showed.
+The owner settled D1 to D19 on 2027-01-02 in two rounds ("accept all", both times). D20 to D36 are mine, from what the code and the critic showed.
 
 | # | Decision | Why | Beat |
 |---|---|---|---|
@@ -87,7 +87,7 @@ The owner settled D1 to D19 on 2027-01-02 in two rounds ("accept all", both time
 | D12 | The owner's own repos, and work repos that the owner adds, one of them at once. Local worktrees and branches, nothing on GitHub | most of the 22 GB lie in one work repo | all repos |
 | D13 | Results and buttons are the personal account's. A work session may start the look and is told nothing | the list names every repo of the machine | each account its own |
 | D14 | A note or spec over 6,000 characters opens as an outline; a section or the whole comes when asked for. A project's main note always opens whole | the trial's number | – |
-| D15 | A search gives the eight best passages with their headings, 6,000 characters at most, and how many more there are. A query that can't be read as typed is searched by its words, and the answer says so | – | an error; silence, as today |
+| D15 | A search gives the eight best passages with their headings, as far as 6,000 characters reach, and how many more there are. A query that can't be read as typed is searched by its words, and the answer says so | – | an error; silence, as today |
 | D16 | Meaning has to put the right passage into the first five for at least four more of 40 questions, each search under a second. The questions stay out of the repo, which is public, and cover what the work account may read | – | a feeling |
 | D17 | `erudition verify` runs the check and leaves a receipt for exactly these files; the hook only compares it. A session that waits for background work isn't held | a Stop stays quick and starts no command of a repo | reading the transcript for the command |
 | D18 | The audit is tried on a smaller public project of the owner's and only reports. The report goes into that project's folder in the vault | the repo is public | an issue for each finding |
@@ -105,6 +105,10 @@ The owner settled D1 to D19 on 2027-01-02 in two rounds ("accept all", both time
 | D30 | 11 is a draft until 06 has its numbers | the model and the way it is installed follow from them | a ticket full of guesses |
 | D31 | The digest, doctor's daily run and the look for new versions stay where they are | they work, and moving them gains nobody anything now | one system for all at once |
 | D32 | The questions are put to this repo's and another public repo's own texts, about 730 of them. Ten more are put to the real vault once the search is installed (14) | this account may read the vault only through its tools, and a version under test must not write its index there | the real notes, as D16 had it |
+| D33 | What is shown first is reckoned in Python from what the viewer may read, never by FTS5's own rank | that one counts hidden notes too, and so tells of them by the order | an index for each account; leaving it as today |
+| D34 | 08 goes out with v26's wave 5 on `main`, not with 07 | this repo names its own check, and v26's builders would be sent back at each Stop, test-first ones with a red test too | releasing it as soon as it is built |
+| D35 | 09 begins with a trial of a day and is built only if it passes | Read results are 1.6% of what is read, and each refusal costs a turn | building it because the first trial was good |
+| D36 | The single commits of a squashed pull request are gone 30 days after the cleaner removed them, and the page says so before the click | what they led to is in the default branch | keeping them for good |
 
 ## Coverage
 
@@ -126,6 +130,14 @@ The owner settled D1 to D19 on 2027-01-02 in two rounds ("accept all", both time
 ## Non-goals
 
 Outlines of code files or command output; jobs that start agents; a cleaner for the vault; anything on GitHub that the cleaner would touch; checks in client repos; a cloud model for search; a fix made by the audit; closing v22 and v23, which are their own threads' work.
+
+## The critic
+
+A fresh reviewer on the strongest model read it all on 2027-01-02, with throwaway repos and databases. Six blockers and seventeen points:
+
+- **Taken over as they were:** work that only a worktree's own refs, a branch's own reflog, a file that git was told not to watch or a worktree inside another one holds (03); hidden notes that change the order of results (07); `verify` by the files on the disk, with names kept and one check at a time (02); a Stop that stays quiet once its line was shown (08); `write_note` after an outline (07); a control for each outside test (13); the trial before 09.
+- **Cured in another way:** a work account may run `look --due` and nothing else of `jobs`. What a shell changed is told by the files at the session's start, not at its first Stop, since a builder's whole work is often one turn.
+- **Not taken over:** leaving out 01, 06, 11 and 12, which the owner chose; an undo by the command alone, since the click is on the page.
 
 ## Amendments
 

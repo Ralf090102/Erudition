@@ -8,7 +8,7 @@ The last release as it is installed and used, on both machines, with the real va
 2. **Ten questions over what the work account may read in the real vault,** put through its tools, as a look at whether the bench's result holds there. Numbers only.
 3. **From the personal account, by the owner:** the tab "Jobs", a removal, one brought back, an outline at a long note, and on the PC the same tab.
 4. **Doctor** on both machines says nothing new.
-5. **Left over from v27 itself:** its worktrees and branches are gone, by the cleaner.
+5. **A few days later** the cleaner offers v27's own worktrees and branches, and the owner removes them.
 
 ## Non-goals
 

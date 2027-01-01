@@ -11,7 +11,7 @@ The jobs start by themselves once a day, and their results are on the page, wher
 
 3. **Home, under "Needs you":** one line when something can be cleaned: "17 worktrees and 212 branches nobody needs, about 3.1 GB", which leads to the list. A job that failed three days in a row is a line too. Nothing to clean: no line.
 4. **Settings, a tab "Jobs":** for each job its name, a switch, when it last looked and what it found or why it failed, and "Look now". While it looks: "Looking…".
-5. **The cleaner's list** in the same tab, by repo: what is offered, each with a box, its size and when it was last used; "Remove 5 worktrees" says how many are picked, and asks once more with their number. What is kept is one line for each repo, "14 are kept", that opens to the reasons.
+5. **The cleaner's list** in the same tab, by repo: what is offered, each with a box, its size and when it was last used; "Remove 5 worktrees" says how many are picked, and asks once more: how many, that they can be brought back for 30 days, and that the single commits of a squashed pull request are gone after that. What is kept is one line for each repo, "14 are kept", that opens to the reasons.
 6. **While it removes** each row says what becomes of it: removed, skipped with its reason, or failed with its reason. The page may be closed meanwhile.
 7. **"Removed in the last 30 days"** opens to a list with "Bring back" for each.
 8. **The repos it looks at** stand below, with the added ones removable and a field for one more.
@@ -27,7 +27,7 @@ No look yet; a job that is off (its last list stays, with "off"); 200 items and 
 
 ## Files
 
-**May touch:** `erudition/hook_start.py`, `erudition/launch.py`, `erudition/ui.py`, `erudition/home.py`, `erudition/jobs/`, `erudition/ui_static/`, `scripts/ui_checks/`, `scripts/walks/maps/`, `tests/test_jobs.py`, `tests/test_home.py`, `tests/test_ui_routes.py`, `tests/test_ui_static.py`, `tests/test_changes.py`, `tests/test_catchup.py`, `specs/v27/`.
+**May touch:** `erudition/hook_start.py`, `erudition/launch.py`, `erudition/ui.py`, `erudition/home.py`, `erudition/jobs/`, `erudition/ui_static/`, `scripts/ui_checks/`, `scripts/walks/maps/`, `tests/test_jobs.py`, `tests/test_home.py`, `tests/test_ui_routes.py`, `tests/test_ui_static.py`, `tests/test_changes.py`, `tests/test_catchup.py`, `tests/operations/jobs.py`, `tests/operations/jobs.seen`, `specs/v27/`.
 **Must not touch:** `erudition/hooks.py`, `erudition/bootstrap.py`, `erudition/hook_read.py`, `erudition/threadpage.py`, `erudition/updates.py`, `tests/test_canary_v6.py` (the coordinator adds the routes), `README.md`, `specs/board.md`.
 
 ## Depends on
