@@ -8,7 +8,7 @@ Whether search by meaning is worth building (D3), and whether 07 is better than 
 
 ## Behaviour
 
-1. **What is searched:** a vault built by the script from the markdown texts of this repo, at the commit that v27 was signed off at, and of one more public repo of the owner's: about 730 texts, 3.8 MB. `specs/v27/` is left out, since it talks about these very searches. They are like the notes of the real vault: plans, decisions, logs, mostly by the same hands. The real one isn't used (D32).
+1. **What is searched:** a vault built by the script from the markdown texts of this repo, at the commit that v27 was signed off at (e5808d4c): about 690 texts, 3.7 MB. `specs/v27/` is left out, since it talks about these very searches. They are like the notes of the real vault: plans, decisions, logs, mostly by the same hands. The real one isn't used (D32).
 2. **Who writes the questions:** a fresh agent that is told nothing of passages, outlines or meaning. It picks a place in a text and writes what somebody would want to know who remembers that it was settled but not in which words. For each: the question, the file, and the words that answer it, copied exactly: from one paragraph or list item, 300 characters at most. 60, from at least 45 files, at most a third from the newest three versions, at least 15 whose answer shares no longer word with the question.
 3. **Who checks them:** a second fresh agent gets the question and the file, and has to find the same words. A question that it answers otherwise is replaced.
 4. **Who writes the queries:** three fresh agents that see only the questions. Each writes, for every question, the query that it would type into `search_notes`, whose docstring it is given.

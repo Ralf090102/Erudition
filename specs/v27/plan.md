@@ -104,7 +104,7 @@ The owner settled D1 to D19 on 2027-01-02 in two rounds ("accept all", both time
 | D29 | Jobs can't start an agent in v27 | an orchestrator was turned down on 2026-12-06 until there is a threat model | – |
 | D30 | 11 is a draft until 06 has its numbers | the model and the way it is installed follow from them | a ticket full of guesses |
 | D31 | The digest, doctor's daily run and the look for new versions stay where they are | they work, and moving them gains nobody anything now | one system for all at once |
-| D32 | The questions are put to this repo's and another public repo's own texts, about 730 of them. Ten more are put to the real vault once the search is installed (14) | this account may read the vault only through its tools, and a version under test must not write its index there | the real notes, as D16 had it |
+| D32 | The questions are put to this repo's own texts, about 690 of them. Ten more are put to the real vault once the search is installed (14) | this account may read the vault only through its tools, and a version under test must not write its index there | the real notes, as D16 had it |
 | D33 | What is shown first is reckoned in Python from what the viewer may read, never by FTS5's own rank | that one counts hidden notes too, and so tells of them by the order | an index for each account; leaving it as today |
 | D34 | 08 goes out with v26's wave 5 on `main`, not with 07 | this repo names its own check, and v26's builders would be sent back at each Stop, test-first ones with a red test too | releasing it as soon as it is built |
 | D35 | 09 begins with a trial of a day and is built only if it passes | Read results are 1.6% of what is read, and each refusal costs a turn | building it because the first trial was good |
@@ -145,4 +145,4 @@ By the owner on 2027-01-02: the plan, an orchestrated build, and search by meani
 
 ## Amendments
 
-None yet.
+- 2027-01-02: the questions of 05 use this repo's texts alone. The plan had named a second repo as public, and it isn't.
