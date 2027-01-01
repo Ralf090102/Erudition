@@ -393,3 +393,22 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 | 11 | [look-ups](v25/tickets/11-look-ups/prd.md) | done (2026-12-31): Claude Code's own memory stays on one machine, nothing since 2026-12-07 replaces a part of Erudition, next look on 2027-03-31 ([evidence](v25/evidence/platform-memory.md)); the merge test has 300 notes instead of 1,200, 44 s at most where it took up to 201, and 20 of 20 runs fail on each system without what it guards ([evidence](v25/evidence/merge-test.md)). orchestrated · Sonnet 5.6 · 0 critic rounds (the trial on CI took their place and moved the number from 75 to 300) · pass · 0 conflicts | – | 10 |
 | 12 | [shorter-claude-md](v25/tickets/12-shorter-claude-md/prd.md) | done (2027-01-01): a session starts with 1,069 words of rules, where it had 6,609, and gets a folder's own when it opens a file there. Each of the 109 old paragraphs is in a ledger with the place where it stands now, a fresh reader answered ten questions from the new files alone, and a test holds the length ([evidence](v25/evidence/claude-md.md)) | 06 to 09 | 10 |
 | 13 | [smoke-run](v25/tickets/13-smoke-run/prd.md) | done (2027-01-01): both machines went from 0.26.2 to 0.30.0, so their install had no window yet; ten views on the real vault are as their tickets say, the hooks cost what they did, and the tabs stay quiet. No fault of v25; two older things went to the backlog ([evidence](v25/evidence/smoke.md)) | 01 to 12 | 11 |
+
+## v27: the right passage, work that was checked, no leftovers (planned 2027-01-02, not signed off; beside v26)
+
+| # | Ticket | Status | Depends on | Wave |
+|---|---|---|---|---|
+| 01 | [audit-skill](v27/tickets/01-audit-skill/prd.md) | planned | – | 1 |
+| 02 | [verify](v27/tickets/02-verify/prd.md) | planned | – | 1 |
+| 03 | [jobs](v27/tickets/03-jobs/prd.md) | planned | – | 1 |
+| 04 | [passages](v27/tickets/04-passages/prd.md) | planned | – | 1 |
+| 05 | [questions](v27/tickets/05-questions/prd.md) | planned | – | 1 |
+| 06 | [meaning-trial](v27/tickets/06-meaning-trial/prd.md) | planned | 04, 05 | 2 |
+| 07 | [search](v27/tickets/07-search/prd.md) | planned | 06; v26's 06 | 3 |
+| 08 | [stop-check](v27/tickets/08-stop-check/prd.md) | planned | 02; v26's 07 | 3 |
+| 09 | [outline-hook](v27/tickets/09-outline-hook/prd.md) | planned | 04, 08; v26's 08 | 4 |
+| 10 | [jobs-page](v27/tickets/10-jobs-page/prd.md) | planned | 03; v26's 09 | 4 |
+| 11 | [meaning](v27/tickets/11-meaning/prd.md) | planned | 06, the owner's yes | 5 |
+| 12 | [inputs-and-agents](v27/tickets/12-inputs-and-agents/prd.md) | planned | 09, time | 5 |
+| 13 | [outside-proof](v27/tickets/13-outside-proof/prd.md) | planned | all that is built | 6 |
+| 14 | [smoke-run](v27/tickets/14-smoke-run/prd.md) | planned | 13, installed | 7 |
