@@ -42,7 +42,7 @@ Issues = "https://github.com/Ralf090102/Erudition/issues"
 erudition = "erudition.cli:main"
 
 [tool.setuptools]
-packages = ["erudition", "erudition.launcher"]
+packages = ["erudition", "erudition.jobs", "erudition.launcher"]
 
 [tool.setuptools.package-data]
 erudition = ["ui_static/*", "ui_static/**/*"]

@@ -7,8 +7,8 @@
 3. **Claude-runs.** With the network off every search works, and nothing tried to reach it.
 4. **Claude-runs.** The table has each number that `prd.md` names for each model, or why there is none.
 5. **Claude-runs.** The times were measured with nothing else running, beside a search by words alone on the same machine.
-6. **User-checks.** The owner reads the page and says: build it, or don't.
+6. **Claude-runs.** The page says plainly whether the mark was passed, and the owner gets its link.
 
 ## Done when
 
-`evidence/meaning-trial.md` has the table and the recommendation, and the owner's answer stands in `plan.md` under "Amendments".
+`evidence/meaning-trial.md` has the table and the recommendation, and what follows from it stands in `plan.md` under "Amendments".

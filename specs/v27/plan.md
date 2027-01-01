@@ -1,6 +1,6 @@
 ---
 version: v27
-status: planning
+status: building
 build: orchestrated
 ---
 
@@ -55,7 +55,7 @@ v26 is built at the same time and owns its files until its wave is on `main`. So
 | 2 | 06, and beside it the trial that 09 begins with | 04, 05 | – |
 | 3 | 07 and 08 side by side | v26's 06 and 07 (0.32.0) on `main` | the next free number with 07 |
 | 4 | 09, if its trial passed, and 10 side by side | v26's 08 and 09 (0.33.0) on `main` | the next free number with 08, 09 and 10 |
-| 5 | 11, if it is built; then 12, if there is time | 06; the owner | the next free number |
+| 5 | 11, if 06 passes; then 12, if there is time | 06 | the next free number |
 | 6 | 13 | all that is built | – |
 | 7 | 14 | the last release | none, or one with what it finds |
 
@@ -138,6 +138,10 @@ A fresh reviewer on the strongest model read it all on 2027-01-02, with throwawa
 - **Taken over as they were:** work that only a worktree's own refs, a branch's own reflog, a file that git was told not to watch or a worktree inside another one holds (03); hidden notes that change the order of results (07); `verify` by the files on the disk, with names kept and one check at a time (02); a Stop that stays quiet once its line was shown (08); `write_note` after an outline (07); a control for each outside test (13); the trial before 09.
 - **Cured in another way:** a work account may run `look --due` and nothing else of `jobs`. What a shell changed is told by the files at the session's start, not at its first Stop, since a builder's whole work is often one turn.
 - **Not taken over:** leaving out 01, 06, 11 and 12, which the owner chose; an undo by the command alone, since the click is on the page.
+
+## Signed off
+
+By the owner on 2027-01-02: the plan, an orchestrated build, and search by meaning (11) without another question if 06 passes its mark (D16). Falls it short, 11 is struck and the owner gets the numbers.
 
 ## Amendments
 

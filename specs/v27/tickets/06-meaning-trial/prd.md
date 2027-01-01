@@ -13,7 +13,7 @@ D3 and D16: it is built only when it puts the right passage into the first five 
 3. **Then once over the 40:** the best way by words, and the best with meaning.
 4. **For each model it measures,** on the Mac: questions found; time for one search in a running server and for the first after its start; time to go through the whole vault and through one changed note; size of the download, of what it installs and of the vectors; memory; its licence; whether its packages have wheels for macOS, Windows and Linux on every Python that Erudition supports.
 5. **The network** is used to fetch packages and models, and for nothing else. The searches run with it off.
-6. **The result is a page:** the table, which questions only meaning finds and why, the questions won and lost against words alone one by one, and one recommendation: build it with this model, or don't. The owner decides, and 11 is then written out or struck.
+6. **The result is a page:** the table, which questions only meaning finds and why, the questions won and lost against words alone one by one, and one recommendation: build it with this model, or don't. If it passes the mark of D16, 11 is written out and built (the owner's word at the sign-off); else it is struck, and the owner gets the page.
 
 ## Non-goals
 

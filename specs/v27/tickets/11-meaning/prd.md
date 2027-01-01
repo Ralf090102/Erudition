@@ -2,7 +2,7 @@
 
 Search also finds what is meant and not only what is written.
 
-Written out after 06, and only when it passed (D16) and the owner said yes. Otherwise struck, with the numbers as the reason. What already holds:
+Written out after 06, and only when it passed (D16); the owner said yes to that at the sign-off. Otherwise struck, with the numbers as the reason. What already holds:
 
 1. Optional: `erudition-mcp[meaning]` brings the packages; without them everything is as in 07.
 2. Off until it is switched on, for each machine.
@@ -19,4 +19,4 @@ Written out after 06, and only when it passed (D16) and the owner said yes. Othe
 
 ## Depends on
 
-06, 07, and the owner's yes.
+06, 07.
