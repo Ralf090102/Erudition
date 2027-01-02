@@ -22,11 +22,12 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Mapping
 
-from erudition import dailynote
+from erudition import dailynote, git_utils
 from erudition.git_utils import git_output as _git
 from erudition.logline import Draft, neutralise
 from erudition.manifest import AutomationSpec
@@ -37,6 +38,8 @@ _PATCH_ID_TIMEOUT = 60
 _SEP = "\x1f"
 _REC = "\x1e"
 RETENTION_DAYS = 45
+COUNTED = "git-counted"
+"""The day files' folder, and what the digest owes while one of them can't be read: without it no commit is counted."""
 
 Counted = dict[str, dict[str, list[dict[str, str]]]]
 
@@ -61,11 +64,21 @@ class Commit:
 
 
 def user_email(repo: Path) -> str | None:
-    return (_git(repo, "config", "user.email") or "").strip() or None
+    """None for a repo that has none. Raises GitFailed when git doesn't say."""
+    try:
+        said = git_utils.run_git(repo, "config", "user.email")
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise GitFailed("git config failed") from exc
+    # platform: git config ends with 1 for a key that isn't set, and with more for a file it can't read.
+    if said.returncode > 1 or said.returncode < 0:
+        raise GitFailed("git config failed")
+    return said.stdout.strip() or None
 
 
 def _worktree_heads(repo: Path) -> list[str]:
-    listed = _git(repo, "worktree", "list", "--porcelain") or ""
+    listed = _git(repo, "worktree", "list", "--porcelain")
+    if listed is None:
+        raise GitFailed("git worktree failed")
     heads = [line.split(" ", 1)[1].strip() for line in listed.splitlines() if line.startswith("HEAD ")]
     return [sha for sha in heads if sha.strip("0")]
 
@@ -137,7 +150,7 @@ def rollup_id(day: dt.date, project: str) -> str:
 
 
 def counted_dir(vault: Path) -> Path:
-    return Path(vault) / ".erudition" / "git-counted"
+    return Path(vault) / ".erudition" / COUNTED
 
 
 def _read_day(path: Path) -> dict[str, list[dict[str, str]]]:
@@ -156,6 +169,19 @@ def _day_files(vault: Path) -> list[tuple[dt.date, Path]]:
         except ValueError:
             continue
     return found
+
+
+def held_days(vault: Path) -> list[str]:
+    """The names of the day files that can't be read now."""
+    names = []
+    for _, path in _day_files(vault):
+        try:
+            path.read_bytes()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            names.append(path.name)
+    return names
 
 
 def load_counted(vault: Path, today: dt.date) -> Counted:
@@ -232,11 +258,11 @@ def git_lines(
         if not (repo / ".git").exists():
             skipped[folder] = "not a git repo"
             continue
-        email = user_email(repo)
-        if not email:
-            skipped[folder] = "no user.email"
-            continue
         try:
+            email = user_email(repo)
+            if not email:
+                skipped[folder] = "no user.email"
+                continue
             found = commits(repo, dt.datetime.combine(first_day(project), dt.time.min).astimezone(), email=email)
         except GitFailed as exc:
             skipped[folder] = str(exc)

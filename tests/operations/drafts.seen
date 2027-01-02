@@ -1,22 +1,214 @@
 dailynote.py _opened_anew	approve a draft
+dailynote.py _opened_anew	approve a draft by the command
+dailynote.py _opened_anew	approve a draft by the second account
+dailynote.py _opened_anew	approve a draft on the page
+dailynote.py _opened_anew	approve a draft on the page by the second account
+dailynote.py _opened_anew	digest a session
+dailynote.py _opened_anew	digest a session by the second account
+dailynote.py _opened_anew	digest a session that went on
+dailynote.py _opened_anew	digest a session that went on by the second account
+dailynote.py _opened_anew	digest several sessions and commits
 dailynote.py _opened_anew	discard a draft
+dailynote.py _opened_anew	discard a draft by the command
+dailynote.py _opened_anew	discard a draft by the second account
+dailynote.py _opened_anew	discard a draft on the page
+dailynote.py _opened_anew	discard a draft on the page by the second account
+dailynote.py _opened_anew	edit a draft
+dailynote.py _opened_anew	edit a draft by the second account
+dailynote.py _opened_anew	edit a draft on the page
+dailynote.py _opened_anew	edit a draft on the page by the second account
 dailynote.py _replace_while	approve a draft
+dailynote.py _replace_while	approve a draft by the command
+dailynote.py _replace_while	approve a draft by the second account
+dailynote.py _replace_while	approve a draft on the page
+dailynote.py _replace_while	approve a draft on the page by the second account
+dailynote.py _replace_while	digest a session
+dailynote.py _replace_while	digest a session by the second account
+dailynote.py _replace_while	digest a session that went on
+dailynote.py _replace_while	digest a session that went on by the second account
+dailynote.py _replace_while	digest several sessions and commits
 dailynote.py _replace_while	discard a draft
+dailynote.py _replace_while	discard a draft by the command
+dailynote.py _replace_while	discard a draft by the second account
+dailynote.py _replace_while	discard a draft on the page
+dailynote.py _replace_while	discard a draft on the page by the second account
+dailynote.py _replace_while	edit a draft
+dailynote.py _replace_while	edit a draft by the second account
+dailynote.py _replace_while	edit a draft on the page
+dailynote.py _replace_while	edit a draft on the page by the second account
+dailynote.py delete	digest a session
+dailynote.py delete	digest a session by the second account
+dailynote.py delete	digest a session that went on
+dailynote.py delete	digest a session that went on by the second account
+dailynote.py delete	digest several sessions and commits
+dailynote.py make_in	digest several sessions and commits
 dailynote.py write_atomic	approve a draft
+dailynote.py write_atomic	approve a draft by the command
+dailynote.py write_atomic	approve a draft by the second account
+dailynote.py write_atomic	approve a draft on the page
+dailynote.py write_atomic	approve a draft on the page by the second account
+dailynote.py write_atomic	digest a session
+dailynote.py write_atomic	digest a session by the second account
+dailynote.py write_atomic	digest a session that went on
+dailynote.py write_atomic	digest a session that went on by the second account
+dailynote.py write_atomic	digest several sessions and commits
 dailynote.py write_atomic	discard a draft
+dailynote.py write_atomic	discard a draft by the command
+dailynote.py write_atomic	discard a draft by the second account
+dailynote.py write_atomic	discard a draft on the page
+dailynote.py write_atomic	discard a draft on the page by the second account
+dailynote.py write_atomic	edit a draft
+dailynote.py write_atomic	edit a draft by the second account
+dailynote.py write_atomic	edit a draft on the page
+dailynote.py write_atomic	edit a draft on the page by the second account
 dailynote.py write_bytes_atomic	approve a draft
+dailynote.py write_bytes_atomic	approve a draft by the command
+dailynote.py write_bytes_atomic	approve a draft by the second account
+dailynote.py write_bytes_atomic	approve a draft on the page
+dailynote.py write_bytes_atomic	approve a draft on the page by the second account
+dailynote.py write_bytes_atomic	digest a session
+dailynote.py write_bytes_atomic	digest a session by the second account
+dailynote.py write_bytes_atomic	digest a session that went on
+dailynote.py write_bytes_atomic	digest a session that went on by the second account
+dailynote.py write_bytes_atomic	digest several sessions and commits
 dailynote.py write_bytes_atomic	discard a draft
+dailynote.py write_bytes_atomic	discard a draft by the command
+dailynote.py write_bytes_atomic	discard a draft by the second account
+dailynote.py write_bytes_atomic	discard a draft on the page
+dailynote.py write_bytes_atomic	discard a draft on the page by the second account
+dailynote.py write_bytes_atomic	edit a draft
+dailynote.py write_bytes_atomic	edit a draft by the second account
+dailynote.py write_bytes_atomic	edit a draft on the page
+dailynote.py write_bytes_atomic	edit a draft on the page by the second account
+digest.py _has_taken_its_place	digest a session
+digest.py _has_taken_its_place	digest a session by the second account
+digest.py _has_taken_its_place	digest a session that went on
+digest.py _has_taken_its_place	digest a session that went on by the second account
+digest.py _has_taken_its_place	digest several sessions and commits
+digest.py _is_made	digest a session
+digest.py _is_made	digest a session by the second account
+digest.py _is_made	digest a session that went on
+digest.py _is_made	digest a session that went on by the second account
+digest.py _is_made	digest several sessions and commits
+gitsource.py store_counted	digest several sessions and commits
+logline.py _log	digest several sessions and commits
 logline.py _remove_lock	approve a draft
+logline.py _remove_lock	approve a draft by the command
+logline.py _remove_lock	approve a draft by the second account
+logline.py _remove_lock	approve a draft on the page
+logline.py _remove_lock	approve a draft on the page by the second account
+logline.py _remove_lock	digest a session
+logline.py _remove_lock	digest a session by the second account
+logline.py _remove_lock	digest a session that went on
+logline.py _remove_lock	digest a session that went on by the second account
+logline.py _remove_lock	digest several sessions and commits
 logline.py _remove_lock	discard a draft
+logline.py _remove_lock	discard a draft by the command
+logline.py _remove_lock	discard a draft by the second account
+logline.py _remove_lock	discard a draft on the page
+logline.py _remove_lock	discard a draft on the page by the second account
+logline.py _remove_lock	edit a draft
+logline.py _remove_lock	edit a draft by the second account
+logline.py _remove_lock	edit a draft on the page
+logline.py _remove_lock	edit a draft on the page by the second account
 logline.py file_lock	approve a draft
+logline.py file_lock	approve a draft by the command
+logline.py file_lock	approve a draft by the second account
+logline.py file_lock	approve a draft on the page
+logline.py file_lock	approve a draft on the page by the second account
+logline.py file_lock	digest a session
+logline.py file_lock	digest a session by the second account
+logline.py file_lock	digest a session that went on
+logline.py file_lock	digest a session that went on by the second account
+logline.py file_lock	digest several sessions and commits
 logline.py file_lock	discard a draft
+logline.py file_lock	discard a draft by the command
+logline.py file_lock	discard a draft by the second account
+logline.py file_lock	discard a draft on the page
+logline.py file_lock	discard a draft on the page by the second account
+logline.py file_lock	edit a draft
+logline.py file_lock	edit a draft by the second account
+logline.py file_lock	edit a draft on the page
+logline.py file_lock	edit a draft on the page by the second account
 pending.py _write	approve a draft
+pending.py _write	approve a draft by the command
+pending.py _write	approve a draft by the second account
+pending.py _write	approve a draft on the page
+pending.py _write	approve a draft on the page by the second account
+pending.py _write	digest a session
+pending.py _write	digest a session by the second account
+pending.py _write	digest a session that went on
+pending.py _write	digest a session that went on by the second account
+pending.py _write	digest several sessions and commits
 pending.py _write	discard a draft
+pending.py _write	discard a draft by the command
+pending.py _write	discard a draft by the second account
+pending.py _write	discard a draft on the page
+pending.py _write	discard a draft on the page by the second account
+pending.py _write	edit a draft
+pending.py _write	edit a draft by the second account
+pending.py _write	edit a draft on the page
+pending.py _write	edit a draft on the page by the second account
 search_index.py open_index	approve a draft
+search_index.py open_index	approve a draft by the second account
 search_index.py open_index	discard a draft
+search_index.py open_index	discard a draft by the second account
+search_index.py open_index	edit a draft
+search_index.py open_index	edit a draft by the second account
 state.py editing	approve a draft
+state.py editing	approve a draft by the command
+state.py editing	approve a draft by the second account
+state.py editing	approve a draft on the page
+state.py editing	approve a draft on the page by the second account
+state.py editing	digest a session
+state.py editing	digest a session by the second account
+state.py editing	digest a session that went on
+state.py editing	digest a session that went on by the second account
+state.py editing	digest several sessions and commits
 state.py editing	discard a draft
+state.py editing	discard a draft by the command
+state.py editing	discard a draft by the second account
+state.py editing	discard a draft on the page
+state.py editing	discard a draft on the page by the second account
+state.py editing	edit a draft
+state.py editing	edit a draft by the second account
+state.py editing	edit a draft on the page
+state.py editing	edit a draft on the page by the second account
 state.py save	approve a draft
+state.py save	approve a draft by the command
+state.py save	approve a draft by the second account
+state.py save	approve a draft on the page
+state.py save	approve a draft on the page by the second account
+state.py save	digest a session
+state.py save	digest a session by the second account
+state.py save	digest a session that went on
+state.py save	digest a session that went on by the second account
+state.py save	digest several sessions and commits
 state.py save	discard a draft
+state.py save	discard a draft by the command
+state.py save	discard a draft by the second account
+state.py save	discard a draft on the page
+state.py save	discard a draft on the page by the second account
+state.py save	edit a draft
+state.py save	edit a draft by the second account
+state.py save	edit a draft on the page
+state.py save	edit a draft on the page by the second account
+summarise.py work_dir	digest a session
+summarise.py work_dir	digest a session by the second account
+summarise.py work_dir	digest a session that went on
+summarise.py work_dir	digest a session that went on by the second account
+summarise.py work_dir	digest several sessions and commits
 verdicts.py append	approve a draft
+verdicts.py append	approve a draft by the command
+verdicts.py append	approve a draft by the second account
+verdicts.py append	approve a draft on the page
+verdicts.py append	approve a draft on the page by the second account
 verdicts.py append	discard a draft
+verdicts.py append	discard a draft by the command
+verdicts.py append	discard a draft by the second account
+verdicts.py append	discard a draft on the page
+verdicts.py append	discard a draft on the page by the second account
+verdicts.py append	edit a draft
+verdicts.py append	edit a draft by the second account
+verdicts.py append	edit a draft on the page
+verdicts.py append	edit a draft on the page by the second account

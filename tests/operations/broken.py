@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 
 from moments import Operation, Stage, command, hook, page, tool
 from operations.worlds import DAILY_OF_SESSION, NOTEBOOK, OF_TUNDRA, SESSION, SYNCED, WITH_A_DRAFT, goes_on_after, on_a_tailnet
@@ -581,6 +582,14 @@ def outlives(stage: Stage) -> str:
     return is_right(stage)
 
 
+def starts_one_in_silence(seconds: float) -> Callable[[Stage], str]:
+    """One that nobody hears, as the page's doctor: both pipes of the play are closed while it goes on."""
+    def run(stage: Stage) -> str:
+        subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({seconds})"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return is_right(stage)
+    return run
+
+
 def hangs(stage: Stage) -> str:
     time.sleep(600)
     return "Written"
@@ -600,6 +609,16 @@ def spins(stage: Stage) -> str:
 
 def writes_outside(stage: Stage) -> str:
     return _answered(lambda: (stage.root.parent / "outside.txt").write_text("x", encoding="utf-8"))
+
+
+def asks_the_page(stage: Stage) -> str:
+    """Right, if nothing but the request is under way in the page's server: what its other threads read and write comes when
+    it comes, and a play would wait for it in vain."""
+    step = page("/api/capture", {"id": "0a1b2c3d4e5f6a7b", "text": "Buy apple seeds"})
+    step.ready(stage)  # type: ignore[attr-defined]
+    step(stage)
+    others = sorted(thread.name for thread in threading.enumerate() if thread.name.startswith("t3 "))
+    return f"Not written: {others} look at something" if others else "Written"
 
 
 def is_served(stage: Stage) -> bool:
@@ -663,11 +682,14 @@ BROKEN = [
     Operation("says it changes a note", NOTEBOOK, writes_nothing, DONE, touches=(GARDEN,)),
     Operation("by threads", NOTEBOOK, by_threads, DONE, touches=(NEW,), threads=True),
     Operation("outlives", NOTEBOOK, outlives, DONE, touches=(NEW,)),
+    Operation("outlives in silence", NOTEBOOK, starts_one_in_silence(600), DONE, touches=(NEW,)),
+    Operation("ends a little later", NOTEBOOK, starts_one_in_silence(0.3), DONE, touches=(NEW,)),
     Operation("hangs", NOTEBOOK, hangs, DONE, is_there=always),
     Operation("grows", NOTEBOOK, grows, DONE, is_there=always),
     Operation("spins", NOTEBOOK, spins, DONE, is_there=always),
     Operation("by the page", NOTEBOOK, page("/api/capture", {"id": "0a1b2c3d4e5f6a7b", "text": "Buy apple seeds"}), (r'^200.*"state": "done"',), unsure=(r"^50",),
               touches=("vault/00-Inbox/*",)),
+    Operation("asks the page", NOTEBOOK, asks_the_page, DONE, touches=("vault/00-Inbox/*",)),
     Operation("the switch of the page", SYNCED, page("/api/machines/switch", {"on": True}, way=on_a_tailnet), (r'^200.*"on": true',), touches=("vault/System/health/testbox.json",),
               is_there=is_served),
     Operation("by the second account", OF_TUNDRA, tool("write_note", path="01-Projects/Tundra/Herd.md", content="# Herd\n\nForty.\n"), (r"^Written",),

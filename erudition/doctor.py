@@ -224,6 +224,22 @@ def check_summarizer(r: Report, manifest: Manifest) -> None:
         r.ok("summarizer", automation.summarizer)
 
 
+def check_counted(r: Report, vault: Path, manifest: Manifest) -> None:
+    """Names the files of counted commits that the digest couldn't read for
+    longer than a day and that can't be read now either."""
+    from erudition import gitsource, state
+
+    owed = state.load(vault).get("owed")
+    mark = owed.get(gitsource.COUNTED) if isinstance(owed, dict) else None
+    since = state._parse(mark.get("since")) if isinstance(mark, dict) else None
+    if not manifest.automation.enabled or since is None or dt.datetime.now(dt.timezone.utc) - since < dt.timedelta(days=1):
+        return
+    if names := gitsource.held_days(vault):
+        r.warn("summarizer", f"{', '.join(f'{WORKDIR}/{gitsource.COUNTED}/{name}' for name in names)} can't be read since {since.astimezone():%Y-%m-%d}, "
+               "so the digest counts no commits (close the program that holds it, or delete it: a commit of that day "
+               "that is rebased later then counts once more)", subject=gitsource.COUNTED)
+
+
 def check_version(r: Report, pin: Pin) -> None:
     """The one line on the installed version: only one below the pin fails."""
     mine, beside = erudition.__version__, f"; {pin.problem}" if pin.problem else ""
@@ -1015,6 +1031,7 @@ def check_personal(r: Report, vault: Path, manifest: Manifest) -> None:
     setup = manifest.bootstrap
     check_listed(r, "commands", manifest.check_commands, programs.find, "install it: ")
     check_summarizer(r, manifest)
+    check_counted(r, vault, manifest)
     check_version(r, Vault.with_manifest(vault, manifest).pin)
     if not r.home_overridden:
         check_launcher(r)

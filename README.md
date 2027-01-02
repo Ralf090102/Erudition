@@ -170,7 +170,7 @@ uvx --from erudition-mcp==0.25.0 erudition bootstrap --yes --scope <account>
 | `recent_log(project="", days=14)` | Read recent `## Log` lines (never pending drafts), newest first, optionally for one project. |
 | `scope_info()` | Which part of the vault this session sees: `personal (full vault)`, or the account, its zones with their grants, and its projects. |
 | `sync_memory()` | Copy the vault's memories into Claude Code's memory folder for the vault, or into `local_memory_dir`. Never changes a file Erudition didn't write. |
-| `rebuild_search_index()` | Force a full rebuild of the search index from scratch. Rarely needed, since `search_notes` already self-heals from a cheap per-search staleness check; mostly a manual escape hatch for recovery or peace of mind after a large batch of external edits. |
+| `rebuild_search_index()` | Force a full rebuild of the search index from scratch. Rarely needed, since `search_notes` already self-heals from a cheap per-search staleness check; mostly a manual escape hatch for peace of mind after a large batch of external edits. It also makes a damaged index anew. |
 
 ## Access
 
@@ -384,7 +384,7 @@ save_memory(
 )
 ```
 
-The frontmatter gets `sessions` (when given) and `updated: <today>`. A vault with a note interface can make both `sessions` and the provenance tag mandatory; see [save_memory requirements](#save_memory-requirements).
+The frontmatter gets `sessions` (when given) and `updated: <today>`. A vault with a note interface can make both `sessions` and the provenance tag mandatory; see [save_memory requirements](#save_memory-requirements). The same call again, after an answer that got lost, leaves the memory as it is and adds its line to the index if that is missing. With other words it is refused, unless you pass `overwrite=True`.
 
 If your agent also keeps its own local memory folder (Claude Code does), `sync_memory()` copies the vault's memories into it, so a memory is written once. They go to `local_memory_dir` when it is set, else to Claude Code's memory folder for the vault. The [`stop` hook](#hooks) does the same after every turn.
 
@@ -758,7 +758,7 @@ With `[memory] require_sessions`, `save_memory` refuses a memory without `sessio
 Optional, off by default, Claude-Code-specific. Work already leaves traces: every Claude Code session is a transcript on disk, and every commit is in git. The digest turns both into [Log lines](#append_log_line), so nobody has to ask for "log this".
 
 - **Commits** in allowlisted repos by this machine's git user become one line per project per day, written straight into `## Log` and updated as the day goes on: `- [[Project]] 4 commits → latest: Add export button (auto:git) ^git-20261205-project`. Every local branch counts, including the branches and detached checkouts of linked worktrees, so work shows before it merges. Each commit counts once: it is keyed by author date, subject and diff (`git patch-id`), so a rebased or cherry-picked copy adds nothing, and deleting a merged branch doesn't lower the count. A GitHub squash merge pulled into the main branch adds nothing when every `* ` line in its message (or, for a one-commit squash, its title) is a commit already counted; a squash of work made elsewhere counts. A line is never lowered: a higher count already in the Daily (from another machine, or from before 0.10.0) stays.
-- **Sessions** in allowlisted repos become one draft line each, summarised by a headless `claude -p` call, written to the Daily's `## Log (pending)` section: `- [[Project]] Fixed the login redirect → tests pass (auto:session@win) ^6a889e0fe621`. Drafts wait for review with `list_pending` / `resolve_pending` (or `erudition pending`); approving moves a line into `## Log`, discarding deletes it for good. The heading stays when the last draft is gone, since git merges two machines' notes better with it there. Where a merge still leaves a Log line under it, or a draft whose id is in the Log already, `list_pending`, `recent_log` and the page read the note as it was meant, and the next Log line, draft or decision for that day puts it right on disk.
+- **Sessions** in allowlisted repos become one draft line each, summarised by a headless `claude -p` call, written to the Daily's `## Log (pending)` section: `- [[Project]] Fixed the login redirect → tests pass (auto:session@win) ^6a889e0fe621`. Drafts wait for review with `list_pending` / `resolve_pending` (or `erudition pending`); approving moves a line into `## Log`, discarding deletes it for good. Doing the same by hand in the note counts as well: a line that you moved into `## Log` is approved, one that you deleted is discarded, and one that you reworded is left alone until you decide, also when its session goes on (only of a draft that a version before 0.31.0 wrote does Erudition not know that you reworded it: there the session's new line replaces yours). The heading stays when the last draft is gone, since git merges two machines' notes better with it there. Where a merge still leaves a Log line under it, or a draft whose id is in the Log already, `list_pending`, `recent_log` and the page read the note as it was meant, and the next Log line, draft or decision for that day puts it right on disk.
 - A session that **logged itself**, one whose last `append_log_line` call names its project with no prompt, file edit or commit after it, gets no draft: its own lines already cover the work.
 - A session **the user never typed in**, where every message was relayed by T3 Code from another thread or a tool, gets no draft either. Its commits still count.
 
@@ -782,7 +782,7 @@ Setting `summarizer` replaces the whole command, flags included (its program is 
 
 The note interface must allow the sources (`[log] sources = [..., "auto:session@*", "auto:git"]`). Lint knows the section `## Log (pending)` of a Daily by itself. Each host section needs `projects_root`.
 
-**When it runs:** the `session-end` hook digests the session that just ended, then runs the backfill; the vault's `session-start` runs the backfill too and adds a line when drafts are waiting or yesterday's Log is empty. The backfill covers every transcript changed since the last run, which catches sessions whose terminal was killed before `SessionEnd` fired. Everything runs detached, logging to `.erudition/digest.log`. By hand:
+**When it runs:** the `session-end` hook digests the session that just ended, then runs the backfill; the vault's `session-start` runs the backfill too and adds a line when drafts are waiting or yesterday's Log is empty. The backfill covers every transcript changed since the last run, which catches sessions whose terminal was killed before `SessionEnd` fired. Everything runs detached, logging to `.erudition/digest.log`. A run that is cut off loses nothing: the next one goes on with what is left, and asks for no summary again that was kept. While git is at work in the vault, or a merge is open there, drafts wait for a later run. By hand:
 
 ```
 erudition digest --backfill [--dry-run] [--json]
@@ -790,6 +790,8 @@ erudition digest --session <id> [--transcript <path>]
 erudition pending [list [DAYS] | approve (--all | ID...) | discard (--all | ID...)]
 erudition digest --stats [--days N]
 ```
+
+What a run says of a session that it skipped: `reviewed`, `gone from its note` (the line was deleted there, or on your other machine), `changed by hand` (it waits for you as you wrote it), `waiting for git`, and `waiting for its Daily, which is empty` (as after a write that was cut off).
 
 `--stats` reads `.erudition/verdicts.jsonl`, where every reviewed draft is kept with its verdict (approved, edited or discarded, with the draft and the line it became), and prints discard and edit rates for the last N days (default 30), overall and per project. Personal account only.
 

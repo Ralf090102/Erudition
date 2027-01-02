@@ -27,7 +27,6 @@ import hashlib
 import json
 import os
 import re
-import sqlite3
 import sys
 import unicodedata
 from collections import Counter
@@ -42,7 +41,7 @@ from erudition import logline, search_index
 from erudition.access import PERSONAL, AccountView, normalise
 from erudition.changes import Sources
 from erudition.config import EruditionConfig
-from erudition.dailynote import WORKDIR, _retrying, read_json, replace_while, write_bytes_atomic
+from erudition.dailynote import WORKDIR, _retrying, make_sure_of, read_json, replace_while, write_bytes_atomic
 from erudition.git_utils import commit_write, git_output
 from erudition.lint import parse_frontmatter
 from erudition.memory_sync import END, INDEX, RECORD, START, claude_project_slug, digest
@@ -208,7 +207,7 @@ class Memories:
                     return _answer("changed")
         except (TimeoutError, PermissionError):
             return _answer("busy")
-        return _answer("done", self._published(place, "change memory", path.name))
+        return self._done(self._published(place, "change memory", path.name))
 
     def delete(self, id: str, version: str) -> dict[str, Any]:
         """Move a memory to the trash and its lines out of the index. For one
@@ -228,7 +227,7 @@ class Memories:
                     return _answer("changed")
         except (TimeoutError, PermissionError):
             return _answer("busy")
-        return _answer("done", self._published(place, "delete memory", path.name, INDEX), _undo_id(id, version))
+        return self._done(self._published(place, "delete memory", path.name, INDEX), _undo_id(id, version))
 
     def undo(self, undo_id: str) -> dict[str, Any]:
         """Put a deleted memory and its index lines back, unless another file
@@ -249,7 +248,7 @@ class Memories:
                 self._drop(entry.undo)
         except (TimeoutError, PermissionError):
             return _answer("busy")
-        return _answer("done", self._published(entry.place, "restore memory", entry.name, INDEX))
+        return self._done(self._published(entry.place, "restore memory", entry.name, INDEX))
 
     def trash(self) -> list[dict[str, str]]:
         """What was deleted in the last 30 days, newest first."""
@@ -441,6 +440,10 @@ class Memories:
                 return
         raise TimeoutError(f"{INDEX} kept changing")
 
+    def _done(self, warnings: list[str], undo: str | None = None) -> dict[str, Any]:
+        make_sure_of(self.vault)
+        return _answer("done", warnings, undo)
+
     def _published(self, place: Place, action: str, *names: str) -> list[str]:
         """Bring the search index and (with auto_commit) git up to date with
         files just written or removed in the vault. Returns the warnings."""
@@ -527,7 +530,7 @@ class Memories:
             return _answer("busy")
         if not self._writable(entry.place):
             raise NoMemory
-        return _answer("done", self._published(entry.place, "delete memory", entry.name, INDEX), entry.undo)
+        return self._done(self._published(entry.place, "delete memory", entry.name, INDEX), entry.undo)
 
 
 def _answer(state: str, warnings: list[str] | None = None, undo: str | None = None) -> dict[str, Any]:
@@ -809,6 +812,6 @@ def _reindexed(vault: Path) -> str | None:
             search_index.sync_index(conn, vault)
     except search_index.SearchIndexUnavailable:
         return None
-    except (sqlite3.Error, OSError) as exc:
+    except (*search_index.FAILED, OSError) as exc:
         return f"search index update skipped: {exc}"
     return None

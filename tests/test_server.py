@@ -4,6 +4,7 @@ throwaway temp vault via the `server` / `reload_server` fixtures.
 
 import asyncio
 import contextlib
+import dataclasses
 import datetime
 import os
 import shutil
@@ -441,6 +442,13 @@ def test_str_replace_in_note_stamps_a_newly_checked_task(server):
     assert server.read_note("todo.md") == f"- [x] Not done ✅ {_today()}\n"
 
 
+def test_the_same_words_appended_twice_stand_there_twice(server):
+    server.write_note("plan.md", "# Plan\n")
+    for _ in range(2):
+        assert server.append_to_note("plan.md", "Mow it in May.\n").startswith("Written: plan.md")
+    assert server.read_note("plan.md").count("Mow it in May.\n") == 2
+
+
 # ---------------------------------------------------------------------------
 # list_memory_types / save_memory
 # ---------------------------------------------------------------------------
@@ -533,6 +541,139 @@ def test_save_memory_dry_run_does_not_touch_index(server):
     result = server.save_memory("user", "Test memory", "desc", "body", dry_run=True)
     assert "Dry run" in result
     assert "Note not found" in server.read_note("Memory/MEMORY.md")
+
+
+ANEW = {"type": "feedback", "name": "Diffs", "description": "Small ones", "content": "Body.\n", "sessions": "s1"}
+
+
+def test_save_memory_again_says_written_and_adds_the_line_that_is_missing(server, vault_path):
+    """As after a kill between the memory and its line in the index, on a later day."""
+    server.save_memory(**ANEW)
+    note, index = vault_path / "Memory/feedback_diffs.md", vault_path / "Memory/MEMORY.md"
+    line = index.read_bytes()
+    yesterdays = note.read_bytes().replace(f"updated: {_today()}".encode(), b"updated: 2026-12-31")
+    note.write_bytes(yesterdays)
+    index.unlink()
+    assert server.save_memory(**ANEW) == "Written: Memory/feedback_diffs.md (it was there already); indexed in Memory/MEMORY.md"
+    assert server.save_memory(**ANEW) == "Written: Memory/feedback_diffs.md (it was there already); indexed in Memory/MEMORY.md"
+    assert (note.read_bytes(), index.read_bytes()) == (yesterdays, line)
+    assert server.save_memory(**ANEW, dry_run=True) == "Dry run: would leave Memory/feedback_diffs.md as it is"
+
+
+def test_save_memory_again_leaves_a_line_of_that_file_with_other_words(server, vault_path):
+    server.save_memory(**ANEW)
+    index = vault_path / "Memory/MEMORY.md"
+    index.write_bytes(b"- [Small diffs](feedback_diffs.md): as he likes them\n")
+    assert "it was there already" in server.save_memory(**ANEW)
+    assert index.read_bytes() == b"- [Small diffs](feedback_diffs.md): as he likes them\n"
+
+
+@pytest.mark.parametrize("other", [{"content": "Body. More.\n"}, {"description": "Large ones"}, {"sessions": "s2"}, {"sessions": ""}, {"content": "Body.\nupdated: 2026-12-31\n"}])
+def test_save_memory_refuses_any_other_words(server, vault_path, other):
+    server.save_memory(**ANEW)
+    was = (vault_path / "Memory/feedback_diffs.md").read_bytes()
+    assert server.save_memory(**{**ANEW, **other}) == "Note already exists: Memory/feedback_diffs.md. Pass overwrite=True to replace it."
+    assert (vault_path / "Memory/feedback_diffs.md").read_bytes() == was
+
+
+def test_save_memory_again_in_a_folder_that_is_a_link(server, vault_path):
+    (vault_path / "Notes").mkdir()
+    try:
+        (vault_path / "Memory").symlink_to(vault_path / "Notes", target_is_directory=True)
+    except OSError:  # platform: Windows without developer mode
+        pytest.skip("this account may not create symlinks")
+    server.save_memory(**ANEW)
+    (vault_path / "Notes/MEMORY.md").unlink()
+    assert server.save_memory(**ANEW).startswith("Written: Memory/feedback_diffs.md (it was there already); indexed in")
+    assert "(feedback_diffs.md)" in (vault_path / "Notes/MEMORY.md").read_text(encoding="utf-8")
+
+
+def test_save_memory_names_the_memory_when_the_index_is_no_text(server, vault_path):
+    index = vault_path / "Memory/MEMORY.md"
+    index.parent.mkdir()
+    index.write_bytes(b"- caf\xe9\n")
+    result = server.save_memory(**ANEW)
+    assert result.startswith("Written: Memory/feedback_diffs.md; not indexed: Memory/MEMORY.md: ")
+    assert index.read_bytes() == b"- caf\xe9\n"
+
+
+def test_save_memory_says_that_the_line_was_not_committed(server, monkeypatch):
+    monkeypatch.setattr(server, "_config", dataclasses.replace(server._config, auto_commit=True))
+    monkeypatch.setattr(server, "commit_write", lambda vault, rel, action, **_: "auto-commit skipped: git add failed" if rel.endswith("MEMORY.md") else None)
+    assert server.save_memory(**ANEW) == "Written: Memory/feedback_diffs.md; indexed in Memory/MEMORY.md (auto-commit skipped: git add failed)"
+
+
+@pytest.mark.parametrize("left", ["Memory/feedback_diffs.md", "Memory/MEMORY.md"], ids=["the memory", "the line"])
+def test_save_memory_again_commits_what_the_first_call_left_uncommitted(reload_server, vault_path, left):
+    """As after a kill before git. A third call has nothing to commit, and no word of it."""
+    _init_repo(vault_path)
+    server = reload_server(ERUDITION_AUTO_COMMIT="true")
+    with pytest.MonkeyPatch.context() as patch:
+        was = server.commit_write
+        patch.setattr(server, "commit_write", lambda vault, rel, *args, **more: None if rel == left else was(vault, rel, *args, **more))
+        server.save_memory(**ANEW)
+    assert _uncommitted(vault_path) == f"?? {left}\n"
+    for _ in range(2):
+        assert server.save_memory(**ANEW) == "Written: Memory/feedback_diffs.md (it was there already); indexed in Memory/MEMORY.md"
+        assert _uncommitted(vault_path) == ""
+
+
+def test_save_memory_again_names_what_it_cant_commit(reload_server, vault_path):
+    _init_repo(vault_path)
+    reload_server().save_memory(**ANEW)
+    server = reload_server(ERUDITION_AUTO_COMMIT="true")
+    (vault_path / ".git/MERGE_HEAD").write_text("0" * 40 + "\n", encoding="utf-8")
+    said = server.save_memory(**ANEW)
+    memory, index = said.split("; indexed in ")
+    assert memory.startswith("Written: Memory/feedback_diffs.md (it was there already) (auto-commit skipped: ")
+    assert index.startswith("Memory/MEMORY.md (auto-commit skipped: ")
+
+
+def test_save_memory_again_says_that_git_ignores_it(reload_server, vault_path):
+    """As the first call did, which an agent that got no answer never heard."""
+    _init_repo(vault_path)
+    (vault_path / ".gitignore").write_text("Memory/\n", encoding="utf-8")
+    server = reload_server(ERUDITION_AUTO_COMMIT="true")
+    for _ in range(2):
+        said = server.save_memory(**ANEW)
+        assert said.startswith("Written: Memory/feedback_diffs.md") and said.count("(auto-commit skipped: ") == 2, said
+
+
+def test_save_memory_names_the_memory_when_the_index_leads_out_of_the_vault(server, vault_path, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside") / "MEMORY.md"
+    outside.write_bytes(b"- mine\n")
+    (vault_path / "Memory").mkdir()
+    try:
+        (vault_path / "Memory/MEMORY.md").symlink_to(outside)
+    except OSError:  # platform: Windows without developer mode
+        pytest.skip("this account may not create symlinks")
+    said = server.save_memory(**ANEW)
+    assert said.startswith("Written: Memory/feedback_diffs.md; not indexed: Memory/MEMORY.md: Path escapes vault")
+    assert outside.read_bytes() == b"- mine\n"
+
+
+def test_a_damaged_search_index_makes_no_tool_say_that_it_failed_after_the_write(server, vault_path):
+    """Or the agent appends the same words once more."""
+    server.write_note("Oven.md", "Hot.\n")
+    (vault_path / ".erudition/search.db").write_bytes(b"not a database, " * 200)
+    said = server.append_to_note("Oven.md", "Cold.")
+    assert "search index update skipped: " in said and not said.startswith("Error")
+    assert (vault_path / "Oven.md").read_text(encoding="utf-8").count("Cold.") == 1
+
+
+def test_save_memory_says_that_the_vault_went_before_the_line(server, vault_path, monkeypatch):
+    """Not that the line isn't there: who knows where the vault is now?"""
+    _elsewhere = vault_path.with_name("elsewhere")
+    add = server._append_index_entry
+
+    def goes(*args):
+        vault_path.rename(_elsewhere)
+        return add(*args)
+
+    monkeypatch.setattr(server, "_append_index_entry", goes)
+    said = server.save_memory(**ANEW)
+    assert said.startswith("This call wasn't finished, and what it wrote is in the vault, wherever that is now: the vault isn't at its place.")
+    assert not vault_path.exists() and (_elsewhere / "Memory/feedback_diffs.md").is_file()
 
 
 def _memory_interface(vault_path, memory="", tier=True):
@@ -721,6 +862,10 @@ def _init_repo(path):
     subprocess.run(["git", "init", "-q"], cwd=path, check=True)
     subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=path, check=True)
     subprocess.run(["git", "config", "user.name", "Test"], cwd=path, check=True)
+
+
+def _uncommitted(vault):
+    return subprocess.run(["git", "status", "--porcelain", "-uall", "--", "Memory"], cwd=vault, capture_output=True, text=True, check=True).stdout
 
 
 @pytest.mark.parametrize(

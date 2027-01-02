@@ -3,8 +3,9 @@
 A capture is `<date time> <first words>.md`, frontmatter and the line itself.
 It goes to the account's own inbox and nowhere else, never over a note that
 is there, and once for each id however often the page sends it: the id is
-recorded with its path before the note is written and marked after, so a crash
-between the two leaves the next request what it needs to finish.
+recorded with its path and the second of its capture before the note is written
+and marked after, so a crash between the two leaves the next request what it
+needs to finish, also when somebody edited the note since.
 """
 
 from __future__ import annotations
@@ -70,32 +71,40 @@ def add(config: EruditionConfig, id: str, text: str, view: AccountView | None, n
         known = ids.kept.get(id)
         if known and known.written:
             return {"state": "kept", "path": known.path, "warnings": []}
-        if known and posixpath.dirname(known.path) == folder and _free_or_holds(vault / known.path, line):
+        if known and posixpath.dirname(known.path) == folder and _free_or_holds(vault / known.path, line, known.captured):
             rel = known.path
         else:
             rel = _free(vault, folder, name, ids.promised())
         if not (vault / rel).exists():
-            ids.keep(id, _Kept(rel, written=False))
-            note = f"---\ntype: capture\ncaptured: {now.isoformat(timespec='seconds')}\n---\n\n{line}\n"
+            captured = now.isoformat(timespec="seconds")
+            ids.keep(id, _Kept(rel, False, captured))
+            note = f"---\ntype: capture\ncaptured: {captured}\n---\n\n{line}\n"
             dailynote.write_atomic(vault, vault / rel, notewrite.provenance(vault, "", note, view, rel), newline="")
-        ids.keep(id, _Kept(rel, written=True))
+        ids.keep(id, _Kept(rel, True))
     return {"state": "done", "path": rel, "warnings": _recorded(config, rel)}
 
 
-def _free_or_holds(path: Path, line: str) -> bool:
-    """Is there no note at `path`, or the one this capture wrote? A note of
-    that name can arrive from another machine after a crash."""
+def _free_or_holds(path: Path, line: str, captured: str) -> bool:
+    """Is there no note at `path`, or the one this capture wrote, whatever was
+    made of its text since? A note of that name can arrive from another machine
+    after a crash, and one that is held may be either: raises `Held`."""
     try:
-        return path.read_text(encoding="utf-8").endswith(f"---\n\n{line}\n")
+        text = dailynote.read_text(path)
     except FileNotFoundError:
         return True
+    except PermissionError as exc:
+        raise dailynote.Held(exc.errno, "it can't be read; another program may be using it", str(path)) from exc
     except (OSError, ValueError):
         return False
+    head = text.partition("\n---")[0].split("\n") if text.startswith("---\n") else []
+    return text.endswith(f"---\n\n{line}\n") or bool(captured) and {"type: capture", f"captured: {captured}"} <= {*head}
 
 
 class _Kept(NamedTuple):
     path: str
     written: bool
+    captured: str = ""
+    """What its note says of that, for one that isn't known to be written. Releases before 0.31 kept none."""
 
 
 class _Ids:
@@ -106,7 +115,7 @@ class _Ids:
     def __init__(self, vault: Path, account: str) -> None:
         self.vault, self.path = vault, vault / dailynote.WORKDIR / "captures" / f"{account}.json"
         held = dailynote.json_to_change(self.path).get("ids")
-        self.kept = {id: _Kept(entry["path"], entry["written"])
+        self.kept = {id: _Kept(entry["path"], entry["written"], str(entry.get("captured", "")))
                      for id, entry in (held.items() if isinstance(held, dict) else ())
                      if isinstance(entry, dict) and isinstance(entry.get("path"), str)
                      and isinstance(entry.get("written"), bool)}

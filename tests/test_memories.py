@@ -21,6 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from test_search_index import damaged
 from within import in_short
 from erudition import dailynote, logline, memories, memory_sync, search_index
 from erudition.access import AccountView
@@ -271,6 +272,16 @@ def test_delete_then_undo_gives_back_the_same_bytes_and_index(world, newline, ti
     assert world.open().undo(gone["undo"]) == {"state": "done", "warnings": []}
     assert tree(folder) == before
     assert world.open().trash() == [] and not list(world.trash.iterdir())
+
+
+def test_a_damaged_index_is_a_warning_for_a_delete_and_an_undo(world):
+    """Both are made by then."""
+    damaged(world.vault)
+    gone = world.delete("short-commits")
+    back = world.open().undo(gone["undo"])
+    assert (gone["state"], back["state"], (world.memory / "feedback_style.md").read_text()) == ("done", "done", STYLE)
+    for (said,) in (gone["warnings"], back["warnings"]):
+        assert said.startswith("search index update skipped: ")
 
 
 @pytest.mark.parametrize("index", [

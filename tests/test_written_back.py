@@ -6,6 +6,7 @@ import dataclasses
 import datetime as dt
 import json
 import os
+import subprocess
 from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
@@ -289,6 +290,87 @@ def test_a_transcript_that_was_held_is_drafted_by_a_later_run(digests, monkeypat
     assert digests.run(20).pending == ["111111112222"] and not digests.owed
 
 
+class Unlisted:
+    """A folder whose files can't be listed now."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.names: set[str] = set()
+        for of, name in ((os, "listdir"), (os, "scandir")):
+            monkeypatch.setattr(of, name, self._asked(getattr(of, name)))
+
+    def _asked(self, lists):
+        def listed(path=".", *given):
+            if Path(os.fsdecode(path)).name in self.names:
+                raise PermissionError(13, "Permission denied", str(path))
+            return lists(path, *given)
+        return listed
+
+
+@pytest.mark.parametrize("folder", ["transcripts", "slug"], ids=["all of them", "one project's"])
+def test_the_sessions_of_a_folder_that_cant_be_listed_are_looked_at_by_the_next_run(digests, monkeypatch, folder):
+    """It looked as if there were none, and the next run asked only for those after it."""
+    unlisted = Unlisted(monkeypatch)
+    digests.run(4)
+    unlisted.names.add(folder)
+    [said] = [one for day in (6, 20) for one in digests.run(day).errors if "can't be listed" in one][1:]
+    assert folder in said and "the next run" in said
+    unlisted.names.clear()
+    assert digests.run(30).pending == ["111111112222"] and not digests.owed
+
+
+def test_a_session_that_ended_while_its_folder_couldnt_be_listed_is_owed(digests, monkeypatch):
+    unlisted = Unlisted(monkeypatch)
+    unlisted.names.add("slug")
+    now = dt.datetime(2026, 12, 20, tzinfo=dt.timezone.utc)
+    [said] = digest.run_digest(digests.world.ctx(now=now), session_id=WIDGET_SID).errors
+    assert WIDGET_SID in said and "slug: Permission denied" in said and WIDGET_SID in digests.owed
+    unlisted.names.clear()
+    digests.run(4)
+    assert digests.run(21).pending == ["111111112222"] and not digests.owed
+
+
+@pytest.mark.parametrize("ends", [None, 128], ids=["too slow", "fails"])
+@pytest.mark.parametrize("asked", ["config", "worktree"])
+def test_commits_are_looked_for_again_after_any_question_that_git_didnt_answer(digests, monkeypatch, asked, ends):
+    """The first run is the last whose window holds them."""
+    git(digests.world.repo, "worktree", "add", "-q", "--detach", str(digests.world.root / "beside"))
+    when = {name: "2026-12-05T04:00:00+00:00" for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE")}
+    git(digests.world.root / "beside", "commit", "-q", "--allow-empty", "-m", "Beside it", env=when)
+    run = git_utils.run_git
+
+    def too_slow(repo, *args, **more):
+        if args[0] == asked:
+            if ends:
+                return subprocess.CompletedProcess(args, ends, "", "fatal: it can't be read")
+            raise subprocess.TimeoutExpired("git", 10)
+        return run(repo, *args, **more)
+
+    with monkeypatch.context() as slow:
+        slow.setattr(git_utils, "run_git", too_slow)
+        assert digests.run(7, 1).git_skipped["Widget"] == f"git {asked} failed"
+    assert "commits git-20261205-widgetapp" in digests.owed
+    digests.run(20)
+    assert "3 commits" in digests.said_of(5) and not digests.owed
+
+
+def test_commits_whose_count_couldnt_be_kept_are_counted_by_the_next_run(digests, monkeypatch):
+    """They stood in the Daily and never again among those counted, so a
+    branch that was deleted lowered the next count."""
+    replace, counted = os.replace, gitsource.counted_dir(digests.world.vault) / "2026-12-05.json"
+
+    def replaces(source, target, **more):
+        if Path(target) == counted:
+            raise PermissionError(13, "It is being used by another process", str(target))
+        return replace(source, target, **more)
+
+    with monkeypatch.context() as held:
+        held.setattr(os, "replace", replaces)
+        assert digests.run(7, 1).errors == ["git: counted commits not stored (PermissionError)"]
+    assert "2 commits" in digests.said_of(5) and not counted.exists()
+    digests.run(20)
+    assert counted.exists() and digests.said_of(5).count("commits") == 1 and not digests.owed
+
+
 @pytest.mark.parametrize("fails", ["the counted commits are held", "git"])
 def test_commits_that_couldnt_be_looked_for_are_looked_for_again(digests, held, monkeypatch, fails):
     """The first run is the last whose window holds them."""
@@ -413,9 +495,107 @@ def test_a_dry_run_owes_nothing(digests, held):
 
 
 def test_a_digest_whose_state_is_held_at_its_end_still_says_what_it_did(digested, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(state, "save", lambda *_: (_ for _ in ()).throw(PermissionError(13, "It is being used by another process")))
+    save = state.save
+
+    def held_once_it_is_drafted(vault, data):
+        if any((vault / "Daily").rglob("*.md")):
+            raise PermissionError(13, "It is being used by another process")
+        save(vault, data)
+
+    monkeypatch.setattr(state, "save", held_once_it_is_drafted)
     said = digest.run_digest(digested.ctx(), backfill=True)
     assert said.pending == ["111111112222"] and "wasn't kept" in said.errors[-1]
+
+
+def test_a_daily_isnt_begun_while_its_template_is_held(digests, monkeypatch):
+    """What was paid for waits, and the next run drafts it."""
+    digests.daily.unlink()
+    transcript(digests.world.tdir, "22222222-2222-3333-4444-555555555555", str(digests.world.repo), "2026-12-05T03:30:00Z", title="Session 2")
+
+    def held(vault, *_):
+        raise PermissionError(13, "It is being used by another process", str(vault / "Templates/Daily.md"))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(pending.logline, "_from_template", held)
+        said = digests.run(5)
+    assert len(said.errors) == 3 and not said.pending and not digests.daily.exists() and len(digests.asked) == 1
+    assert set(digests.owed) == {WIDGET_SID, "22222222-2222-3333-4444-555555555555", "git-20261205-widgetapp"}
+    assert digests.owed[WIDGET_SID]["summary"][1:] == ["Fixed the widget", "tests pass"]
+    assert digests.run(20).pending == ["111111112222", "222222222222"] and not digests.owed and len(digests.asked) == 2
+    assert "## Goals" in digests.said_of(5) and "2 commits" in digests.said_of(5)
+
+
+@pytest.mark.parametrize(("writes", "asks"), [(0, 0), (1, 1)], ids=["full from the start", "full after the first question"])
+def test_no_further_summary_is_asked_for_once_one_cant_be_kept(digests, monkeypatch, writes, asks):
+    """Each of them would be paid for again by the next run."""
+    for n in (2, 3):
+        transcript(digests.world.tdir, f"{n}2222222-2222-3333-4444-555555555555", str(digests.world.repo), "2026-12-05T03:30:00Z", title=f"Session {n}")
+    save, left = state.save, [None] * writes
+
+    def full(*given):
+        if not left:
+            raise OSError(28, "No space left on device")
+        left.pop()
+        save(*given)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(state, "save", full)
+        said = digests.run(5).errors
+        assert len(digests.asked) == asks and "5 of the sessions wait for the next run" in said[0], "two of them are of no project"
+        digests.run(5)
+        assert len(digests.asked) == asks
+    assert len(digests.run(6).pending) == 3 and len(digests.asked) == asks + 3
+
+
+def test_what_one_failed_write_left_is_looked_at_by_a_run_that_comes_much_later(digests, monkeypatch):
+    """By then none of them is among the new ones."""
+    for n in (2, 3):
+        transcript(digests.world.tdir, f"{n}2222222-2222-3333-4444-555555555555", str(digests.world.repo), "2026-12-05T03:30:00Z", title=f"Session {n}")
+    save, asked = state.save, []
+
+    def fails_once(*given):
+        asked.append(given)
+        if len(asked) == 1:
+            raise OSError(28, "No space left on device")
+        save(*given)
+
+    monkeypatch.setattr(state, "save", fails_once)
+    assert not digests.run(5).pending and not digests.asked
+    assert len(digests.run(20).pending) == 3
+
+
+@pytest.mark.parametrize("is_there", [False, True], ids=["which git took away", "which is there"])
+def test_a_commit_line_begins_no_daily_while_git_is_at_work(digests, monkeypatch, is_there):
+    """It kept the undoing of a merge that was cut off from bringing back the day's Log."""
+    monkeypatch.setattr(digest, "PATIENCE_SECONDS", 0)
+    whole = digests.daily.read_bytes()
+    if not is_there:
+        digests.daily.unlink()
+    mark = git_utils.cut_off_path(digests.world.vault)
+    mark.parent.mkdir(exist_ok=True)
+    mark.write_text("{}", encoding="utf-8")
+    said = digests.run(7, 1)
+    assert said.git_skipped.get("WidgetApp") == (None if is_there else "waiting for git") and digests.daily.exists() is is_there
+    assert ("git-20261205-widgetapp" in digests.owed) is not is_there and ("2 commits" in digests.said_of(5)) is is_there
+    mark.unlink()
+    if not is_there:
+        digests.daily.write_bytes(whole)
+    digests.run(20)
+    assert "2 commits" in digests.said_of(5) and "git-20261205-widgetapp" not in digests.owed
+
+
+@pytest.mark.parametrize(("skipped", "says"), [({"WidgetApp": "waiting for git", "Notes": "vault"}, "WidgetApp (waiting for git)"), ({"Notes": "vault"}, "Nothing to digest since")])
+def test_a_run_that_only_left_commit_lines_waiting_says_so(skipped, says):
+    assert says in digest.Report(git_skipped=skipped).text()
+
+
+def test_a_session_that_waited_for_git_is_looked_at_by_a_run_that_comes_much_later(digests):
+    mark = git_utils.cut_off_path(digests.world.vault)
+    mark.parent.mkdir(exist_ok=True)
+    mark.write_text("{}", encoding="utf-8")
+    assert digests.run(5).skipped["waiting for git"] == 1
+    mark.unlink()
+    assert digests.run(20).pending == ["111111112222"]
 
 
 @pytest.mark.parametrize("reads", [1, float("inf")])
@@ -448,7 +628,8 @@ def test_a_merge_that_was_cut_off_is_known_while_its_record_is_held(behind, cut_
 
 def test_drafts_are_decided_though_the_digest_cant_be_told(tmp_path, monkeypatch, held):
     """The notes are written first: a word that nothing was done would be
-    untrue, and the second draft would be left behind."""
+    untrue, and the second draft would be left behind. The digest reads the
+    decision in the note."""
     vault = page_world.build(tmp_path, monkeypatch)
     page = Page()
     page.close()
@@ -457,7 +638,7 @@ def test_drafts_are_decided_though_the_digest_cant_be_told(tmp_path, monkeypatch
     monkeypatch.setattr(state, "mark", lambda *given: asked.append(given) or mark(*given))
     said = pending.resolve_pending(vault, Vault.of(page.server.config).interface, discard=["d1", "d2"], today=TODAY)
     assert said.discarded == ["d1", "d2"] and not said.failed and len(asked) == 1, "every other writer waits as long"
-    assert said.unrecorded == "The digest can't be told of d1, d2 now, so they may be drafted again"
+    assert not said.unrecorded
     assert not any(f"^{id}" in note.read_text(encoding="utf-8") for note in (vault / "Daily").rglob("*.md") for id in ("d1", "d2"))
 
 

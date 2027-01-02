@@ -17,7 +17,6 @@ from __future__ import annotations
 import datetime as dt
 import posixpath
 import re
-import sqlite3
 import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -257,7 +256,7 @@ def _links_named(vault: Path, name: str) -> list[search_index.Link]:
     try:
         with search_index.current_index(vault) as conn:
             return search_index.links_named(conn, name)
-    except (search_index.SearchIndexUnavailable, sqlite3.Error):
+    except (search_index.SearchIndexUnavailable, *search_index.FAILED):
         return [link for _, links in search_index.read_pages(vault) for link in links
                 if name in search_index.link_names(link.target, link.wiki)]
 
@@ -705,7 +704,7 @@ def _pages(vault: Path, words: _Words, wanted: Callable[[str], bool]) -> list[se
     try:
         with search_index.current_index(vault) as conn:
             return list(search_index.matching_pages(conn, words.typed, wanted))
-    except (search_index.SearchIndexUnavailable, sqlite3.Error):
+    except (search_index.SearchIndexUnavailable, *search_index.FAILED):
         return [page for page, _ in search_index.read_pages(vault)
                 if wanted(page.path) and words.are_in(page.title, search_index.stem(page.path), page.content)]
 

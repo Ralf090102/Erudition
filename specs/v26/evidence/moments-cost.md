@@ -56,6 +56,21 @@ Six operations, four processors and four workers a machine, before the critic's 
 - **The tool's own tests** (`tests/test_moments.py`, without the real operations) take 54 s of one processor on the Mac. On Windows they took nearly ten minutes of one worker before the second critic (job 164922066018). The new ones add about one more by `.test_durations`, which spreads them over that system's ten parts.
 - The number of jobs comes from the `.seen` lists, so no later ticket changes a workflow.
 - **Each of 04 to 09 adds its line here:** how many operations it brought, and their plays. The coordinator looks at this sum with GitHub's measured times before each release.
+  - **04:** 42 operations and 1,560 plays since the critic's first round. Measured before it: 37 operations, 1,447 plays, 255 s of one processor on the Mac one after the other, 3 min with two workers: 6.9 s and 39 plays an operation, where the first six took 23 s and 48. Three of the 37 were among those six. The dearest: the views 36 s, a deleted memory 16 s, the emptied trash 13 s.
+  - **05:** 19 operations, 1,498 plays, 1,072 s when the plays' own times are added up, 9 min with two workers on the Mac at a load of 13 to 17 from other builds: 56 s and 79 plays an operation. On a quieter Mac, before the critic's round, 1,439 plays took 664 s. Two of the 19 were among the first six. The dearest is three sessions and the commits of two days (296 plays).
+
+### Measured with 0.31.0 (04 and 05)
+
+63 operations, 3,168 plays on the Mac. The release's pull request at f5810838, run 53311800239, all of these jobs green:
+
+| | Jobs | Together | The shortest and the longest |
+|---|---|---|---|
+| Linux, all | 5 | 868 s | 147 and 215 s |
+| Windows, all (a release, and each day) | 6 | 4,470 s | 445 and 1,087 s |
+
+- **Linux costs 13 s an operation,** half of what was reckoned from the first six. An ordinary pull request has these five jobs and one of Windows with three of each way. "A third" is due from about 85 operations on, as above.
+- **Windows gets to a job's limit of 30 min sooner than reckoned above:** its parts are uneven, and the longest takes 18 min with 63 operations, so 29 min with 100. 06 and 07 bring about 40. Before they are merged the parts have to be split by how many moments an operation has, or `MOST_PARTS` has to rise.
+- The whole run took 24.5 min, with the release's full suite on Windows beside the moments.
 
 ## Still to be started, after the push
 

@@ -470,7 +470,7 @@ class _Links:
         with contextlib.ExitStack() as stack:
             try:
                 conn: sqlite3.Connection | None = stack.enter_context(search_index.current_index(vault))
-            except (search_index.SearchIndexUnavailable, sqlite3.Error):
+            except (search_index.SearchIndexUnavailable, *search_index.FAILED):
                 conn = None
             yield cls(files, conn)
 
