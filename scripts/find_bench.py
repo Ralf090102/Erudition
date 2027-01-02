@@ -154,7 +154,9 @@ def build(folder: Path) -> Path:
     with tempfile.TemporaryDirectory(dir=place()) as made:
         packed = Path(made) / "texts.tar"
         commit = os.environ.get("FIND_BENCH_COMMIT") or COMMIT
-        done = run_git(repo(), "archive", "--format=tar", "-o", str(packed), commit, "--", "*.md", f":(exclude){LEFT_OUT}", timeout=60)
+        as_committed = ("-c", "core.autocrlf=false", "-c", "core.eol=lf")
+        done = run_git(repo(), *as_committed, "archive", "--format=tar", "-o", str(packed), commit, "--", "*.md", f":(exclude){LEFT_OUT}",
+                       timeout=60)
         if done.returncode:
             raise Stop(f"git gave no texts of {commit}: {done.stderr.strip()}", 2)
         with tarfile.open(packed) as texts:

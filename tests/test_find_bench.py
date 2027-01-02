@@ -148,11 +148,12 @@ def gives_one_by_one(vault, query):
 
 
 def made_repo(folder: Path, texts: dict[str, str]) -> Path:
+    """One in which git writes files with `\\r\\n`, as it does by itself on Windows."""
     for name, text in texts.items():
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_text(text, encoding="utf-8", newline="")
     who = ("-c", "user.name=Anna", "-c", "user.email=anna@example.com", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false")
-    for command in (("init", "-q"), ("add", "-A"), (*who, "commit", "-q", "-m", "texts")):
+    for command in (("init", "-q"), ("add", "-A"), (*who, "commit", "-q", "-m", "texts"), ("config", "core.autocrlf", "true")):
         assert run_git(folder, *command).returncode == 0
     return folder
 
