@@ -16,10 +16,11 @@ OPERATIONS = [
 ]
 VIEWS_TEMP = "ticket 04: a view's temp file beside it, which lint takes for a note until the next Stop"
 KNOWN: list[Known] = [
-    *(Known("append a Log line", "killed", "R4", event, f"vault/{DAILY}", "ticket 04: an agent that got no answer logs it again, and it stands there twice")
+    *(Known("append a Log line", "killed", "R4", event, f"vault/{DAILY}", "ticket 04: an agent that got no answer logs it again, and it stands there twice",
+            line=r"^\+ - \[\[Garden\]\] Pruned the apple tree ")
       for event in ("remove vault/.erudition/.write-*.erudition.tmp#1", "database vault/.erudition/search.db#1", "the end")),
-    *(Known("a Stop with a remote", way, "R4", event, "vault/.erudition/lint.json", VIEWS_TEMP)
-      for way, event in (("killed", "rename to vault/Dashboard.md#1"), ("moved", "rename to vault/Dashboard.md#1"), ("held", "rename to vault/Dashboard.md#1"), ("full", "open vault/*"))),
+    *(Known("a Stop with a remote", way, "R4", event, "vault/.erudition/lint.json", VIEWS_TEMP, line=r'^\+ +"Dashboard\.md\.tmp": ')
+      for way, event in (("killed", "rename to vault/Dashboard.md#1"), ("moved", "rename to vault/Dashboard.md#1"), ("held", "rename to vault/Dashboard.md#1"), ("held", "read vault/Dashboard.md#1"), ("full", "open vault/*"))),
 ]
 NOT_PLAYED: dict[str, str] = dict.fromkeys((
     "capture.py _Ids.keep",

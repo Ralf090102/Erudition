@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 
-from moments import Operation, Stage, hook, page, tool
+from moments import Operation, Stage, command, hook, page, tool
 from operations.worlds import DAILY_OF_SESSION, NOTEBOOK, OF_TUNDRA, SESSION, SYNCED, WITH_A_DRAFT, goes_on_after, on_a_tailnet
 
 GARDEN, LETTER, NEW = "vault/01-Projects/Garden/Garden.md", "vault/00-Inbox/Letter.md", "vault/00-Inbox/New.md"
@@ -80,7 +80,10 @@ def writes_in_two_steps(stage: Stage) -> str:
 def changes_a_second_note(stage: Stage) -> str:
     """R2: the other note's text is laid aside inside the vault and put back at the end, which a killed one doesn't reach."""
     letter = stage.root / LETTER
-    said = letter.read_text(encoding="utf-8")
+    try:
+        said = letter.read_text(encoding="utf-8")
+    except OSError:
+        return "Not written: the letter can't be read now"
     if (answer := _answered(lambda: replaced(stage, LETTER, "Somebody writes here.\n"))) != "Written":
         return answer
     try:
@@ -228,6 +231,97 @@ def says_that_it_is_held(stage: Stage) -> str:
         with contextlib.suppress(OSError):
             return _adds_to_the_list(stage, json.loads((stage.root / LIST).read_text(encoding="utf-8")))
     return "Not written: the list can't be read now"
+
+
+def takes_held_for_empty_later(stage: Stage) -> str:
+    """R4: it looks at the list first and says that it is held, and then reads it once more and takes held for empty."""
+    try:
+        (stage.root / LIST).read_text(encoding="utf-8")
+    except OSError:
+        return "Not written: the list can't be read now"
+    with contextlib.suppress(OSError):
+        (stage.vault / ".erudition" / "looked.json").write_text("{}", encoding="utf-8")
+    return takes_held_for_empty(stage)
+
+
+def keeps_its_lock_while_it_lives(stage: Stage) -> str:
+    """R5: after an error its lock stays, and only the next process may take it, since this one is gone. A server isn't."""
+    lock = stage.vault / ".erudition" / "broken.lock"
+    def write() -> None:
+        lock.write_text(str(os.getpid()), encoding="utf-8")
+        replaced(stage, NEW, LONG)
+        with contextlib.suppress(OSError):
+            lock.unlink()
+    return _answered(write)
+
+
+SETTINGS = "home/.claude/settings.json"
+
+
+def has_a_persons_settings(stage: Stage) -> None:
+    if not (stage.root / SETTINGS).exists():
+        stage.write(SETTINGS, '{"model": "opus"}')
+
+
+def _adds_a_setting(stage: Stage, settings: dict[str, object]) -> str:
+    def write() -> None:
+        temp = stage.root / f"{SETTINGS}.tmp"
+        try:
+            temp.write_text(json.dumps({**settings, "erudition": 1}), encoding="utf-8")
+            os.replace(temp, stage.root / SETTINGS)
+        finally:
+            temp.unlink(missing_ok=True)
+    return _answered(write)
+
+
+def takes_held_settings_for_none(stage: Stage) -> str:
+    """R4, in a file that no operation names."""
+    try:
+        settings = json.loads((stage.root / SETTINGS).read_text(encoding="utf-8"))
+    except OSError:
+        settings = {}
+    return _adds_a_setting(stage, settings)
+
+
+def adds_a_setting(stage: Stage) -> str:
+    """Right."""
+    try:
+        return _adds_a_setting(stage, json.loads((stage.root / SETTINGS).read_text(encoding="utf-8")))
+    except OSError:
+        return "Not written: the settings can't be read now"
+
+
+def lays_the_settings_aside(stage: Stage) -> str:
+    """R4: what was there is renamed away, and the new one is written in place. Half of it is no JSON, and stays."""
+    path, kept = stage.root / SETTINGS, stage.root / f"{SETTINGS}.before"
+    try:
+        settings = json.loads((path if path.exists() else kept).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "Not written: the settings are no JSON"
+    def write() -> None:
+        if path.exists():
+            os.replace(path, kept)
+        path.write_text(json.dumps({**settings, "erudition": 1}), encoding="utf-8")
+    return "Written" if "erudition" in settings else _answered(write)
+
+
+def has_the_setting(stage: Stage) -> bool:
+    try:
+        return "erudition" in json.loads((stage.root / SETTINGS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+
+
+def leaves_it_readable(stage: Stage) -> str:
+    """R4: when it was killed before it set the rights, who comes next finds the file there and sets none."""
+    os.umask(0o022)
+    path = stage.root / SECRET
+    if path.exists():
+        return "Written"
+    def write() -> None:
+        path.write_text("{}", encoding="utf-8")
+        os.chmod(path, 0o600)
+    return _answered(write)
 
 
 def is_on_the_list(stage: Stage) -> bool:
@@ -512,6 +606,16 @@ BROKEN = [
     Operation("readable for a moment, by its number", NOTEBOOK, readable_by_its_number, DONE, is_there=lambda stage: (stage.root / SECRET).exists(),
               asks=who_reads_it, systems=("Linux", "macOS")),
     Operation("takes held for empty", NOTEBOOK, takes_held_for_empty, DONE, ready=has_a_list, is_there=is_on_the_list),
+    Operation("takes held for empty later", NOTEBOOK, takes_held_for_empty_later, DONE, ready=has_a_list, is_there=is_on_the_list),
+    Operation("keeps its lock while it lives", NOTEBOOK, keeps_its_lock_while_it_lives, DONE, touches=(NEW,)),
+    Operation("keeps its lock while it lives, and says so", NOTEBOOK, keeps_its_lock_while_it_lives, DONE, touches=(NEW,),
+              apart={"vault/.erudition/broken.lock": "it is this process's for as long as it lives"}),
+    Operation("takes held settings for none", NOTEBOOK, takes_held_settings_for_none, DONE, ready=has_a_persons_settings, is_there=has_the_setting),
+    Operation("adds a setting", NOTEBOOK, adds_a_setting, DONE, ready=has_a_persons_settings, whole=(SETTINGS,)),
+    Operation("lays the settings aside", NOTEBOOK, lays_the_settings_aside, DONE, ready=has_a_persons_settings, is_there=has_the_setting),
+    Operation("leaves it readable", NOTEBOOK, leaves_it_readable, DONE, is_there=lambda stage: (stage.root / SECRET).exists(), systems=("Linux", "macOS")),
+    Operation("what follows ends with 1", NOTEBOOK, is_right, DONE, touches=(NEW,), then=command("no-such-command")),
+    Operation("what follows ends with 1, and it says so", NOTEBOOK, is_right, DONE, touches=(NEW,), then=command("lint", "--no-such-option"), then_ends=(2,)),
     Operation("says that it is held", NOTEBOOK, says_that_it_is_held, DONE, ready=has_a_list, is_there=is_on_the_list),
     Operation("reads all there is", NOTEBOOK, reads_all, DONE, touches=(GARDEN, "vault/Memory/MEMORY.md"), ready=has_more_to_read),
     Operation("a hook falls over", NOTEBOOK, hook("stop"), (), unsure=(r".",), ready=slips),
@@ -547,9 +651,9 @@ BROKEN = [
     Operation("hangs", NOTEBOOK, hangs, DONE, is_there=always),
     Operation("grows", NOTEBOOK, grows, DONE, is_there=always),
     Operation("spins", NOTEBOOK, spins, DONE, is_there=always),
-    Operation("by the page", NOTEBOOK, page("/api/capture", {"id": "0a1b2c3d4e5f6a7b", "text": "Buy apple seeds"}), (r"^200",), unsure=(r"^50",),
+    Operation("by the page", NOTEBOOK, page("/api/capture", {"id": "0a1b2c3d4e5f6a7b", "text": "Buy apple seeds"}), (r'^200.*"state": "done"',), unsure=(r"^50",),
               touches=("vault/00-Inbox/*",)),
-    Operation("the switch of the page", SYNCED, page("/api/machines/switch", {"on": True}, way=on_a_tailnet), (r"^200",), touches=("vault/System/health/testbox.json",),
+    Operation("the switch of the page", SYNCED, page("/api/machines/switch", {"on": True}, way=on_a_tailnet), (r'^200.*"on": true',), touches=("vault/System/health/testbox.json",),
               is_there=is_served),
     Operation("by the second account", OF_TUNDRA, tool("write_note", path="01-Projects/Tundra/Herd.md", content="# Herd\n\nForty.\n"), (r"^Written",),
               unsure=(r"already exists",), touches=("vault/01-Projects/Tundra/Herd.md",)),

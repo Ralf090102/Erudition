@@ -239,6 +239,60 @@ def test_a_file_that_is_held_while_it_is_read_is_no_empty_one(player):
 
 
 @the_tools
+def test_a_file_is_held_at_each_reading_and_not_at_the_first_alone(player):
+    """Who checks first, and refuses, never comes to the second one while the first is held."""
+    assert found_in(player, "takes held for empty later", ("held",)) == {"held/r2+read": {"R4"}}
+
+
+@the_tools
+def test_what_it_writes_is_held_while_it_is_read_though_nobody_names_it(player):
+    settings = "home/.claude/settings.json"
+    assert found_at(player, "takes held settings for none", f"read {settings}#1", "held", "read") == {settings: "R4"}
+
+
+@the_tools
+def test_a_lock_that_a_process_keeps_which_goes_on_is_found(player):
+    """Each step here is a process that ends, so the next one takes over what the server would still have."""
+    assert found_in(player, "keeps its lock while it lives", ("full",)) == {"full/1": {"R5"}, "full/2": {"R5"}}
+    assert found_in(player, "keeps its lock while it lives, and says so", ("full",)) == {}
+
+
+@the_tools
+def test_what_is_there_before_the_first_moment_was_there_before(player):
+    """Also when `ready` made it, in the process that is interrupted then."""
+    assert found_in(player, "adds a setting", ("killed",)) == {}
+
+
+@the_tools
+def test_half_a_file_is_found_where_the_one_before_was_renamed_away(player):
+    settings = "home/.claude/settings.json"
+    assert found_at(player, "lays the settings aside", f"open {settings}#1", "killed", "half") == {settings: "R4"}
+
+
+@the_tools
+@pytest.mark.skipif(SYSTEM == "Windows", reason="Windows knows no rights of others in a file's mode")
+def test_rights_that_differ_in_the_end_are_found_though_nobody_asks(player):
+    found = found_in(player, "leaves it readable", ("killed",))
+    assert found == {"killed/2": {"R4"}, "killed/1+half": {"R4"}}
+
+
+@the_tools
+def test_what_follows_has_to_end_well(player):
+    found = player.undisturbed(moments.named("what follows ends with 1", BROKEN), BROKEN).faults
+    assert [(fault.rule, fault.file) for fault in found] == [("crash", "then")]
+    assert player.undisturbed(moments.named("what follows ends with 1, and it says so", BROKEN), BROKEN).faults == []
+
+
+def test_a_page_s_answer_is_known_by_its_body():
+    """It says 200 also when it did nothing."""
+    world = moments.named("is right", BROKEN).world
+    for nothing in (r"^200", r"200", r"^2\d\d ", r"."):
+        with pytest.raises(ValueError, match="body"):
+            Operation("a switch", world, moments.page("/api/x", {}), (nothing,), is_there=lambda stage: True)
+    Operation("a switch", world, moments.page("/api/x", {}), (r'^200.*"on": true',), is_there=lambda stage: True)
+
+
+@the_tools
 def test_what_is_held_while_it_is_read_are_eruditions_own_files_and_the_notes_it_touches(player):
     """Not each note that a look over the whole vault reads."""
     operation = moments.named("reads all there is", BROKEN)
@@ -246,8 +300,8 @@ def test_what_is_held_while_it_is_read_are_eruditions_own_files_and_the_notes_it
     files = sorted(["home/.config/erudition/erudition.toml", "vault/System/access.lock", "vault/System/machines.toml", "vault/System/note-interface.toml",
                     "vault/.erudition/.gitignore", "vault/.erudition/ids.json", "vault/01-Projects/Garden/Garden.md", "vault/Memory/MEMORY.md"])
     for more in ("", "read"):
-        assert sorted(one.event for one in read if one.more == more) == [f"read {file}" for file in files]
-    assert len({one.id for one in read}) == 2 * len(files)
+        assert sorted(one.event for one in read if one.more == more) == [f"read {file}#{nth}" for file in files for nth in (1, 2)]
+    assert len({one.id for one in read}) == 4 * len(files)
 
 
 @the_tools
@@ -257,7 +311,7 @@ def test_the_first_operation_of_a_world_reads_what_the_second_one_reads(tmp_path
     by_it = moments.named("by the second account", BROKEN)
     try:
         second.undisturbed(moments.named("tells the account in its answer", BROKEN), BROKEN)
-        assert first.undisturbed(by_it, BROKEN).reads == second.undisturbed(by_it, BROKEN).reads == ["vault/System/access.lock", "vault/01-Projects/Tundra/Herd.md"]
+        assert first.undisturbed(by_it, BROKEN).reads == second.undisturbed(by_it, BROKEN).reads == ["vault/System/access.lock#1", "vault/01-Projects/Tundra/Herd.md#1"]
     finally:
         first.end()
         second.end()
@@ -270,7 +324,7 @@ def test_programs_that_it_starts_behind_it_are_played_whoever_starts_them(player
     daily = next(text for rel, text in player.undisturbed(operation, BROKEN).final.notes.items() if "## Log" in text and "Dug" in text)
     assert "Dug the bed and the pond" in daily
     killed = [one.event for one in player.moments(operation, BROKEN)[0] if one.way == "killed" and not one.more]
-    assert killed[-2:] == ["open vault/.erudition/digest.log#2", "the end"] and killed.count("the end") == 1
+    assert "open vault/.erudition/digest.log#2" in killed and killed[-1] == "the end" and killed.count("the end") == 1
     found = {event: found_at(player, operation.name, event) for event in killed}
     assert found == {event: {} for event in killed}
 
@@ -579,6 +633,7 @@ def is_known(entry: Known, operation: str, moment: Moment, fault: Fault, faults:
     """`faults` is all that the play found."""
     return (entry.operation, entry.way, entry.rule) == (operation, moment.way, fault.rule) and SYSTEM in entry.systems \
         and entry.cut is moment.is_cut and fnmatchcase(moment.event, entry.event) and fnmatchcase(fault.file, entry.file) \
+        and (not entry.line or bool(fault.lines) and all(re.search(entry.line, line) for line in fault.lines)) \
         and (not entry.beside or any(fnmatchcase(one.file, entry.beside) for one in faults))
 
 
@@ -638,6 +693,29 @@ def test_an_entry_names_its_file():
     for none in ("", "*"):
         with pytest.raises(ValueError, match="names no file"):
             known("open *", none)
+
+
+def test_an_entry_covers_only_the_lines_that_it_names():
+    """A Log line that stands there twice, in a play that also lost a goal: the goal is another fault, wherever in the note it stood."""
+    daily, plain = "vault/Daily/2027-01/2027-01-02.md", Moment("killed", 1, "the end")
+    entry = known("the end", daily, line=r"^\+ - \[\[Garden\]\] Pruned")
+    twice, lost, other = "+ - [[Garden]] Pruned the apple tree", "- - Pick the marmalade oranges", "+ - [[Garden]] Planted"
+    for lines, fits in (((twice,), True), ((twice, twice), True), ((lost, twice), False), ((twice, lost), False), ((other,), False), ((), False)):
+        fault = Fault("R4", daily, "", lines)
+        assert is_known(entry, "x", plain, fault, [fault]) is fits, lines
+
+
+@pytest.mark.parametrize("file", ["vault/Daily/*", "vault/.erudition/digest-state.json", "home/.claude/settings.json", "vault/*"])
+def test_an_entry_for_what_a_file_holds_names_the_line(file):
+    with pytest.raises(ValueError, match="names no line"):
+        known("the end", file)
+    for of_itself in ("vault/.git/*.lock", "vault/.erudition/log.lock", "vault/.erudition/.write-*.erudition.tmp", "git status", "the remote"):
+        known("the end", of_itself)
+
+
+def test_every_line_that_differs_is_told():
+    assert moments.lines_that_differ("a\nb\nc\nd", "a\nc\nx\nd\nd") == ("- b", "+ x", "+ d")
+    assert moments.lines_that_differ(None, "a\nb") == ("+ a", "+ b") and moments.lines_that_differ("a", "a") == ()
 
 
 def test_a_known_fault_that_is_gone_is_told_once_all_its_moments_were_played():

@@ -18,11 +18,12 @@ _TEMP = "vault/.erudition/.write-*.erudition.tmp"
 _BEFORE_THE_STATE = (f"remove {_TEMP}#1", "open vault/.erudition/state.lock#1", f"open {_TEMP}#2", "rename to vault/.erudition/digest-state.json#1")
 _RIGHTS = f"chmod {_TEMP}#2"
 """Only where a file has rights to keep."""
+_IS_BACK = {f"vault/{DAILY_OF_SESSION}": r"^\+ - \[\[Garden\]\] Dug the bed and the pond ", "vault/.erudition/digest-state.json": r'^(- +"status": "discarded"|\+ +"status": "pending"),?$'}
 KNOWN: list[Known] = [
-    Known("discard a draft", way, "R4", event, file, COMES_BACK, ("Linux", "macOS") if event == _RIGHTS else SYSTEMS)
+    Known("discard a draft", way, "R4", event, file, COMES_BACK, ("Linux", "macOS") if event == _RIGHTS else SYSTEMS, line=line)
     for way, events in (("killed", (*_BEFORE_THE_STATE, _RIGHTS)), ("moved", (*_BEFORE_THE_STATE, _RIGHTS)),
-                        ("held", ("read vault/.erudition/digest-state.json", *_BEFORE_THE_STATE[3:])), ("full", _BEFORE_THE_STATE[1:3]))
-    for event in events for file in (f"vault/{DAILY_OF_SESSION}", "vault/.erudition/digest-state.json")
+                        ("held", ("read vault/.erudition/digest-state.json#1", *_BEFORE_THE_STATE[3:])), ("full", _BEFORE_THE_STATE[1:3]))
+    for event in events for file, line in _IS_BACK.items()
 ]
 NOT_PLAYED: dict[str, str] = dict.fromkeys((
     "digest.py _run_lock",
