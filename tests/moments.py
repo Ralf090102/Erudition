@@ -423,6 +423,8 @@ class Ear:
             raise PermissionError(13, "A play writes nowhere but in its own folder", path)
 
     def begin(self) -> None:
+        if self.way == "full":
+            self.fills = _fill_the_disk if self.asked["has_a_limit"] else _write_through_a_stand_in()
         sys.addaudithook(self._hears)
         _stand_in_for_programs(self)
         self.is_on = True
@@ -524,7 +526,7 @@ class Ear:
                 self.held = about
         elif self.way == "full":
             self.tell({"reached": True})
-            _fill_the_disk()
+            self.fills()
 
     def _moves(self, folder: Path) -> None:
         try:
@@ -661,43 +663,53 @@ def aside(folder: Path) -> Path:
 
 
 def _fill_the_disk() -> None:
-    if sys.platform != "win32":
-        import resource
+    if sys.platform == "win32":
+        raise AssertionError("Windows has no largest size for a process's files")
+    import resource
 
-        # platform: Python leaves the signal ignored, so a write fails with EFBIG; what it starts is told to do so too (`_Started`).
-        resource.setrlimit(resource.RLIMIT_FSIZE, (0, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
-        return
-    _refuse_pythons_writes()
+    # platform: Python leaves the signal ignored, so a write fails with EFBIG; what it starts is told to do so too (`_Started`).
+    resource.setrlimit(resource.RLIMIT_FSIZE, (0, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
 
 
-def _refuse_pythons_writes() -> None:
-    """Windows has no largest size for a process's files. There each file that Python opens from now on takes no byte; git and
-    SQLite, which open their own, aren't played."""
+def _write_through_a_stand_in() -> Callable[[], None]:
+    """What fills the disk where the system sets no largest size for a process's files, as on Windows: every file that Python
+    opens from now on asks at each write whether that has happened. So one that is open already takes no byte more either, and
+    the one at whose opening it happens takes none. Git and SQLite, which open their own, aren't played."""
     import builtins
 
-    real_open, real_write = io.open, os.write
+    real_open, real_write, is_full = io.open, os.write, threading.Event()
 
-    class Full(io.FileIO):
-        def write(self, data: Any) -> int:
+    def refuses(number: int) -> None:
+        if is_full.is_set() and stat.S_ISREG(os.fstat(number).st_mode):
             raise OSError(28, "No space left on device (played)")
+
+    class Filling(io.FileIO):
+        def write(self, data: Any) -> int:
+            refuses(self.fileno())
+            return super().write(data)
 
     def opened(file: Any, mode: str = "r", buffering: int = -1, encoding: str | None = None, errors: str | None = None, newline: str | None = None,
                closefd: bool = True, opener: Any = None) -> Any:
-        if not set(mode) & set("wax+") or isinstance(file, int):
+        if not set(mode) & set("wax+"):
             return real_open(file, mode, buffering, encoding, errors, newline, closefd, opener)
-        raw = Full(file, mode.replace("b", "").replace("t", ""), closefd, opener)
+        raw = Filling(file, mode.replace("b", "").replace("t", ""), closefd, opener)
         if buffering == 0:
             return raw
-        buffered: Any = io.BufferedRandom(raw) if "+" in mode else io.BufferedWriter(raw)
-        return buffered if "b" in mode else io.TextIOWrapper(buffered, encoding, errors, newline)
+        size = buffering if buffering > 1 else io.DEFAULT_BUFFER_SIZE
+        buffered: Any = io.BufferedRandom(raw, size) if "+" in mode else io.BufferedWriter(raw, size)
+        if "b" in mode:
+            return buffered
+        text = io.TextIOWrapper(buffered, encoding, errors, newline, line_buffering=buffering == 1)
+        text.mode = mode  # type: ignore[misc]
+        return text
 
     def write(number: int, data: Any) -> int:
-        if stat.S_ISREG(os.fstat(number).st_mode):
-            raise OSError(28, "No space left on device (played)")
+        refuses(number)
         return real_write(number, data)
 
     builtins.open = io.open = opened  # type: ignore[assignment]
     os.write = write
+    return is_full.set
 
 
 def _hold(path: str) -> None:
@@ -737,7 +749,7 @@ def _stand_in_for_programs(ear: Ear) -> None:
 
     class Started(subprocess.Popen):  # type: ignore[type-arg]
         def __init__(self, args: Any, *given: Any, **more: Any) -> None:
-            if ear.way == "full" and sys.platform != "win32":
+            if ear.way == "full" and ear.asked["has_a_limit"]:
                 # platform: `restore_signals` gives the program the signal's default back, which ends it in place of refusing the write.
                 more["restore_signals"] = False
             super().__init__(args, *given, **more)
@@ -1081,7 +1093,7 @@ class Runner:
         return [sys.executable, "-c", START.format(tests=str(TESTS)), str(self.stage.root), self.module, self.operation.name, *more]
 
     def step(self, operation: Operation, step: str, **asked: Any) -> Answer:
-        request = json.dumps({"operation": operation.name, "module": self.module, "step": step, "limit": HANGS, "most": MOST_HELD, "work": MOST_WORK, **asked})
+        request = json.dumps({"operation": operation.name, "module": self.module, "step": step, "limit": HANGS, "most": MOST_HELD, "work": MOST_WORK, "has_a_limit": FORKS, **asked})
         return self._in_a_copy(request) if FORKS else self._alone(step, request)
 
     def _in_a_copy(self, request: str) -> Answer:
@@ -1371,7 +1383,7 @@ class Player:
             found += [Moment("moved" if folder == "vault" else f"moved {folder}", at, label) for at, label in enumerate(labels, 1)]
         held = [Moment("held", at, labels[at - 1]) for at, event in enumerate(events, 1) if event.is_there and not event.label.startswith(("mkdir", "rmdir"))]
         full = [Moment("full", at, labels[at - 1]) for at, event in enumerate(events, 1)
-                if event.writes and (SYSTEM != "Windows" or event.label.startswith("open"))]
+                if event.writes and (FORKS or event.label.startswith("open"))]
         if SYSTEM == "Windows" and held:
             replaces = [one for one in held if one.event.startswith("rename to vault/") and "/.erudition/" not in one.event]
             held.append((replaces or held)[0]._replace(more="real"))

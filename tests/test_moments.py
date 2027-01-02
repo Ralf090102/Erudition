@@ -98,6 +98,18 @@ def test_a_wrong_operation_is_found_by_its_rule_and_no_other(player, name):
 
 
 @the_tools
+@pytest.mark.parametrize("name", [name for name, (_, where) in WRONG.items() if any(one.startswith("full") for one in where)])
+def test_the_stand_in_for_a_full_disk_refuses_what_a_full_disk_refuses(player, name, monkeypatch):
+    """From the very file on at whose opening the disk is full. `WRONG` was found with a disk that the system itself held full."""
+    monkeypatch.setattr(moments, "FORKS", False)
+    rule, where = WRONG[name]
+    operation = moments.named(name, BROKEN)
+    full = [one for one in player.moments(operation, BROKEN)[0] if one.way == "full"]
+    found = {one.id: {fault.rule for fault in player.play(operation, BROKEN, one) or []} for one in full}
+    assert {one: rules for one, rules in found.items() if rules} == {one: {rule} for one in where if one.startswith("full")}
+
+
+@the_tools
 def test_a_right_operation_is_found_right(player):
     assert found_in(player, "is right") == {}
 
@@ -112,7 +124,7 @@ def test_half_a_file_is_found_though_nothing_dies_between_two_events(player):
 
 
 @the_tools
-@pytest.mark.skipif(SYSTEM == "Windows", reason="Windows has no largest size for a process's files")
+@pytest.mark.skipif(not moments.FORKS, reason="Windows has no largest size for a process's files")
 @pytest.mark.parametrize(("name", "way", "said"), [("starts a git", "full/2", "File too large"), ("opens a database", "full/1", "disk I/O error")])
 def test_git_and_a_database_fail_by_themselves_on_a_full_disk(player, name, way, said):
     operation = moments.named(name, BROKEN)
