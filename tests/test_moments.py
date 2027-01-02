@@ -7,7 +7,11 @@ their own. Nothing of this machine is played with: a made-up vault, home and rem
 from __future__ import annotations
 
 import json
+import os
 import re
+import select
+import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from fnmatch import fnmatchcase
@@ -143,6 +147,24 @@ def test_what_hangs_is_ended_and_told(player, monkeypatch):
     monkeypatch.setattr(moments, "HANGS", 1.0)
     with pytest.raises(AssertionError, match="ended after 1 seconds"):
         player.undisturbed(moments.named("hangs", BROKEN), BROKEN)
+
+
+@pytest.mark.skipif(not moments.FORKS, reason="platform: only a copy is waited for so")
+def test_an_answer_that_comes_as_the_step_ends_is_heard(monkeypatch):
+    """The step answers and ends after its pipe was looked at, and before it is asked whether it ended."""
+    (told, tells), (said, says) = os.pipe(), os.pipe()
+    step = subprocess.Popen([sys.executable, "-c", f"""import os; os.write({tells}, b'{{"answer": "Written"}}\\n')"""], pass_fds=[tells], start_new_session=True)
+    os.close(tells)
+    os.close(says)
+    looked = select.select
+
+    def looks_too_early(*asked):
+        monkeypatch.setattr(select, "select", looked)
+        os.waitid(os.P_PID, step.pid, os.WEXITED | os.WNOWAIT)
+        return [], [], []
+    monkeypatch.setattr(select, "select", looks_too_early)
+    assert moments._waited_for(step.pid, told, said, 20.0, moments.MOST_HELD)["told"] == [{"answer": "Written"}]
+    step.returncode = 0
 
 
 @the_tools
