@@ -1,0 +1,95 @@
+name: Moments
+
+# Erudition's operations, interrupted at every moment in every way on Windows (tests/moments.py): each day that `main`
+# changed. There each play starts processes of its own, so a pull request plays three moments of each way, in one job at
+# most, and only a release's all of them (tests.yml). Where a pull request plays a third on Linux, the rest is played here
+# too. A red play says how it is played again.
+on:
+  schedule:
+    - cron: "47 21 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    # As in daily-mac.yml: nothing runs again on a commit whose full run was green.
+    name: anything new
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      covered: ${{ steps.look.outputs.covered }}
+      moments: ${{ steps.cut.outputs.moments }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Was this commit tested in full
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 scripts/already_tested.py --workflow moments.yml --last-job Moments
+          --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --event "$GITHUB_EVENT_NAME"
+      - name: Into how many jobs it is cut
+        id: cut
+        run: python3 scripts/what_to_test.py moments --repo="$GITHUB_REPOSITORY" --event="$GITHUB_EVENT_NAME"
+
+  played:
+    name: moments (${{ matrix.os == 'windows-latest' && 'Windows' || matrix.os == 'ubuntu-latest' && 'Linux' || 'macOS' }}, ${{ matrix.which }}, ${{ matrix.part }} of ${{ matrix.parts }})
+    needs: [look]
+    if: ${{ !cancelled() && needs.look.outputs.covered != 'true' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.look.outputs.moments) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - name: A cryptography with a wheel (macOS)
+        if: runner.os == 'macOS'
+        run: uv pip install --system 'cryptography<49'
+        env:
+          UV_HTTP_RETRIES: "7"
+      - run: uv pip install --system -e . --group dev
+        env:
+          UV_HTTP_RETRIES: "7"
+      - name: Temp files on D (Windows; v12/01 measured 58% faster than C)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p /d/t
+          # platform: PYTEST_ADDOPTS is split like a shell line, so a backslash path loses its
+          # backslashes (D:\t\pt became the relative D:tpt, inside the checkout); use forward slashes.
+          printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
+      # A red play names itself and how to play it again at home.
+      - name: Every interrupted operation of this part
+        run: >-
+          pytest tests/test_moments.py -k every_moment --moments=${{ matrix.which }} --splits=${{ matrix.parts }} --group=${{ matrix.part }}
+          --splitting-algorithm=least_duration --numprocesses=auto --dist=loadgroup --max-worker-restart=0 --timeout=900 --durations=25
+          --moments-log=moments.jsonl
+      - name: What each play took and found
+        if: ${{ !cancelled() }}
+        run: cat moments.jsonl
+
+  moments:
+    # The job that a full run ends with, by which the next one knows it.
+    name: Moments
+    needs: [played]
+    if: ${{ !cancelled() && needs.played.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.played.result }}
+        run: test "$RESULT" = "success"

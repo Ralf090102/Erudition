@@ -23,7 +23,10 @@ vault too, so what was written to one that a person had moved lay in a new folde
 at its old place, told as saved (v23). R11 reads `tests/` and `scripts/` too: a
 server of `http.server` asks the network for the name of its address as it begins,
 and the first of a process waited 35 s for that on GitHub's Macs, where nobody
-answers it (v23).
+answers it (v23). R12 forgets nothing that writes: which function is in the middle of
+a write when the power of a program ends was asked of two readers, and a list that
+people keep is out of date with the next change. Each is played by an operation of
+`tests/operations/`, which its `.seen` lists say, or excused there with a reason (v26).
 
 A failure names the rule, file:line and the fix.
 
@@ -41,6 +44,9 @@ from collections.abc import Collection, Iterator
 from pathlib import Path
 
 import pytest
+
+import moments
+from operations import writers
 
 PACKAGE = Path(__file__).resolve().parent.parent / "erudition"
 REPO = PACKAGE.parent
@@ -448,6 +454,16 @@ def test_r11_no_server_asks_for_its_name_as_it_begins():
     assert not problems, _report(problems)
 
 
+def _lists() -> tuple[dict[str, list[writers.Seen]], dict[str, dict[str, str]]]:
+    return ({area: writers.list_of(area) for area in moments.areas()}, {area: moments.of(f"operations.{area}").NOT_PLAYED for area in moments.areas()})
+
+
+def test_r12_nothing_that_writes_is_forgotten():
+    hidden = [one for path in sorted(moments.PACKAGE.rglob("*.py"))
+              for one in writers.by_another_name(path.read_text(encoding="utf-8"), path.relative_to(moments.PACKAGE).as_posix())]
+    problems = hidden or writers.wrong_with_the_areas() or writers.not_forgotten(writers.of_erudition(), *_lists())
+    assert not problems, _report(problems)
+
 
 MOST_WORDS = {"CLAUDE.md": 3000, "erudition/CLAUDE.md": 2000}
 MOST_IN_ANOTHER, MOST_IN_ALL = 1500, 4800
@@ -798,6 +814,98 @@ def test_each_rule_flags_its_bug_class():
 def test_rules_pass_code_that_follows_them():
     fine = _parsed(FINE)
     assert r1_timeout(fine) == r2_returncode(fine) == r3_one_git_module(fine) == r4_encoding(fine) == []
+
+
+@pytest.mark.parametrize(("call", "is_writing"), [
+    ("path.write_text('x')", True), ("os.replace(one, other)", True), ("temp.replace(path)", True), ("text.replace('a', 'b')", False), ("dataclasses.replace(one, name='x')", False),
+    ("day.replace(hour=0)", False), ("open(path, 'w')", True), ("open(path)", False), ("open(path, mode='rb')", False), ("path.open('ab')", True), ("path.open()", False),
+    ("provider.open(transcript)", False), ("os.open(path, os.O_RDONLY)", False), ("os.open(path, os.O_CREAT | os.O_EXCL)", True), ("path.unlink()", True), ("path.mkdir()", True),
+    ("shutil.rmtree(folder)", True), ("sqlite3.connect(path)", True), ("run_git(vault, 'add', '-A')", True), ("run_git(vault, 'log', '-1')", False),
+    ("subprocess.run(['git', 'commit'])", True), ("dailynote.write_atomic(vault, rel, text)", True), ("names.remove(name)", False),
+    ("path.open(mode)", True), ("path.open(mode=how)", True), ("self.open(transcript)", False), ("os.open(path, flags)", True), ("os.open(path, os.O_RDONLY | more)", True),
+    ("os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))", False), ("os.fdopen(number, 'w')", True), ("os.fdopen(number)", False),
+    ("partial(os.replace, one, other)", True), ("call_soon(os.replace, one, other)", True), ("when_free(path.unlink)", True), ("when_free(run=path.unlink)", True),
+    ("one.append(dailynote.write_atomic)", True), ("names.append(one.name)", False), ("os.chmod(path, 0o600)", True), ("os.fchmod(number, 0o600)", True), ("path.chmod(0o600)", True),
+    ("subprocess.run(['git', *args])", True), ("subprocess.run(argv)", False), ("subprocess.run([git, '-C', str(vault), *args])", True), ("run_git(vault, *args)", True),
+    ("run_git(vault, *_QUIET, 'grep', '-z')", False), ("run_git(vault, command)", True), ("subprocess.run(['git', '-C', str(vault), 'status'])", False), ("_git(top, 'config', *args)", False),
+])
+def test_r12_sees_what_writes(call, is_writing):
+    found = list(writers.writers_in(f"class Kept:\n    def put(self):\n        def inner():\n            {call}\n", "kept.py"))
+    assert found == ([("kept.py Kept.put", 4)] if is_writing else [])
+
+
+def test_r12_sees_a_writer_that_gets_another_name():
+    assert [name for name, _ in writers.writers_in("def put(one, other):\n    move = os.replace\n    move(one, other)\n", "kept.py")] == ["kept.py put"]
+
+
+@pytest.mark.parametrize(("line", "is_refused"), [
+    ("from os import replace", True), ("from shutil import rmtree as gone", True), ("import shutil as sh", True), ("import os as system", True), ("from subprocess import run", True),
+    ("from sqlite3 import connect", True), ("from os import *", True), ("from tempfile import mkstemp", True), ("import os", False), ("import os.path", False), ("from os import PathLike", False),
+    ("from shutil import which", False), ("from subprocess import TimeoutExpired", False), ("from dataclasses import replace", False)])
+def test_r12_refuses_a_writer_by_another_name(line, is_refused):
+    """Under a name of its own nobody could tell it from any other function."""
+    found = writers.by_another_name(f"import json\n{line}\n", "kept.py")
+    assert [one.partition(": ")[0] for one in found] == (["R12 kept.py:2"] if is_refused else [])
+
+
+def test_r12_names_a_new_writer_and_what_the_lists_say_wrongly(tmp_path):
+    (tmp_path / "pins.py").write_text("def pin(path):\n    path.unlink()\n\n\ndef keep(path):\n    return path.write_text('x')\n", encoding="utf-8")
+    package = writers.writers_of(tmp_path)
+    seen = {"notes": [writers.Seen("pins.py pin", "pin a note", moments.SYSTEMS)]}
+    assert writers.not_forgotten(package, seen, {"notes": {"pins.py keep": "asked for by nobody"}}) == []
+    [forgotten] = writers.not_forgotten(package, seen, {"notes": {}})
+    assert forgotten.startswith("R12 pins.py:6: keep writes")
+    [no_line] = writers.not_forgotten(package, {"notes": []}, {"notes": {"pins.py keep": "asked for by nobody"}})
+    assert no_line.startswith("R12 pins.py:2: pin writes")
+    [gone] = writers.not_forgotten(package, seen, {"notes": {"pins.py keep": "asked for by nobody", "pins.py lost": "it waits"}})
+    assert "NOT_PLAYED names pins.py lost, which isn't there any more" in gone
+    [both] = writers.not_forgotten(package, seen, {"notes": {"pins.py keep": "asked for by nobody", "pins.py pin": "it waits"}})
+    assert "notes.seen says is played" in both
+    [silent] = writers.not_forgotten(package, seen, {"notes": {"pins.py keep": " "}})
+    assert "gives no reason" in silent
+    stale = {"notes": [*seen["notes"], writers.Seen("pins.py old", "pin a note", moments.SYSTEMS)]}
+    [old] = writers.not_forgotten(package, stale, {"notes": {"pins.py keep": "asked for by nobody"}})
+    assert "notes.seen names pins.py old" in old
+
+
+def test_the_list_of_one_system_leaves_what_the_others_saw(tmp_path):
+    def lines() -> list[str]:
+        return (tmp_path / "notes.seen").read_text(encoding="utf-8").splitlines()
+
+    writers.write_seen("pin a note", "notes", "Linux", {"pins.py pin", "pins.py lock"}, tmp_path)
+    writers.write_seen("log a line", "notes", "Linux", {"logline.py log"}, tmp_path)
+    assert lines() == ["logline.py log\tlog a line", "pins.py lock\tpin a note", "pins.py pin\tpin a note"]
+    writers.write_seen("pin a note", "notes", "Windows", {"pins.py pin", "pins.py hold"}, tmp_path)
+    writers.write_seen("pin a note", "notes", "Linux", {"pins.py pin", "pins.py lock"}, tmp_path)
+    assert lines() == ["logline.py log\tlog a line", "pins.py hold\tpin a note\tmacOS, Windows", "pins.py lock\tpin a note\tLinux, macOS", "pins.py pin\tpin a note"]
+
+
+AN_AREA = "OPERATIONS = []\nKNOWN: list = []\nNOT_PLAYED: dict = {}\n"
+
+
+def test_an_area_is_what_holds_operations_and_each_has_its_list(tmp_path):
+    (tmp_path / "merges.py").write_text(AN_AREA, encoding="utf-8")
+    (tmp_path / "merges.seen").write_text("", encoding="utf-8")
+    (tmp_path / "helper.py").write_text("def OPERATIONS():\n    KNOWN = []\n", encoding="utf-8")
+    assert moments.areas(tmp_path) == ["merges"]
+    assert writers.wrong_with_the_areas(tmp_path) == []
+    (tmp_path / "voices.py").write_text(AN_AREA, encoding="utf-8")
+    [no_list] = writers.wrong_with_the_areas(tmp_path)
+    assert no_list.startswith("R12 tests/operations/voices.py: it has no list voices.seen")
+    (tmp_path / "voices.seen").write_text("", encoding="utf-8")
+    (tmp_path / "merges.py").unlink()
+    [no_area] = writers.wrong_with_the_areas(tmp_path)
+    assert no_area.startswith("R12 tests/operations/merges.seen: there is no area merges.py")
+    (tmp_path / "merges.seen").unlink()
+    (tmp_path / "voices.py").write_text("OPERATIONS = []\n", encoding="utf-8")
+    [half] = writers.wrong_with_the_areas(tmp_path)
+    assert half.startswith("R12 tests/operations/voices.py: it says nothing of KNOWN, NOT_PLAYED")
+
+
+def test_a_folder_without_an_area_is_red(tmp_path):
+    (tmp_path / "helper.py").write_text("WORDS = []\n", encoding="utf-8")
+    [none] = writers.wrong_with_the_areas(tmp_path)
+    assert none.startswith("R12 tests/operations/: no area is found")
 
 
 def test_popen_in_an_allowed_module_must_still_be_bounded():

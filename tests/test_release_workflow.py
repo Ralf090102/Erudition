@@ -239,6 +239,7 @@ RIGHTS = {
     "daily-mac": {**dict.fromkeys(["look", "mac"], READ_RUNS), "report": {**READ_RUNS, "issues": "write"}},
     "dependencies": {"judge": {"contents": "read", "pull-requests": "read", "checks": "read"},
                      "act": {"contents": "write", "pull-requests": "write"}},
+    "moments": {"look": READ_RUNS, "played": READ, "moments": READ},
     "mutation": {"mutmut": READ},
     "new-tests": {"report": READ},
     "release": {"decide": {"contents": "read", "pull-requests": "read", "actions": "read"}, "build": READ,
@@ -246,7 +247,7 @@ RIGHTS = {
     "speed": {"look": READ_RUNS, "measure": READ, "speed": READ},
     "stalls": {"look": READ_RUNS, "stalled": READ, "stalls": READ},
     "tests": {**dict.fromkeys(["look", "tests-summary"], READ_RUNS),
-              **dict.fromkeys(["release-check", "test", "texts", "smoke", "lint", "bootstrap-smoke", "upgrade", "walks"], READ)},
+              **dict.fromkeys(["release-check", "test", "texts", "smoke", "lint", "bootstrap-smoke", "upgrade", "walks", "moments"], READ)},
 }
 
 
@@ -455,11 +456,18 @@ LINUX, BOTH = _shards("ubuntu-latest", "3.11", "3.15", of=3), ("windows-latest",
 REPORT = ["look", *(f"smoke ({os})" for os in BOTH), "lint", "bootstrap-smoke", "Tests summary"]
 """What reports also when nothing is asked of it: all that `main` requires, but for the PR's own `release-check`."""
 ALWAYS = [*REPORT, *LINUX, *(f"upgrade ({os})" for os in BOTH), *(f"walks ({what}, {part})" for what in ("teeth", "saved") for part in (1, 2))]
-ON_MACS = [*_shards("macos-26-intel", "3.11", "3.15", of=6), "upgrade (macos-26-intel)"]
-PUSH = [*ALWAYS, *_shards("windows-latest", "3.11", "3.15", of=6)]
-JOBS = {"an ordinary PR": [*ALWAYS, *_shards("windows-latest", "3.11", of=10), "release-check"],
+
+
+def _played(*those: tuple[str, str]) -> list[str]:
+    return [f"moments ({SYSTEMS[one['os']]}, {one['which']}, {one['part']} of {one['parts']})" for one in ASKS.played_in(those)]
+
+
+SYSTEMS = {"windows-latest": "Windows", "ubuntu-latest": "Linux", "macos-26-intel": "macOS"}
+ON_MACS = [*_shards("macos-26-intel", "3.11", "3.15", of=6), "upgrade (macos-26-intel)", *_played(("macOS", "all"))]
+PUSH = [*ALWAYS, *_shards("windows-latest", "3.11", "3.15", of=6), *_played(("Linux", "all"), ("Windows", "ends"))]
+JOBS = {"an ordinary PR": [*ALWAYS, *_shards("windows-latest", "3.11", of=10), "release-check", *_played(("Linux", "all"), ("Windows", "ends"))],
         "a PR of texts": [*REPORT, "texts", "release-check"],
-        "a release PR": [*PUSH, "upgrade (macos-26-intel)", "release-check"],
+        "a release PR": [*ALWAYS, *_shards("windows-latest", "3.11", "3.15", of=6), *_played(("Linux", "all"), ("Windows", "all")), "upgrade (macos-26-intel)", "release-check"],
         "a push to main": PUSH,
         "a push of a version that nobody tested": [*PUSH, "upgrade (macos-26-intel)"],
         "an ordinary PR's merge": [*REPORT, *_shards("windows-latest", "3.15", of=6)],
@@ -472,9 +480,6 @@ JOBS = {"an ordinary PR": [*ALWAYS, *_shards("windows-latest", "3.11", of=10), "
 def test_each_event_runs_these_jobs_of_tests(event):
     """By the names that GitHub shows, which `main` requires and Dependabot's check reads."""
     assert sorted(runs("tests", EVENTS[event])) == sorted(JOBS[event])
-
-
-SYSTEMS = {"windows-latest": "Windows", "ubuntu-latest": "Linux", "macos-26-intel": "macOS"}
 
 
 @pytest.mark.parametrize("event", EVENTS)
@@ -604,7 +609,7 @@ def test_the_daily_run_starts_by_the_clock_and_by_hand_and_calls_tests_for_the_m
 
 
 @pytest.mark.parametrize("covered, goes_on", [("true", False), ("false", True), ("", True)])
-@pytest.mark.parametrize("workflow, job", [("daily-mac", "mac"), ("stalls", "stalled")])
+@pytest.mark.parametrize("workflow, job", [("daily-mac", "mac"), ("stalls", "stalled"), ("moments", "played")])
 def test_a_daily_run_is_left_out_only_when_the_look_says_so(workflow, job, covered, goes_on):
     """`""`: the look failed, or its machine was lost."""
     condition = _yaml(_read(workflow))["jobs"][job]["if"]
@@ -623,6 +628,30 @@ def test_the_run_with_stalls_starts_by_the_clock_and_by_hand_and_is_full_once_it
     assert [bool(_filled(last["if"], {"needs.stalled.result": result})) for result in ("success", "failure", "skipped")] == [True, True, False]
     assert (stalled["env"]["SEED"], len(stalled["strategy"]["matrix"]["shard"])) == ("${{ github.run_number }}", stalled["env"]["SHARDS"])
     assert _steps(stalled)[-1]["run"].startswith('pytest -p stalls --stalls="$SEED" ')
+
+
+def test_the_daily_moments_start_by_the_clock_and_by_hand_and_are_full_once_their_last_job_ran():
+    daily = _yaml(_read("moments"))
+    look, played, last = (daily["jobs"][name] for name in ("look", "played", "moments"))
+    assert (daily["name"], set(daily["on"]), len(daily["on"]["schedule"])) == ("Moments", {"schedule", "workflow_dispatch"}, 1)
+    asked, cut = [step["run"] for step in _steps(look) if "run" in step]
+    assert asked.startswith(f"python3 scripts/already_tested.py --workflow moments.yml --last-job {last['name']} ")
+    assert cut == 'python3 scripts/what_to_test.py moments --repo="$GITHUB_REPOSITORY" --event="$GITHUB_EVENT_NAME"'
+    assert look["outputs"] == {"covered": "${{ steps.look.outputs.covered }}", "moments": "${{ steps.cut.outputs.moments }}"}
+    assert [bool(_filled(last["if"], {"needs.played.result": result})) for result in ("success", "failure", "skipped")] == [True, True, False]
+    assert _steps(last)[0]["run"] == 'test "$RESULT" = "success"'
+
+
+def test_the_moments_are_played_alike_by_every_workflow():
+    """In Tests and each day: the same steps, which play the part that the matrix names, and nothing in them may fail unseen."""
+    a_run, a_day = _yaml(_read("tests"))["jobs"]["moments"], _yaml(_read("moments"))["jobs"]["played"]
+    assert _steps(a_run) == _steps(a_day) and a_run["name"] == a_day["name"] and a_run["strategy"] == a_day["strategy"]
+    assert not any("continue-on-error" in step for step in _steps(a_run))
+    play, told = _steps(a_run)[-2:]
+    plays = play["run"]
+    assert plays.startswith("pytest tests/test_moments.py -k every_moment --moments=${{ matrix.which }} --splits=${{ matrix.parts }} --group=${{ matrix.part }} ")
+    assert "--moments-log=moments.jsonl" in plays and (told["run"], told["if"]) == ("cat moments.jsonl", "${{ !cancelled() }}"), "a green job has to say what each play found"
+    assert "--max-worker-restart=0" in plays and "if" not in play
 
 
 def test_linux_with_the_oldest_python_installs_what_the_lock_names():
