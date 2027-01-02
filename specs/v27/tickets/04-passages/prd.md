@@ -9,13 +9,13 @@ A module that cuts a note into passages, draws its outline, and gives back one s
 ## Behaviour
 
 1. **`cut(text)`** gives the passages in order. Each has its headings from the top (`("Launch", "Order")`), its first and last line, and its text as it stands in the note, letter for letter. Together they hold every line that isn't empty, once.
-2. **Where it cuts:** at headings first; a part over 1,200 characters at empty lines, then between list items or rows of a table, then at line ends, and a single longer line at a space. Neighbours under the same heading are joined while they stay under 1,200. A code block, a list item with what belongs to it and a callout stay whole when they fit.
+2. **Where it cuts:** at headings first; a part over 1,200 characters at empty lines, then between list items or rows of a table, then at line ends, and a single longer line at a space. Neighbours under the same heading are joined while they stay under 1,200. A code block, a list item with what belongs to it and a callout stay whole when they fit, a code block inside a callout too.
 3. **The head of the note** (the front matter and what stands before the first heading) is a passage of its own.
 4. **`outline(text)`** gives, in order, each heading with its level, first and last line and number of characters. A section over 1,500 characters without headings of its own also gets the beginnings of its items or paragraphs, 80 characters each. The note's head stands in it whole up to 600 characters.
-5. **The outline as text** is at most a third of the note and at most 4,000 characters. When it would be longer, the beginnings go first, then the deepest headings, and a line says how many aren't shown.
-6. **`section(text, name)`** gives the section with that heading and all below it, headings compared without case, emphasis, links and numbers of spaces. `A > B` names B under A, `L41-58` names lines. A name that fits several gives all their places instead of a text; one that fits none gives nothing.
+5. **The outline as text** is at most a third of the note and at most 4,000 characters. When it would be longer, the beginnings go first, then the deepest headings, and a line says how many aren't shown. In a short note the head gives way before headings do: it gets at most half of that room. The line that says what isn't shown always stands, also where it alone is over the third.
+6. **`section(text, name)`** gives the section with that heading and all below it, headings compared without case, emphasis, links and numbers of spaces. `A > B` names B under A, also when a title holds ` > ` itself, `L41-58` names lines. A name that fits several gives all their places instead of a text; one that fits none gives nothing.
 7. **Headings in code blocks, front matter and comments are none.** What `lint.parse_note` takes for a heading is one here.
-8. **Time grows with the length:** a note of 1 MB in at most one second, whatever is in it.
+8. **Time grows with the length:** a note of 1 MB in at most one second of computing on the owner's Mac, whatever is in it.
 
 ## Non-goals
 

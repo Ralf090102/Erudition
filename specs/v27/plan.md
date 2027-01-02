@@ -146,3 +146,5 @@ By the owner on 2027-01-02: the plan, an orchestrated build, and search by meani
 ## Amendments
 
 - 2027-01-02: the questions of 05 use this repo's texts alone. The plan had named a second repo as public, and it isn't.
+- 2027-01-02, after 05's first critic: a question counts as found only when its answer stands within the first 6,000 characters of the first five results, for every search alike; found at any length is shown beside it. In 06 every way ranks the same passages. Without this, giving whole notes would have won two more of 20.
+- 2027-01-02, after 04's first critic: in the outline of a short note the head gives way before headings do, and the line that says what isn't shown always stands. 1 MB in a second is told in the machine's own pace.
