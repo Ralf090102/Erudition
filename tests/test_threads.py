@@ -798,22 +798,25 @@ COULD_NOT = "⚠️ A saved answer about other threads couldn't be cleared: "
 def held(monkeypatch, path: Path, reading: bool = False) -> None:
     """A stand-in for another program that holds `path`, as Windows would
     refuse it; that Windows refuses so isn't shown here."""
-    replace, read_bytes = os.replace, Path.read_bytes
+    replace = os.replace
 
     def refusing(source, target):
         if os.path.realpath(target) == os.path.realpath(path):
             raise PermissionError(13, "held by another program", str(target))
         replace(source, target)
 
-    def unreadable(self):
-        if os.path.realpath(self) == os.path.realpath(path):
-            raise PermissionError(13, "held by another program", str(self))
-        return read_bytes(self)
+    def unreadable(read):
+        def reading(self, *args, **kwargs):
+            if os.path.realpath(self) == os.path.realpath(path):
+                raise PermissionError(13, "held by another program", str(self))
+            return read(self, *args, **kwargs)
+        return reading
 
     monkeypatch.setattr(os, "replace", refusing)
     monkeypatch.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 0.05)
     if reading:
-        monkeypatch.setattr(Path, "read_bytes", unreadable)
+        for read in (Path.read_bytes, Path.read_text):
+            monkeypatch.setattr(Path, read.__name__, unreadable(read))
 
 
 @pytest.mark.parametrize("reading", [False, True], ids=["at the replace", "at the read too"])
@@ -1019,6 +1022,33 @@ def test_a_list_in_a_folder_that_is_shut_counts_as_held(world, filtered, capsys)
         shut.chmod(0o755)
     assert "Scope acme" in told and "saved answers not cleared: Held" in err
     assert first and path.read_bytes() == first and listed(world) == [f"session/{path.name}"]
+
+
+@pytest.mark.parametrize("file", ["the map", "T3 Code's settings", "T3 Code's settings, half written"])
+def test_while_nothing_says_whose_a_project_is_no_answer_is_judged(world, capsys, monkeypatch, file):
+    """An own answer counted as nobody's then and was emptied for good."""
+    own, others = answer_file(world, thread(), name="1-abc"), answer_file(world, thread("claudeAgent", "p-home"), name="2-abc")
+    first, settings = own.read_bytes(), world.settings_file.read_text(encoding="utf-8")
+    with monkeypatch.context() as holding:
+        if file.endswith("half written"):
+            world.settings_file.write_text(settings[:40], encoding="utf-8")
+        else:
+            held(holding, world.map_file if file == "the map" else world.settings_file, reading=True)
+        told, err = started(world, capsys)
+    assert "Scope acme" in told and "saved answers not cleared: " in err
+    assert own.read_bytes() == first and b"WORK-" in others.read_bytes()
+    world.settings_file.write_text(settings, encoding="utf-8")
+    started(world, capsys)
+    home = world.home / ".claude-acme"
+    assert own.read_bytes() == first and words(home) == [str(own.relative_to(home))]
+
+
+def test_without_t3_codes_settings_the_answers_are_still_cleared(world, capsys):
+    """T3 Code is gone from this machine, its answers aren't."""
+    answer_file(world, thread("claudeAgent", "p-home"))
+    world.settings_file.unlink()
+    assert "cleared" not in session_start(world, capsys, world.code / "Work-App")
+    assert words(world.home / ".claude-acme") == []
 
 
 def test_the_filter_takes_a_held_list_for_no_empty_one(world, filtered, monkeypatch):

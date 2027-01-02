@@ -152,8 +152,8 @@ def look_through_saved(view: AccountView, report: Callable[[BaseException], None
     filter dealt with, and give what the session is told: a line for each that
     could be neither. Every error goes to `report`.
 
-    Raises where another program holds the list of what was dealt with: nothing
-    is looked at then.
+    Raises where another program holds the list of what was dealt with, or what
+    the answers are judged by: nothing is looked at then.
 
     The newest come first, and after `_LOOK_SECONDS` no further one is taken.
     One that couldn't be cleared is taken after all the others, those in turn,
@@ -188,12 +188,13 @@ def look_through_saved(view: AccountView, report: Callable[[BaseException], None
     done: list[str] = []
     failed: list[Path] = []
     not_tried: list[Path] = []
+    known = _known(view.vault_path) if waiting else None
     until = time.monotonic() + _LOOK_SECONDS
     for at, (_, tool, path) in enumerate(waiting):
         if at and time.monotonic() > until:
             not_tried = [later for _, _, later in waiting[at:] if _name_of(later) in turn]
             break
-        if _cleared(view, tool, path, report):
+        if _cleared(view, tool, path, known, report):
             done.append(_name_of(path))
         else:
             failed.append(path)
@@ -334,14 +335,14 @@ def _note_dealt_with(view: AccountView, path: Path) -> None:
         print(f"erudition: a filtered answer wasn't noted as dealt with ({type(exc).__name__})", file=sys.stderr)
 
 
-def _cleared(view: AccountView, tool: str, path: Path, report: Callable[[BaseException], None]) -> bool:
+def _cleared(view: AccountView, tool: str, path: Path, known: Known | None, report: Callable[[BaseException], None]) -> bool:
     """Whether `path` is now what the account may see: as it was, filtered, or
     empty where it couldn't be judged or rewritten."""
     try:
         data = dailynote.bytes_in(path, _TRY_SECONDS)
         if not data:
             return _nothing_left(path)
-        replacement = saved_answer(view, tool, data)
+        replacement = saved_answer(view, tool, data, known)
         if replacement is not None:
             _replace_while_there(view.vault_path, path, replacement)
         return True
@@ -388,7 +389,27 @@ def _replace_within(vault: Path, path: Path, data: bytes, seconds: float, may: C
     return dailynote.replace_while(vault, path, data, may_go)
 
 
-def saved_answer(view: AccountView, tool: str, data: bytes) -> bytes | None:
+@dataclass(frozen=True)
+class Known:
+    """What tells whose a thread is: this machine's part of the map, and the
+    provider instances in T3 Code's settings, None where they name none."""
+
+    map: dict[str, Any]
+    instances: dict[str, Any] | None
+
+
+def _known(vault: Path) -> Known:
+    """For a look at many answers. Raises while another program holds either
+    file or T3 Code is writing its settings: by what was read then, an answer
+    of the account's own would be nobody's, and be emptied."""
+    part = _part_of(dailynote.json_to_change(vault / dailynote.WORKDIR / MAP, _TRY_SECONDS))
+    try:
+        return Known(part, _instances(_TRY_SECONDS))
+    except (FileNotFoundError, NotADirectoryError, KeyError, TypeError, Unexpected):
+        return Known(part, None)
+
+
+def saved_answer(view: AccountView, tool: str, data: bytes, known: Known | None = None) -> bytes | None:
     """What a saved answer that no filter dealt with is replaced by; None to
     leave it. Nobody kept the question, so nothing is taken from the session
     that runs now: not its thread, nor that it asked about this machine.
@@ -398,7 +419,7 @@ def saved_answer(view: AccountView, tool: str, data: bytes) -> bytes | None:
     answer = _object(data.decode("utf-8"))
     if _is_the_filters_own(tool, answer):
         return None
-    judged = _Filter(view, {}, None, _must_show).saved(tool, answer)
+    judged = _Filter(view, {}, None, _must_show, known).saved(tool, answer)
     return None if judged is None else _file_of(judged)
 
 
@@ -434,14 +455,15 @@ class _Filter:
     """One answer to one account."""
 
     def __init__(self, view: AccountView, asked: dict[str, Any], this_thread: str | None,
-                 look_up: Callable[[str], Thread | None] | None = None):
+                 look_up: Callable[[str], Thread | None] | None = None, known: Known | None = None):
         self.view, self.asked, self.this_thread = view, asked, this_thread
         self._look_up = look_up or show
         machine = str(asked.get("environmentId") or "")
         self.linked_machine = "" if machine == _this_environment() else machine
-        known = _read_map(view.vault_path)
-        self._projects = known["projects"]
-        self._linked = known["linked"].get(self.linked_machine, {})
+        self._instances = known.instances if known else None
+        part = known.map if known else _read_map(view.vault_path)
+        self._projects = part["projects"]
+        self._linked = part["linked"].get(self.linked_machine, {})
 
     def saved(self, tool: str, answer: dict[str, Any]) -> dict[str, Any] | None:
         """`apply` for an answer whose question nobody kept: one that doesn't
@@ -459,7 +481,7 @@ class _Filter:
 
     def _must_know(self, project: str) -> None:
         if project not in self._projects:
-            raise Unexpected("a project that this machine doesn't know")
+            raise Unexpected("a project that isn't in the map")
 
     def apply(self, tool: str, answer: dict[str, Any]) -> dict[str, Any] | None:
         if _is_failure(answer):
@@ -544,7 +566,7 @@ class _Filter:
 
     def _own(self, instance: str) -> bool:
         """Never on a linked machine: its instance ids say nothing here."""
-        return not self.linked_machine and account_of(self.view.table, instance) == self.view.account
+        return not self.linked_machine and account_of(self.view.table, instance, self._instances) == self.view.account
 
     def _project(self, project: str) -> Project:
         if self.linked_machine:
@@ -622,11 +644,12 @@ def _zone(view: AccountView, folder: Path) -> str | None:
     return None if top is None else denyrules.folder_zone(view.table, root / top, root, view.vault_path)
 
 
-def account_of(table: access.AccessTable, instance: str) -> str | None:
+def account_of(table: access.AccessTable, instance: str, instances: dict[str, Any] | None = None) -> str | None:
     """The account whose Claude config folder a T3 Code provider instance
-    uses; None for an instance that isn't Claude or that no account owns."""
+    uses, by `instances` or else T3 Code's settings as they are now; None for
+    an instance that isn't Claude or that no account owns."""
     # platform: T3 Code names an account's config folder in an instance's homePath; without one it is ~/.claude.
-    found = _instances().get(instance)
+    found = (_instances() if instances is None else instances).get(instance)
     if not isinstance(found, dict) or found.get("driver") != "claudeAgent":
         return None
     raw = str((found.get("config") or {}).get("homePath") or "").strip()
@@ -649,9 +672,9 @@ def _this_environment() -> str | None:
         return None
 
 
-def _instances() -> dict[str, Any]:
+def _instances(within: float = 0.0) -> dict[str, Any]:
     # platform: T3 Code keeps its settings in <T3CODE_HOME>/userdata.
-    found = json.loads((_home() / "userdata" / "settings.json").read_text(encoding="utf-8"))["providerInstances"]
+    found = json.loads(dailynote.read_text(_home() / "userdata" / "settings.json", within))["providerInstances"]
     if not isinstance(found, dict):
         raise Unexpected("T3 Code's settings")
     return found
