@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -1003,6 +1004,23 @@ def test_a_held_list_leaves_the_look_out_until_the_next_start(world, capsys, mon
     assert words(world.home / ".claude-acme") == [] and listed(world) == ["old/1", f"session/{path.name}"]
 
 
+@pytest.mark.skipif(getattr(os, "geteuid", lambda: 0)() == 0, reason="no folder here is shut by its mode")
+def test_a_list_in_a_folder_that_is_shut_counts_as_held(world, filtered, capsys):
+    """There the system doesn't even say whether the file is one."""
+    path = answer_file(world, fixture("thread_calls")["queue"], "t3_queue")
+    filtered("t3_queue", told_of(path), threadId="t-this", action="list")
+    first = path.read_bytes()
+    aged(path, 11)
+    shut = world.vault / ".erudition/t3-answers"
+    shut.chmod(0o000)
+    try:
+        told, err = started(world, capsys)
+    finally:
+        shut.chmod(0o755)
+    assert "Scope acme" in told and "saved answers not cleared: Held" in err
+    assert first and path.read_bytes() == first and listed(world) == [f"session/{path.name}"]
+
+
 def test_the_filter_takes_a_held_list_for_no_empty_one(world, filtered, monkeypatch):
     """It writes the list with one name more, so what it can't read it must not write."""
     ui_world.write(world.vault, ".erudition/t3-answers/acme.json", json.dumps({"files": ["old/1"]}))
@@ -1136,6 +1154,23 @@ def test_two_starts_at_once_clear_the_answers_once(world):
     assert all(one.returncode == 0 for one in both) and all("cleared" not in out for out, _ in said), said
     assert words(world.home / ".claude-acme") == []
     assert all(json.loads(path.read_text(encoding="utf-8"))["items"] == [] for path in paths)
+
+
+def test_the_time_for_the_answers_begins_when_all_are_listed(world, capsys, monkeypatch):
+    """The clock here stands still but for the listing, which takes an hour."""
+    clock, result_folders = [0.0], threads._result_folders
+
+    def slow(*args):
+        for folder in result_folders(*args):
+            clock[0] += 3600
+            yield folder
+
+    monkeypatch.setattr(threads, "_result_folders", slow)
+    monkeypatch.setattr(threads, "time", types.SimpleNamespace(**{**vars(time), "monotonic": lambda: clock[0]}))
+    for n in range(3):
+        answer_file(world, thread("claudeAgent", "p-home"), name=f"{n}-abc")
+    session_start(world, capsys, world.code / "Work-App")
+    assert words(world.home / ".claude-acme") == []
 
 
 def test_a_start_that_runs_out_of_time_goes_on_at_the_next_with_the_newest_left(world, capsys, monkeypatch):

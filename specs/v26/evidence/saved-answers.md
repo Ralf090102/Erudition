@@ -119,3 +119,21 @@ Run before the critic's round and not again: there was no saved answer for its c
 | Walking and listing every folder, best of 5 | 14.1 ms |
 
 So this account had nothing to judge, and the trial says nothing about how real answers are judged. Among the saved files is one answer of `t3_thread_list`, which isn't one of the filtered tools.
+
+## On the PC
+
+Windows 11 Pro 10.0.26300 with Defender on, 2027-01-02, at 1bf1e8f1. Made-up sessions, each with the saved results of the speed test; two runs of each size.
+
+| Sessions | First look | Least of five later ones |
+|---|---|---|
+| 400 | 49 and 63 ms | 12 ms |
+| 1,000 | 107 and 118 ms | 29 ms |
+| 5,000 | 529 and 537 ms | 132 and 134 ms |
+
+The listing of this account's real folder there (104 sessions in 102 projects) took 13 ms, where a start on an empty made-up vault takes 403 to 424. So the listing gets no limit of its own.
+
+## The critics
+
+Round 1 (d880f70f): **fail**, three points: a list held for a moment was taken for an empty one, so two answers that were the account's own were emptied; answers that can't be cleared used up each start's 200 ms, and five older ones behind them stayed raw unsaid; a file that is listed but reads as "not there" was noted as dealt with. All three cured at 1bf1e8f1, with a date in the future and three tests.
+
+Round 2 (1bf1e8f1, another critic): **pass**. Eleven breaks of the cures each went red. Two of its remarks were cured by the coordinator afterwards, each with a test that was red before: the 200 ms began before the listing, so a slow listing left time for one answer only; and a list in a folder that can't be looked into counted as none. The rest is in `specs/backlog.md`.

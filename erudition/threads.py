@@ -165,7 +165,7 @@ def look_through_saved(view: AccountView, report: Callable[[BaseException], None
         return []
     projects = home / "projects"
     access.refuse_anothers(view.table, view.account, host_key(), projects)
-    until, now = time.monotonic() + _LOOK_SECONDS, time.time()
+    now = time.time()
     dealt, clean, stuck = _read_dealt(view.vault_path, view.account)
     real = os.path.realpath(projects)
     waiting: list[tuple[float, str, Path]] = []
@@ -188,6 +188,7 @@ def look_through_saved(view: AccountView, report: Callable[[BaseException], None
     done: list[str] = []
     failed: list[Path] = []
     not_tried: list[Path] = []
+    until = time.monotonic() + _LOOK_SECONDS
     for at, (_, tool, path) in enumerate(waiting):
         if at and time.monotonic() > until:
             not_tried = [later for _, _, later in waiting[at:] if _name_of(later) in turn]
@@ -285,13 +286,14 @@ def _read_dealt(vault: Path, account: str) -> tuple[set[str], dict[str, int], li
     """The names that were dealt with, the change time of each folder that had
     nothing left, and the names that couldn't be cleared, the one that waits
     longest for another try first. Nothing of any where there is no such file,
-    so that every answer is looked at. A file that is there and can't be read
-    raises: without it, answers that were dealt with would be judged again."""
+    so that every answer is looked at. One that can't be read raises, also where
+    nothing says whether it is there: without it, answers that were dealt with
+    would be judged again."""
     path = _dealt_file(vault, account)
     try:
         kept = dailynote.json_to_change(path, _TRY_SECONDS)
     except OSError:
-        if os.path.isfile(path):
+        if not os.path.isdir(path):
             raise
         return set(), {}, []
     files, folders, stuck = kept.get("files"), kept.get("folders"), kept.get("stuck")
