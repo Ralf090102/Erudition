@@ -1,4 +1,4 @@
-"""How many of 60 questions with known answers does a search find? (v27 ticket 05)
+"""How many of 60 questions with known answers does a search find?
 
     python scripts/find_bench.py play find_bench.search_notes               # the 20 that tune
     python scripts/find_bench.py play find_bench.search_notes --open "why"  # and the 40 that judge
@@ -7,7 +7,7 @@
     python scripts/find_bench.py check | prove | draw --seed N | vault FOLDER | leaks BASE
 
 What is searched is a vault made of this repo's markdown texts at commit e5808d4c, without `specs/v27/`, which talks
-about these searches. `play` builds it in a temp folder, searches with a home folder and settings of its own, and
+about these searches, and of a note interface, which makes `04-Archive/` the archive. `play` builds it in a temp folder, searches with a home folder and settings of its own, and
 deletes both. `vault` leaves one in FOLDER.
 
 The questions lie outside every repo, in the folder that ERUDITION_FIND_BENCH names, else a search would find them:
@@ -18,8 +18,14 @@ The questions lie outside every repo, in the folder that ERUDITION_FIND_BENCH na
 - `sets.json`: which 20 tune and which 40 judge, drawn by `draw`.
 - `openings.md`: each opening of the 40, with its time and reason; `play --open` writes it.
 
-A question is found when the words that answer it stand, spaces aside, in one of the first five results of at least two
-of its three queries. The right note is counted in the same way: a result from any file that holds the words.
+A question is found when, for at least two of its three queries, the words that answer it stand in the first five results and
+there within the first 6,000 characters. Only the results' texts count towards these, one after the other; of the one that
+crosses the limit, what lies before it. Spaces are put aside, and each result is looked at by itself, so words split over two
+aren't found. Every search is held to this, today's too: without the limit one wins by giving whole notes.
+
+"Found at any length" is the same without the limit. Whether a search by meaning is worth building is read from "found"; a
+new search by words is compared with what today's finds at any length. The right note is a result from any file that holds
+the words.
 
 To add a search, write a Python function and name it with its module (`PYTHONPATH` says where else modules lie):
 
@@ -62,6 +68,9 @@ COMMIT = "e5808d4c"
 LEFT_OUT = "specs/v27"
 QUESTIONS, TUNE = 60, 20
 QUERIES, ENOUGH, FIRST = 3, 2, 5
+WITHIN = 6000
+INTERFACE = {"System/machines.toml": '[notes]\ninterface = "System/note-interface.toml"\n',
+             "System/note-interface.toml": '[folders]\narchive = "04-Archive"\n'}
 LONGEST_ANSWER = 300
 LONGER_WORD = 5
 FILES, NO_WORD_SHARED, NEWEST = 45, 15, 3
@@ -149,6 +158,9 @@ def build(folder: Path) -> Path:
             raise Stop(f"git gave no texts of {commit}: {done.stderr.strip()}", 2)
         with tarfile.open(packed) as texts:
             texts.extractall(folder, filter="data")
+    for name, text in INTERFACE.items():
+        (folder / name).parent.mkdir(exist_ok=True)
+        (folder / name).write_text(text, encoding="utf-8")
     return folder
 
 
@@ -231,11 +243,13 @@ def squeezed(text: str) -> str:
 
 
 class Played(NamedTuple):
-    """One query."""
+    """One query. `of_the_first`: the characters of the first five results' texts."""
 
     found: bool
+    at_any_length: bool
     right_note: bool
     characters: int
+    of_the_first: int
     seconds: float
     unread: bool
     otherwise: bool
@@ -265,13 +279,17 @@ def one_query(search: Search, vault: Path, query: str, answer: str, notes: set[s
         if not isinstance(given, Answer):
             given = list(given)
     except Unreadable:
-        return Played(False, False, 0, time.perf_counter() - began, True, False)
+        return Played(False, False, False, 0, 0, time.perf_counter() - began, True, False)
     seconds = time.perf_counter() - began
     if not isinstance(given, Answer):
         given = Answer(given, sum(len(path) + len(text) for path, text in given))
     first = list(given.results)[:FIRST]
-    return Played(any(squeezed(answer) in squeezed(text) for _, text in first), any(path in notes for path, _ in first),
-                  given.characters, seconds, False, given.otherwise)
+    wanted, left, found = squeezed(answer), WITHIN, False
+    for _, text in first:
+        found = found or wanted in squeezed(text[:left])
+        left = max(0, left - len(text))
+    return Played(found, any(wanted in squeezed(text) for _, text in first), any(path in notes for path, _ in first),
+                  given.characters, sum(len(text) for _, text in first), seconds, False, given.otherwise)
 
 
 def play(search: Search, vault: Path, asked: Sequence[Question], typed: dict[str, list[str]]) -> Score:
@@ -281,6 +299,9 @@ def play(search: Search, vault: Path, asked: Sequence[Question], typed: dict[str
         notes = {path for path, text in texts.items() if squeezed(one.answer) in text}
         each[one.id] = [one_query(search, vault, query, one.answer, notes) for query in typed[one.id]]
     return Score(each)
+
+
+EACH = {"found": "found", "at_any_length": "found at any length", "right_note": "right note"}
 
 
 def table(head: Sequence[str], rows: Iterable[Sequence[object]]) -> str:
@@ -297,12 +318,14 @@ def score_table(name: str, scores: dict[str, Score], first: float) -> str:
 
     rows = [
         line("found", lambda score: score.tally("found")),
+        line("found at any length", lambda score: score.tally("at_any_length")),
         line("right note", lambda score: score.tally("right_note")),
         line("single queries that found", lambda score: f"{sum(one.found for one in score.single)} of {len(score.single)}"),
         line("queries it couldn't read", lambda score: str(sum(one.unread for one in score.single))),
         line("queries it searched otherwise than typed", lambda score: str(sum(one.otherwise for one in score.single))),
         line("characters in all", lambda score: f"{sum(one.characters for one in score.single):,}"),
         line("characters a search, median", lambda score: f"{statistics.median(one.characters for one in score.single):,.0f}"),
+        line("characters of the first five, median", lambda score: f"{statistics.median(one.of_the_first for one in score.single):,.0f}"),
         line("time of a search, median", milliseconds(statistics.median)),
         line("time of a search, slowest", milliseconds(max)),
     ]
@@ -339,12 +362,12 @@ def play_command(args: argparse.Namespace) -> int:
     if args.each:
         print()
         for key in score.each:
-            print(f"{key:5}", "found" if score.holds(key, "found") else "right note" if score.holds(key, "right_note") else "-")
+            print(f"{key:5}", next((said for what, said in EACH.items() if score.holds(key, what)), "-"))
     return 0
 
 
 def prove_command(_: argparse.Namespace) -> int:
-    """Four searches that know the answers, over all the questions: what the script makes of them is known beforehand."""
+    """Five searches that know the answers, over all the questions: what the script makes of them is known beforehand."""
     asked, typed = questions(), queries()
     with a_vault() as vault:
         wanted = {query: [one for one in asked if query in typed[one.id]] for three in typed.values() for query in three}
@@ -362,10 +385,11 @@ def prove_command(_: argparse.Namespace) -> int:
             "nothing": lambda *_: [],
             "the right passage in sixth place": lambda *given: [("no-such-note.md", "")] * FIRST + right(*given),
             "the right note with other lines": beside,
+            f"the answer after {WITHIN:,} other characters": lambda *given: [(path, "." * WITHIN + text) for path, text in right(*given)],
         }
         scores = {name: play(search, vault, asked, typed) for name, search in searches.items()}
-    print(table(["a search that gives", "found", "right note"],
-                [[name, score.tally("found"), score.tally("right_note")] for name, score in scores.items()]))
+    print(table(["a search that gives", "found", "at any length", "right note"],
+                [[name, *map(score.tally, EACH)] for name, score in scores.items()]))
     return 0
 
 
@@ -384,9 +408,12 @@ def faults(one: Question, texts: dict[str, str]) -> Iterator[str]:
         yield "isn't in its file, letter for letter"
     if len(one.answer) > LONGEST_ANSWER:
         yield f"is over {LONGEST_ANSWER} characters"
-    lines = one.answer.splitlines()
-    if any(not line.strip() or _ITEM.match(line) for line in lines[1:]):
+    if not in_one_piece(one.answer):
         yield "goes over more than one paragraph or list item"
+
+
+def in_one_piece(answer: str) -> bool:
+    return not any(not line.strip() or _ITEM.match(line) for line in answer.splitlines()[1:])
 
 
 def check_command(_: argparse.Namespace) -> int:
@@ -399,8 +426,11 @@ def check_command(_: argparse.Namespace) -> int:
     files, late = len({one.file for one in asked}), sum(version_of(one.file) in newest for one in asked)
     apart = sum(not longer_words(one.question) & longer_words(one.answer) for one in asked)
     there = sum(one.answer in texts.get(one.file, "") for one in asked)
+    whole, longest = sum(in_one_piece(one.answer) for one in asked), max(len(one.answer) for one in asked)
     rows = [("questions", len(asked), QUESTIONS, len(asked) == QUESTIONS),
             ("answers that stand in their file", there, "all", there == len(asked)),
+            ("answers from one paragraph or list item", whole, "all", whole == len(asked)),
+            ("characters of the longest answer", longest, f"at most {LONGEST_ANSWER}", longest <= LONGEST_ANSWER),
             ("files", files, f"at least {FILES}", files >= FILES),
             ("from the newest three versions", late, "at most a third", late * 3 <= len(asked)),
             ("no longer word shared", apart, f"at least {NO_WORD_SHARED}", apart >= NO_WORD_SHARED)]
@@ -409,7 +439,7 @@ def check_command(_: argparse.Namespace) -> int:
         other = [one.id for one in asked if not same_words(one.answer, read.get(one.id, ""))]
         wrong += [f"{key}: the second reader found other words" for key in other]
         rows.append(("same words found by the second reader", len(asked) - len(other), "all", not other))
-    print(table(["", "counted", "wanted"], [row[:3] for row in rows]))
+    print(table(["", "counted", "wanted", ""], [[*row[:3], "pass" if row[3] else "fail"] for row in rows]))
     print("\n".join(wrong))
     return int(bool(wrong) or not all(row[3] for row in rows))
 
@@ -452,7 +482,7 @@ def vault_command(args: argparse.Namespace) -> int:
 
 def leaks_command(args: argparse.Namespace) -> int:
     """Questions, answers and queries in what the commits since BASE added, or in their messages, by number alone."""
-    done = run_git(repo(), "log", "-p", "--no-color", "--format=+%B", f"{args.base}..HEAD", timeout=60)
+    done = run_git(repo(), "log", "-p", "--no-color", "--format=", f"{args.base}..HEAD", timeout=60)
     if done.returncode:
         raise Stop(f"git can't compare with {args.base}", 2)
     messages = run_git(repo(), "log", "--format=%B", f"{args.base}..HEAD", timeout=60)
@@ -483,7 +513,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     playing.add_argument("search", help="a function with its module, such as find_bench.search_notes")
     playing.add_argument("--open", metavar="WHY", help="play the 40 that judge as well, and write down when and why")
     playing.add_argument("--each", action="store_true", help="also say which questions were found, by number")
-    command("prove", prove_command, "score four made searches whose score is known")
+    command("prove", prove_command, "score five made searches whose score is known")
     command("check", check_command, "count what the questions have to hold to")
     command("draw", draw_command, "draw which questions tune and which judge, once").add_argument("--seed", type=int, required=True)
     command("cuts", cuts_command, "count the answers that a cutter cuts in two").add_argument("cutter")
