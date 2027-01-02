@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 import own_temp
+from lifelines import Lifelines
 
 TESTS = Path(__file__).resolve().parent
 PROBE = '''\
@@ -53,14 +54,18 @@ def test_fails(tmp_path):
 '''
 
 
-def runs(*args: str, **more) -> subprocess.CompletedProcess:
-    """A suite of its own. It is no worker of the one that this test is in."""
+def a_suite(*args: str, env: dict[str, str]) -> tuple[list[str], dict[str, str]]:
+    """The command of a suite of its own and its environment. It is no worker of the one that this test is in."""
     # platform: pytest looks at everything in each folder above a test file, up to `--confcutdir`, and on Windows again at each: a folder that another test deletes in between is an error there.
     above = Path(args[-1].partition("::")[0]).parent
     kept = {name: value for name, value in os.environ.items() if not name.startswith("PYTEST_") and name != own_temp.BASE}
-    return subprocess.run([sys.executable, "-m", "pytest", "-q", "-c", str(TESTS.parent / "pyproject.toml"), "--rootdir", str(TESTS.parent), "--confcutdir", str(above), "-p", "conftest", *args],
-                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120, cwd=TESTS.parent,
-                          **{**more, "env": {**kept, "PYTHONPATH": str(TESTS), **more.get("env", {})}})
+    return ([sys.executable, "-m", "pytest", "-q", "-c", str(TESTS.parent / "pyproject.toml"), "--rootdir", str(TESTS.parent), "--confcutdir", str(above), "-p", "conftest", *args],
+            {**kept, "PYTHONPATH": str(TESTS), **env})
+
+
+def runs(*args: str, env: dict[str, str] | None = None, **more) -> subprocess.CompletedProcess:
+    command, environment = a_suite(*args, env=env or {})
+    return subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120, cwd=TESTS.parent, env=environment, **more)
 
 
 @pytest.mark.parametrize("workers", ["0", "2"])
@@ -220,3 +225,76 @@ def test_what_a_test_left_is_deleted_through_no_link(tmp_path):
     assert "1 passed" in done.stdout and "error" not in done.stdout, done.stdout
     assert (outside / "kept.md").read_text() == "mine" and not os.access(outside / "kept.md", os.W_OK)
     assert not list(tmp_path.glob("*/pytest-[0-9]*")), "the run's own folder"
+
+
+COLLECTS = '''\
+import time
+import own_end
+
+own_end.MOST = 400 * 2**20
+
+def test_collects():
+    kept = []
+    while len(kept) < 40:
+        kept.append(b"a" * (25 * 2**20))
+        time.sleep(0.1)
+
+def test_is_small():
+    pass
+'''
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Python has no `resource` there")
+@pytest.mark.parametrize("workers", ["0", "1"])
+def test_a_process_that_collects_memory_ends_itself_and_names_its_test(tmp_path, workers):
+    """Two workers in a variant broken on purpose took 50 GB each, and the Mac with them (2027-01-02)."""
+    probe = tmp_path / "test_probe.py"
+    probe.write_text(COLLECTS, encoding="utf-8")
+    done = runs("-n", workers, str(probe), env={"PYTEST_DEBUG_TEMPROOT": str(tmp_path)})
+    assert "::test_collects (call) held more than 400 MB, so this process of the run ended itself" in done.stderr, done.stdout + done.stderr
+    assert done.returncode != 0
+    assert workers == "0" or "1 failed, 1 passed" in done.stdout and "crashed while running" in done.stdout, done.stdout
+
+
+LEFT_ALONE = '''\
+import os, time
+from pathlib import Path
+import pytest
+LIFELINE
+HERE = Path(__file__).parent
+
+@pytest.mark.parametrize("which", range(int(os.environ["AT_ONCE"])))
+def test_is_at_work(which):
+    (HERE / f"began-{which}").touch()
+    until = time.monotonic() + float(os.environ["WORKS"])
+    while time.monotonic() < until:
+        pass
+    (HERE / f"came-to-its-end-{which}").touch()
+'''
+LEAVES = '''\
+import os, subprocess, sys, time
+from pathlib import Path
+here, at_once, *suite = sys.argv[1:]
+subprocess.Popen(suite, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+while len(list(Path(here).glob("began-*"))) < int(at_once):
+    time.sleep(0.05)
+os._exit(0)
+'''
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a program there keeps the number of a parent that is gone")
+@pytest.mark.parametrize(("starter", "workers", "ends"), [("uv", "0", True), ("uv", "2", True), ("a shell", "0", False)])
+def test_a_run_ends_with_the_uv_that_started_it_and_outlives_a_shell(tmp_path, starter, workers, ends):
+    """A time limit ends `uv run` alone: what it had started went on for 36 minutes, seen by nobody. Behind a shell a
+    run is left alone on purpose (`nohup pytest &`)."""
+    probe, lifelines, at_once = tmp_path / "test_probe.py", Lifelines(), max(1, int(workers))
+    probe.write_text(LEFT_ALONE.replace("LIFELINE", lifelines.line), encoding="utf-8")
+    suite, env = a_suite("-n", workers, str(probe), env={"PYTEST_DEBUG_TEMPROOT": str(tmp_path), "AT_ONCE": str(at_once), "WORKS": "60" if ends else "3"})
+    env.pop("UV", None)
+    if starter == "uv":
+        env["UV"] = "/where/uv/is"
+
+    subprocess.run([sys.executable, "-c", LEAVES, str(tmp_path), str(at_once), *suite], stdin=subprocess.DEVNULL, timeout=60, cwd=TESTS.parent, env=env, check=True)
+
+    assert lifelines.told(programs=at_once, seconds=30) == f"{at_once} began, {at_once} ended"
+    assert len(list(tmp_path.glob("came-to-its-end-*"))) == (0 if ends else 1)
