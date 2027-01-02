@@ -10,7 +10,7 @@ One tool that plays any operation that writes, interrupts it at every moment in 
 
 ## Behaviour
 
-1. **The tool** is `tests/moments.py`. Operations stand in `tests/operations/<area>.py`, one file for each of 04 to 09 (`notes`, `drafts`, `hooks`, `merges`, `setup`, `page`), so that two tickets never change the same one. `tests/test_moments.py` plays them all.
+1. **The tool** is `tests/moments.py`. Operations stand in `tests/operations/<area>.py`, one file for each of 04 to 09 (`notes`, `drafts`, `hooks`, `merges`, `setup`, `page`), so that two tickets never change the same one. `tests/test_moments.py` plays them all, and finds the areas by itself, so that a later version adds a file and changes nothing else.
 2. **An operation says:**
    - its name, and the world it starts in: a made-up vault, home, second account, and a remote where it needs one
    - how it runs, by the way a person's or an agent's call comes in (the MCP tool, the hook's command, the page's handler, the command line), never by an inner function

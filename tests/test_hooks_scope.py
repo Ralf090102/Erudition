@@ -243,7 +243,7 @@ def test_oversize_brief_is_capped_and_keeps_the_header(env, capsys):
     brief = _context(out)
     assert len(brief.encode("utf-8")) <= brief_module.BRIEF_LIMIT + 1
     assert "Next ticket" not in brief and "Recent Log" not in brief
-    assert brief.endswith("- 2026-12-04 Deploy on Fly.\n")
+    assert brief.endswith("Recent decisions:\n- 2026-12-04 Deploy on Fly.\n- 2026-12-03 Drop GraphQL.\n- 2026-12-02 Keep REST.\n")
     assert brief.startswith("Scope tundra · repo Tundra-Playground → [[Amber]]")
     assert "Now:" in brief and "x" * (brief_module._BRIEF_ITEM_CHARS + 1) not in brief
     assert "- (14 more, and full text in [[Amber#State]])" in brief
@@ -316,8 +316,8 @@ def test_brief_has_gotchas_after_where(env, capsys):
     brief = _brief(env, capsys)
     block = brief.split("Gotchas:\n", 1)[1].split("\n\n", 1)[0].splitlines()
     assert block == [
-        "- **Environment names are swapped.** Read the environments file, never the names.",
         "- **No code comments** in the source folders.",
+        "- **Environment names are swapped.** Read the environments file, never the names.",
     ]
     assert brief.index("Where to look first:") < brief.index("Gotchas:") < brief.index("Recent decisions:")
     assert "full text in" not in brief
@@ -330,16 +330,19 @@ def test_brief_without_gotchas_skips_them(env, capsys):
     assert "Gotchas" not in _brief(env, capsys)
 
 
-def test_gotchas_are_capped_with_a_pointer_to_the_note(env, capsys):
-    many = "## Gotchas\n" + "".join(f"- **Gotcha {i}.** " + "detail " * 60 + "\n" for i in range(30)) + "\n"
-    _amber(env, state=AMBER_STATE, gotchas=many)
+@pytest.mark.parametrize("moved, linked", [(False, "Amber#Gotchas"), (True, "Amber-Gotchas")], ids=["in the note", "moved"])
+def test_gotchas_are_capped_with_a_pointer_to_the_note(env, capsys, moved, linked):
+    many = "".join(f"- **Gotcha {i}.** " + "detail " * 60 + "\n" for i in range(30))
+    if moved:
+        _moved_note(env, f"{AMBER_DIR}/Amber-Gotchas.md", many)
+    _amber(env, state=AMBER_STATE, gotchas="## Gotchas\n" + (SPILLED_GOTCHAS if moved else many) + "\n")
     brief = _brief(env, capsys)
     block = brief.split("Gotchas:\n", 1)[1].split("\n\n", 1)[0].splitlines()
     *items, pointer = block
     assert len("\n".join(items).encode("utf-8")) <= brief_module._BRIEF_GOTCHAS_BYTES
     assert all(len(item) <= brief_module._BRIEF_GOTCHA_CHARS and item.endswith("…") for item in items)
-    assert items[0].startswith("- **Gotcha 0.**")
-    assert pointer == f"- ({30 - len(items)} more, and full text in [[Amber#Gotchas]])"
+    assert [item.split(".**")[0] for item in items] == [f"- **Gotcha {i}" for i in range(29, 29 - len(items), -1)]
+    assert pointer == f"- ({30 - len(items)} more, and full text in [[{linked}]])"
     assert "Recent decisions:" in brief and len(brief.encode("utf-8")) <= brief_module.BRIEF_LIMIT
 
 
@@ -347,6 +350,246 @@ def test_one_clipped_gotcha_still_points_to_the_note(env, capsys):
     _amber(env, gotchas="## Gotchas\n- **Long.** " + "word " * 80 + "\n\n")
     block = _brief(env, capsys).split("Gotchas:\n", 1)[1].split("\n\n", 1)[0].splitlines()
     assert block[1] == "- (full text in [[Amber#Gotchas]])"
+
+
+AMBER_DIR = "01-Projects/Tundra/Amber"
+
+
+def _moved_note(env, rel: str, text: str) -> None:
+    _write(env["vault"] / rel, "---\ntype: note\n---\n\n" + text)
+
+
+def _told(brief: str) -> str:
+    """The brief's gotchas and decisions, as they stand there."""
+    return "\n\n".join(block for block in brief.rstrip("\n").split("\n\n")
+                       if block.startswith(("Gotchas:", "Recent decisions:")))
+
+
+def _gotcha_lines(brief: str) -> list[str]:
+    """The lines under `Gotchas:`, none without that section."""
+    return next((block.split("\n")[1:] for block in _told(brief).split("\n\n") if block.startswith("Gotchas:")), [])
+
+
+def _amber_note(env, gotchas: str | None = None, decisions: str | None = None) -> None:
+    """Amber's note with these lines under its Gotchas and its Decisions."""
+    text = AMBER
+    if decisions is not None:
+        text = text[: text.index("## Decisions\n")] + f"## Decisions\n{decisions}\n## Links\n"
+    if gotchas is not None:
+        text = text.replace("## Links\n", f"## Gotchas\n{gotchas}\n## Links\n")
+    _write(env["vault"] / AMBER_DIR / "Amber.md", text)
+
+
+SPILLED_GOTCHAS = "Spilled to [[Amber-Gotchas]] (size rule, 2026-12-08).\n"
+SPILLED_DECISIONS = "Spilled to [[Amber-Decisions]] (size rule, 2026-12-08).\n"
+
+
+def test_both_sections_moved_are_read_from_their_notes(env, capsys):
+    _amber_note(env, gotchas=SPILLED_GOTCHAS, decisions=SPILLED_DECISIONS)
+    _moved_note(env, f"{AMBER_DIR}/Amber-Gotchas.md",
+                "## Gotchas\n- The oldest trap.\n- The newest trap.\n\n## Links\n- [[Amber]]\n")
+    _moved_note(env, f"{AMBER_DIR}/Amber-Decisions.md",
+                "## Decisions\n- 2026-11-01 First.\n- 2026-11-02 Second.\n\n## Links\n- [[Amber]]\n")
+    assert _told(_brief(env, capsys)) == (
+        "Gotchas:\n- The newest trap.\n- The oldest trap.\n\n"
+        "Recent decisions:\n- 2026-11-02 Second.\n- 2026-11-01 First.")
+
+
+@pytest.mark.parametrize("written, moved, shown", [
+    ("- 2026-11-03 Own.\n", "- 2026-11-09 Late.\n- 2026-11-01 Early.\n",
+     ["- 2026-11-09 Late.", "- 2026-11-03 Own.", "- 2026-11-01 Early."]),
+    ("- 2026-11-05 Own.\n", "- 2026-11-05 Moved first.\n- 2026-11-05 Moved second.\n",
+     ["- 2026-11-05 Own.", "- 2026-11-05 Moved second.", "- 2026-11-05 Moved first."]),
+    ("- 2026-02-31 No such day.\n- No day, later.\n", "- 2026-01-01 A real day.\n- No day.\n",
+     ["- 2026-01-01 A real day.", "- No day, later.", "- 2026-02-31 No such day."]),
+], ids=["by day", "equal days: the later line", "a line without a day is older"])
+def test_the_newest_three_decisions_are_by_their_day(env, capsys, written, moved, shown):
+    _amber_note(env, decisions=SPILLED_DECISIONS + written)
+    _moved_note(env, f"{AMBER_DIR}/Amber-Decisions.md", "## Decisions\n" + moved)
+    assert _told(_brief(env, capsys)).split("\n") == ["Recent decisions:", *shown]
+
+
+def test_a_task_or_a_links_section_in_a_moved_note_is_no_item(env, capsys):
+    _amber_note(env, gotchas=SPILLED_GOTCHAS)
+    _moved_note(env, f"{AMBER_DIR}/Amber-Gotchas.md",
+                "- Before any heading.\n\n## Windows\n- [ ] a task\n- [x] a done one\n* A star bullet.\n- [[Amber]] is linked.\n"
+                "```\n- in a fence\n```\n## Links\n- [[Amber]]\n### Older\n- [[Tundra]]\n## After\n- After the links.\n")
+    assert _gotcha_lines(_brief(env, capsys)) == [
+        "- After the links.", "- [[Amber]] is linked.", "* A star bullet.", "- Before any heading."]
+
+
+@pytest.mark.parametrize("link, shown", [
+    ("[[Amber-Gotchas#Windows]]", ["- Deeper.", "- Of Windows."]),
+    ("[[Amber-Gotchas#windows|the traps]]", ["- Deeper.", "- Of Windows."]),
+    ("[[Amber-Gotchas#^a1b2]]", ["- Of CI.", "- Deeper.", "- Of Windows.", "- Of tests."]),
+    ("[[Amber-Gotchas#Gone]]", []),
+], ids=["a heading", "in any case, with a name", "a block", "a heading that isn't there"])
+def test_a_link_to_a_heading_takes_what_stands_under_it(env, capsys, link, shown):
+    _amber_note(env, gotchas=f"Spilled to {link} (size rule).\n")
+    _moved_note(env, f"{AMBER_DIR}/Amber-Gotchas.md",
+                "## Tests\n- Of tests.\n## Windows\n- Of Windows.\n### Paths\n- Deeper.\n## CI\n- Of CI.\n")
+    assert _gotcha_lines(_brief(env, capsys)) == shown
+
+
+TWO_FOLDERS = ("01-Projects/Tundra/Aaa", "01-Projects/Tundra/Zzz")
+
+
+@pytest.mark.parametrize("link, beside, shown", [
+    ("[[Amber-Gotchas]]", True, ["- Of Amber."]),
+    ("[[amber-gotchas]]", True, ["- Of Amber."]),
+    ("[[Amber-Gotchas]]", False, ["- Of Aaa."]),
+    ("[[Zzz/Amber-Gotchas]]", True, ["- Of Zzz."]),
+    ("[[01-Projects/Tundra/Zzz/Amber-Gotchas.md|the traps]]", True, ["- Of Zzz."]),
+], ids=["beside first", "in any case", "else the first by path", "a path", "a whole path"])
+def test_of_two_notes_of_one_name_the_link_says_which(env, capsys, link, beside, shown):
+    _amber_note(env, gotchas=f"Spilled to {link}.\n")
+    for folder in (*TWO_FOLDERS, *([AMBER_DIR] if beside else [])):
+        _moved_note(env, f"{folder}/Amber-Gotchas.md", f"- Of {folder.rsplit('/', 1)[-1]}.\n")
+    assert _gotcha_lines(_brief(env, capsys)) == shown
+
+
+@pytest.mark.parametrize("section, shown", [
+    ("Spilled to [[Amber]].\n- Own.\n", ["- Own."]),
+    ("Spilled to [[Amber#Gotchas]].\n- Own.\n", ["- Own."]),
+    ("Spilled to [[Amber-Gotchas]].\nSpilled to [[Amber-Gotchas|again]], [[Amber-Gotchas]].\n- Own.\n", ["- Own.", "- Moved."]),
+    ("Spilled to [[Amber-Gotchas#A]].\nSpilled to [[Amber-Gotchas]].\n", ["- Moved."]),
+], ids=["the project's own note", "a section of it", "one note twice", "a heading and the whole note"])
+def test_no_bullet_is_told_twice(env, capsys, section, shown):
+    _amber_note(env, gotchas=section)
+    _moved_note(env, f"{AMBER_DIR}/Amber-Gotchas.md", "## A\n- Moved.\n")
+    assert _gotcha_lines(_brief(env, capsys)) == shown
+
+
+def _unreadable_note(env, held, name: str, why: str) -> None:
+    _moved_note(env, f"{AMBER_DIR}/{name}.md", "- Not to be read now.\n")
+    if why == "held":
+        held.add(f"{name}.md")
+    else:
+        (env["vault"] / AMBER_DIR / f"{name}.md").write_bytes("- Caf\xe9.\n".encode("latin-1"))
+
+
+@pytest.mark.parametrize("why", ["held", "not UTF-8"])
+def test_a_note_that_cant_be_read_is_named_all_the_same(env, capsys, held, why):
+    _amber_note(env, gotchas=SPILLED_GOTCHAS, decisions=SPILLED_DECISIONS)
+    _unreadable_note(env, held, "Amber-Gotchas", why)
+    _unreadable_note(env, held, "Amber-Decisions", why)
+    brief = _brief(env, capsys)
+    assert _told(brief) == "Gotchas:\n- (more in [[Amber-Gotchas]])"
+    assert "fix the login flow" in brief and "Next ticket" in brief
+    _amber_note(env, gotchas=SPILLED_GOTCHAS + "- Own.\n", decisions=SPILLED_DECISIONS + "- 2026-11-01 Own.\n")
+    assert _told(_brief(env, capsys)) == (
+        "Gotchas:\n- Own.\n- (more in [[Amber-Gotchas]])\n\nRecent decisions:\n- 2026-11-01 Own.")
+
+
+def test_the_last_line_names_what_was_read_and_what_couldnt_be(env, capsys, held):
+    _amber_note(env, gotchas="Spilled to [[Amber-Held]] and [[Amber-Gotchas]].\n- Own. " + "word " * 60 + "\n")
+    _unreadable_note(env, held, "Amber-Held", "held")
+    _moved_note(env, f"{AMBER_DIR}/Amber-Gotchas.md", "- Moved.\n")
+    assert _gotcha_lines(_brief(env, capsys))[-1] == (
+        "- (full text in [[Amber#Gotchas]], [[Amber-Held]], [[Amber-Gotchas]])")
+
+
+OWN_DECISIONS = "- 2026-11-03 Own.\n"
+AMBER_DECIDED = "- 2026-12-04 Deploy on Fly.\n- 2026-12-03 Drop GraphQL.\n- 2026-12-02 Keep REST."
+
+
+@pytest.mark.parametrize("gotchas, decisions, told", [
+    (SPILLED_GOTCHAS, SPILLED_DECISIONS,
+     "Gotchas:\n- Moved, newer.\n- Moved, older.\n\nRecent decisions:\n- 2026-11-02 Moved.\n- 2026-11-01 Moved."),
+    (SPILLED_GOTCHAS, None, "Gotchas:\n- Moved, newer.\n- Moved, older.\n\nRecent decisions:\n" + AMBER_DECIDED),
+    ("- Own, older.\n- Own, newer.\n", None, "Gotchas:\n- Own, newer.\n- Own, older.\n\nRecent decisions:\n" + AMBER_DECIDED),
+    (SPILLED_GOTCHAS + "- Own.\n", SPILLED_DECISIONS + OWN_DECISIONS,
+     "Gotchas:\n- Own.\n- Moved, newer.\n- Moved, older.\n\n"
+     "Recent decisions:\n- 2026-11-03 Own.\n- 2026-11-02 Moved.\n- 2026-11-01 Moved."),
+], ids=["both moved", "one moved", "none moved", "moved with bullets left"])
+def test_what_a_brief_tells_of_moved_and_of_own_lines(env, capsys, gotchas, decisions, told):
+    _amber_note(env, gotchas=gotchas, decisions=decisions)
+    _moved_note(env, f"{AMBER_DIR}/Amber-Gotchas.md", "## Gotchas\n- Moved, older.\n- Moved, newer.\n\n## Links\n- [[Amber]]\n")
+    _moved_note(env, f"{AMBER_DIR}/Amber-Decisions.md", "## Decisions\n- 2026-11-01 Moved.\n- 2026-11-02 Moved.\n")
+    assert _told(_brief(env, capsys)) == told
+
+
+@pytest.mark.parametrize("section, shown", [
+    ("spilled TO [[Amber-Gotchas]].\n", ["- A."]),
+    ("Spilled to [[Amber-Gotchas]], [[Amber-More]] and [[Amber-Most]] (size rule).\n", ["- C.", "- B.", "- A."]),
+    ("Spilled to [[Amber-More]].\n- Own.\nSpilled to [[Amber-Gotchas]].\n- Own, after.\n", ["- Own, after.", "- Own.", "- A.", "- B."]),
+    ("```\nSpilled to [[Amber-Gotchas]].\n```\n", []),
+    ("`Spilled to [[Amber-Gotchas]].`\n", []),
+    ("- Spilled to [[Amber-More]].\n  Spilled to [[Amber-Gotchas]].\n", ["- Spilled to [[Amber-More]]."]),
+    ("Spilled to [[Amber-More]] (size rule, as [[Amber-Gotchas]] says).\n", ["- B."]),
+    ("Moved, and Spilled to [[Amber-Gotchas]].\n", []),
+], ids=["in any case", "several links", "lines before and after", "in a fence", "in inline code",
+        "in a bullet", "a link further on", "not at the start"])
+def test_what_counts_as_moved(env, capsys, section, shown):
+    _amber_note(env, gotchas=section)
+    for name, item in (("Amber-Gotchas", "A"), ("Amber-More", "B"), ("Amber-Most", "C")):
+        _moved_note(env, f"{AMBER_DIR}/{name}.md", f"- {item}.\n")
+    assert _gotcha_lines(_brief(env, capsys)) == shown
+
+
+def test_a_moved_note_that_moved_on_is_not_followed(env, capsys):
+    _amber_note(env, gotchas=SPILLED_GOTCHAS)
+    _moved_note(env, f"{AMBER_DIR}/Amber-Gotchas.md", "## Gotchas\nSpilled to [[Amber-Older]].\n- Here.\n")
+    _moved_note(env, f"{AMBER_DIR}/Amber-Older.md", "- Further on.\n")
+    assert _gotcha_lines(_brief(env, capsys)) == ["- Here."]
+
+
+@pytest.mark.parametrize("moved", ["", "## Gotchas\n\n## Links\n- [[Amber]]\n", "Only words.\n- [ ] a task\n- \n"],
+                         ids=["nothing", "only links", "no bullet"])
+def test_a_moved_note_with_nothing_in_it_is_not_named(env, capsys, moved):
+    _amber_note(env, gotchas=SPILLED_GOTCHAS)
+    _moved_note(env, f"{AMBER_DIR}/Amber-Gotchas.md", moved)
+    assert "Gotchas" not in _brief(env, capsys)
+    _amber_note(env, gotchas=SPILLED_GOTCHAS + "- Long. " + "word " * 80 + "\n")
+    assert _gotcha_lines(_brief(env, capsys))[-1] == "- (full text in [[Amber#Gotchas]])"
+
+
+def test_of_a_gotcha_of_several_lines_the_first_is_told(env, capsys):
+    _amber_note(env, gotchas=SPILLED_GOTCHAS)
+    _moved_note(env, f"{AMBER_DIR}/Amber-Gotchas.md", "- One,\n  going on.\n  - Under one.\n- Two.\n")
+    assert _gotcha_lines(_brief(env, capsys)) == ["- Two.", "- One,"]
+
+
+def test_notes_with_windows_line_ends_and_a_mark_are_read(env, capsys):
+    _amber_note(env, gotchas=SPILLED_GOTCHAS + "- Own.\n")
+    note = env["vault"] / AMBER_DIR / "Amber.md"
+    note.write_bytes(note.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    (env["vault"] / AMBER_DIR / "Amber-Gotchas.md").write_bytes(b"\xef\xbb\xbf- One.\r\n- Two.\r\n")
+    assert _gotcha_lines(_brief(env, capsys)) == ["- Own.", "- Two.", "- One."]
+
+
+def test_400_long_gotchas_in_a_note_of_their_own(env, capsys):
+    _amber_note(env, gotchas=SPILLED_GOTCHAS)
+    _moved_note(env, f"{AMBER_DIR}/Amber-Gotchas.md", "".join(f"- gotcha {i} " + "z" * 2000 + "\n" for i in range(400)))
+    brief = _brief(env, capsys)
+    assert _gotcha_lines(brief) == [*(f"- gotcha {i} " + "z" * 186 + "…" for i in (399, 398, 397, 396)),
+                                    "- (396 more, and full text in [[Amber-Gotchas]])"]
+    assert "Recent decisions:" in brief and len(brief.encode("utf-8")) <= brief_module.BRIEF_LIMIT
+
+
+@pytest.mark.parametrize("rel, link", [
+    ("05-Private/Hidden-Gotchas.md", "[[Hidden-Gotchas]]"),
+    ("01-Projects/Kestrel/Hidden-Gotchas.md", "[[01-Projects/Kestrel/Hidden-Gotchas]]"),
+    ("99-Archive/Hidden-Gotchas.md", "[[Hidden-Gotchas#Gotchas]]"),
+    (None, "[[Hidden-Gotchas]]"),
+], ids=["a personal folder", "another account's folder", "an archive", "no such note"])
+@pytest.mark.parametrize("own", ["", "- Own.\n"], ids=["nothing else", "with a line of its own"])
+def test_a_moved_note_that_isnt_the_accounts_to_read_is_not_told_of(env, capsys, rel, link, own):
+    _amber_note(env, gotchas=own or "\n", decisions=OWN_DECISIONS)
+    without = _brief(env, capsys)
+    if rel:
+        _moved_note(env, rel, "## Gotchas\n- HIDDEN-WORD. " + "word " * 80 + "\n")
+    _amber_note(env, gotchas=f"Spilled to {link} (size rule).\n" + own, decisions=f"Spilled to {link}.\n" + OWN_DECISIONS)
+    brief = _brief(env, capsys)
+    assert brief == without
+    assert "Hidden" not in brief and "HIDDEN-WORD" not in brief and "more" not in brief
+
+
+def test_a_hidden_note_of_the_same_name_does_not_stand_before_a_readable_one(env, capsys):
+    _amber_note(env, gotchas=SPILLED_GOTCHAS)
+    _moved_note(env, "00-Private/Amber-Gotchas.md", "- HIDDEN-WORD.\n")
+    _moved_note(env, "01-Projects/Tundra/Zzz/Amber-Gotchas.md", "- Readable.\n")
+    assert _gotcha_lines(_brief(env, capsys)) == ["- Readable."]
 
 
 def test_nested_project_matched_by_repo_frontmatter(env, capsys):

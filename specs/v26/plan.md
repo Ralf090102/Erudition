@@ -162,4 +162,4 @@ A fresh reader without my reasoning went through the plan on 2027-01-01 and had 
 
 ## Amendments
 
-None yet.
+- **2027-01-02, 03:** the tool, its tests and R12 find the area files below `tests/operations/` by themselves, since v27 is built beside v26 and adds its own. Small, and asked for by v27's coordinating thread. An area without its list of seen functions, a list without its area, and a folder with no area at all are red.
