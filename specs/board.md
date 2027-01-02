@@ -398,8 +398,8 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [brief](v26/tickets/01-brief/prd.md) | ready | – | 1 |
-| 02 | [saved-answers](v26/tickets/02-saved-answers/prd.md) | ready | – | 1 |
+| 01 | [brief](v26/tickets/01-brief/prd.md) | done (2027-01-02, 0.30.1): a session's start tells gotchas and decisions also where they were moved to notes of their own, the newest first; this repo's brief had none of them and now has both ([evidence](v26/evidence/brief.md)). orchestrated · Sonnet 5.6 · 1 critic round · pass · 0 conflicts | – | 1 |
+| 02 | [saved-answers](v26/tickets/02-saved-answers/prd.md) | done (2027-01-02, 0.30.1): an answer about another account's threads that Claude Code saved and a killed filter left raw is cleared at the next start; 5,000 session folders take 15 ms on the Mac and 134 ms on the PC ([evidence](v26/evidence/saved-answers.md), [release](v26/evidence/release-30-1.md)). orchestrated · Sonnet 5.6 · 2 critic rounds, then a fault more found by the release's reviewer · pass · 0 conflicts | – | 1 |
 | 03 | [moments](v26/tickets/03-moments/prd.md) | ready | – | 1 |
 | 04 | [notes](v26/tickets/04-notes/prd.md) | ready | 03 | 2 |
 | 05 | [drafts](v26/tickets/05-drafts/prd.md) | ready | 03 | 2 |
