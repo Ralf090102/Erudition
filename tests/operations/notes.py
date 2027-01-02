@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
-from moments import HOST, Known, Operation, Stage, Step, World, hook, page, tool
+from moments import HOST, SYSTEMS, Known, Operation, Stage, Step, World, hook, page, tool
 from moments import command as a_command
 from operations.worlds import DAILY, HIDDEN, MANIFEST, NOTEBOOK, OF_TUNDRA, TODAY
 from operations.worlds import vault as lay_vault
@@ -61,7 +61,11 @@ def _with_a_deleted_memory(stage: Stage) -> None:
 
 
 def _with_old_trash(stage: Stage) -> None:
+    """Doctor ran today. Else the page that is refreshed starts it beside the answer, where it writes nothing: whether its runs
+    or the answer come first, and how often the answer is made, hangs on how long this machine takes to start a program."""
     _with_memories(stage)
+    now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stage.write(f"vault/.erudition/doctor/{HOST}/personal.json", json.dumps({"schema": 1, "generated_at": now, "host": HOST, "checks": [], "failed": False}))
     _orchard_deleted(stage, days_ago=40)
     for path in (stage.root / TRASH).iterdir():
         os.utime(path, (path.stat().st_mtime - 40 * 86400,) * 2)
@@ -346,6 +350,8 @@ OPERATIONS = [
 TEMP_AWAY, INDEXED = "remove vault/.erudition/.write-*.erudition.tmp#1", "database vault/.erudition/search.db#1"
 SAID_AGAIN = "backlog: whoever got no answer says it again, and nothing tells that from the same words said on purpose; with an id the Log line is clean"
 NOT_COMMITTED = "backlog: the answer says that the note isn't committed, and nothing commits it before its next change"
+FULL_FOR_GIT = ("Linux", "macOS")
+"""On Windows a stand-in plays the full disk, which a program that Erudition starts doesn't meet: its git commits."""
 NO_RECORD = "backlog: the copy of a memory that was brought back stays in the trash until its thirty days are over"
 NO_SENTENCE = "backlog: `lint --accept-rules` ends in a traceback when the map or the interface is held, and nothing is written"
 NOBODY_NEEDS_IT = "no fault: the same call again needs this lock no more, and whoever does takes it at once, since its holder is gone"
@@ -367,9 +373,10 @@ KNOWN: list[Known] = [
       for operation, note, line in (("append a Log line", f"vault/{DAILY}", r"^\+ - \[\[Garden\]\] Pruned the apple tree → it has light \(manual\)$"),
                                     ("append to a note", f"vault/{GARDEN}", r"^\+ (Mow it in May\.)?$"))
       for event in (TEMP_AWAY, INDEXED, "the end")),
-    *(Known("write a note that is committed", way, "R4", event, "git status", NOT_COMMITTED, line=rf"^\+ ( M|M ) {GARDEN}$")
-      for way, events in (("moved", (TEMP_AWAY, "remove vault/.erudition/log.lock#1", INDEXED, "start git rev-parse#1", "start git add#1", "start git commit#1")),
-                          ("full", (INDEXED, "start git add#1", "start git commit#1")))
+    *(Known("write a note that is committed", way, "R4", event, "git status", NOT_COMMITTED, systems, line=rf"^\+ ( M|M ) {GARDEN}$")
+      for way, systems, events in (
+          ("moved", SYSTEMS, (TEMP_AWAY, "remove vault/.erudition/log.lock#1", INDEXED, "start git rev-parse#1", "start git add#1", "start git commit#1")),
+          ("full", FULL_FOR_GIT, (INDEXED, "start git add#1", "start git commit#1")))
       for event in events),
     Known("write a note that is committed", "killed", "R5", "start git *", "vault/.git/*.lock", "ticket 06: a lock of git's stays", cut=True),
     Known("write a note that is committed", "killed", "R4", "start git *", "git status", "ticket 06: what the lock of git's keeps from being committed", cut=True,
