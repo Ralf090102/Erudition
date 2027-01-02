@@ -153,7 +153,8 @@ def cells(given: dict[str, str]) -> list[str]:
 def test_a_pull_request_of_texts_alone_runs_only_the_tests_that_read_them(look, repo, files):
     repo.change(files)
     given, said = look(*ORDINARY)
-    assert given == {"asked": "texts", "cells": "", "tests": '{"include": []}', "shards": given["shards"], "upgrades": "[]", "relied-on": ""}
+    assert given == {"asked": "texts", "cells": "", "tests": '{"include": []}', "shards": given["shards"], "upgrades": "[]", "relied-on": "",
+                     "moments": '{"include": []}'}
     assert said == "Only texts changed, so the tests that read them run.\n"
 
 
@@ -213,6 +214,82 @@ def test_the_parts_of_a_cell_are_handed_on_to_the_jobs_and_to_the_summary(look, 
     assert given["cells"] == "Windows-3.11/10 Linux-3.11/3 Linux-3.15/3"
     assert parts[:2] == [{"os": "windows-latest", "python-version": "3.11", "shard": 1}, {"os": "windows-latest", "python-version": "3.11", "shard": 2}]
     assert len(parts) == 16 and json.loads(given["shards"]) == {"windows-latest": 10, "ubuntu-latest": 3, "macos-26-intel": 6}
+
+
+def played(given: dict[str, str]) -> set[tuple[str, str]]:
+    """Which moments are played on which system."""
+    return {(one["os"], one["which"]) for one in json.loads(given["moments"])["include"]}
+
+
+def test_a_pull_request_plays_all_moments_on_linux_and_the_ends_on_windows_and_a_release_all_on_both(look, repo):
+    repo.change({"erudition/a.py": "a = 2\n"})
+    assert played(look(*ORDINARY)[0]) == {("ubuntu-latest", "all"), ("windows-latest", "ends")}
+    assert played(look("tests", "--event", "pull_request", "--head-ref", "release/1.0.0")[0]) == {("ubuntu-latest", "all"), ("windows-latest", "all")}
+    assert played(look("tests", "--event", "schedule", "--only-macos", "true")[0]) == {("macos-26-intel", "all")}
+
+
+def test_a_pull_request_that_plays_a_third_takes_them_in_turn_and_the_daily_run_plays_the_rest(script, look, repo, monkeypatch):
+    """D12 of v26: how it is cut when all of them take too long."""
+    repo.change({"erudition/a.py": "a = 2\n"})
+    monkeypatch.setattr(script, "ON_A_PULL_REQUEST_LINUX_PLAYS", "a third")
+    for number, third in ((6, "third-0"), (7, "third-1"), (8, "third-2")):
+        monkeypatch.setenv("GITHUB_RUN_NUMBER", str(number))
+        assert played(look(*ORDINARY)[0]) == {("ubuntu-latest", third), ("windows-latest", "ends")}
+    assert played(look("tests", "--event", "pull_request", "--head-ref", "release/1.0.0")[0]) == {("ubuntu-latest", "all"), ("windows-latest", "all")}
+    assert played(look("moments", "--event", "schedule")[0]) == {("ubuntu-latest", "all"), ("windows-latest", "all")}
+    monkeypatch.undo()
+
+
+def on_windows(given: dict[str, str]) -> list[tuple[int, int]]:
+    return [(one["part"], one["parts"]) for one in json.loads(given["moments"])["include"] if one["os"] == "windows-latest"]
+
+
+@pytest.mark.parametrize(("operations", "parts"), [(6, 1), (15, 2), (20, 3), (150, 6)])
+def test_a_pull_request_never_takes_more_than_one_job_of_windows_and_a_few_of_them_play_every_part(script, look, repo, monkeypatch, operations, parts):
+    """The account has 20 machines, and each job of Windows takes one from the tests that the pull request waits for."""
+    repo.change({"erudition/a.py": "a = 2\n"})
+    monkeypatch.setattr(script, "operations_there", lambda folder: operations)
+    seen: set[int] = set()
+    for number in range(71, 71 + 6):
+        monkeypatch.setenv("GITHUB_RUN_NUMBER", str(number))
+        given, said = look(*ORDINARY)
+        its = on_windows(given)
+        [(part, of)] = its
+        assert of == parts
+        seen.add(part)
+        assert look(*ORDINARY)[0] == given, "a run that is started again plays the same"
+        rest = "" if parts == 1 else f"The interrupted operations on Windows: part {part} of {parts} is played here, in turn by the run's number. All are played each day.\n"
+        assert said == f"More than texts changed, so everything runs.\n{rest}"
+    assert seen == set(range(1, parts + 1))
+
+
+def test_a_release_and_the_day_play_every_part_on_windows(script, look, repo, monkeypatch):
+    repo.change({"erudition/a.py": "a = 2\n"})
+    monkeypatch.setattr(script, "operations_there", lambda folder: 150)
+    for asked in (("tests", "--event", "pull_request", "--head-ref", "release/1.0.0"), ("moments", "--event", "schedule")):
+        given, said = look(*asked)
+        assert on_windows(given) == [(part, script.MOST_PARTS) for part in range(1, script.MOST_PARTS + 1)]
+        assert "in turn" not in said
+
+
+def test_the_daily_run_plays_all_moments_on_windows(look, repo):
+    given, said = look("moments", "--event", "schedule")
+    assert set(given) == {"moments"} and played(given) == {("windows-latest", "all")}
+    assert said == "Every moment of every operation is played.\n"
+
+
+def test_the_moments_get_more_jobs_with_more_operations_and_never_all_machines(script, tmp_path):
+    """Whoever adds operations changes no workflow."""
+    def parts(operations: int) -> list[dict]:
+        lines = [f"pins.py pin\tpin {number}\n" for number in range(operations)]
+        (tmp_path / "one.seen").write_text("".join(lines[::2]), encoding="utf-8")
+        (tmp_path / "two.seen").write_text("".join([*lines[1::2], *lines[:1]]), encoding="utf-8")
+        return script.played_in([("Linux", "all")], tmp_path)
+
+    assert script.operations_there(tmp_path) == 0 and len(parts(0)) == len(parts(6)) == 1
+    assert 1 < len(parts(150)) < 7
+    assert len(parts(5000)) == script.MOST_PARTS
+    assert parts(150)[1] == {"os": "ubuntu-latest", "which": "all", "part": 2, "parts": len(parts(150))}
 
 
 # A push to `main`.
@@ -464,11 +541,11 @@ def prove(script, repo, github, capsys):
     return _prove
 
 
-RAN_ALL = "look=success test=success texts=skipped smoke=success upgrade=success walks=success"
-RAN_THE_REST = "look=success test=success texts=skipped smoke=success upgrade=skipped walks=skipped"
-RAN_NOTHING = "look=success test=skipped texts=skipped smoke=success upgrade=skipped walks=skipped"
-RAN_TEXTS = "look=success test=skipped texts=success smoke=success upgrade=skipped walks=skipped"
-RAN_ON_MACS = "look=success test=success texts=skipped smoke=skipped upgrade=success walks=skipped"
+RAN_ALL = "look=success test=success texts=skipped smoke=success upgrade=success walks=success moments=success"
+RAN_THE_REST = "look=success test=success texts=skipped smoke=success upgrade=skipped walks=skipped moments=skipped"
+RAN_NOTHING = "look=success test=skipped texts=skipped smoke=success upgrade=skipped walks=skipped moments=skipped"
+RAN_TEXTS = "look=success test=skipped texts=success smoke=success upgrade=skipped walks=skipped moments=skipped"
+RAN_ON_MACS = "look=success test=success texts=skipped smoke=skipped upgrade=success walks=skipped moments=success"
 ON_BOTH, ON_THREE = '["windows-latest", "ubuntu-latest"]', '["windows-latest", "ubuntu-latest", "macos-26-intel"]'
 WHOLE_PUSH = {"asked": "everything", "results": RAN_ALL, "cells": "Windows-3.11/6 Windows-3.15/6 Linux-3.11/3 Linux-3.15/3", "upgrades": ON_BOTH}
 WHOLE_PULL = {"asked": "everything", "results": RAN_ALL, "cells": "Windows-3.11/10 Linux-3.11/3 Linux-3.15/3", "upgrades": ON_BOTH, "event": "pull_request"}
@@ -500,7 +577,7 @@ def test_what_ran_is_what_had_to(prove, repo, github, merge, said):
     ({}, {**WHOLE_PULL, "head_ref": "release/1.1.0"}, "everything is Windows-3.11 Windows-3.15 Linux-3.11 Linux-3.15 with upgrades on Windows, Linux, macOS"),
     ({}, {"asked": "texts", "results": RAN_TEXTS}, "more than texts changed"),
     ({}, {"asked": "nothing", "results": RAN_ON_MACS, "only_macos": "true", "relied_on": "3"}, "a run on macOS alone was asked for nothing"),
-    ({}, {"asked": "", "results": "look=failure test=skipped texts=skipped smoke=skipped upgrade=skipped walks=skipped"}, "`look` said '', which is no answer"),
+    ({}, {"asked": "", "results": "look=failure test=skipped texts=skipped smoke=skipped upgrade=skipped walks=skipped moments=skipped"}, "`look` said '', which is no answer"),
 ], ids=["another tree", "a cell that nobody tested", "no file", "no answer for the run", "a pull request", "a cell tested twice", "the rest of a release", "a release without the upgrade on Macs",
         "a push without a cell", "a release tested as an ordinary pull request", "code taken for texts", "the Macs left out", "no answer"])
 def test_a_run_that_left_out_what_it_had_to_test_is_red_and_says_why(prove, repo, github, change, said, why):

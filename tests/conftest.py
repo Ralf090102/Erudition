@@ -64,6 +64,17 @@ if "PYTEST_XDIST_WORKER" not in os.environ:
     take_zone(far_from_midnight(time.time()))
 
 
+def pytest_addoption(parser):
+    """What `test_moments.py` plays of Erudition's own operations; without one of these it holds the tool alone to its rules."""
+    group = parser.getgroup("moments", "interrupted operations (tests/moments.py)")
+    if group.options:
+        return  # A run that gets this file as a plugin and has tests from here loads it twice (`runs` in test_suite_runs.py).
+    group.addoption("--moments", metavar="WHICH", help="all; third-<n>: each kill, and of the other ways every third moment from the n-th on; ends: the first, the middle and the last of each way")
+    group.addoption("--moment", metavar="NAME", help='one moment and nothing else, as a red play names it: "discard a draft/killed/7". What is known is red too')
+    group.addoption("--moments-log", metavar="FILE", help="each play as a line of JSON at the end of this file, with its time and what it found")
+    group.addoption("--write-seen", action="store_true", help="write tests/operations/<area>.seen by what the operations write when nobody interrupts")
+
+
 @pytest.fixture
 def in_zone() -> Iterator[Callable[[str], None]]:
     """Sets a zone for one test, which plays a day that isn't UTC's: most runs are in UTC, where the two are the same.
@@ -86,7 +97,10 @@ def pytest_configure():
 def pytest_collection_modifyitems(config, items):
     """In a CI shard (`--splits`), the slowest tests come first, so xdist starts them at once and a
     long test can't start last and keep the shard open after the other workers finish. Runs after
-    pytest-split has picked the shard; durations come from the same `.test_durations` it reads."""
+    pytest-split has picked the shard; durations come from the same `.test_durations` it reads.
+    With `--moment` nothing else runs."""
+    if config.getoption("--moment"):
+        items[:] = [item for item in items if item.name.startswith("test_every_moment")]
     yield
     if not getattr(config.option, "splits", None):
         return

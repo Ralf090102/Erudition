@@ -8,8 +8,10 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 
 import pytest
@@ -336,3 +338,125 @@ def test_without_a_choice_all_three_are_measured_and_one_without_a_number_makes_
     code, told = said(capsys, "--program", str(quick))
     assert code == 2 and "no transcript" in told and "git-guard" in told and "% of a core" in told
     assert re.search(r"^Erudition 9\.9\.9 on \w+ .+, Python 3\.\d+\.\d+, load ", told)
+
+
+# --- two versions side by side --------------------------------------------------------------------------------
+
+FIVE = {"a start", "a message", "a Stop with nothing to do", "a Stop with a changed note", "git-guard"}
+"""What `--beside` measures."""
+DOES_ITS_WORK = """
+given = json.load(sys.stdin) if "hook" in sys.argv else {}
+vault = Path(os.environ["ERUDITION_VAULT_PATH"])
+if "session-start" in sys.argv:
+    print('{"hookSpecificOutput": {}}')
+if "stop" in sys.argv:
+    import subprocess
+    subprocess.run(["git", "add", "-A"], cwd=vault, check=True)
+    if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=vault, check=False).returncode:
+        subprocess.run(["git", "commit", "-q", "-m", "one"], cwd=vault, check=True)
+        subprocess.run(["git", "push", "-q", "origin", "HEAD"], cwd=vault, check=True)
+"""
+
+
+@pytest.fixture
+def small(monkeypatch):
+    for name, much in (("BESIDE_TIMES", 2), ("NOTES", 30), ("DAILIES", 3)):
+        monkeypatch.setattr(hook_speed, name, much)
+    monkeypatch.setattr(hook_speed, "_nothing_behind", lambda vault: None)
+
+
+def differences(told: str) -> dict[str, tuple[float, float]]:
+    """By hook, how many milliseconds more than the other version's it takes, and how many percent."""
+    return {what: (float(ms), float(part)) for what, ms, part in re.findall(r"^  (\S[\S ]*?) +\d+ ms beside \d+ ms, ([+-][\d.]+) ms, ([+-][\d.]+) %", told, re.M)}
+
+
+def test_what_takes_longer_than_in_the_other_version_is_said_by_hook(account, small, tmp_path, monkeypatch, capsys):
+    """By a made-up clock: the first two runs of each hook read from the disk, and a machine that gets slower slows both."""
+    clock, runs = [0.0], [0]
+    real_run = subprocess.run
+
+    def run(argv, **more):
+        if "hook" not in argv:
+            return real_run(argv, **more)
+        done = real_run(argv, **more)
+        runs[0] += 1
+        clock[0] += 0.100 + 0.001 * runs[0] + (0.050 if "stop" in argv and Path(argv[0]).parent.name == "new" else 0.0)
+        return done
+
+    monkeypatch.setattr(hook_speed, "BESIDE_TIMES", 4)
+    monkeypatch.setattr(hook_speed.time, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(hook_speed.subprocess, "run", run)
+    new, old = (program(tmp_path / name, DOES_ITS_WORK) for name in ("new", "old"))
+    code, told = said(capsys, "--program", str(new), "--beside", str(old))
+    assert code == 0, told
+    found = differences(told)
+    assert found.keys() == FIVE
+    assert {what for what, (ms, _) in found.items() if abs(ms - 50) <= 2} == {"a Stop with nothing to do", "a Stop with a changed note"}, told
+    assert all(abs(ms) <= 2 and abs(part) <= 2 for what, (ms, part) in found.items() if "Stop" not in what), told
+
+
+def test_both_versions_are_asked_the_same_in_turns_and_each_in_its_own_vault(account, small, tmp_path, capsys):
+    """A note is changed before each Stop that is to have one, and never before another."""
+    log = tmp_path / "asked.jsonl"
+    asks = f"""
+import subprocess
+vault = Path(os.environ["ERUDITION_VAULT_PATH"])
+if "hook" in sys.argv:
+    changed = subprocess.run(["git", "status", "--porcelain"], cwd=vault, capture_output=True, text=True, check=True).stdout.splitlines()
+    notes = len([path for path in vault.rglob("*.md") if "Daily" not in path.parts])
+    dailies = len([path for path in vault.rglob("*.md") if "Daily" in path.parts])
+    open({str(log)!r}, "a").write(json.dumps([sys.argv[0], sys.argv[2:], len(changed), str(vault), notes, dailies, os.path.expanduser("~"), os.environ.get("CLAUDE_CONFIG_DIR")]) + chr(10))
+{DOES_ITS_WORK}"""
+    new, old = (program(tmp_path / name, asks) for name in ("new", "old"))
+    assert said(capsys, "--program", str(new), "--beside", str(old))[0] == 0
+    them = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    sides = {name: [one for one in them if Path(one[0]).parent.name == name] for name in ("new", "old")}
+    assert [one[1:3] for one in sides["new"]] == [one[1:3] for one in sides["old"]], "both are asked the same"
+    assert {(one[1][0], one[2]) for one in them} == {("session-start", 0), ("prompt", 0), ("stop", 0), ("stop", 1), ("git-guard", 0)}
+    assert {name: len({one[3] for one in its}) for name, its in sides.items()} == {"new": 1, "old": 1}
+    assert not {one[3] for one in sides["new"]} & {one[3] for one in sides["old"]}, "one vault for both"
+    assert {(one[4], one[5]) for one in them} == {(30, 3)}
+    of_a_hook = [Path(one[0]).parent.name for one in them if one[1][0] == "prompt"]
+    assert of_a_hook == ["new", "old", "old", "new", "new", "old"], "who comes first changes"
+    made_up = Path(them[0][3]).parents[1]
+    assert not [one for one in them if not Path(one[6]).is_relative_to(made_up) or one[7] and not Path(one[7]).is_relative_to(made_up)], "this machine's home or account"
+    assert {one[1][0] for one in them if one[7]} == {"git-guard"}, "the guard judges for an account"
+    assert not [one for one in them if Path(one[3]).exists()], "the made-up vaults are gone afterwards"
+
+
+@pytest.mark.parametrize(("body", "why"), [
+    (DOES_ITS_WORK + "sys.exit(1 if 'prompt' in sys.argv else 0)", "ended with 1"),
+    (DOES_ITS_WORK.replace('if "stop" in', 'if "never" in'), "left the changed note"),
+    (DOES_ITS_WORK.replace("print(", "(lambda _: 0)("), "a start said nothing")], ids=["it fails", "its Stop does nothing", "its start is silent"])
+def test_two_versions_of_which_one_doesnt_work_give_no_number(account, small, tmp_path, capsys, body, why):
+    works, broken = program(tmp_path / "new", DOES_ITS_WORK), program(tmp_path / "old", body)
+    code, told = said(capsys, "--program", str(works), "--beside", str(broken))
+    assert code == 2 and why in told and not differences(told), told
+
+
+def test_the_real_hooks_run_side_by_side(account, small, tmp_path, monkeypatch, capsys):
+    """This checkout's own on both sides: a start that briefs, and a Stop that brings the changed note to the remote."""
+    monkeypatch.undo()
+    for name, much in (("BESIDE_TIMES", 1), ("NOTES", 30), ("DAILIES", 3)):
+        monkeypatch.setattr(hook_speed, name, much)
+    # platform: a Python of Windows that is no venv keeps its programs in Scripts, not beside itself.
+    own = shutil.which("erudition", path=sysconfig.get_path("scripts"))
+    assert own
+    code, told = said(capsys, "--program", own, "--beside", own)
+    assert code == 0 and differences(told).keys() == FIVE, told
+
+
+@pytest.mark.skipif(os.name == "nt", reason="platform: Windows doesn't tell a process's variables, so there each one is waited for")
+def test_only_the_program_behind_its_own_start_is_waited_for(tmp_path, monkeypatch):
+    """Another session's may hang on this machine meanwhile."""
+    monkeypatch.setattr(hook_speed, "LONGEST_BEHIND", 1.0)
+    behind = [sys.executable, "-c", "import time; print(1, flush=True); time.sleep(60)", "hook", "catch-up"]
+    with subprocess.Popen(behind, env={**os.environ, "ERUDITION_VAULT_PATH": str(tmp_path / "another")}, stdout=subprocess.PIPE) as one:
+        try:
+            one.stdout.readline()
+            hook_speed._nothing_behind(tmp_path / "my-vault")
+            with pytest.raises(hook_speed.CantMeasure, match="behind a start didn't end"):
+                hook_speed._nothing_behind(tmp_path / "another")
+        finally:
+            one.kill()
+    hook_speed._nothing_behind(tmp_path / "another")
