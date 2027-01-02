@@ -21,9 +21,11 @@ What one has to say, since nothing finds it by itself:
 
     asks       that a private file is private at every moment. R4 compares a file's rights, but only in the end
     done       for a page, something of the body, as `^200.*"on": true`: it says 200 also when it did nothing
-    apart      a lock that its process rightly keeps after the answer, and each file that may differ, both with the reason
+    apart      a lock that its process rightly keeps after the answer, and each file that may differ, both with the reason. One that
+               is left and stops nobody isn't named: that would hide a lock that is kept after an error
+    touches    also a note that it only reads, as a template: what it writes is held while it is read without being named
     then_ends  a code besides 0 with which the command in `then` may end
 
-Every file that it writes is held while it is read, each time it is read, without being named.
+A file that it replaces or removes is in its world and not made by `ready`, which would put back what was lost.
 
 The worlds are in `worlds.py`; an area may have its own."""

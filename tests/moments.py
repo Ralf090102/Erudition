@@ -167,7 +167,8 @@ class Operation:
     """The notes that it may change, as `vault/Daily/*`. Here and below `*` stands for folders too."""
     ready: Callable[[Stage], object] | None = None
     """What is there before its first moment, in the process that runs it, such as a stand-in for a program. Files that it makes
-    were there before. It comes before the same again too, so it makes none that is there."""
+    were there before. It comes before the same again too, so it makes none that is there. Nor may it make one again that an
+    interruption took away, which is a crash: a file that the operation replaces or removes belongs in the world."""
     again: bool = True
     """Whether the same is done again when it was killed or wasn't answered with `done`."""
     then: Step | None = None
@@ -236,6 +237,8 @@ class Known:
             raise ValueError(f"KNOWN: the entry for {self.operation} at {self.event!r} names no line of {self.file}, so it would hide any other fault in that file")
         if self.file.strip("*") == "":
             raise ValueError(f"KNOWN: the entry for {self.operation} at {self.event!r} names no file, so it would hide any other fault")
+        if self.line and any(re.search(self.line, f"{sign} a line that nobody wrote") for sign in "+-"):
+            raise ValueError(f"KNOWN: the entry for {self.operation} at {self.event!r} has a pattern that fits any line: {self.line!r}")
 
 
 # --- the ways in -----------------------------------------------------------------------------------------------------
@@ -245,7 +248,7 @@ SLIPS = (TypeError, AttributeError, NameError, LookupError, AssertionError)
 """What no tool says on purpose: the server tells an agent of it as of any other error, and here it is a crash."""
 
 
-def tool(name: str, **given: Any) -> Step:
+def tool(name: str, /, **given: Any) -> Step:
     """An agent's call of an MCP tool, and the text it gets."""
 
     def call(stage: Stage) -> str:
@@ -895,9 +898,14 @@ def _runs(stage: Stage, asked: Mapping[str, Any], number: int) -> None:
             _as_the_personal_account()
         step = {"run": operation.run, "then": operation.then or operation.run, "stop": next_stop(operation.world.account), "another turn": next_stop()}[asked["step"]]
     if asked["step"] in ("run", "then"):
-        for make in (operation.ready, getattr(step, "ready", None)):
-            if make is not None:
-                make(stage)
+        there = {rel for rel, _ in files_of(stage.root)}
+        if operation.ready is not None:
+            operation.ready(stage)
+        if not is_played and (back := sorted({rel for rel, _ in files_of(stage.root)} - there)):
+            tell({"put back": back})
+            return
+        if (make := getattr(step, "ready", None)) is not None:
+            make(stage)
     _tells_when_a_hook_fails(tell, bool(asked.get("way")))
     if is_played:
         if asked["way"] is None:
@@ -1727,6 +1735,8 @@ class Judge:
     def ended(self, answer: Answer) -> None:
         if answer.code is None:
             self.add("hangs", "", f"it was ended {answer.ended_for}:\n{answer.said[-1500:]}")
+        elif back := answer.told_of("put back"):
+            self.add("crash", "ready", f"`ready` made {back} again, which the interruption had taken away. Nobody does that in life, so the operation's world has to have it")
         elif fell := answer.told_of("fell"):
             self.add("crash", fell[0], f"it ended in an exception, which is no answer:\n{fell[1]}")
         elif answer.step == "then" and (failed := re.search(r"\(ended with (\d+)\)$", answer.text or "")) and int(failed[1]) not in self.operation.then_ends:
@@ -1858,7 +1868,7 @@ class Judge:
         self.final = final
 
     def as_if_nobody_had(self, answers: list[Answer]) -> None:
-        """R4."""
+        """R4. A lock that is left is R5's: it is a fault where it stops somebody."""
         assert self.known
         loose = (*LOOSE, *self.operation.apart)
         def but_views(notes: dict[str, str]) -> dict[str, str]:
@@ -1870,7 +1880,7 @@ class Judge:
         old, new = self.known.final.notes, self.final.notes
         for should, is_now in ((but_views(old), but_views(new)), (views(old), views(new)), (self.known.final.others, self.final.others), (self.known.final.git, self.final.git)):
             for rel in sorted({*should, *is_now}):
-                if should.get(rel) != is_now.get(rel) and not matches(rel, loose) and not IS_TEMP.search(rel) and rel != GITS_LOCKS \
+                if should.get(rel) != is_now.get(rel) and not matches(rel, loose) and not IS_TEMP.search(rel) and not IS_LOCK.search(rel) and rel != GITS_LOCKS \
                         and not (self.faults and rel in (*DERIVED, *self.views)):
                     said = next((answer.text for answer in reversed(answers) if answer.text and answer.text != "{}"), "")
                     self.add("R4", rel, f"{rel} isn't as if nobody had interrupted: {differs(should.get(rel), is_now.get(rel))}"

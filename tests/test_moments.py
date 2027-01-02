@@ -276,6 +276,27 @@ def test_a_lock_that_a_process_keeps_which_goes_on_is_found(player):
 
 
 @the_tools
+def test_a_lock_that_stays_and_stops_nobody_is_no_fault(player):
+    """The vault went while it was given back, and the next one takes it over. So nobody has to name it in `apart`, which would
+    hide a lock that its process keeps."""
+    assert found_in(player, "keeps its lock while it lives", ("moved",)) == {}
+
+
+@the_tools
+def test_what_an_interruption_took_away_isnt_put_back_by_ready(player):
+    """Or a lost file would be there again before anybody looks."""
+    settings = "home/.claude/settings.json"
+    found = found_at(player, "takes the settings away first", "rename to home/.claude/settings.json#1")
+    assert found["ready"] == "crash"
+    assert found_at(player, "takes the settings away first, and names them", "rename to home/.claude/settings.json#1")[settings] == "R1"
+
+
+def test_a_tool_may_have_an_argument_called_name():
+    """As `save_memory` has."""
+    assert callable(moments.tool("save_memory", name="pond", content="By the wall."))
+
+
+@the_tools
 def test_what_is_there_before_the_first_moment_was_there_before(player):
     """Also when `ready` made it, in the process that is interrupted then."""
     assert found_in(player, "adds a setting", ("killed",)) == {}
@@ -726,6 +747,9 @@ def test_an_entry_covers_only_the_lines_that_it_names():
 
 @pytest.mark.parametrize("file", ["vault/Daily/*", "vault/.erudition/digest-state.json", "home/.claude/settings.json", "vault/*"])
 def test_an_entry_for_what_a_file_holds_names_the_line(file):
+    for all_lines in (".", "^", r"^[-+] ", r"^\+ ", r"^- .*"):
+        with pytest.raises(ValueError, match="fits any line"):
+            known("the end", file, line=all_lines)
     with pytest.raises(ValueError, match="names no line"):
         known("the end", file)
     for of_itself in ("vault/.git/*.lock", "vault/.erudition/log.lock", "vault/.erudition/.write-*.erudition.tmp", "git status", "the remote"):
