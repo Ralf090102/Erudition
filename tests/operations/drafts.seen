@@ -36,6 +36,11 @@ dailynote.py _replace_while	edit a draft
 dailynote.py _replace_while	edit a draft by the second account
 dailynote.py _replace_while	edit a draft on the page
 dailynote.py _replace_while	edit a draft on the page by the second account
+dailynote.py delete	digest a session
+dailynote.py delete	digest a session by the second account
+dailynote.py delete	digest a session that went on
+dailynote.py delete	digest a session that went on by the second account
+dailynote.py delete	digest several sessions and commits
 dailynote.py make_in	digest several sessions and commits
 dailynote.py write_atomic	approve a draft
 dailynote.py write_atomic	approve a draft by the command
@@ -75,11 +80,16 @@ dailynote.py write_bytes_atomic	edit a draft
 dailynote.py write_bytes_atomic	edit a draft by the second account
 dailynote.py write_bytes_atomic	edit a draft on the page
 dailynote.py write_bytes_atomic	edit a draft on the page by the second account
-digest.py _run_lock	digest a session
-digest.py _run_lock	digest a session by the second account
-digest.py _run_lock	digest a session that went on
-digest.py _run_lock	digest a session that went on by the second account
-digest.py _run_lock	digest several sessions and commits
+digest.py _has_taken_its_place	digest a session
+digest.py _has_taken_its_place	digest a session by the second account
+digest.py _has_taken_its_place	digest a session that went on
+digest.py _has_taken_its_place	digest a session that went on by the second account
+digest.py _has_taken_its_place	digest several sessions and commits
+digest.py _is_made	digest a session
+digest.py _is_made	digest a session by the second account
+digest.py _is_made	digest a session that went on
+digest.py _is_made	digest a session that went on by the second account
+digest.py _is_made	digest several sessions and commits
 gitsource.py store_counted	digest several sessions and commits
 logline.py _log	digest several sessions and commits
 logline.py _remove_lock	approve a draft

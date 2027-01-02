@@ -222,4 +222,6 @@ OPERATIONS = [
     _digest("digest a session that went on by the second account", WENT_ON_IN_TUNDRA, DIGEST_OF_TUNDRA, "1 updated", goes_on(DIGEST_OF_TUNDRA, THEIRS, *TWICE)),
 ]
 KNOWN: list[Known] = []
-NOT_PLAYED: dict[str, str] = {}
+NOT_PLAYED: dict[str, str] = {
+    "digest.py _is_made_in_two_steps": "for a disk of another system, as exFAT, that has no links: `test_one_of_many_runs_gets_the_lock` takes it there",
+}
