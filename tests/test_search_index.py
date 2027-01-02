@@ -174,18 +174,25 @@ def _damaged(vault, how):
     search_index.rebuild_index(vault)
     db = vault / ".erudition/search.db"
     whole = db.read_bytes()
-    db.write_bytes({"no index at all": b"not a database, " * 200,
-                    "its middle overwritten": whole[:8192] + b"\xa5" * (len(whole) - 8192)}[how])
+    db.write_bytes(DAMAGES[how](whole))
     return db
 
 
-@pytest.mark.parametrize("how", ["no index at all", "its middle overwritten"])
+DAMAGES = {
+    "no index at all": lambda whole: b"not a database, " * 200,
+    "its middle overwritten": lambda whole: whole[:8192] + b"\xa5" * (len(whole) - 8192),
+    "what its error can't be read for": lambda whole: whole.replace(b"CREATE TABLE file_meta", b"CREATE T\xadBLE file_meta"),
+    "a format that isn't known": lambda whole: whole[:44] + b"\0\0\0\x09" + whole[48:],
+}
+
+
+@pytest.mark.parametrize("how", DAMAGES)
 def test_a_damaged_index_is_a_warning_for_a_write_and_is_made_anew_by_a_rebuild(tmp_path, how):
     """A write that raises here is made again by the agent, though the note has it."""
     db = _damaged(tmp_path, how)
     note = tmp_path / "0.md"
     said = search_index.update_file(tmp_path, "0.md", "hello", note.stat().st_mtime)
-    assert said and said.startswith("search index update skipped: ")
+    assert said is None if how == "a format that isn't known" else said and said.startswith("search index update skipped: ")
     db.with_name("search.db-journal").write_bytes(b"of the damaged one")
     assert search_index.rebuild_index(tmp_path) == 40
     assert search_index.search(tmp_path, "hello")[1] == 40

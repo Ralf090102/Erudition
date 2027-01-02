@@ -142,10 +142,27 @@ def open_index(vault_path: Path) -> sqlite3.Connection:
         raise SearchIndexUnavailable(
             f"FTS5 is not available in this Python's sqlite3 build: {exc}"
         ) from exc
-    except sqlite3.DatabaseError:
+    except BaseException:
         conn.close()
         raise
     return conn
+
+
+_FAILED = (sqlite3.Error, UnicodeDecodeError)
+"""What SQLite raises. platform: Python can't read the text of some errors of a damaged index, and raises the second for it."""
+
+_NOT_DAMAGED = {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_NOMEM}
+
+
+def _is_damaged(exc: BaseException | None) -> bool:
+    """Whether an error means that the index itself is broken: not one that is
+    held, a full disk, or a sqlite3 without FTS5."""
+    if isinstance(exc, SearchIndexUnavailable):
+        exc = exc.__cause__
+    if not isinstance(exc, sqlite3.OperationalError):
+        return isinstance(exc, _FAILED)
+    code = getattr(exc, "sqlite_errorcode", None)
+    return code is not None and code & 0xFF not in _NOT_DAMAGED and "no such module" not in str(exc)
 
 
 def _upsert_file(conn: sqlite3.Connection, rel_path: str, content: str, mtime: float) -> None:
@@ -200,13 +217,13 @@ def update_file(vault_path: Path, rel_path: str, content: str, mtime: float) -> 
         conn = open_index(vault_path)
     except SearchIndexUnavailable:
         return None
-    except sqlite3.DatabaseError as exc:
+    except _FAILED as exc:
         return f"search index update skipped: {exc}"
     with closing(conn):
         try:
             with _writing(conn):
                 _upsert_file(conn, rel_path, content, mtime)
-        except sqlite3.DatabaseError as exc:
+        except _FAILED as exc:
             return f"search index update skipped: {exc}"
     return None
 
@@ -320,10 +337,10 @@ def rebuild_index(vault_path: Path) -> int:
     """
     try:
         return _all_indexed(vault_path)
-    except sqlite3.OperationalError:
-        raise
-    except sqlite3.DatabaseError:
-        for name in ("search.db-journal", "search.db"):
+    except (*_FAILED, SearchIndexUnavailable) as exc:
+        if not _is_damaged(exc):
+            raise
+        for name in ("search.db-journal", "search.db-wal", "search.db-shm", "search.db"):
             (vault_path / ".erudition" / name).unlink(missing_ok=True)
         return _all_indexed(vault_path)
 
