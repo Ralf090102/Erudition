@@ -449,7 +449,8 @@ def test_an_answer_that_comes_as_the_step_ends_is_heard(monkeypatch):
 
     def looks_too_early(*asked):
         monkeypatch.setattr(select, "select", looked)
-        os.waitid(os.P_PID, step.pid, os.WEXITED | os.WNOWAIT)
+        ended = os.waitpid(step.pid, 0)
+        monkeypatch.setattr(os, "waitpid", lambda *_: ended)
         return [], [], []
     monkeypatch.setattr(select, "select", looks_too_early)
     assert moments._waited_for(step.pid, told, said, 20.0, moments.MOST_HELD)["told"] == [{"answer": "Written"}]
