@@ -20,6 +20,7 @@ _WIKILINK_RE = re.compile(r"!?\[\[([^\[\]]*)\]\]")
 _LINK_RE = re.compile(r"!?\[([^\[\]]*)\]\((?:[^\[\]()]|\([^\[\]()]*\))*\)")
 _EMPHASIS_RE = re.compile(r"[*`]|~~|==")
 _UNDERSCORES_RE = re.compile(r"_+")
+_MARKS_RE = re.compile(r"(?:#{1,6}\s+)+")
 _ITEM_RE = re.compile(r"(?:[-*+]|\d{1,9}[.)])(?:\s|$)")
 _QUOTE_RE = re.compile(r"(?:\s*>[ \t]?)+")
 _NO_BLANK_RE = re.compile(r"[^ ]")
@@ -47,8 +48,8 @@ class Passage(NamedTuple):
 
 class Entry(NamedTuple):
     """A heading of the outline, with all below it: `first` and `last` are the section's lines, `chars` its length.
-    `beginnings`: of a long section without headings of its own, where each item or paragraph begins, as its line and
-    its first characters. The head of a note has the level 0 and no title."""
+    `beginnings`: of a long section without headings of its own, where each item, row of a table or paragraph begins,
+    as its line and its first characters. The head of a note has the level 0 and no title."""
 
     level: int
     title: str
@@ -234,11 +235,11 @@ def _parts(text: _Text) -> list[tuple[tuple[str, ...], int, int]]:
     return parts
 
 
-def _survey(lines: list[str], start: int, end: int) -> tuple[list[int], list[int], list[int]]:
+def _survey(lines: list[str], start: int, end: int, tables_whole: bool = True) -> tuple[list[int], list[int], list[int]]:
     """The lines from `start` to before `end` that aren't empty, and of each one how a cut before it would rank by what
     it is (0 after an empty line, 1 an item of a list or a row of a table, 2 any other) and in how many things that stay
-    whole it stands together with the line before it: code blocks, list items with what belongs to them, quotes and
-    tables."""
+    whole it stands together with the line before it: code blocks, list items with what belongs to them, quotes and,
+    with `tables_whole`, tables."""
     numbers: list[int] = []
     kinds: list[int] = []
     edges = [0] * (end - start + 2)
@@ -303,7 +304,7 @@ def _survey(lines: list[str], start: int, end: int) -> tuple[list[int], list[int
         last = i
         if quotes and quote_start is None:
             quote_start = i
-        if row and table_start is None:
+        if row and tables_whole and table_start is None:
             table_start = i
         if item:
             items.append((inner, quotes, i))
@@ -412,14 +413,11 @@ def _ends(headings: list[tuple[int, int, str]], lines: int) -> list[int]:
 
 
 def _beginnings(text: _Text, start: int, end: int) -> tuple[tuple[int, str], ...]:
-    """Where each item or paragraph of the lines `start` to `end` begins: what stays whole gives one."""
+    """Where each item, row or paragraph of the lines `start` to `end` begins: what stays whole gives one."""
     found = []
-    for i, kind, depth in zip(*_survey(text.lines, start, end), strict=True):
-        if depth or kind == 2:
-            continue
+    for i, kind, depth in zip(*_survey(text.lines, start, end, tables_whole=False), strict=True):
         begun = text.lines[i].strip()
-        content = begun.lstrip("> \t")
-        if content and (kind == 0 or not content.startswith("|")):
+        if not depth and kind != 2 and begun.strip("|-:> \t"):
             found.append((i + 1, begun if len(begun) <= _BEGINNING else f"{begun[:_BEGINNING - 1]}…"))
     return tuple(found)
 
@@ -497,7 +495,8 @@ def _is_below(above: list[str], names: list[str]) -> bool:
 
 def section(text: str, name: str) -> Found | None:
     """The section with the heading `name` and all below it. `A > B` names B under A, `L41-58` names lines. A name that
-    fits several gives their places, one that fits none gives nothing."""
+    fits several gives their places, one that fits none gives nothing. The marks of a heading before a name count only
+    if a heading has them in its title."""
     whole = _Text(text)
     headings, lines = whole.headings, whole.lines
     if named := _LINES_RE.fullmatch(name.strip()):
@@ -529,6 +528,7 @@ def section(text: str, name: str) -> Found | None:
             places.append(Place((*(written for _, _, written in path), title), line + 1, end + 1))
         path.append((level, plain, title))
     if not places:
-        return None
+        marks = _MARKS_RE.match(name.strip())
+        return section(text, name.strip()[marks.end():]) if marks else None
     one = places[0]
     return Found(tuple(places), whole.slice(one.first - 1, one.last - 1) if len(places) == 1 else None)

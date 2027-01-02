@@ -170,11 +170,11 @@ def test_the_outline_as_text():
     ])
 
 
-def test_paragraphs_and_what_stays_whole_give_one_beginning_each():
-    body = f"{words('a', 900)}\nsecond line\n\n```\ncode\n\nmore\n```\n\n- one\n\n  of one\n- two\n\n| a |\n| b |\n\n{words('b', 900)}\n"
+def test_paragraphs_items_and_rows_give_a_beginning_each_and_what_belongs_to_them_none():
+    body = f"{words('a', 900)}\nsecond line\n\n```\ncode\n\n| in code |\n```\n\n- one\n\n  of one\n- two\n\n| a |\n|---|\n| b |\n\n{words('b', 900)}\n"
     (only,) = passages.outline(f"# H\n\n{body}").sections
-    assert [line for line, _ in only.beginnings] == [3, 6, 12, 15, 17, 20]
-    assert [begun for _, begun in only.beginnings][1:5] == ["```", "- one", "- two", "| a |"]
+    assert [line for line, _ in only.beginnings] == [3, 6, 12, 15, 17, 19, 21]
+    assert [begun for _, begun in only.beginnings][1:6] == ["```", "- one", "- two", "| a |", "| b |"]
 
 
 def test_a_head_of_over_600_characters_is_shown_as_far_as_its_lines_fit():
@@ -251,6 +251,13 @@ def test_a_path_names_a_section_below_another():
     assert asked(TWICE, "launch >  detail") == ([(("Launch", "Order", "Detail"), 9, 11)], "### Detail\n\nd")
     assert asked(TWICE, "Other > Detail") is None
     assert asked("## a > b\nt\n", "a > b") == ([(("a > b",), 1, 2)], "## a > b\nt")
+
+
+def test_a_name_copied_from_the_outline_with_its_marks_is_found():
+    assert asked(TWICE, "## Links") == asked(TWICE, "Links")
+    assert asked(TWICE, "# Launch > ## Order") is None and asked(TWICE, "## Launch > Order") == asked(TWICE, "Launch > Order")
+    assert asked("## # of items\n## of items\n", "# of items") == ([(("# of items",), 1, 1)], "## # of items")
+    assert asked(TWICE, "## Nope") is None and asked(TWICE, "## ") is None
 
 
 def test_lines_are_named_as_the_outline_gives_them():
