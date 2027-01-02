@@ -106,7 +106,7 @@ untracked: 0.30.0 ended with -9 and left ['CURRENT.md.tmp']; after the next rend
 committed: 0.30.0 ended with -9 and left ['CURRENT.md.tmp']; after the next render: ['Dashboard.md.tmp'], holding 'My own words.'; git says [' D CURRENT.md.tmp', '?? Dashboard.md.tmp']
 ```
 
-The next Stop commits the removal. A leftover that is empty stays, since it doesn't begin as the view does.
+The next Stop commits the removal. A leftover that is empty stays, since it doesn't begin as the view does. One that is younger than an hour stays as well, since a 0.30.1 may be rendering at that moment: a second run on the last code showed `CURRENT.md.tmp` there right after the kill and gone at the first render an hour later.
 
 ## 6. On Windows with files that are really held (check 5)
 
@@ -138,22 +138,76 @@ What the plays cost a pull request: `moments-cost.md`.
 ## 8. The two findings from outside
 
 - **A memory without its line after a kill** (11 in 1,000): statement 1. The next call adds the line. Without a next call the memory stays without one, as a kill can always come between two files.
-- **An empty `log.lock`** made each writer wait until it was 30 seconds old. Cured in `logline.py`: the holder marks the file as open (`flock`) until its name is in, so an empty lock that nobody has marked is free after two seconds, as on Windows already. `test_a_lock_whose_writer_was_killed_before_it_wrote_its_name_is_free_after_two_seconds` was red before (`TimeoutError`). One that is only stopped keeps its lock (`test_access_at_once.py`).
+- **An empty `log.lock`** makes each writer wait until it is 30 seconds old, and say truly that nothing was logged. That stays as in 0.30.1 outside Windows. A first cure with `flock` was taken back after the critic's trials: a writer that is stopped between making the lock and marking it looks like one that was killed there, and then a line that was answered as written is lost (section 9). `test_an_empty_lock_is_taken_over_after_half_a_minute_and_not_before` holds it.
 
 ## 9. Not cured, with what the backlog should say
 
-All are in `KNOWN` but the last three.
+The first four are in `KNOWN`.
 
 - **The same words again after a lost answer:** `append_log_line` without an id and `append_to_note` write them twice when Erudition was killed after the write (the coordinator's decision, `plan.md`). With an id the line is clean. Two ways out: a mark in `.erudition/` that is written before the note and removed after the answer, which tells a repeated call from a second event and costs two more file writes for each line; or, smaller, the answer says that the same words stand in that Log already, so that the agent can take one out.
-- **A note that is written and not committed** (`auto_commit`, when the vault goes or the disk is full): the answer says so, and nothing commits it before its next change.
+- **A note that is written and not committed** (`auto_commit`, when the vault goes or the disk is full): the answer names what git said, and nothing commits it before its next change. Also the index's line of a memory, until the same memory is saved again.
 - **The trash's copy of a memory that was brought back** stays without its record until its thirty days are over, after a kill between the two.
 - **`erudition lint --accept-rules`** ends in a traceback when the map or the interface is held. Nothing is written.
 - **A capture whose note was moved or renamed** before the page asked again is written a second time.
 - **A memory brought back whose answer was lost:** the second request says 404, though the memory is there.
 - **An empty `<view>.tmp`** of 0.30 and before, from a kill between its making and its text, stays.
+- **A Log line with an id, with `auto_commit`, killed before git:** the same call again says "Already logged … Nothing written", and not that the Daily isn't committed. The next line in that Daily commits it. Costs: one `git status` at each repeated call.
+- **A capture, with `auto_commit`, killed before git:** sent again the page says "kept", and the note stays uncommitted until it is changed. Not in the answer either. Costs the same.
+- **An empty `log.lock` of a killed writer** keeps all writers out for 30 seconds outside Windows. General cure, not tried: write the name into a temp file and `os.link` it to `log.lock`, so that a new lock is never empty and an empty one can wait its time. Disks without links need today's way. Why no shorter wait (the critic's trials; each writer that pauses does so for 3.5 s, and 2 s were the limit):
+
+  | Who pauses, and where | Who waits | Result |
+  |---|---|---|
+  | 0.30.1, before its name is in | the version with `flock` | three lines "written", two in the Daily |
+  | that version, between making and marking the lock | that version | three "written", two in the Daily |
+  | 0.30.1, before its name is in | 0.30.1 | all three there |
+  | that version, after the mark | that version | all three there |
+
+  The gap is 3 µs wide in the median (46 µs at most) with the mark and 8 µs in 0.30.1.
+- **A view in a folder that can't be written** takes 5.0 s for each view before it fails, since `write_atomic` waits for a file that is held. 0.30.1 failed at once.
+- **A template that stays held:** each new Daily waits 5 s and holds the vault's lock meanwhile. Two drafts and a git line side by side took 5, 10 and 15 s and were refused; the digest keeps them as owed. 0.30.1 wrote all three at once, without the template's sections.
+- **The sweep of old temp files lists `sessions/` at every write:** 2 ms more with 5,000 files there, 8 ms with 20,000.
+- **A memory with a ticked box** that is saved again on a later day is refused ("already exists"), since the box gets that day's `✅` date. The memory is there; its line in the index isn't added if it was missing.
+- **An index line in another form** (`[[name]]`, `./name.md`) isn't known as the memory's, so the next save adds a second line beside it.
+- **The page's server as the holder, on Windows:** when `memory-trash.lock`, `mirror-*.lock` or `log.lock` is held by another program as the server removes it, the lock stays though its process lives. The next writer waits until it is 30 s old, and one that gives up after 10 s says that it's busy.
+- **A memory brought back while its index is held:** the page says that the file is in use (to the second account also "Nothing was changed"), though the memory is there again and only its line isn't. Trying again adds the line. So in 0.30.1 too.
 
 In `KNOWN` without being faults: a lock that is left by who was through with its work. The same call again doesn't need it, so the tool finds it still there, and whoever needs it next takes it, since its holder is gone. The lock of git's is 06's.
 
 ## 10. What the tool itself showed
 
 `moments.py` told "hangs" of plays that took a second, when a program behind the operation ended together with it: 27 times in two runs, once `logline.py` loaded `fcntl`. Cured by the coordinator; afterwards three runs of "empty the trash", 282 plays, had none.
+
+## 11. After Windows and the critic's first round
+
+GitHub played the branch at every moment on all three systems (run 53300314179). Linux was green. Windows had three complaints, none of them a fault of Erudition's:
+
+- **"empty the trash", its events in another order each time:** the page's doctor thread (`ui.Doctor`), which a refresh of the personal page starts when there is no result of today, ran beside the answer. Of the operations here only this one starts it. The world now has a result of today, so one thread is left. That also keeps the number of readings steady, which `threads=True` wouldn't: the home document is made once more while doctor runs.
+- **"write a note that is committed", full:** the stand-in for a full disk doesn't reach git on Windows, so three entries of `KNOWN` are for Linux and macOS alone.
+- **"tick an objective by the second account", a reading that never came:** the threads `t3 watch` and `t3 lists` of the page's server read the accounts' lock beside the request. Cured in the tool by the coordinator.
+
+The critic's points, and what was red before each cure:
+
+| Point | Red before |
+|---|---|
+| "Nothing was written" after the line was written | `test_tool_says_logged_when_the_project_lies_in_a_folder_that_nobody_may_enter` |
+| An empty lock taken over after two seconds | `test_an_empty_lock_is_taken_over_after_half_a_minute_and_not_before` |
+| `save_memory` again leaves the memory or its line uncommitted | `test_save_memory_again_commits_what_the_first_call_left_uncommitted` (both), `test_save_memory_again_names_what_it_cant_commit` |
+| `.gitignore` away for a moment; `/*`, `**`, `/**`, `**/*` replaced | `test_the_workdirs_ignore_file_is_never_away_while_it_is_made_anew`, four cases of `test_the_workdir_is_ignored_by_a_line_that_says_so`, which asks git |
+| A view's temp file of a 0.30.1 that renders right now | `test_what_an_older_release_is_writing_right_now_stays` |
+| Four breaks that stayed green | each now red with the break put in: `test_what_an_older_release_left_beside_a_view_goes_and_a_persons_note_stays`, `test_a_note_of_that_second_that_is_no_capture_is_another_ones`, `test_beside_a_note_on_another_disk_only_a_writes_own_temp_files_go`, `test_save_memory_says_that_the_vault_went_before_the_line` |
+
+**The same kind as the first point, looked for in all that this ticket changed:** one more place. `save_memory` committed the index inside the `try` that answers "not indexed", so it is now outside. In `_write_vault_file`, `objectives.change`, `pins._run` and `memories.change` the write is the last thing that can raise before the catch.
+
+**As the second account** all four that were missing can be done, and are played: a new note, one appended to, a memory of its own brought back, one kept. Appending has the same exception as the personal account's.
+
+**All moments on the last code, on the Mac:** 42 operations, 1,560 plays, 578 s of play time beside another agent's plays, green but for `KNOWN`.
+
+**The cost of a Log line on the last code** (200 calls each, in turns of 25, three times), with the Mac loaded by other agents' work (load 16 to 43), so the times themselves are longer than in section 7:
+
+```
+this branch: median 5.62 ms, 90 % within 7.82 ms    0.30.0: median 5.52 ms, 90 % within 7.53 ms
+this branch: median 3.86 ms, 90 % within 4.58 ms    0.30.0: median 4.46 ms, 90 % within 5.94 ms
+this branch: median 6.74 ms, 90 % within 9.03 ms    0.30.0: median 6.78 ms, 90 % within 7.84 ms
+```
+
+The hooks weren't timed again.

@@ -56,7 +56,7 @@ Six operations, four processors and four workers a machine, before the critic's 
 - **The tool's own tests** (`tests/test_moments.py`, without the real operations) take 54 s of one processor on the Mac. On Windows they took nearly ten minutes of one worker before the second critic (job 164922066018). The new ones add about one more by `.test_durations`, which spreads them over that system's ten parts.
 - The number of jobs comes from the `.seen` lists, so no later ticket changes a workflow.
 - **Each of 04 to 09 adds its line here:** how many operations it brought, and their plays. The coordinator looks at this sum with GitHub's measured times before each release.
-  - **04:** 37 operations, 1,447 plays, 255 s of one processor on the Mac one after the other, 3 min with two workers: 6.9 s and 39 plays an operation, where the first six took 23 s and 48. Three of the 37 were among those six. The dearest: the views 36 s, a deleted memory 16 s, the emptied trash 13 s.
+  - **04:** 42 operations and 1,560 plays since the critic's first round. Measured before it: 37 operations, 1,447 plays, 255 s of one processor on the Mac one after the other, 3 min with two workers: 6.9 s and 39 plays an operation, where the first six took 23 s and 48. Three of the 37 were among those six. The dearest: the views 36 s, a deleted memory 16 s, the emptied trash 13 s.
 
 ## Still to be started, after the push
 
