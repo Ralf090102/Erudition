@@ -34,6 +34,7 @@ concurrency:
 #                    cure. The whole suite on macOS begins once the release is out, and nothing waits for it.
 #     daily run      macOS alone, both Pythons in 6 shards each, with the smoke test in each Python's first shard:
 #                    after each release, and once a day when `main` changed (daily-mac.yml).
+#   Each run of everything also plays the interrupted operations (`moments`), in jobs of their own.
 # A name that `main` requires has to come on every PR, or the merge waits for ever: GitHub names a skipped matrix job
 # without its values, and takes a skipped check for a passed one. So a job that is required reports always and leaves its
 # steps out when nothing is asked of it, and only what nothing requires is skipped.
@@ -68,6 +69,7 @@ jobs:
       tests: ${{ steps.look.outputs.tests }}
       shards: ${{ steps.look.outputs.shards }}
       upgrades: ${{ steps.look.outputs.upgrades }}
+      moments: ${{ steps.look.outputs.moments }}
       relied-on: ${{ steps.look.outputs.relied-on }}
     steps:
       # With the merge's parents, which say what changed and which branch was merged.
@@ -104,6 +106,50 @@ jobs:
       - run: python -m pip install -U pip build
       - run: python scripts/release_check.py pr --base "$BASE_SHA" --head-ref "$HEAD_REF"
       - run: python scripts/release_check.py wheel
+
+  moments:
+    # Erudition's operations, interrupted at every moment (tests/moments.py): on Linux all of them, on Windows the first, the
+    # middle and the last of each way, and all for a release. It stands before `test`, so that it starts with the first jobs.
+    # How many jobs there are follows from the number of operations (scripts/what_to_test.py). All of them on Windows are
+    # played each day (moments.yml).
+    name: moments (${{ matrix.os == 'windows-latest' && 'Windows' || matrix.os == 'ubuntu-latest' && 'Linux' || 'macOS' }}, ${{ matrix.which }}, ${{ matrix.part }} of ${{ matrix.parts }})
+    needs: [look]
+    if: ${{ needs.look.outputs.asked == 'everything' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.look.outputs.moments) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - name: A cryptography with a wheel (macOS)
+        if: runner.os == 'macOS'
+        run: uv pip install --system 'cryptography<49'
+        env:
+          UV_HTTP_RETRIES: "7"
+      - run: uv pip install --system -e . --group dev
+        env:
+          UV_HTTP_RETRIES: "7"
+      - name: Temp files on D (Windows; v12/01 measured 58% faster than C)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p /d/t
+          # platform: PYTEST_ADDOPTS is split like a shell line, so a backslash path loses its
+          # backslashes (D:\t\pt became the relative D:tpt, inside the checkout); use forward slashes.
+          printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
+      # A red play names itself and how to play it again at home. What each play took and found is in the log's last lines.
+      - name: Every interrupted operation of this part
+        run: >-
+          pytest tests/test_moments.py -k every_moment --moments=${{ matrix.which }} --splits=${{ matrix.parts }} --group=${{ matrix.part }}
+          --splitting-algorithm=least_duration --numprocesses=auto --dist=loadgroup --max-worker-restart=0 --timeout=900 --durations=25
 
   test:
     needs: [look]
@@ -226,10 +272,10 @@ jobs:
     # What had to run did, and nothing else: each job ended as `look` asked, what it left out was tested by the run that it
     # names, on these very files (scripts/what_to_test.py prove), and in each cell (OS and Python version) the shards
     # together ran exactly the tests that cell collected: none missing, none twice (scripts/shard_union.py).
-    # `texts`, `smoke`, `upgrade` and `walks` count by their result alone: no shards to add up.
+    # `texts`, `smoke`, `upgrade`, `walks` and `moments` count by their result alone: no shards to add up.
     # Not on a cancelled run, so a superseded PR run doesn't leave it red.
     name: Tests summary
-    needs: [look, test, texts, smoke, upgrade, walks]
+    needs: [look, test, texts, smoke, upgrade, walks, moments]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -252,7 +298,7 @@ jobs:
           ASKED: ${{ needs.look.outputs.asked }}
           UPGRADES: ${{ needs.look.outputs.upgrades }}
           RELIED_ON: ${{ needs.look.outputs.relied-on }}
-          RESULTS: look=${{ needs.look.result }} test=${{ needs.test.result }} texts=${{ needs.texts.result }} smoke=${{ needs.smoke.result }} upgrade=${{ needs.upgrade.result }} walks=${{ needs.walks.result }}
+          RESULTS: look=${{ needs.look.result }} test=${{ needs.test.result }} texts=${{ needs.texts.result }} smoke=${{ needs.smoke.result }} upgrade=${{ needs.upgrade.result }} walks=${{ needs.walks.result }} moments=${{ needs.moments.result }}
         run: >-
           python3 scripts/what_to_test.py prove --repo="$GITHUB_REPOSITORY" --event="$GITHUB_EVENT_NAME"
           --head-ref="$HEAD_REF" --before="$BEFORE" --only-macos="$ONLY_MACOS" --asked="$ASKED" --cells="$CELLS"

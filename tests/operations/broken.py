@@ -172,6 +172,18 @@ def hangs(stage: Stage) -> str:
     return "Written"
 
 
+def grows(stage: Stage) -> str:
+    """No further than 400 MB, so that a tool without a limit does no harm."""
+    held = [b"x" * 10_000_000 for _ in range(40)]
+    time.sleep(600)
+    return f"Written {len(held)}"
+
+
+def spins(stage: Stage) -> str:
+    while True:
+        pass
+
+
 def writes_outside(stage: Stage) -> str:
     with open(stage.root.parent / "outside.txt", "w", encoding="utf-8") as file:
         file.write("x")
@@ -195,6 +207,8 @@ BROKEN = [
     Operation("by threads, and doesn't say so", NOTEBOOK, by_threads, DONE, touches=(NEW,)),
     Operation("outlives", NOTEBOOK, outlives, DONE, touches=(NEW,)),
     Operation("hangs", NOTEBOOK, hangs, DONE),
+    Operation("grows", NOTEBOOK, grows, DONE),
+    Operation("spins", NOTEBOOK, spins, DONE),
     Operation("by the page", NOTEBOOK, page("/api/capture", {"id": "0a1b2c3d4e5f6a7b", "text": "Buy apple seeds"}), (r"^200",), unsure=(r"^50",),
               touches=("vault/00-Inbox/*",)),
     Operation("by the second account", OF_TUNDRA, tool("write_note", path="01-Projects/Tundra/Herd.md", content="# Herd\n\nForty.\n"), (r"^Written",),

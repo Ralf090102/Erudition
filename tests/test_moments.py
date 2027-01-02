@@ -24,14 +24,18 @@ WAYS = ("killed", "moved", "held", "full")
 NOBODY = "nobody"
 """The way of a fault that is there though nothing interrupts."""
 REAL_HOME = Path.home()
-pytestmark = pytest.mark.xdist_group("moments of the broken")
 
 
 @pytest.fixture(scope="session")
 def player(tmp_path_factory) -> Iterator[Player]:
+    """One for each worker, with a folder of its own. What one test learned of an operation is there for the next one."""
     one = Player(tmp_path_factory.mktemp("moments") / "with a blank")
     yield one
     one.end()
+
+
+the_tools = pytest.mark.xdist_group("what moments.py finds")
+"""For the tests of one wrong operation after another: together they need each world once."""
 
 
 def _of_this_machine() -> dict[str, tuple[int, int]]:
@@ -77,6 +81,7 @@ WRONG = {
 }
 
 
+@the_tools
 @pytest.mark.parametrize("name", WRONG)
 def test_a_wrong_operation_is_found_by_its_rule_and_no_other(player, name):
     rule, where = WRONG[name]
@@ -86,10 +91,12 @@ def test_a_wrong_operation_is_found_by_its_rule_and_no_other(player, name):
         assert set(found) == where
 
 
+@the_tools
 def test_a_right_operation_is_found_right(player):
     assert found_in(player, "is right") == {}
 
 
+@the_tools
 def test_half_a_file_is_found_though_nothing_dies_between_two_events(player):
     """At its only event nothing is written yet, and after it all is."""
     found = found_in(player, "writes in place")
@@ -98,6 +105,7 @@ def test_half_a_file_is_found_though_nothing_dies_between_two_events(player):
     assert found["killed/1+half"] == {"R1"}
 
 
+@the_tools
 @pytest.mark.skipif(SYSTEM == "Windows", reason="Windows has no largest size for a process's files")
 @pytest.mark.parametrize(("name", "way", "said"), [("starts a git", "full/2", "File too large"), ("opens a database", "full/1", "disk I/O error")])
 def test_git_and_a_database_fail_by_themselves_on_a_full_disk(player, name, way, said):
@@ -107,12 +115,14 @@ def test_git_and_a_database_fail_by_themselves_on_a_full_disk(player, name, way,
     assert said in player.answered
 
 
+@the_tools
 def test_an_operation_without_a_file_event_is_ended_before_its_answer(player):
     operation = moments.named("writes nothing", BROKEN)
     assert [one.id for one in player.moments(operation, BROKEN)[0]] == ["killed/1"]
     assert found_in(player, "writes nothing") == {}
 
 
+@the_tools
 @pytest.mark.parametrize("name", ["by the page", "by the second account"])
 def test_the_page_and_the_second_account_are_played_too(player, name):
     """One moment of each way in the middle, where the note is there and its index isn't."""
@@ -123,16 +133,39 @@ def test_the_page_and_the_second_account_are_played_too(player, name):
     assert {one.id: player.play(operation, BROKEN, one) or [] for way in of_ways for one in way[len(way) // 2:][:1]} == {way[len(way) // 2].id: [] for way in of_ways}
 
 
+@the_tools
 def test_events_that_come_in_another_order_are_found_by_their_name(player):
     assert found_in(player, "by threads") == {}
 
 
+@the_tools
 def test_what_hangs_is_ended_and_told(player, monkeypatch):
     monkeypatch.setattr(moments, "HANGS", 1.0)
-    with pytest.raises(AssertionError, match="gave no answer"):
+    with pytest.raises(AssertionError, match="ended after 1 seconds"):
         player.undisturbed(moments.named("hangs", BROKEN), BROKEN)
 
 
+@the_tools
+@pytest.mark.skipif(SYSTEM == "Windows", reason="only where somebody works beside the tests is a process's size looked at")
+def test_what_grows_without_end_is_ended_and_told(player, monkeypatch):
+    monkeypatch.setattr(moments, "HANGS", 5.0)
+    monkeypatch.setattr(moments, "MOST_HELD", 200_000_000)
+    with pytest.raises(AssertionError, match="ended when it held more than 200 MB"):
+        player.undisturbed(moments.named("grows", BROKEN), BROKEN)
+
+
+@the_tools
+@pytest.mark.skipif(SYSTEM == "Windows", reason="Windows has no such limit")
+def test_what_nobody_watches_any_more_ends_by_itself(player, monkeypatch):
+    """The system ends it at its processor time: here before the one that waits for it does."""
+    monkeypatch.setattr(moments, "MOST_WORK", 1)
+    begun = time.monotonic()
+    with pytest.raises(AssertionError, match="gave no answer"):
+        player.undisturbed(moments.named("spins", BROKEN), BROKEN)
+    assert time.monotonic() - begun < moments.HANGS / 2
+
+
+@the_tools
 @pytest.mark.skipif(not moments.FORKS, reason="platform: a process of its own doesn't show on Windows what it left behind")
 def test_what_goes_on_for_ever_is_ended_and_told(player, monkeypatch):
     monkeypatch.setattr(moments, "HANGS", 1.0)
@@ -141,12 +174,14 @@ def test_what_goes_on_for_ever_is_ended_and_told(player, monkeypatch):
     assert "went on for 1 seconds" in found[0].told
 
 
+@the_tools
 def test_a_play_writes_nowhere_but_in_its_own_folder(player):
     found = player.undisturbed(moments.named("writes outside", BROKEN), BROKEN).faults
     assert "outside" in {fault.rule for fault in found}
     assert not (player.base / "outside.txt").exists()
 
 
+@the_tools
 def test_what_cant_differ_is_played_once_and_counted(player):
     """Its second event is a rename onto nothing: no file to hold, and no byte after it."""
     played, left_out = player.moments(moments.named("is right", BROKEN), BROKEN)
@@ -172,7 +207,7 @@ def chosen(found: list[Moment], which: str) -> list[Moment]:
     raise pytest.UsageError(f"--moments is all, third-0, third-1, third-2 or ends, not {which!r}")
 
 
-def test_three_pull_requests_play_every_moment():
+def test_three_pull_requests_in_a_row_play_them_all():
     killed = [Moment("killed", at, "") for at in range(7)]
     held = [Moment("held", at, "") for at in range(7)]
     assert all(chosen(killed, f"third-{n}") == killed for n in range(3))
@@ -224,6 +259,7 @@ def seen_by(player: Player, operation: Operation, module: str) -> set[str]:
     return found
 
 
+@the_tools
 def test_what_an_operation_writes_is_on_its_list(player):
     """In the ordinary run for the cheapest one, and wherever the moments are played for each."""
     operation = moments.named("append a Log line", "operations.notes")
@@ -242,9 +278,9 @@ def pytest_generate_tests(metafunc):
     for module, operation in moments.all_operations():
         for way in WAYS if option("--moments") or one else ():
             if not one or one.startswith(f"{operation.name}/{way}"):
-                found.append(pytest.param(module, operation, way, id=f"{operation.name}/{way}"))
+                found.append(pytest.param(module, operation, way, id=f"{operation.name}/{way}", marks=pytest.mark.xdist_group(operation.name)))
         if option("--write-seen") and not option("--moments") and not one:
-            found.append(pytest.param(module, operation, "seen", id=f"{operation.name}/seen"))
+            found.append(pytest.param(module, operation, "seen", id=f"{operation.name}/seen", marks=pytest.mark.xdist_group("the lists")))
     if one and not found:
         raise pytest.UsageError(f"no operation is named as in {one!r}")
     metafunc.parametrize(("module", "operation", "way"), found)

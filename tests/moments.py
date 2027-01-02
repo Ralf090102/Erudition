@@ -28,11 +28,13 @@ What a play finds is told once, by the first rule that saw it. Moments that can'
 
 It has two halves. `Player` is in the process of the tests: it lays out the world, has the steps of a play run, and judges.
 `inside` is in the process that runs them, with a home, a config and a temp folder of its own. Where there is `fork` that
-one loads Erudition once and makes a copy of itself for each step; on Windows each step is a process of its own."""
+one loads Erudition once and makes a copy of itself for each step. On Windows each play has two processes of its own: the one
+that is interrupted, and one for what follows."""
 
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import dataclasses
 import functools
 import importlib
@@ -61,10 +63,15 @@ SYSTEMS = ("Linux", "macOS", "Windows")
 SYSTEM = {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux")
 HOST = "testbox"
 FORKS = hasattr(os, "fork") and os.environ.get("MOMENTS_EACH_ALONE") != "1"
-"""Whether the steps run in copies of one warm process. `MOMENTS_EACH_ALONE=1` plays them as Windows does."""
+"""Whether the steps run in copies of one warm process. `MOMENTS_EACH_ALONE=1` plays as Windows does."""
 HANGS = 20.0
 """The most seconds that a step may take, and that what it started may go on after it."""
 MOST_SAID = 1_000_000
+MOST_HELD = 1_000_000_000
+"""Bytes of memory. A step needs about 100 MB."""
+MOST_TOLD = 50_000_000
+MOST_WORK = 60
+"""Seconds of the processor for one step: the system ends it then, even when whoever waited for it is gone."""
 PARTS = (25, 50, 75)
 """How far a git that writes gets before it is ended with the process, in percent of the time it took undisturbed."""
 WRITING_GITS = {"add", "am", "apply", "checkout", "checkout-index", "cherry-pick", "clone", "commit", "commit-tree", "fetch", "gc", "init", "merge", "mv",
@@ -332,9 +339,11 @@ def _git_word(argv: Sequence[Any]) -> str:
 WAIT_FOR_FILES = {str(PACKAGE / name) for name in ("dailynote.py", "logline.py", "git_utils.py", "versions.py")}
 """The modules that wait for nothing but a file or a lock, which in a play stays as it is."""
 
+AT_MOST = 0.0002
+
 
 class _Clock(threading.local):
-    """Their pauses take a thousandth of a second, and the rest is only added to the clock of the thread that waits."""
+    """Their pauses take a fraction of a millisecond, and the rest is only added to the clock of the thread that waits."""
 
     ahead = 0.0
     sleep, monotonic = staticmethod(time.sleep), staticmethod(time.monotonic)
@@ -343,9 +352,9 @@ class _Clock(threading.local):
         time.sleep, time.monotonic = self._slept, lambda: self.monotonic() + self.ahead
 
     def _slept(self, seconds: float) -> None:
-        if seconds > 0.001 and sys._getframe(1).f_code.co_filename in WAIT_FOR_FILES:
-            self.ahead += seconds - 0.001
-            seconds = 0.001
+        if seconds > AT_MOST and sys._getframe(1).f_code.co_filename in WAIT_FOR_FILES:
+            self.ahead += seconds - AT_MOST
+            seconds = AT_MOST
         self.sleep(seconds)
 
 
@@ -372,8 +381,13 @@ class Ear:
 
     def only_guards(self) -> None:
         """For a step that nobody interrupts and nobody counts: it writes nowhere but on the stage either."""
-        sys.addaudithook(self._guards)
-        _stand_in_for_programs(self)
+        if not Ear.is_guarded:
+            Ear.is_guarded = True
+            sys.addaudithook(self._guards)
+            _stand_in_for_programs(self)
+
+    is_guarded = False
+    """Whether an earlier step of this process did that, which can't be undone."""
 
     def _guards(self, event: str, args: tuple[Any, ...]) -> None:
         if event not in HEARD or event == "subprocess.Popen" or event == "open" and not (isinstance(args[2], int) and args[2] & OPENS_TO_WRITE):
@@ -722,6 +736,7 @@ def _runs(stage: Stage, asked: Mapping[str, Any], number: int) -> None:
         while data:
             data = data[os.write(number, data):]
 
+    _works_at_most(asked["work"])
     operation = named(asked["operation"], asked["module"])
     _nobody_else()
     ear = Ear(stage, asked, operation.asks, tell)
@@ -760,6 +775,28 @@ def _runs(stage: Stage, asked: Mapping[str, Any], number: int) -> None:
     tell({"answer": answer[:MOST_SAID], "events": ear.events, "wrong": ear.wrong, "wholes": ear.wholes})
 
 
+def _works_at_most(seconds: int) -> None:
+    if sys.platform == "win32":
+        return
+    import resource
+
+    spent = resource.getrusage(resource.RUSAGE_SELF)
+    resource.setrlimit(resource.RLIMIT_CPU, (int(spent.ru_utime + spent.ru_stime) + seconds, resource.getrlimit(resource.RLIMIT_CPU)[1]))
+
+
+def _held_by(pid: int) -> int:
+    """The bytes of memory that a process holds, swapped ones too. 0 where that isn't known: on Windows nobody looks."""
+    if sys.platform == "linux":
+        with contextlib.suppress(OSError):
+            lines = Path(f"/proc/{pid}/status").read_text(encoding="utf-8").splitlines()
+            return 1024 * sum(int(line.split()[1]) for line in lines if line.startswith(("VmRSS:", "VmSwap:")))
+    if sys.platform == "darwin":
+        usage = (ctypes.c_uint64 * 64)()
+        if ctypes.CDLL(None).proc_pid_rusage(pid, 0, ctypes.byref(usage)) == 0:
+            return usage[9]  # platform: ri_phys_footprint of rusage_info_v0
+    return 0
+
+
 def _as_the_personal_account() -> None:
     for name in ("CLAUDE_CONFIG_DIR", "ERUDITION_SCOPE"):
         os.environ.pop(name, None)
@@ -774,15 +811,26 @@ def next_stop(account: str = "") -> Step:
 
 
 def inside() -> None:
-    """The process that runs the steps: `python -c … <stage> <module> <operation>`, with a request a line on its stdin."""
+    """The process that runs the steps: `python -c … <stage> <module> <operation>`, with a request a line on its stdin. With
+    `itself` behind them it makes no copies and runs them one after the other."""
     sys.dont_write_bytecode = True
     stage, module, name = Stage(Path(sys.argv[1])), sys.argv[2], sys.argv[3]
     world = named(name, module).world
     if len(sys.argv) > 4:
-        asked = json.loads(sys.stdin.read())
-        if asked["step"] == "run":
-            _loads(world)
-        _runs(stage, asked, 1 if sys.platform == "win32" else os.dup(1))
+        is_loaded = False
+        for line in sys.stdin:
+            asked = json.loads(line)
+            if asked["step"] not in ("build", "stop") and not is_loaded:
+                _loads(world)
+                is_loaded = True
+            try:
+                _runs(stage, asked, 1)
+            except BaseException:  # noqa: BLE001
+                import traceback
+
+                traceback.print_exc()
+            sys.stderr.flush()
+            os.write(1, b'{"over": true}\n')
         os._exit(0)
     importlib.import_module("erudition.cli")
     is_loaded = False
@@ -825,13 +873,14 @@ def _in_a_copy(stage: Stage, asked: Mapping[str, Any]) -> dict[str, Any]:
         os._exit(0)
     os.close(tells)
     os.close(says)
-    return _waited_for(child, told, said, asked["limit"])
+    return _waited_for(child, told, said, asked["limit"], asked["most"])
 
 
-def _waited_for(child: int, told: int, said: int, limit: float) -> dict[str, Any]:
+def _waited_for(child: int, told: int, said: int, limit: float, most: int) -> dict[str, Any]:
     """What the copy told and said until it ended. What it started goes on as in life, and is ended when its time is over."""
     got: dict[int, bytearray] = {told: bytearray(), said: bytearray()}
     until, code, is_open = time.monotonic() + limit, None, {told, said}
+    ended_for = f"after {limit:.0f} seconds"
     while True:
         ready = select.select(list(is_open), [], [], 0.002 if code is not None else min(0.05, max(0.0, until - time.monotonic())))[0] if is_open else []
         for number in ready:
@@ -846,6 +895,9 @@ def _waited_for(child: int, told: int, said: int, limit: float) -> dict[str, Any
                 code = os.waitstatus_to_exitcode(status)
         if code is not None and not ready and (not is_open or not _is_any_left(child)):
             break
+        if code is None and ((is_big := _held_by(child) > most) or len(got[told]) > MOST_TOLD):
+            ended_for = f"when it held more than {most // 1_000_000} MB" if is_big else "since it told more than anybody reads"
+            break
         if time.monotonic() > until:
             break
     outlives = code is not None and _is_any_left(child)
@@ -855,7 +907,9 @@ def _waited_for(child: int, told: int, said: int, limit: float) -> dict[str, Any
         os.waitpid(child, 0)
     os.close(told)
     os.close(said)
-    return {"told": [json.loads(line) for line in got[told].decode().splitlines()], "said": got[said].decode("utf-8", "replace"), "code": code, "outlives": outlives}
+    whole = got[told][:got[told].rfind(b"\n") + 1]
+    return {"told": [json.loads(line) for line in whole.decode().splitlines()], "said": got[said].decode("utf-8", "replace"), "code": code, "outlives": outlives,
+            "ended_for": ended_for if code is None else ""}
 
 
 def _is_any_left(group: int) -> bool:
@@ -899,9 +953,80 @@ class Answer(NamedTuple):
     said: str
     code: int | None
     outlives: bool = False
+    ended_for: str = ""
 
     def told_of(self, name: str) -> Any:
         return next((one[name] for one in self.told if name in one), None)
+
+
+class Lone:
+    """A process that runs steps itself, one after the other."""
+
+    def __init__(self, argv: list[str], env: Mapping[str, str], folder: Path) -> None:
+        import queue
+
+        self.process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=folder,
+                                        start_new_session=sys.platform != "win32")
+        self.lines: queue.Queue[bytes] = queue.Queue()
+        self.said = bytearray()
+        for read in (self._listens, self._keeps_what_is_said):
+            threading.Thread(target=read, daemon=True).start()
+
+    def _listens(self) -> None:
+        assert self.process.stdout
+        for line in self.process.stdout:
+            self.lines.put(line)
+        self.lines.put(b"")
+
+    def _keeps_what_is_said(self) -> None:
+        assert self.process.stderr
+        for line in self.process.stderr:
+            if len(self.said) < MOST_SAID:
+                self.said += line
+
+    def asked(self, request: str) -> tuple[list[dict[str, Any]], str, int | None, bool, str]:
+        import queue
+
+        assert self.process.stdin
+        begun, until = len(self.said), time.monotonic() + HANGS
+        self.process.stdin.write(request.encode() + b"\n")
+        self.process.stdin.flush()
+        told: list[dict[str, Any]] = []
+        code: int | None = 0
+        ended_for = ""
+        while True:
+            try:
+                line = self.lines.get(timeout=0.05)
+            except queue.Empty:
+                if _held_by(self.process.pid) > MOST_HELD:
+                    ended_for = f"when it held more than {MOST_HELD // 1_000_000} MB"
+                elif time.monotonic() > until:
+                    ended_for = f"after {HANGS:.0f} seconds"
+                else:
+                    continue
+                code = None
+                break
+            if not line:
+                code = self.process.wait()
+                break
+            if line.startswith(b"{"):
+                one = json.loads(line)
+                if "over" in one:
+                    break
+                told.append(one)
+        return told, self.said[begun:].decode("utf-8", "replace"), code, False, ended_for
+
+    def end(self) -> None:
+        with contextlib.suppress(OSError):
+            if sys.platform == "win32":
+                self.process.kill()
+            else:
+                os.killpg(self.process.pid, signal.SIGKILL)
+        self.process.wait()
+        for pipe in (self.process.stdin, self.process.stdout):
+            with contextlib.suppress(OSError):
+                assert pipe
+                pipe.close()
 
 
 class Runner:
@@ -910,13 +1035,14 @@ class Runner:
     def __init__(self, stage: Stage, operation: Operation, module: str, log: Path) -> None:
         self.stage, self.operation, self.module, self.log = stage, operation, module, log
         self.warm: subprocess.Popen[str] | None = None
+        self.follower: Lone | None = None
 
     def _argv(self, *more: str) -> list[str]:
         return [sys.executable, "-c", START.format(tests=str(TESTS)), str(self.stage.root), self.module, self.operation.name, *more]
 
     def step(self, operation: Operation, step: str, **asked: Any) -> Answer:
-        request = json.dumps({"operation": operation.name, "module": self.module, "step": step, "limit": HANGS, **asked})
-        return self._in_a_copy(request) if FORKS else self._alone(request)
+        request = json.dumps({"operation": operation.name, "module": self.module, "step": step, "limit": HANGS, "most": MOST_HELD, "work": MOST_WORK, **asked})
+        return self._in_a_copy(request) if FORKS else self._alone(step, request)
 
     def _in_a_copy(self, request: str) -> Answer:
         if self.warm is None:
@@ -933,25 +1059,29 @@ class Runner:
             raise AssertionError(f"the warm process ended with {self.warm.wait()}:\n{self.log.read_text(encoding='utf-8', errors='replace')[-3000:]}")
         return self._answer(**json.loads(line))
 
-    def _alone(self, request: str) -> Answer:
-        # platform: on Windows a program gets no other pipe than the three, so what it tells comes by stdout.
-        process = subprocess.Popen(self._argv("once"), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   env=environment(self.stage, self.operation.world), cwd=self.stage.root.parent, start_new_session=sys.platform != "win32")
-        code: int | None
-        try:
-            told, said = process.communicate(request.encode(), HANGS)
-            code = process.returncode
-        except subprocess.TimeoutExpired:
-            process.kill()
-            told, said = process.communicate()
-            code = None
-        lines = [line for line in told.decode("utf-8", "replace").splitlines() if line.startswith("{")]
-        return self._answer([json.loads(line) for line in lines], said.decode("utf-8", "replace")[:MOST_SAID], code, False)
+    def _alone(self, step: str, request: str) -> Answer:
+        """In a process without copies. The steps after the interruption share one, but for those of another account's or environment."""
+        shares = step in ("run", "then", "stop") and '"way"' not in request
+        one = self.follower if shares and self.follower else Lone(self._argv("itself"), environment(self.stage, self.operation.world), self.stage.root.parent)
+        answer = self._answer(*one.asked(request))
+        if shares and answer.code == 0:
+            self.follower = one
+        else:
+            one.end()
+            self.follower = None if one is self.follower else self.follower
+        return answer
 
-    def _answer(self, told: list[dict[str, Any]], said: str, code: int | None, outlives: bool) -> Answer:
-        return Answer(next((one["answer"] for one in told if "answer" in one), None), told, said, code, outlives)
+    def lets_go(self) -> None:
+        """Before the stage is laid anew."""
+        if self.follower:
+            self.follower.end()
+            self.follower = None
+
+    def _answer(self, told: list[dict[str, Any]], said: str, code: int | None, outlives: bool, ended_for: str) -> Answer:
+        return Answer(next((one["answer"] for one in told if "answer" in one), None), told, said, code, outlives, ended_for)
 
     def end(self) -> None:
+        self.lets_go()
         if self.warm is not None:
             assert self.warm.stdin and self.warm.stdout
             self.warm.stdin.close()
@@ -1076,6 +1206,8 @@ class Player:
         world = operation.world
         key = (module, world.name)
         kept = self.base / "worlds" / f"{module}.{world.name}"
+        for runner in self.runners.values():
+            runner.lets_go()
         cleared(self.stage.root)
         if key not in self.runners:
             for folder in (self.stage.vault, self.stage.home, self.stage.root / "temp"):
@@ -1134,7 +1266,8 @@ class Player:
         answer = runner.step(operation, "run", way=None)
         found = Judge(self, operation)
         if answer.text is None:
-            raise AssertionError(f"{operation.name} gave no answer though nobody interrupted it:\n{answer.said[-3000:]}")
+            ended = f", and was ended {answer.ended_for}" if answer.ended_for else ""
+            raise AssertionError(f"{operation.name} gave no answer though nobody interrupted it{ended}:\n{answer.said[-3000:]}")
         told = next(one for one in answer.told if "answer" in one)
         events = [Event(*[tuple(part) if isinstance(part, list) else part for part in event]) for event in told["events"]]
         renamed = {event.file for event in events if event.label.startswith("rename to")} | _sources(events)
@@ -1337,7 +1470,7 @@ class Judge:
 
     def ended(self, answer: Answer) -> None:
         if answer.code is None:
-            self.add("hangs", "", f"it was ended after {HANGS:.0f} seconds:\n{answer.said[-1500:]}")
+            self.add("hangs", "", f"it was ended {answer.ended_for}:\n{answer.said[-1500:]}")
         elif answer.text is None and answer.code not in (DEAD, -9):
             self.add("crash", "", f"its process ended with {answer.code}:\n{answer.said[-1500:]}")
         if outside := answer.told_of("outside"):
