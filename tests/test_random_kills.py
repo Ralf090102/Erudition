@@ -905,9 +905,11 @@ def test_a_look_ends_nothing_of_gits_that_is_open_and_saves_no_file_that_nobody_
         assert head.read_text(encoding="utf-8") == before, name
         (run.vault / ".git" / name).unlink()
     random_kills.write(run.vault / "Notes" / "half.md.tmp", "half")
+    random_kills.write(run.vault / "Notes" / "staged.md.tmp", "by a Stop that was killed before its commit")
+    random_kills.git(run.vault, "add", "Notes/staged.md.tmp")
     run.leave_a_push()
     assert head.read_text(encoding="utf-8") != before
-    assert random_kills.git(run.vault, "status", "--porcelain").split() == ["??", "Notes/half.md.tmp"]
+    assert random_kills.git(run.vault, "status", "--porcelain").split() == ["A", "Notes/staged.md.tmp", "??", "Notes/half.md.tmp"]
 
 
 def test_every_other_look_renews_a_draft_that_waits(run_of):

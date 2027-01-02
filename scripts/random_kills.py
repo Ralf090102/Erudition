@@ -1514,7 +1514,7 @@ class Run:
             changed = git(self.vault, "-c", "core.quotePath=false", "status", "--porcelain", "-uall", "--no-renames", env=env).splitlines()
             if paths := [path for line in changed if (path := line[3:].strip('"')) in known]:
                 git(self.vault, "add", "--", *paths, env=env)
-                git(self.vault, "commit", "-q", "-m", "not pushed yet", env=env)
+                git(self.vault, "commit", "-q", "-m", "not pushed yet", "--", *paths, env=env)  # not what a killed Stop had staged
                 self.looked_at["commits that only waited for their push"] += 1
 
     def renew(self, number: int) -> None:
