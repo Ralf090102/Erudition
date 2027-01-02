@@ -343,10 +343,41 @@ OPERATIONS = [
 
 # --- what is wrong ---------------------------------------------------------------------------------------------------------
 
+TEMP_AWAY, INDEXED = "remove vault/.erudition/.write-*.erudition.tmp#1", "database vault/.erudition/search.db#1"
+SAID_AGAIN = "backlog: whoever got no answer says it again, and nothing tells that from the same words said on purpose; with an id the Log line is clean"
+NOT_COMMITTED = "backlog: the answer says that the note isn't committed, and nothing commits it before its next change"
+NO_RECORD = "backlog: the copy of a memory that was brought back stays in the trash until its thirty days are over"
+NO_SENTENCE = "backlog: `lint --accept-rules` ends in a traceback when the map or the interface is held, and nothing is written"
+NOBODY_NEEDS_IT = "no fault: the same call again needs this lock no more, and whoever does takes it at once, since its holder is gone"
+TRASH_LOCK, TAKEOVER, MIRROR_LOCK = (f"vault/.erudition/{name}" for name in ("memory-trash.lock", "log.lock.takeover", "mirror-*.lock"))
+LAST_LOCK = {
+    "append a Log line after a killed writer": [(way, f"remove {TAKEOVER}#1", TAKEOVER) for way in ("killed", "moved", "held")],
+    "delete a memory": [(way, f"remove {TRASH_LOCK}#1", TRASH_LOCK) for way in ("killed", "moved", "held")],
+    "bring a memory back": [*((way, f"remove {TRASH_LOCK}#1", TRASH_LOCK) for way in ("killed", "moved", "held")),
+                            *((way, f"remove {TRASH}/*.md#1", TRASH_LOCK) for way in ("killed", "moved"))],
+    "empty the trash": [(way, f"remove {TRASH_LOCK}#1", TRASH_LOCK) for way in ("killed", "moved", "held")],
+    "delete a memory by the second account": [
+        *((way, f"remove {MIRROR_LOCK}#1", MIRROR_LOCK) for way in ("killed", "moved", "held")), ("held", f"remove {TRASH_LOCK}#1", TRASH_LOCK),
+        *((way, event, lock) for way, event in (("killed", f"remove {TRASH_LOCK}#1"), ("moved", f"remove {TRASH_LOCK}#1"), ("moved", f"remove {HERD}#1"),
+                                                ("moved", "remove vault/.erudition/.write-*.erudition.tmp#3")) for lock in (TRASH_LOCK, MIRROR_LOCK))],
+}
+"""The operations that were through with their work when they were interrupted, with the locks that they still had."""
 KNOWN: list[Known] = [
-    *(Known("append a Log line", "killed", "R4", event, f"vault/{DAILY}", "ticket 04: an agent that got no answer logs it again, and it stands there twice",
-            line=r"^\+ - \[\[Garden\]\] Pruned the apple tree ")
-      for event in ("remove vault/.erudition/.write-*.erudition.tmp#1", "database vault/.erudition/search.db#1", "the end")),
+    *(Known(operation, "killed", "R4", event, note, SAID_AGAIN, line=line)
+      for operation, note, line in (("append a Log line", f"vault/{DAILY}", r"^\+ - \[\[Garden\]\] Pruned the apple tree → it has light \(manual\)$"),
+                                    ("append to a note", f"vault/{GARDEN}", r"^\+ (Mow it in May\.)?$"))
+      for event in (TEMP_AWAY, INDEXED, "the end")),
+    *(Known("write a note that is committed", way, "R4", event, "git status", NOT_COMMITTED, line=rf"^\+ ( M|M ) {GARDEN}$")
+      for way, events in (("moved", (TEMP_AWAY, "remove vault/.erudition/log.lock#1", INDEXED, "start git rev-parse#1", "start git add#1", "start git commit#1")),
+                          ("full", (INDEXED, "start git add#1", "start git commit#1")))
+      for event in events),
+    Known("write a note that is committed", "killed", "R5", "start git *", "vault/.git/*.lock", "ticket 06: a lock of git's stays", cut=True),
+    Known("write a note that is committed", "killed", "R4", "start git *", "git status", "ticket 06: what the lock of git's keeps from being committed", cut=True,
+          beside="vault/.git/*.lock", line=rf"^\+ ( M|M ) {GARDEN}$"),
+    *(Known("bring a memory back", way, "R4", f"remove {TRASH}/*.md#1", f"{TRASH}/*.md", NO_RECORD, line=r"^\+ (---|name: orchard|description: Where the quince stands|metadata:|  type: project|The quince stands by the wall\.)?$")
+      for way in ("killed", "moved", "held")),
+    Known("accept the rules", "held", "crash", "read vault/System/*.toml#1", "PermissionError", NO_SENTENCE),
+    *(Known(operation, way, "R5", event, lock, NOBODY_NEEDS_IT) for operation, found in LAST_LOCK.items() for way, event, lock in found),
 ]
 NOT_PLAYED: dict[str, str] = {
     "pins.py fetch": "puts a downloaded wheel into the folder of an install, which ticket 09 plays; nothing of a note calls it",
