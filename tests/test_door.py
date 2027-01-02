@@ -583,21 +583,18 @@ def test_one_look_at_a_held_file_is_all_that_a_question_waits_for(world, monkeyp
 
 
 def test_a_turning_on_that_fails_late_tells_the_other_machines_so(world, monkeypatch):
-    """At the entry of a former port, which Tailscale won't give up."""
+    """At the entry of a former port, which Tailscale won't give up, nor to the keeper."""
     world.host.turn_on()
     former = world.book.port
-    world.host.tailscale.answers_in = 0.5
-    world.tailscale.plays("mute")
-    assert world.host.turn_off()
-    world.tailscale.plays()
-    world.host.finish()
-    world.entrance.taken = {former}
-    world.host = world.starts()
 
     def refuses(asked, port: int) -> None:
         raise tailscale.Unavailable("Tailscale refused.")
 
     monkeypatch.setattr(tailscale.Tailscale, "remove", refuses)
+    assert "refused" in world.host.turn_off()
+    world.host.finish()
+    world.entrance.taken = {former}
+    world.host = world.starts()
     with pytest.raises(door.Cannot, match="refused"):
         world.host.turn_on()
     assert not world.host.is_on and world.told[-2:] == [f"https://{world.book.name}:{world.book.port}", None]

@@ -273,6 +273,13 @@ def once_free(do: "Callable[[], Any]", within: float = 5) -> "Any":
         time.sleep(0.01)
 
 
+def used_logins(vault: Path) -> list[dict]:
+    """The logins that the page keeps, without the links nobody used yet. A running server replaces that file at any time."""
+    path = vault / ".erudition/ui-logins.json"
+    kept = json.loads(once_free(lambda: path.read_text(encoding="utf-8") if path.exists() else "[]"))
+    return [entry for entry in kept if "link" not in entry]
+
+
 STAND_IN = '''\
 """Stands in for `tailscale`: this machine's part of a made-up tailnet is the
 JSON file it is given, which each change of an entry writes. It answers as
