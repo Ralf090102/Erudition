@@ -15,7 +15,7 @@ Approved on 2026-12-29 and never built. The skills there are look at one thing e
 2. **First it says what it will read**, by size: with more than 60,000 lines of code it takes the parts that changed most in the last 90 days and says what was left out.
 3. **A finding** has: a title, where (file and line), severity (loses data or opens something; wrong result; slow or costly to change), the proof (a command with its output, a failing run with its seed, or the lines that show it), the cure, and the check that would show it cured. One without proof goes under "Not confirmed" and isn't counted.
 4. **The coordinator plays each proof again** before it enters the report. A finding that existing issues or the project's backlog already name is marked as known.
-5. **The report** is one note: what was read and what wasn't, a table of findings worst first (30 at most, the rest counted by severity), then a section for each. "No findings" is a result and says what was tried.
+5. **The report** is one note, and a second with the proofs' scripts when they would make the first too long: what was read and what wasn't, a table of findings worst first (30 at most, the rest counted by severity), then a section for each. "No findings" is a result and says what was tried.
 6. **It asks nothing and repairs nothing.** It ends by naming the three findings that it would cure first, and why.
 7. Generated commands run in a copy outside the repo, one at a time, with a time limit and capped output, and never against a service, an account or real data.
 
