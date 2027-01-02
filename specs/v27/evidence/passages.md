@@ -82,6 +82,32 @@ pytest -n 2 -m texts                                            19 passed in 9.0
   where the note has no such lines.
 - Left: `a_b` doesn't find `a\_b`, nor `x` a title `[x][1]`.
 
+## The last look, and markdown itself as the judge
+
+2027-01-02, night. A fourth critic, who looked at the last cure alone, found two more endings after which text right
+below still counted as part of a callout or an item: a rule with blanks (`* * *`), and code by its indent. No text was
+lost. The owner settled it: cured with tests, and merged when a markdown reader agrees, without another critic.
+
+The cure is the rule of markdown, in place of a list of endings: what stands right below belongs to the thing above only
+while a paragraph is open. `markdown-it` (CommonMark and tables) says of made-up notes which callouts and items there
+are, and each that fits must stand whole in one passage.
+
+| | before | now |
+|---|---|---|
+| callouts and items that fit and are cut, in 48,000 made-up notes (rules, tables, code, comments, underlines, tasks, tabs, nested), of 41,296 that fit | 216 | **0** |
+| the third critic's generator and checker, 4,000 notes | | 0 |
+| this repo's 751 texts | | each cut as before, and the outline is the same |
+| each new line broken alone, in copies, beside an unbroken one that stays green | | 37 of 37 red |
+| a megabyte of each kind that the new lines read (comments that never close, rules, underlines, code in items …) | | 0.40 s at most |
+
+The comparison found three more faults on the way, all cured: a comment that never closes swallowed the lists below it;
+in a callout, a line that isn't indented goes on with the item above it; and an item in one callout ran on into the next
+callout behind an empty line.
+
+**Where it leaves markdown on purpose,** as the ticket says: `2.` right below text begins an item (by markdown only `1.`
+does, and then a list below a table in one of this repo's tickets lost its items). And a table whose rows don't begin
+with a bar is text. Of 21,348 tables that fit, 443 are cut, nearly all of them such ones; 30 were whole before, by luck, and 2 the other way round.
+
 ## 4: the edge cases of the PRD
 
 Each has its expected answer written into `tests/test_passages.py` by hand:

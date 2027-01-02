@@ -24,7 +24,8 @@ _UNDERSCORES_RE = re.compile(r"_+")
 _MARKS_RE = re.compile(r"(?:#{1,6}\s+)+")
 _ITEM_RE = re.compile(r"(?:[-*+]|\d{1,9}[.)])(?:\s|$)")
 _QUOTE_RE = re.compile(r"(?:\s*>[ \t]?)+")
-_HEADING_OR_RULE_RE = re.compile(r"#{1,6}(?:\s|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+_RULE_RE = re.compile(r"([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+_HEADING_OR_RULE_RE = re.compile(r"#{1,6}(?:\s|$)|" + _RULE_RE.pattern)
 _NO_BLANK_RE = re.compile(r"[^ ]")
 
 LIMIT = 1200
@@ -258,21 +259,31 @@ def _parts(text: _Text) -> list[tuple[tuple[str, ...], int, int]]:
     return parts
 
 
+def _is_below_a_header(line: str) -> bool:
+    """Whether this is the second line of a table, which alone makes one of the line above it."""
+    return "|" in line and "-" in line and not line.strip("|-: \t")
+
+
+def _column(before: str) -> int:
+    return len(before.expandtabs(4))
+
+
 def _survey(lines: list[str], start: int, end: int, tables_whole: bool = True) -> tuple[list[int], list[int], list[int]]:
     """The lines from `start` to before `end` that aren't empty, and of each one how a cut before it would rank by what
     it is (0 after an empty line, 1 an item of a list or a row of a table, 2 any other) and in how many things that stay
     whole it stands together with the line before it: code blocks, list items with what belongs to them, quotes and,
     with `tables_whole`, tables. A line right below such a thing that isn't marked as part of it belongs to it only where
-    it goes on with a paragraph, and what begins inside one ends with it."""
+    it goes on with a paragraph, and what begins inside one ends with it. No paragraph is open behind a heading, a rule,
+    a table, a code block, also one by its indent alone, and a comment."""
     numbers: list[int] = []
     kinds: list[int] = []
     edges = [0] * (end - start + 2)
-    items: list[tuple[int, int, int]] = []
+    items: list[tuple[int, int, int, int]] = []
     fence = quote_start = table_start = None
-    fence_start = fence_quotes = table_quotes = 0
-    last = start
+    fence_start = fence_quotes = table_quotes = quotes_before = 0
+    last = comment_end = start
     after_an_empty_line = True
-    in_a_paragraph = False
+    in_a_paragraph = in_a_table = in_a_comment = False
 
     def close(first: int) -> None:
         if last > first:
@@ -294,21 +305,29 @@ def _survey(lines: list[str], start: int, end: int, tables_whole: bool = True) -
                 if table_start is not None:
                     close(table_start)
                     table_start = None
+                while items and items[-1][1]:
+                    close(items.pop()[2])
             continue
         indent = len(line) - len(bare)
-        quotes, content, inner, empty = 0, bare, indent, False
+        quotes, content, inner, empty, quote_end = 0, bare, indent, False, 0
         if bare[0] == ">" and (prefix := _QUOTE_RE.match(line)):
             quotes, content = prefix[0].count(">"), line[prefix.end():].lstrip()
-            inner = len(line) - prefix.end() - len(content)
+            quote_end = prefix.end()
+            inner = len(line) - quote_end - len(content)
             empty = not content
         if fence and quotes < fence_quotes:
             close(fence_start)
             fence = None
         sign = content[:1]
         row = sign == "|"
-        marked = _ITEM_RE.match(content) if sign and sign in "-*+0123456789" else None
+        kind = 0 if after_an_empty_line else 2
+        goes_on = in_a_paragraph and kind != 0
+        is_inside = quotes == quotes_before and (not items or quotes != items[-1][1] or inner > items[-1][0])
+        rule = bool(sign) and sign in "-*_" and _RULE_RE.match(content) is not None
+        marked = _ITEM_RE.match(content) if sign and sign in "-*+0123456789" and not rule else None
         item = marked is not None
-        kind = 0 if after_an_empty_line else 1 if item or row else 2
+        if kind and (item or row):
+            kind = 1
         numbers.append(i)
         kinds.append(kind)
         after_an_empty_line = empty and not fence
@@ -323,15 +342,21 @@ def _survey(lines: list[str], start: int, end: int, tables_whole: bool = True) -
             close(table_start)
             table_start = None
         said = content[marked.end():].lstrip() if marked else content
-        no_paragraph = not said or row or mark or said[0] in "#-*_" and _HEADING_OR_RULE_RE.match(said)
-        lazy = kind == 2 and in_a_paragraph and not (no_paragraph or quotes)
-        in_a_paragraph = not no_paragraph
+        in_a_comment = in_a_comment and is_inside
+        comments = in_a_comment or said.startswith("<!--")
+        parts = comments or not said or bool(mark) or said[0] in "#-*_" and _HEADING_OR_RULE_RE.match(said) is not None
+        in_a_table = is_inside and not (item or parts) and (in_a_table and kind != 0 or goes_on and _is_below_a_header(content))
+        underlines = goes_on and is_inside and sign == "=" and not content.rstrip().strip("=")
+        is_of_them = quotes <= quotes_before and (
+            not items or items[-1][1] >= quotes and (items[0][1] >= quotes or indent > items[0][0]))
+        lazy = goes_on and is_of_them and not (item or parts)
+        quotes_before = quotes_before if lazy else quotes
         if quote_start is not None and not (quotes or lazy):
             close(quote_start)
             quote_start = None
         if items and not lazy:
             while items:
-                deep, held, first = items[-1]
+                deep, held, first, _ = items[-1]
                 if quotes == held and (inner > deep or empty) or quotes > held and (held or indent > deep):
                     break
                 items.pop()
@@ -342,16 +367,28 @@ def _survey(lines: list[str], start: int, end: int, tables_whole: bool = True) -
                 if table_start is not None and table_start > first:
                     close(table_start)
                     table_start = None
+        begins = len(line) - len(content)
+        is_code = False
+        if not goes_on and (inner > 3 or "\t" in line[quote_end:begins]):
+            holder = items[-1][3] if items and items[-1][1] == quotes else _column(line[:quote_end].rstrip()) + 1 if quotes else 0
+            is_code = _column(line[:begins]) > holder + 3
         last = i
         if quotes and quote_start is None:
             quote_start = i
         if row and tables_whole and table_start is None:
             table_start, table_quotes = i, quotes
-        if item:
-            items.append((inner, quotes, i))
+        if marked and not (is_code or in_a_comment):
+            behind, text_at = _column(line[:begins + marked.end()].rstrip()) + 1, _column(line[:len(line) - len(said)])
+            is_code = text_at > behind + 3
+            items.append((inner, quotes, i, text_at if said and not is_code else behind))
+        in_a_paragraph = not (parts or in_a_table or underlines or is_code)
+        if comments and not in_a_comment:
+            while comment_end < end and (comment_end < i or "-->" not in lines[comment_end]):
+                comment_end += 1
+        in_a_comment = comments and i < comment_end < end
         if mark:
             fence, fence_start, fence_quotes = mark[1], i, quotes
-    for opened in (fence_start if fence else None, quote_start, table_start, *(first for _, _, first in items)):
+    for opened in (fence_start if fence else None, quote_start, table_start, *(first for _, _, first, _ in items)):
         if opened is not None:
             close(opened)
     depth = list(accumulate(edges))
@@ -550,10 +587,9 @@ def _path_ends(wanted: str, above: set[int], own: str) -> set[int]:
 
 
 def section(text: str, name: str) -> Found | None:
-    """The section with the heading `name` and all below it. `A > B` names B under A, `L41-58` names lines, or a heading
-    where the text has no such lines. A name that
-    fits several gives their places, one that fits none gives nothing. The marks of a heading before a name count only
-    if a heading has them in its title."""
+    """The section with the heading `name` and all below it. `A > B` names B under A. `L41-58` names lines, as many of
+    them as the text has, or a heading where it has none of them. A name that fits several gives their places, one that
+    fits none gives nothing. The marks of a heading before a name count only if a heading has them in its title."""
     whole = _Text(text)
     headings, lines = whole.headings, whole.lines
     if named := _LINES_RE.fullmatch(name.strip()):

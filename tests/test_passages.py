@@ -237,17 +237,81 @@ CLOSED = {
     "a rule": [words("b", 220), "", "***"],
     "an item without words": [words("b", 220), "", "-  "],
     "an item that is a heading": [words("b", 220), "", "-  # b"],
+    "a rule of stars with blanks": [words("b", 220), "", "* * *"],
+    "a rule of dashes with blanks, also behind it": [words("b", 220), "", "- \t- - "],
+    "a title by its underline": [words("b", 220), "==="],
+    "a table without bars around it": ["b | b", "--- | ---", f"{words('b', 220)} | b"],
+    "a comment": [words("b", 220), "", "<!-- b -->"],
+    "a comment of several lines": [words("b", 220), "", "<!-- b", "b", "- b", "-->"],
+    "code by its indent": [words("b", 220), "", "    b"],
+    "code by its indent that looks like an item": [words("b", 220), "", "    - b"],
+    "code by two tabs": [words("b", 220), "", "\t\tb"],
+    "an item that is code by its indent": [words("b", 220), "", "-     b"],
 }
+
+GOES_ON = {
+    "a bar and no table": [f"|b| is {words('b', 220)}"],
+    "an underline without a title": [words("b", 220), "", "==="],
+    "three dashes inside a line": [words("b", 220), "", "- - - b"],
+    "a comment that is never closed, and a line below it": ["<!-- b", words("b", 220)],
+    "text behind a comment": ["<!-- b", "b -->", words("b", 220)],
+    "text below a table that has ended": ["| b |", "| --- |", "", words("b", 220)],
+    "three blanks more": [words("b", 220), "", "   b"],
+    "a tab, which is two blanks there": [words("b", 220), "", "\tb"],
+    "a line further in": [words("b", 220), "      b"],
+    "the second line of a table without the first": [words("b", 220), "", "--- | ---"],
+}
+CONTAINERS = (("> [!note] Run this", "> "), ("- Run this:", "  "), ("-\tRun this:", "\t"))
 
 
 @pytest.mark.parametrize(("opening", "inside", "end"), [
-    (*container, end) for container in (("> [!note] Run this", "> "), ("- Run this:", "  ")) for end in CLOSED
-    if (container[1], end) != ("  ", "a code block that is never closed")])
+    (*container, end) for container in CONTAINERS for end in CLOSED if container[1] == "> " or end != "a code block that is never closed"])
 def test_text_right_below_belongs_to_a_callout_or_an_item_only_where_a_paragraph_goes_on(opening, inside, end):
     above, below = words("a", 1000), words("c", 1100)
     block = "\n".join([opening, *(f"{inside}{line}" for line in CLOSED[end])])
     assert texts(f"{above}\n\n{block}\n{below}\n") == [above, block, below]
     assert texts(f"{above}\n\n{block}\n\n{below}\n") == [above, block, below]
+
+
+@pytest.mark.parametrize("below", [words("c", 400), f"| {words('c', 400)} |", f"c\n===\n{words('c', 400)}"],
+                         ids=["text", "a bar", "text with an underline, which is text there"])
+@pytest.mark.parametrize(("opening", "inside", "end"), [
+    (*container, end) for container in CONTAINERS for end in GOES_ON if container[1] != "\t" or not end.startswith("a tab")])
+def test_what_goes_on_with_the_last_paragraph_of_a_callout_or_an_item_belongs_to_it(opening, inside, end, below):
+    above, last = words("a", 900), words("d", 700)
+    block = "\n".join([opening, *(f"{inside}{line}".rstrip() for line in GOES_ON[end])])
+    assert len(f"{above}\n{block}") <= 1200 < len(f"{block}\n{below}\n---\n{last}")
+    assert texts(f"{above}\n{block}\n{below}\n---\n{last}\n") == [above, f"{block}\n{below}\n---", last]
+
+
+def test_an_underline_right_below_a_callout_is_text_of_it():
+    above, block, last = words("a", 900), f"> {words('b', 220)}\n===\n{words('c', 400)}", words("d", 700)
+    assert texts(f"{above}\n{block}\n---\n{last}\n") == [above, f"{block}\n---", last]
+
+
+@pytest.mark.parametrize("begun", [f"> - {words('b', 120)}\n> {words('b', 120)}", f"> > {words('b', 120)}\n> {words('b', 120)}"],
+                         ids=["an item", "a quote"])
+def test_a_line_that_goes_on_with_what_stands_deeper_in_a_callout_takes_no_underline(begun):
+    above, block, last = words("a", 900), f"{begun}\n> ===\n{words('c', 400)}", words("d", 700)
+    assert texts(f"{above}\n{block}\n---\n{last}\n") == [above, f"{block}\n---", last]
+
+
+def test_an_item_in_a_callout_keeps_a_line_that_is_not_indented_and_ends_with_the_quote_around_it():
+    first, item = f"> {words('a', 900)}", f"> - {words('b', 250)}\n> {words('b', 250)}"
+    assert texts(f"{first}\n{item}\n") == [first, item]
+    first, item = words("a", 900), f"- {words('b', 100)}\n  > - {words('b', 100)}"
+    assert texts(f"{first}\n{item}\n> {words('c', 300)}\n---\n{words('d', 700)}\n")[0] == f"{first}\n{item}"
+
+
+def test_an_item_in_a_callout_ends_with_it():
+    first, second = f"> - {words('a', 900)}", f">\n> {words('b', 500)}\n> {words('b', 500)}"
+    assert texts(f"{first}\n\n{second}\n") == [first, second]
+
+
+def test_a_comment_in_an_item_ends_with_it():
+    begun = f"{words('a', 700)}\n- {words('b', 220)}\n  <!-- b"
+    second, last = f"- {words('c', 220)}\n{words('c', 400)}\n---", f"{words('d', 700)}\n\n-->"
+    assert texts(f"{begun}\n{second}\n{last}\n") == [begun, second, last]
 
 
 def test_a_rule_right_below_a_callout_or_an_item_is_no_part_of_it():
@@ -259,8 +323,8 @@ def test_a_rule_right_below_a_callout_or_an_item_is_no_part_of_it():
 
 @pytest.mark.parametrize(("block", "below"), [
     (f"- {words('b', 200)}\n\n  > {words('c', 200)}", f"> [!note] N\n> {words('d', 900)}"),
-    (f"- {words('b', 200)}\n\n  | {words('c', 200)} |", f"| {words('d', 900)} |"),
-    (f"> {words('b', 200)}\n>\n> | {words('c', 200)} |", f"| {words('d', 900)} |"),
+    (f"- {words('b', 200)}\n\n  | c |\n  | --- |\n  | {words('c', 200)} |", f"| d |\n| --- |\n| {words('d', 900)} |"),
+    (f"> {words('b', 200)}\n>\n> | c |\n> | --- |\n> | {words('c', 200)} |", f"| d |\n| --- |\n| {words('d', 900)} |"),
 ], ids=["a quote in an item", "a table in an item", "a table in a callout"])
 def test_what_begins_in_an_item_or_a_callout_ends_with_it(block, below):
     above = words("a", 900)
