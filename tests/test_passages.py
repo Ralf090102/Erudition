@@ -180,8 +180,22 @@ def test_a_fence_in_a_quote_ends_with_the_quote_and_closes_no_block_outside():
     quote = f"> ```\n> never closed\n{words('a', 600)}"
     block = f"```\n{words('b', 300)}\n\n{words('c', 300)}\n```"
     assert texts(f"{quote}\n\n{block}\n") == [quote, block]
+    assert texts(f"{quote}\n{block}\n") == [quote, block]
+    unclosed = f"> ```\n> never closed\n> {words('a', 600)}"
+    again = f"> ```\n> {words('b', 300)}\n>\n> {words('c', 300)}\n> ```"
+    assert texts(f"{unclosed}\n\n{again}\n") == [unclosed, again]
     block = f"```\n{words('b', 300)}\n> ```\n\n{words('c', 300)}\n```"
     assert texts(f"{words('a', 700)}\n\n{block}\n") == [words("a", 700), block]
+
+
+def test_an_empty_line_of_a_quote_inside_code_is_no_empty_line():
+    begun = f"> ```\n> {words('a', 500)}\n>\n> {words('b', 500)}"
+    assert texts(f"{begun}\n> {words('c', 500)}\n> ```\n") == [begun, f"> {words('c', 500)}\n> ```"]
+
+
+def test_a_line_end_is_a_place_to_cut_before_a_space_in_the_line_before():
+    long, below = f"- {words('a', 2397)}", f"  {words('b', 300)}"
+    assert [(one.first, one.text) for one in passages.cut(f"{long}\n{below}\n")][1:] == [(1, long[1200:]), (2, below)]
 
 
 def test_an_empty_line_is_the_place_to_cut_before_an_item_is():
