@@ -414,7 +414,7 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [audit-skill](v27/tickets/01-audit-skill/prd.md) | ready | – | 1 |
+| 01 | [audit-skill](v27/tickets/01-audit-skill/prd.md) | done (2027-01-02), but for the owner's reading of the first report: a shared skill that goes through a whole codebase and gives back proven findings, worst first, and a runner that holds a stranger's code in a cage on a Mac. 5 of 5 planted faults found in each of four runs and the sixth, a written decision, never counted; of the trial's 23 findings 23 held when a fresh agent played them; 94 of 94 attempts on the cage come out as the skill says ([evidence](v27/evidence/audit-skill.md)). orchestrated · Opus 5.6, then the coordinator · 4 critic rounds · fail, cured and merged on the owner's word with every attempt holding · 0 conflicts | – | 1 |
 | 02 | [verify](v27/tickets/02-verify/prd.md) | ready | – | 1 |
 | 03 | [jobs](v27/tickets/03-jobs/prd.md) | ready | – | 1 |
 | 04 | [passages](v27/tickets/04-passages/prd.md) | done (2027-01-02): a note's text in passages of at most 1,200 characters, each with its headings and lines; an outline of at most a third of it; one section by its name or its lines. In 48,000 made-up notes no callout or list item that fits is cut, by what a markdown reader takes for one (216 of 41,296 before the last cure); this repo's 751 texts; a megabyte in under a second ([evidence](v27/evidence/passages.md)). orchestrated · Sonnet 5.6, then the coordinator · 4 critic rounds · fail, cured and merged on the owner's word with markdown itself as the judge · 0 conflicts | – | 1 |

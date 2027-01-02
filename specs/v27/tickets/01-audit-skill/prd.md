@@ -24,7 +24,10 @@ Approved on 2026-12-29 and never built. The skills there are look at one thing e
    - it has no network; this machine's own ports only when the call asks for them;
    - whatever it started is ended with it. What can't be found is named in the skill, and what the runner can see is left is told in its last line.
 
-   What the system can't refuse is said in the skill, in the words of what could happen.
+   - whatever calls itself something else, hides or starts a follower and ends is ended too, and nobody else's process is; a signal to the runner ends the command at whatever moment it comes;
+   - it reaches no shared memory of other programs and leaves none behind.
+
+   What the system can't refuse is said in the skill, in the words of what could happen. **The runner guards against careless code.** It is no wall against code that was written to break out: the skill doesn't run a project that is suspected of that, and says that it belongs in a virtual machine (the owner, 2027-01-02, after the third review).
 
 ## Non-goals
 
