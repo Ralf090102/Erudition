@@ -864,6 +864,9 @@ LIMIT = 90.0
 """The seconds after which an undisturbed call counts as hung, and is ended."""
 LOOK_EVERY = 25
 FIRST_TIMES = 20
+NAMELESS = 31.0
+"""The seconds after which a writer's lock is free whose holder was killed before its name was in it. Until then each
+writer says that it is held, and a Stop leaves its work to the next one."""
 
 
 @dataclass
@@ -1220,7 +1223,9 @@ class Run:
                     each = (time.monotonic() - self.ready) / 10
                     print(f"about {(each * (len(first) + self.most) + 5 * self.most / self.every) / 60:.0f} minutes for {len(first)} first calls and {self.most} kills", flush=True)
             self.look(0)
-            for call in itertools.islice(calls(self.seed), self.most):
+            for call in calls(self.seed):
+                if sum(self.times.kills.values()) == self.most:
+                    break
                 number = call.number
                 self.play(call)
                 if number % self.every == 0:
@@ -1368,6 +1373,7 @@ class Run:
             play = self.play_of(call)
             assert play
             self.after(play, self.make(play), None, None)
+        self.let_nameless_locks_age()
         for lock in locks(self.vault):  # eleven minutes pass for it: no git runs here that could own it
             os.utime(lock, (time.time() - 11 * 60,) * 2)
         self.log.write(json.dumps({"look_after": number, "stop_said": self.stop("here", self.vault)[-500:]}, ensure_ascii=False) + "\n")
@@ -1391,6 +1397,14 @@ class Run:
             self.looked_at["checks of doctor's"] += len(word_of["checks"])
         self.settle()
         self.last_look = number
+
+    def let_nameless_locks_age(self) -> None:
+        """Not the digest's: that one holds up the next ten minutes, and a call that it refuses tells of it."""
+        for name in ("log.lock", "sync.lock", "catch-up.lock"):
+            lock = self.vault / ".erudition" / name
+            if lock.exists() and not lock.read_bytes():
+                self.looked_at["waits for a writer's lock without a name"] += 1
+                time.sleep(max(0.0, lock.stat().st_mtime + NAMELESS - time.time()))
 
     def last_words(self, number: int) -> None:
         """A start, a digest and a Stop to their ends: after them no lock of the program's own may be left."""

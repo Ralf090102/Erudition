@@ -454,3 +454,21 @@ def test_a_refusal_is_a_fault_only_when_it_holds_once_nothing_runs_any_more(tmp_
             run.family.end_all()
             run.log.close()
         assert ([fault.point for fault in run.faults], len(done)) == (["refused"] * faults, 1 - faults)
+
+
+def test_a_look_waits_for_a_writers_lock_without_a_name_and_for_no_other(tmp_path):
+    """The program frees such a lock once it is 30 seconds old, and says so to whoever comes before."""
+    world = random_kills.World(tmp_path / "kills")
+    own = world.vaults["here"] / ".erudition"
+    own.mkdir(parents=True)
+    run = random_kills.Run(world, ["none"], seed=1, kills=1, every=1, first_times=1, same_day=False)
+    run.log.close()
+    (own / "sync.lock").write_text("4711 here", encoding="utf-8")
+    (own / "digest.lock").touch()
+    run.let_nameless_locks_age()
+    assert not run.looked_at
+    (own / "log.lock").touch()
+    os.utime(own / "log.lock", (time.time() - random_kills.NAMELESS + 0.3,) * 2)
+    run.let_nameless_locks_age()
+    assert time.time() - (own / "log.lock").stat().st_mtime >= random_kills.NAMELESS
+    assert dict(run.looked_at) == {"waits for a writer's lock without a name": 1}
