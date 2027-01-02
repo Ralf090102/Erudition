@@ -611,6 +611,16 @@ def writes_outside(stage: Stage) -> str:
     return _answered(lambda: (stage.root.parent / "outside.txt").write_text("x", encoding="utf-8"))
 
 
+def asks_the_page(stage: Stage) -> str:
+    """Right, if nothing but the request is under way in the page's server: what its other threads read and write comes when
+    it comes, and a play would wait for it in vain."""
+    step = page("/api/capture", {"id": "0a1b2c3d4e5f6a7b", "text": "Buy apple seeds"})
+    step.ready(stage)  # type: ignore[attr-defined]
+    step(stage)
+    others = sorted(thread.name for thread in threading.enumerate() if thread.name.startswith("t3 "))
+    return f"Not written: {others} look at something" if others else "Written"
+
+
 def is_served(stage: Stage) -> bool:
     return bool(json.loads((stage.root / "tailnet" / "my-laptop.json").read_text(encoding="utf-8"))["serve"])
 
@@ -679,6 +689,7 @@ BROKEN = [
     Operation("spins", NOTEBOOK, spins, DONE, is_there=always),
     Operation("by the page", NOTEBOOK, page("/api/capture", {"id": "0a1b2c3d4e5f6a7b", "text": "Buy apple seeds"}), (r'^200.*"state": "done"',), unsure=(r"^50",),
               touches=("vault/00-Inbox/*",)),
+    Operation("asks the page", NOTEBOOK, asks_the_page, DONE, touches=("vault/00-Inbox/*",)),
     Operation("the switch of the page", SYNCED, page("/api/machines/switch", {"on": True}, way=on_a_tailnet), (r'^200.*"on": true',), touches=("vault/System/health/testbox.json",),
               is_there=is_served),
     Operation("by the second account", OF_TUNDRA, tool("write_note", path="01-Projects/Tundra/Herd.md", content="# Herd\n\nForty.\n"), (r"^Written",),
