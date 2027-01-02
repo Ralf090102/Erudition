@@ -148,10 +148,11 @@ def open_index(vault_path: Path) -> sqlite3.Connection:
     return conn
 
 
-_FAILED = (sqlite3.Error, UnicodeDecodeError)
-"""What SQLite raises. platform: Python can't read the text of some errors of a damaged index, and raises the second for it."""
+FAILED = (sqlite3.Error, UnicodeDecodeError)
+"""What an index that is held or damaged raises. platform: Python can't read the text of some errors of a damaged index, and raises the second for it."""
 
-_NOT_DAMAGED = {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_NOMEM}
+_NOT_DAMAGED = {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_NOMEM,
+                sqlite3.SQLITE_READONLY}
 
 
 def _is_damaged(exc: BaseException | None) -> bool:
@@ -160,7 +161,7 @@ def _is_damaged(exc: BaseException | None) -> bool:
     if isinstance(exc, SearchIndexUnavailable):
         exc = exc.__cause__
     if not isinstance(exc, sqlite3.OperationalError):
-        return isinstance(exc, _FAILED)
+        return isinstance(exc, FAILED)
     code = getattr(exc, "sqlite_errorcode", None)
     return code is not None and code & 0xFF not in _NOT_DAMAGED and "no such module" not in str(exc)
 
@@ -217,13 +218,13 @@ def update_file(vault_path: Path, rel_path: str, content: str, mtime: float) -> 
         conn = open_index(vault_path)
     except SearchIndexUnavailable:
         return None
-    except _FAILED as exc:
+    except FAILED as exc:
         return f"search index update skipped: {exc}"
     with closing(conn):
         try:
             with _writing(conn):
                 _upsert_file(conn, rel_path, content, mtime)
-        except _FAILED as exc:
+        except FAILED as exc:
             return f"search index update skipped: {exc}"
     return None
 
@@ -337,7 +338,7 @@ def rebuild_index(vault_path: Path) -> int:
     """
     try:
         return _all_indexed(vault_path)
-    except (*_FAILED, SearchIndexUnavailable) as exc:
+    except (*FAILED, SearchIndexUnavailable) as exc:
         if not _is_damaged(exc):
             raise
         for name in ("search.db-journal", "search.db-wal", "search.db-shm", "search.db"):

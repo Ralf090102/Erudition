@@ -16,6 +16,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from test_search_index import damaged
 from within import in_short
 from erudition import reader, search_index
 from erudition.access import AccountView
@@ -390,6 +391,13 @@ def test_backlinks_stop_at_fifty_by_title(vault):
     for n in range(60):
         write(vault, f"L/{59 - n}.md", f"# T{n:02}\n[[Bakery]]")
     assert [n["title"] for n in reader.note(vault, SHOP)["linked_from"]] == [f"T{n:02}" for n in range(50)]
+
+
+def test_a_damaged_index_hides_no_note_and_no_link(vault):
+    write(vault, "01-Projects/Bakery/Menu.md", "# Menu\nrye\n[shop](Bakery.md)")
+    damaged(vault)
+    assert [hit["path"] for hit in search(vault, "rye")["results"]] == ["01-Projects/Bakery/Menu.md"]
+    assert reader.note(vault, SHOP)["linked_from"] == [{"path": "01-Projects/Bakery/Menu.md", "title": "Menu"}]
 
 
 def test_images(vault, acme):

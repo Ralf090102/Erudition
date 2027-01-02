@@ -15,6 +15,7 @@ import pytest
 import shape_files
 import ui_world
 from page_world import git
+from test_search_index import damaged
 from test_ui_server import start  # noqa: F401  (fixture)
 from erudition import access, changes, home, objectives, project
 from erudition.access import load_lock
@@ -721,6 +722,13 @@ def shape_examples() -> dict[str, object]:
 def test_each_example_in_the_shape_file_comes_from_the_fixtures():
     """`PAGE_FIXTURES=write` writes them in, after the fixtures."""
     shape_files.hold(SHAPE, shape_examples())
+
+
+def test_a_project_looks_the_same_with_a_damaged_index(vault):
+    note(vault, SHOP, "---\ntype: project\n---\n\n## Links\n- [[Oven]]\n")
+    with_it = doc(vault)
+    damaged(vault)
+    assert doc(vault) == with_it
 
 
 def test_an_index_error_while_links_are_read_is_that_error_not_a_generator_fault(vault, monkeypatch):

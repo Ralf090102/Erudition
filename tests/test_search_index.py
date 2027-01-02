@@ -167,14 +167,11 @@ def test_update_file_returns_a_warning_and_does_not_raise_when_locked(tmp_path, 
     assert "search index update skipped" in warning
 
 
-def _damaged(vault, how):
-    """An index that was there, and its file now."""
-    for number in range(40):
-        (vault / f"{number}.md").write_text(f"hello {number} " * 200, encoding="utf-8")
+def damaged(vault, how="what its error can't be read for"):
+    """The index of this vault, its file damaged."""
     search_index.rebuild_index(vault)
     db = vault / ".erudition/search.db"
-    whole = db.read_bytes()
-    db.write_bytes(DAMAGES[how](whole))
+    db.write_bytes(DAMAGES[how](db.read_bytes()))
     return db
 
 
@@ -189,7 +186,9 @@ DAMAGES = {
 @pytest.mark.parametrize("how", DAMAGES)
 def test_a_damaged_index_is_a_warning_for_a_write_and_is_made_anew_by_a_rebuild(tmp_path, how):
     """A write that raises here is made again by the agent, though the note has it."""
-    db = _damaged(tmp_path, how)
+    for number in range(40):
+        (tmp_path / f"{number}.md").write_text(f"hello {number} " * 200, encoding="utf-8")
+    db = damaged(tmp_path, how)
     note = tmp_path / "0.md"
     said = search_index.update_file(tmp_path, "0.md", "hello", note.stat().st_mtime)
     assert said is None if how == "a format that isn't known" else said and said.startswith("search index update skipped: ")
@@ -199,18 +198,27 @@ def test_a_damaged_index_is_a_warning_for_a_write_and_is_made_anew_by_a_rebuild(
     assert search_index.update_file(tmp_path, "0.md", "hello", note.stat().st_mtime) is None
 
 
-def test_a_rebuild_keeps_an_index_that_is_only_held(tmp_path, monkeypatch):
+@pytest.mark.parametrize("why, said", [
+    ("held", "database is locked"), ("not to be written", "readonly database"), ("without FTS5", "no such module"),
+])
+def test_a_rebuild_keeps_an_index_that_is_not_damaged(tmp_path, monkeypatch, why, said):
+    """It would take the index away from the program that writes it, or for good."""
     (tmp_path / "a.md").write_text("hello", encoding="utf-8")
     search_index.rebuild_index(tmp_path)
-    was = (tmp_path / ".erudition/search.db").stat().st_ino
-
-    def held(*_):
-        raise sqlite3.OperationalError("database is locked")
-
-    monkeypatch.setattr(search_index, "_reindex_stale", held)
-    with pytest.raises(sqlite3.OperationalError):
-        search_index.rebuild_index(tmp_path)
-    assert (tmp_path / ".erudition/search.db").stat().st_ino == was
+    db = tmp_path / ".erudition/search.db"
+    was, real = (db.stat().st_ino, db.read_bytes()), sqlite3.connect
+    with closing(real(db, isolation_level=None)) as other:
+        if why == "held":
+            monkeypatch.setattr(sqlite3, "connect", lambda path: real(path, timeout=0))
+            other.execute("BEGIN IMMEDIATE")
+        elif why == "not to be written":
+            db.chmod(0o444)
+        else:
+            monkeypatch.setattr(search_index, "_PAGE_TABLES", ["CREATE VIRTUAL TABLE new USING fts_of_another_python(text)"])
+        with pytest.raises((sqlite3.OperationalError, search_index.SearchIndexUnavailable), match=said):
+            search_index.rebuild_index(tmp_path)
+    db.chmod(0o644)
+    assert (db.stat().st_ino, db.read_bytes()) == was
 
 
 def test_search_degrades_gracefully_when_sync_index_is_locked(tmp_path, monkeypatch):

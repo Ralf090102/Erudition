@@ -27,7 +27,6 @@ import hashlib
 import json
 import os
 import re
-import sqlite3
 import sys
 import unicodedata
 from collections import Counter
@@ -813,6 +812,6 @@ def _reindexed(vault: Path) -> str | None:
             search_index.sync_index(conn, vault)
     except search_index.SearchIndexUnavailable:
         return None
-    except (sqlite3.Error, OSError) as exc:
+    except (*search_index.FAILED, OSError) as exc:
         return f"search index update skipped: {exc}"
     return None
