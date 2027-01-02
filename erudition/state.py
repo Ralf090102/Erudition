@@ -2,9 +2,10 @@
 
 Untracked (everything under `.erudition/` is), so two machines never merge
 it. Shape: `{"last_run": iso (from the first backfill on), "sessions": {short_id: {"last_seen":
-iso, "status": str, "date": the day of its Daily, "line": what the digest wrote there last}},
-"owed": {name: {"since": iso, ...}}}`, where what is owed is as `digest.Owed` has it. A state of before 0.31 has no
-`line`. Reads never fail: a missing or corrupt file is an empty state. Writes go through a lock and an atomic replace.
+iso, "status": str, "date": the day of its Daily, "wrote": [the sum of
+each line that the digest wrote for it]}},
+"owed": {name: {"since": iso, ...}}}`, where what is owed is as `digest.Owed` has it. A state of before 0.31 has
+no `wrote`. Reads never fail: a missing or corrupt file is an empty state. Writes go through a lock and an atomic replace.
 """
 
 from __future__ import annotations
