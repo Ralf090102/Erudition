@@ -471,17 +471,18 @@ def test_a_lock_of_the_programs_own_is_named_once_nothing_can_hold_it_any_more(c
     assert fault.point == "lock" and ".erudition/sync.lock" in fault.says
 
 
-def test_a_refusal_is_a_fault_only_when_it_holds_once_nothing_runs_any_more(tmp_path):
+@pytest.mark.parametrize("refusal", ["Nothing written. Try again.", "TimeoutError: Log lock /my-vault/.erudition/log.lock held for over 10s"])
+def test_a_refusal_is_a_fault_only_when_it_holds_once_nothing_runs_any_more(tmp_path, refusal):
     """A stand-in for the server refuses its first two calls, as Erudition does while a lock is young."""
     server, count = tmp_path / "busy.py", tmp_path / "count"
     server.write_text("import json, sys, pathlib\ncount = pathlib.Path(sys.argv[1])\nfor line in sys.stdin:\n    asked = json.loads(line)\n    text = ''\n    if asked.get('method') == 'tools/call':\n"
-                      "        n = int(count.read_text() or 0) + 1; count.write_text(str(n)); text = 'Written: it' if n > int(sys.argv[2]) else 'Nothing written. Try again.'\n"
+                      "        n = int(count.read_text() or 0) + 1; count.write_text(str(n)); text = 'Written: it' if n > int(sys.argv[2]) else sys.argv[3]\n"
                       "    if 'id' in asked: print(json.dumps({'id': asked['id'], 'result': {'content': [{'text': text}], 'isError': False}}, separators=(',', ':')), flush=True)\n", encoding="utf-8")
     world = random_kills.World(tmp_path / "kills")
     world.vaults["here"].mkdir(parents=True)
     for refuses, faults in ((2, 0), (10**6, 1)):
         count.write_text("", encoding="utf-8")
-        run = random_kills.Run(world, [sys.executable, str(server), str(count), str(refuses)], seed=1, kills=1, every=1, first_times=1, same_day=False)
+        run = random_kills.Run(world, [sys.executable, str(server), str(count), str(refuses), refusal], seed=1, kills=1, every=1, first_times=1, same_day=False)
         run.patience, run.told = 1.5, lambda found, number, run=run: run.faults.extend(found)
         done = []
         play = random_kills.Play(calls(1, 1)[0], tool="write_note", good="^Written: ", done=lambda done=done: done.append(1))

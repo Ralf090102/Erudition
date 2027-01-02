@@ -1422,7 +1422,7 @@ class Run:
                 self.longest_refusal = max(self.longest_refusal, time.monotonic() - began)
                 play.done()
                 return
-            if "try again" not in outcome.said.lower() or time.monotonic() > began + self.patience:
+            if not re.search(r"(?i)try again|log\.lock held", outcome.said) or time.monotonic() > began + self.patience:
                 break
             time.sleep(0.5)
         self.told([Fault(number, "refused", f"{play.call.kind}, and nothing that could hold it runs: {outcome.said[-300:]!r}")], number)
