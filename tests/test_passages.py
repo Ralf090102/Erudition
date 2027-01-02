@@ -8,7 +8,6 @@ import re
 import statistics
 import subprocess
 import sys
-import time
 import tracemalloc
 from pathlib import Path
 
@@ -17,6 +16,8 @@ import pytest
 from erudition import lint, passages
 
 SEEDS = int(os.environ.get("PASSAGES_SEEDS", "150"))
+A_SECOND = 10
+"""Passes of `pace` that make a second on the owner's Mac when it is quiet."""
 
 
 def brief(found):
@@ -111,6 +112,18 @@ def test_a_comment_mark_inside_another_comment_opens_nothing():
     assert [one.headings for one in passages.cut("<!--\n%%\n-->\n# Real\n%%\n")] == [(), ("Real",)]
 
 
+def test_front_matter_may_end_in_dots():
+    assert [one.headings for one in passages.cut("---\n# of yaml\n...\n# Real\n")] == [(), ("Real",)]
+
+
+def test_a_block_is_closed_by_its_own_kind_of_fence():
+    for opening, other in (("```", "~~~"), ("~~~", "```")):
+        block = f"{opening}\n{words('b', 300)}\n{other}\n\n# not a heading\n{words('c', 300)}\n{opening}"
+        found = passages.cut(f"{words('a', 700)}\n\n{block}\n\n# Real\n")
+        assert [one.text for one in found] == [words("a", 700), block, "# Real"], opening
+        assert [one.headings for one in found] == [(), (), ("Real",)], opening
+
+
 def test_underlined_headings_are_none_and_hashes_at_the_end_are_dropped():
     assert [one.headings for one in passages.cut("Title\n=====\n\nSub\n---\n")] == [()]
     assert [one.headings for one in passages.cut("## Closed ##\n#no heading\n ## indented\n")] == [("Closed",)]
@@ -154,6 +167,50 @@ def test_a_list_item_stays_whole_with_what_belongs_to_it():
 def test_a_callout_stays_whole_when_it_fits():
     callout = f"> [!note] Keep\n> {words('a', 400)}\n>\n> {words('b', 400)}"
     assert texts(f"{words('x', 600)}\n\n{callout}\n") == [words("x", 600), callout]
+
+
+def test_a_code_block_inside_a_callout_stays_whole():
+    before = f"> [!note] Keep\n> {words('a', 700)}"
+    for fence in ("```", "~~~"):
+        block = f"> {fence}\n> {words('b', 300)}\n>\n> {words('c', 300)}\n> {fence}"
+        assert texts(f"{before}\n{block}\n") == [before, block]
+
+
+def test_a_fence_in_a_quote_ends_with_the_quote_and_closes_no_block_outside():
+    quote = f"> ```\n> never closed\n{words('a', 600)}"
+    block = f"```\n{words('b', 300)}\n\n{words('c', 300)}\n```"
+    assert texts(f"{quote}\n\n{block}\n") == [quote, block]
+    block = f"```\n{words('b', 300)}\n> ```\n\n{words('c', 300)}\n```"
+    assert texts(f"{words('a', 700)}\n\n{block}\n") == [words("a", 700), block]
+
+
+def test_an_empty_line_is_the_place_to_cut_before_an_item_is():
+    a, b, c = (f"- {words(letter, 500)}" for letter in "abc")
+    assert texts(f"{a}\n\n{b}\n{c}\n") == [a, f"{b}\n{c}"]
+
+
+def test_a_nested_item_stays_whole_with_what_belongs_to_it():
+    first = f"- top\n  - {words('a', 400)}"
+    second = f"  - {words('b', 500)}\n\n    {words('c', 500)}"
+    assert texts(f"{first}\n{second}\n") == [first, second]
+
+
+def test_an_item_in_a_callout_stays_whole_with_what_belongs_to_it():
+    first = f"> [!note] Keep\n> - {words('a', 400)}"
+    second = f"> - {words('b', 500)}\n>\n>   {words('c', 500)}"
+    assert texts(f"{first}\n{second}\n") == [first, second]
+
+
+def test_a_code_block_that_is_never_closed_stays_whole():
+    block = f"```\n{words('b', 300)}\n\n{words('c', 400)}"
+    assert texts(f"{words('a', 600)}\n\n{block}\n") == [words("a", 600), block]
+
+
+@pytest.mark.parametrize("marks", [("-", "-"), ("*", "*"), ("+", "+"), ("1.", "2."), ("1)", "2)")])
+def test_each_mark_of_a_list_makes_an_item(marks):
+    first = f"{marks[0]} {words('a', 500)}"
+    second = f"{marks[1]} {words('b', 500)}\n   {words('c', 500)}"
+    assert texts(f"{first}\n{second}\n") == [first, second]
 
 
 def test_a_table_is_cut_between_its_rows():
@@ -254,11 +311,34 @@ def test_a_note_without_headings_gives_the_beginnings_of_its_head():
     assert made.as_text().split("\n")[2] == "  L3 " + "b " * 39 + "b…"
 
 
+@pytest.mark.parametrize(("length", "listed"), [(1500, 0), (1501, 2)])
+def test_only_a_section_over_1500_characters_gets_beginnings(length, listed):
+    start = f"## S\n\n- {words('a', 700)}\n- "
+    text = start + words("b", length - len(start))
+    (only,) = passages.outline(text + "\n").sections
+    assert (only.chars, len(only.beginnings)) == (length, listed)
+
+
+def test_a_head_of_600_characters_stands_whole_and_one_of_601_does_not():
+    for length, whole in ((600, True), (601, False)):
+        head = f"{words('a', 300)}\n{words('b', length - 301)}"
+        made = passages.outline(f"{head}\n\n# H\n\n{words('c', 7000)}\n")
+        assert (made.head_text == head, made.head.chars) == (whole, length)
+
+
+def test_the_beginnings_go_before_the_deepest_headings_do():
+    note = "## Items\n\n" + "- a\n" * 600 + "## Parent\n" + "".join(f"### {'t' * 200} {n}\n" for n in range(40))
+    shown = passages.outline(note).as_text()
+    assert "## Items" in shown and "## Parent" in shown and "\n  L" not in shown
+    assert shown.endswith("headings and 600 beginnings aren't shown)")
+
+
 def test_over_the_limit_the_beginnings_go_first():
     note = "".join(f"## S{n}\n\n" + "".join(f"{item(i)}\n" for i in range(6)) for n in range(10))
     shown = passages.outline(note).as_text()
     assert len(shown) <= 4000 and len(re.findall(r"^L\d+-\d+ ## ", shown, re.M)) == 10
     assert len(re.findall(r"^  L", shown, re.M)) + int(re.search(r"\((\d+) beginnings aren't shown\)$", shown)[1]) == 60
+    assert len(re.findall(r"^  L\d+ - D0 ", shown, re.M)) == 10, "each section gets its first before one gets its last"
 
 
 def test_no_beginning_is_shown_while_a_heading_is_left_out_even_where_one_would_fit():
@@ -278,11 +358,28 @@ def test_then_the_deepest_headings_go():
     assert len(re.findall(r" ## M", shown)) + int(re.search(r"\((\d+) headings aren't shown\)$", shown)[1]) == 480
 
 
-def test_the_outline_is_at_most_a_third_of_the_note_however_short_that_is():
+def test_the_outline_is_at_most_a_third_of_the_note_but_for_what_says_what_is_left_out():
     for note in ("", "x", "# H\n", "head\n" * 30, "# A heading\n\ntext\n" * 4):
-        assert len(passages.outline(note).as_text()) <= len(note) // 3, note
+        shown = [line for line in passages.outline(note).as_text().split("\n") if not line.startswith(("(", "… ("))]
+        assert len("\n".join(shown)) <= len(note) // 3, note
     long_title = f"# {'t' * 5000}\n\n{words('a', 30_000)}\n"
     assert len(passages.outline(long_title).as_text()) < 400
+
+
+def test_the_line_that_says_what_is_left_out_stands_even_when_it_alone_is_over_the_third():
+    assert passages.outline("# H\n").as_text() == "(1 heading isn't shown)"
+    assert passages.outline("# A heading\n\ntext\n" * 4).as_text() == "(4 headings aren't shown)"
+    assert passages.outline("x").as_text() == "… (the head is L1-1, 1 character)"
+
+
+def test_in_a_short_note_the_head_gives_way_before_the_headings_do():
+    front = "---\n" + "".join(f"key{n:02}: {'v' * 40}\n" for n in range(11)) + "---\n"
+    note = front + "".join(f"## H{n:02}\n\n{words('a', 70)}\n\n" for n in range(12))
+    shown = passages.outline(note).as_text()
+    assert re.findall(r"## (H\d\d) ", shown) == [f"H{n:02}" for n in range(12)]
+    head = shown[:shown.index("\nL14-")]
+    assert head.startswith("---\nkey00: ") and head.endswith("\n… (the head is L1-13, 535 characters)")
+    assert len(head) <= len(note) // 3 // 2 and len(shown) <= len(note) // 3
 
 
 TWICE = "# Launch\n\nIntro.\n\n## Order\n\n1. ship\n\n### Detail\n\nd\n\n## Links\n\n# Other\n\n## Order\n\nx\n"
@@ -314,6 +411,27 @@ def test_a_name_copied_from_the_outline_with_its_marks_is_found():
     assert asked(TWICE, "# Launch > ## Order") is None and asked(TWICE, "## Launch > Order") == asked(TWICE, "Launch > Order")
     assert asked("## # of items\n## of items\n", "# of items") == ([(("# of items",), 1, 1)], "## # of items")
     assert asked(TWICE, "## Nope") is None and asked(TWICE, "## ") is None
+
+
+def test_a_path_may_pass_through_titles_that_hold_its_sign():
+    text = "# X\n## a > b\nx\n# Y\n## a > b\ny\n"
+    assert asked(text, "X > a > b") == ([(("X", "a > b"), 2, 3)], "## a > b\nx")
+    assert asked(text, "Y > a > b") == ([(("Y", "a > b"), 5, 6)], "## a > b\ny")
+    assert len(asked(text, "a > b")[0]) == 2
+    assert passages.section("# p > q\n## r\n", "p > q > r").places[0].first == 2
+    assert passages.section("# p > q\n## r\n", "q > r") is None
+
+
+def test_a_path_names_the_headings_above_in_their_order():
+    text = "# A\n## B\n### C\nx\n"
+    assert passages.section(text, "A > B > C").places[0].first == 3
+    assert passages.section(text, "B > A > C") is None
+
+
+def test_a_name_loses_its_closing_hashes_as_a_title_does():
+    text = "## C#\nx\n## **F#**\ny\n## Order\n"
+    assert [passages.section(text, name).places[0].first for name in ("C#", "F#", "Order ##")] == [1, 3, 5]
+    assert passages.section("# A\n## C#\n", "A > C#").places[0].first == 2
 
 
 def test_lines_are_named_as_the_outline_gives_them():
@@ -388,6 +506,11 @@ def test_letters_that_take_two_code_units_count_as_one():
     assert lines_of(passages.cut("𝔄" * 1200)) == [(1, 1)] and len(passages.cut("𝔄𝔅 " * 500)) == 2
 
 
+def test_the_head_of_a_windows_note_is_counted_as_it_stands():
+    made = passages.outline("ab\r\ncd\r\nef\r\n\r\n# H\r\n")
+    assert (made.head.chars, made.head_text) == (10, "ab\ncd\nef")
+
+
 def test_windows_line_ends_in_the_outline():
     made = passages.outline("# A\r\none\r\n## B\r\n")
     assert [(one.level, one.title, one.first, one.last) for one in made.sections] == [(1, "A", 1, 3), (2, "B", 3, 3)]
@@ -427,10 +550,15 @@ def block(rng, hidden):
         return [f"| {n} | {sentence(rng, 15)} |" for n in range(rng.choice((2, 8, 40)))]
     if kind == "code":
         fence = rng.choice(("```", "```", "~~~", "  ```"))
-        inside = [rng.choice(("", "# not one", "<!--", "%%", "- x", sentence(rng, 30))) for _ in range(rng.choice((2, 10, 60)))]
+        other = "```" if "~" in fence else "~~~"
+        inside = [rng.choice(("", "# not one", "<!--", "%%", "- x", other, sentence(rng, 30))) for _ in range(rng.choice((2, 10, 60)))]
         return [f"{fence}text", *inside, fence]
     if kind == "callout":
-        return ["> [!note] Keep", *(f"> {rng.choice(('', '- x ', '## no'))}{sentence(rng, 40)}" for _ in range(rng.choice((2, 20))))]
+        body = [f"> {rng.choice(('', '- x ', '## no'))}{sentence(rng, 40)}" for _ in range(rng.choice((2, 20)))]
+        if rng.random() < 0.4:
+            fence = rng.choice(("```", "~~~"))
+            body += [f"> {fence}", f"> {sentence(rng, 40)}", ">", "> # not one", *([f"> {fence}"] if rng.random() < 0.8 else [])]
+        return ["> [!note] Keep", *body]
     if kind == "long":
         return [rng.choice(("", "- ", "## ")) + rng.choice((" ", "\t", "  ")).join(
             rng.choice((*WORDS[:8], "w" * rng.choice((3, 300, 2000)))) for _ in range(rng.choice((50, 600))))]
@@ -452,7 +580,7 @@ def made_up(seed):
     lines, hidden = [], set()
     front = rng.random() < 0.4
     if front:
-        lines += ["---", "type: plan", *rng.choice((["# a comment of YAML"], ["tags: [a, b]"])), "---"]
+        lines += ["---", "type: plan", *rng.choice((["# a comment of YAML"], ["tags: [a, b]"])), rng.choice(("---", "..."))]
     for _ in range(rng.choice((0, 1, 5, 20, 60, 150))):
         lines += block(rng, hidden)
         if rng.random() < 0.6:
@@ -524,8 +652,7 @@ def holds_the_outline(name, text, headings, asked_for):
     assert [(one.first, one.level, as_lint_has_it(one.title)) for one in made.sections] == headings, name
     for one in [*made.sections, *([made.head] if made.head else [])]:
         held = "\n".join(lines[one.first - 1:one.last]).removesuffix("\r")
-        if one.level:
-            assert len(held) == one.chars, (name, one.first)
+        assert len(held) == one.chars, (name, one.first)
         for line, begun in one.beginnings:
             assert one.first <= line <= one.last and lines[line - 1].strip().startswith(begun.removesuffix("…")), (name, line)
     for one in asked_for(made.sections):
@@ -600,6 +727,8 @@ HARD = {
     "unclosed comments": lambda: filled("<!--\n"),
     "unclosed front matter": lambda: filled("a: 1\n", "---\n"),
     "blank lines": lambda: "a\n" + "\n" * 1_000_000 + "b",
+    "empty quotes": lambda: filled(">\n"),
+    "headings of a sign": lambda: filled("# _\n"),
 }
 
 
@@ -608,19 +737,10 @@ HARD = {
 def test_a_megabyte_of_a_hard_kind_takes_a_second_at_most(kind, within):
     text = HARD[kind]()
     last = text.rstrip("\n").count("\n") + 1
-    took = []
-
-    def timed(what, work):
-        began = time.perf_counter()
-        answer = work()
-        took.append((what, time.perf_counter() - began))
-        return answer
-
-    found = timed("cut", lambda: passages.cut(text))
-    shown = timed("outline", lambda: passages.outline(text).as_text())
-    named = timed("section by name", lambda: passages.section(text, "a"))
-    timed("section by lines", lambda: passages.section(text, f"L{last}-{last}"))
-    within.each(took, 1.0)
+    found = within.passes(lambda: passages.cut(text), A_SECOND, "cut")
+    shown = within.passes(lambda: passages.outline(text).as_text(), A_SECOND, "outline")
+    named = within.passes(lambda: passages.section(text, "a"), A_SECOND, "section by name")
+    within.passes(lambda: passages.section(text, f"L{last}-{last}"), A_SECOND, "section by lines")
     assert found[0].first == 1 and found[-1].last == last
     assert 0 < len(shown) <= passages.OUTLINE_LIMIT
     assert (len(named.places) == last) if kind == "headings only" else named is None

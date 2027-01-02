@@ -69,14 +69,17 @@ class Outline(NamedTuple):
     sections: tuple[Entry, ...]
 
     def as_text(self) -> str:
-        """The outline for a reader: at most a third of the text and `OUTLINE_LIMIT` characters. What doesn't fit are
-        the beginnings first, then the deepest headings, and a last line says how many aren't shown."""
-        limit = min(OUTLINE_LIMIT, self.chars // _SHARE)
-        shown, left_out = _shown(self, limit)
+        """The outline for a reader: at most a third of the text and `OUTLINE_LIMIT` characters, of which the head gets
+        at most half. What doesn't fit are the beginnings first, then the deepest headings. A last line says how many
+        aren't shown, also where it is over the third."""
+        room = min(OUTLINE_LIMIT, self.chars // _SHARE)
+        head = _head_lines(self, room // 2)
+        shown, left_out = _shown(self, head, room)
         if left_out:
-            shown, left_out = _shown(self, limit - _ROOM_FOR_THE_REST)
+            begun = sum(len(one.beginnings) for one in (*self.sections, *([self.head] if self.head else [])))
+            shown, left_out = _shown(self, head, room - len(f"\n({_counted(len(self.sections), begun)} shown)"))
             shown.append(f"({left_out} shown)")
-        return "\n".join(shown)[:limit]
+        return "\n".join(shown)
 
 
 def _heading_line(one: Entry) -> str:
@@ -88,12 +91,30 @@ def _begun_line(line: int, begun: str) -> str:
     return f"  L{line} {begun}"
 
 
-def _shown(outline: Outline, room: int) -> tuple[list[str], str]:
-    """The lines of the outline that `room` characters hold, and what of it they leave out, as words."""
-    head_text = outline.head_text
-    if outline.head and outline.head.chars > _HEAD_SHOWN:
-        head_text = f"{head_text}\n… (the head is L{outline.head.first}-{outline.head.last}, {outline.head.chars:,} characters)"
-    used = len(head_text) + 1 if head_text else 0
+def _head_lines(outline: Outline, room: int) -> str:
+    """The head as it is shown in `room` characters. Where it isn't all there, a line says which lines hold it, also
+    when that line alone is longer."""
+    head, text = outline.head, outline.head_text
+    if not head or head.chars <= _HEAD_SHOWN and len(text) <= room:
+        return text
+    said = f"… (the head is L{head.first}-{head.last}, {head.chars:,} character{'' if head.chars == 1 else 's'})"
+    fits = max(room - len(said) - 1, 0)
+    if len(text) > fits:
+        at = text.rfind("\n", 0, fits + 1)
+        text = text[:at if at >= 0 else fits].rstrip()
+    return f"{text}\n{said}" if text else said
+
+
+def _counted(headings: int, beginnings: int) -> str:
+    """How many are left out, as the words before "shown"."""
+    counts = [(headings, "heading"), (beginnings, "beginning")]
+    words = " and ".join(f"{count:,} {what}{'' if count == 1 else 's'}" for count, what in counts if count)
+    return words and f"{words} {'isn' if headings + beginnings == 1 else 'aren'}'t"
+
+
+def _shown(outline: Outline, head: str, room: int) -> tuple[list[str], str]:
+    """The lines of the outline that `room` characters hold, `head` first, and what of it they leave out, as words."""
+    used = len(head) + 1 if head else 0
     sections = outline.sections
     lines: dict[int, str] = {}
     for i in sorted(range(len(sections)), key=lambda i: sections[i].level):
@@ -113,18 +134,14 @@ def _shown(outline: Outline, room: int) -> tuple[list[str], str]:
                 break
             used += cost
             begun[i] = nth + 1
-    shown = [head_text] if head_text else []
+    shown = [head] if head else []
     for i, one in everyone:
         if i >= 0:
             if i not in lines:
                 continue
             shown.append(lines[i])
         shown += [_begun_line(*beginning) for beginning in one.beginnings[:begun.get(i, 0)]]
-    left = [(len(sections) - len(lines), "heading"), (len(all_begun) - sum(begun.values()), "beginning")]
-    words = " and ".join(f"{count:,} {what}{'' if count == 1 else 's'}" for count, what in left if count)
-    if words:
-        words += " isn't" if sum(count for count, _ in left) == 1 else " aren't"
-    return shown, words
+    return shown, _counted(len(sections) - len(lines), len(all_begun) - sum(begun.values()))
 
 
 class Place(NamedTuple):
@@ -152,7 +169,7 @@ class _Text:
         if raw[-1] == "":
             raw.pop()
         self.lines = [line[:-1] if line.endswith("\r") else line for line in raw]
-        self.headings = _headings(self.lines)
+        self.headings = _headings(self.lines) if "#" in text else []
 
     def slice(self, first: int, last: int) -> str:
         """The lines `first` to `last`, counted from 0, as they stand."""
@@ -172,6 +189,11 @@ def _body_start(lines: list[str]) -> int:
     if not lines or lines[0].strip() != "---":
         return 0
     return next((i + 1 for i in range(1, len(lines)) if lines[i].strip() in ("---", "...")), 0)
+
+
+def _unclosed(title: str) -> str:
+    """A title without the `#` that close it, as `lint` reads it."""
+    return title.rstrip().rstrip("#").rstrip()
 
 
 def _headings(lines: list[str]) -> list[tuple[int, int, str]]:
@@ -194,7 +216,7 @@ def _headings(lines: list[str]) -> list[tuple[int, int, str]]:
         if line.startswith("#"):
             prose = _INLINE_CODE_RE.sub(lambda m: " " * len(m[0]), line) if "`" in line else line
             if prose.startswith("#") and (match := _HEADING_RE.match(prose)):
-                found.append((i, len(match[1]), line[match.start(2):].strip().rstrip("#").rstrip()))
+                found.append((i, len(match[1]), _unclosed(line[match.start(2):].strip())))
         if "%%" in line or "<!--" in line or "-->" in line:
             _comments(line, i, opened, hidden)
     if not hidden:
@@ -245,7 +267,7 @@ def _survey(lines: list[str], start: int, end: int, tables_whole: bool = True) -
     edges = [0] * (end - start + 2)
     items: list[tuple[int, int, int]] = []
     fence = quote_start = table_start = None
-    fence_start = 0
+    fence_start = fence_quotes = 0
     last = start
     after_an_empty_line = True
 
@@ -259,6 +281,9 @@ def _survey(lines: list[str], start: int, end: int, tables_whole: bool = True) -
         bare = line.lstrip()
         if not bare:
             after_an_empty_line = True
+            if fence and fence_quotes:
+                close(fence_start)
+                fence = None
             if not fence:
                 if quote_start is not None:
                     close(quote_start)
@@ -273,17 +298,20 @@ def _survey(lines: list[str], start: int, end: int, tables_whole: bool = True) -
             quotes, content = prefix[0].count(">"), line[prefix.end():].lstrip()
             inner = len(line) - prefix.end() - len(content)
             empty = not content
+        if fence and quotes < fence_quotes:
+            close(fence_start)
+            fence = None
         sign = content[:1]
         row = sign == "|"
         item = not row and sign != "" and sign in "-*+0123456789" and _ITEM_RE.match(content) is not None
         kind = 0 if after_an_empty_line else 1 if item or row else 2
         numbers.append(i)
         kinds.append(kind)
-        after_an_empty_line = empty
-        mark = _FENCE_RE.match(line) if bare[0] in "`~" else None
+        after_an_empty_line = empty and not fence
+        mark = _FENCE_RE.match(content) if sign and sign in "`~" else None
         if fence:
             last = i
-            if mark and mark[1] == fence:
+            if mark and mark[1] == fence and quotes == fence_quotes:
                 close(fence_start)
                 fence = None
             continue
@@ -297,7 +325,7 @@ def _survey(lines: list[str], start: int, end: int, tables_whole: bool = True) -
         if items and not lazy:
             while items:
                 deep, held, first = items[-1]
-                if quotes == held and inner > deep or quotes > held and (held or indent > deep):
+                if quotes == held and (inner > deep or empty) or quotes > held and (held or indent > deep):
                     break
                 items.pop()
                 close(first)
@@ -309,7 +337,7 @@ def _survey(lines: list[str], start: int, end: int, tables_whole: bool = True) -
         if item:
             items.append((inner, quotes, i))
         if mark:
-            fence, fence_start = mark[1], i
+            fence, fence_start, fence_quotes = mark[1], i, quotes
     for opened in (fence_start if fence else None, quote_start, table_start, *(first for _, _, first in items)):
         if opened is not None:
             close(opened)
@@ -423,16 +451,21 @@ def _beginnings(text: _Text, start: int, end: int) -> tuple[tuple[int, str], ...
 
 
 def _head(text: _Text, end: int) -> tuple[Entry | None, str]:
-    """The head of the note before the line `end`, and what the outline shows of it."""
+    """The head of the note before the line `end`, and what the outline shows of it: all of it, or as many of its first
+    lines as `_HEAD_SHOWN` characters hold."""
     if not (lines := text.trimmed(0, end)):
         return None, ""
     first, last = lines
-    head = "\n".join(text.lines[first:last + 1])
-    chars, shown, after = len(head), head, last + 1
+    chars = len(text.slice(first, last))
+    after = last + 1
     if chars > _HEAD_SHOWN:
-        kept = head[:_HEAD_SHOWN + 1]
-        shown = (kept[:kept.rfind("\n")] if "\n" in kept else kept[:_HEAD_SHOWN]).rstrip()
-        after = first + shown.count("\n") + 1
+        fits = first
+        while len(text.slice(first, fits)) <= _HEAD_SHOWN:
+            fits += 1
+        after = max(fits, first + 1)
+    shown = "\n".join(text.lines[first:after]).rstrip()
+    if chars > _HEAD_SHOWN:
+        shown = shown[:_HEAD_SHOWN].rstrip()
     beginnings = _beginnings(text, after, last + 1) if chars > _LONG_SECTION else ()
     return Entry(0, "", first + 1, last + 1, chars, beginnings), shown
 
@@ -487,10 +520,24 @@ def _inside_a_word(run: re.Match[str]) -> str:
     return run[0] if start and text[start - 1].isalnum() and end < len(text) and text[end].isalnum() else ""
 
 
-def _is_below(above: list[str], names: list[str]) -> bool:
-    """Whether `names` stand in `above` in this order, with others between them or not."""
-    rest = iter(above)
-    return all(name in rest for name in names)
+def _wanted(name: str) -> set[str]:
+    """What `name` may stand for: as it is or without closing `#`, read whole or part by part."""
+    forms = set()
+    for one in (str, _unclosed):
+        forms.add(_plain(one(name)))
+        forms.add(" > ".join(_plain(one(part)) for part in name.split(" > ")))
+    return forms - {""}
+
+
+def _names(wanted: str, above: list[str], own: str) -> bool:
+    """Whether `wanted` is the heading `own`, or a path to it: of the headings `above` it any, in their order, and
+    then it, with ` > ` between. A title may hold that sign itself."""
+    if not own or not wanted.endswith(own):
+        return False
+    if wanted == own:
+        return True
+    rest = wanted[:-len(own)]
+    return rest.endswith(" > ") and any(_names(rest[:-3], above[:i], up) for i, up in enumerate(above))
 
 
 def section(text: str, name: str) -> Found | None:
@@ -511,17 +558,19 @@ def section(text: str, name: str) -> Found | None:
                 above_it.append(title)
                 level_above = level
         return Found((Place(tuple(reversed(above_it)), first + 1, last + 1),), whole.slice(first, last))
-    wanted = _plain(name)
-    *above, own = [_plain(part) for part in name.split(" > ")]
-    if not wanted:
+    if not (wanted := _wanted(name)):
         return None
+    plains: dict[str, str] = {}
     places = []
     path: list[tuple[int, str, str]] = []
     for (line, level, title), end in zip(headings, _ends(headings, len(lines)), strict=True):
         while path and path[-1][0] >= level:
             path.pop()
-        plain = _plain(title)
-        if plain == wanted or above and plain == own and _is_below([one for _, one, _ in path], above):
+        plain = plains.get(title)
+        if plain is None:
+            plain = plains[title] = _plain(title)
+        may = any(one.endswith(plain) for one in wanted)
+        if may and any(_names(one, [up for _, up, _ in path], plain) for one in wanted):
             end -= 1
             while end > line and not lines[end].strip():
                 end -= 1
