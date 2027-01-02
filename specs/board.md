@@ -394,6 +394,22 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 | 12 | [shorter-claude-md](v25/tickets/12-shorter-claude-md/prd.md) | done (2027-01-01): a session starts with 1,069 words of rules, where it had 6,609, and gets a folder's own when it opens a file there. Each of the 109 old paragraphs is in a ledger with the place where it stands now, a fresh reader answered ten questions from the new files alone, and a test holds the length ([evidence](v25/evidence/claude-md.md)) | 06 to 09 | 10 |
 | 13 | [smoke-run](v25/tickets/13-smoke-run/prd.md) | done (2027-01-01): both machines went from 0.26.2 to 0.30.0, so their install had no window yet; ten views on the real vault are as their tickets say, the hooks cost what they did, and the tabs stay quiet. No fault of v25; two older things went to the backlog ([evidence](v25/evidence/smoke.md)) | 01 to 12 | 11 |
 
+## v26: whatever interrupts it, nothing is lost (Erudition 0.30.1 to 0.33.0; signed off and begun 2027-01-02; orchestrated)
+
+| # | Ticket | Status | Depends on | Wave |
+|---|---|---|---|---|
+| 01 | [brief](v26/tickets/01-brief/prd.md) | done (2027-01-02, 0.30.1): a session's start tells gotchas and decisions also where they were moved to notes of their own, the newest first; this repo's brief had none of them and now has both ([evidence](v26/evidence/brief.md)). orchestrated · Sonnet 5.6 · 1 critic round · pass · 0 conflicts | – | 1 |
+| 02 | [saved-answers](v26/tickets/02-saved-answers/prd.md) | done (2027-01-02, 0.30.1): an answer about another account's threads that Claude Code saved and a killed filter left raw is cleared at the next start; 5,000 session folders take 15 ms on the Mac and 134 ms on the PC ([evidence](v26/evidence/saved-answers.md), [release](v26/evidence/release-30-1.md)). orchestrated · Sonnet 5.6 · 2 critic rounds, then a fault more found by the release's reviewer · pass · 0 conflicts | – | 1 |
+| 03 | [moments](v26/tickets/03-moments/prd.md) | ready | – | 1 |
+| 04 | [notes](v26/tickets/04-notes/prd.md) | ready | 03 | 2 |
+| 05 | [drafts](v26/tickets/05-drafts/prd.md) | ready | 03 | 2 |
+| 06 | [hooks-sync](v26/tickets/06-hooks-sync/prd.md) | ready | 04, 05 | 3 |
+| 07 | [merged-dailies](v26/tickets/07-merged-dailies/prd.md) | ready | 06 | 4 |
+| 08 | [setup](v26/tickets/08-setup/prd.md) | ready | 07 | 5 |
+| 09 | [page-installs](v26/tickets/09-page-installs/prd.md) | ready | 07 | 5 |
+| 10 | [outside-proof](v26/tickets/10-outside-proof/prd.md) | ready | 02 | 2 |
+| 11 | [smoke-run](v26/tickets/11-smoke-run/prd.md) | ready | 01 to 10 | 6 |
+
 ## v27: the right passage, work that was checked, no leftovers (signed off and begun 2027-01-02; orchestrated, beside v26)
 
 | # | Ticket | Status | Depends on | Wave |
@@ -402,7 +418,7 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 | 02 | [verify](v27/tickets/02-verify/prd.md) | ready | – | 1 |
 | 03 | [jobs](v27/tickets/03-jobs/prd.md) | ready | – | 1 |
 | 04 | [passages](v27/tickets/04-passages/prd.md) | ready | – | 1 |
-| 05 | [questions](v27/tickets/05-questions/prd.md) | ready | – | 1 |
+| 05 | [questions](v27/tickets/05-questions/prd.md) | done (2027-01-02): 60 questions with known answers, kept outside the repo, and a script that says how many a search finds within the first 6,000 characters of its five first results. Today's search finds 3 of the 20 that tune and 7 of the 40 that judge, 4 and 14 at any length, with 70,000 characters an answer at the median ([evidence](v27/evidence/questions.md)). Answers that a passage cuts in two are counted once 04 is in. orchestrated · Opus 5.6 · 2 critic rounds · pass · 0 conflicts | – | 1 |
 | 06 | [meaning-trial](v27/tickets/06-meaning-trial/prd.md) | ready | 04, 05 | 2 |
 | 07 | [search](v27/tickets/07-search/prd.md) | ready | 06; v26's 06 | 3 |
 | 08 | [stop-check](v27/tickets/08-stop-check/prd.md) | ready | 02; v26's 07 | 3 |

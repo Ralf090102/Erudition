@@ -15,9 +15,16 @@ Approved on 2026-12-29 and never built. The skills there are look at one thing e
 2. **First it says what it will read**, by size: with more than 60,000 lines of code it takes the parts that changed most in the last 90 days and says what was left out.
 3. **A finding** has: a title, where (file and line), severity (loses data or opens something; wrong result; slow or costly to change), the proof (a command with its output, a failing run with its seed, or the lines that show it), the cure, and the check that would show it cured. One without proof goes under "Not confirmed" and isn't counted.
 4. **The coordinator plays each proof again** before it enters the report. A finding that existing issues or the project's backlog already name is marked as known.
-5. **The report** is one note: what was read and what wasn't, a table of findings worst first (30 at most, the rest counted by severity), then a section for each. "No findings" is a result and says what was tried.
+5. **The report** is one note, and a second with the proofs' scripts when they would make the first too long: what was read and what wasn't, a table of findings worst first (30 at most, the rest counted by severity), then a section for each. "No findings" is a result and says what was tried.
 6. **It asks nothing and repairs nothing.** It ends by naming the three findings that it would cure first, and why.
-7. Generated commands run in a copy outside the repo, one at a time, with a time limit and capped output, and never against a service, an account or real data.
+7. Generated commands and the project's own code run in a copy outside the repo, one at a time, with limits on time, memory, disk and output, and never against a service, an account or real data. The runner holds them to it where the system can:
+   - it writes only into the folder for plays, which holds neither the runner nor the clone that git is asked about;
+   - it starts nothing that runs outside the cage, and ends nothing there;
+   - of the home folder it reads only the audit's own folder and the tools it runs with;
+   - it has no network; this machine's own ports only when the call asks for them;
+   - whatever it started is ended with it. What can't be found is named in the skill, and what the runner can see is left is told in its last line.
+
+   What the system can't refuse is said in the skill, in the words of what could happen.
 
 ## Non-goals
 
@@ -29,7 +36,7 @@ No tests, or tests that fail before it begins (said, and the run goes on); a pro
 
 ## The trial
 
-On a smaller public project of the owner's, cloned to the Mac: Python, Svelte and Rust, and paused, so nobody works on it. Its report goes into that project's folder in the vault, through the `eru` tools. The repo gets only numbers: findings by severity, how many of the proofs held when they were played again, time, tokens.
+On a smaller project of the owner's, cloned to the Mac, and paused, so nobody works on it. Its report goes into that project's folder in the vault, through the `eru` tools. The repo gets only numbers: findings by severity, how many of the proofs held when they were played again, time, tokens. Nothing in it tells which project it was, its languages and its size neither.
 
 ## Files
 

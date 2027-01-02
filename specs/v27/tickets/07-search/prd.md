@@ -46,7 +46,7 @@ An empty query, or one of signs alone ("Nothing to search for"); `v27: plan` and
 
 ## Files
 
-**May touch:** `erudition/server.py`, `erudition/search_index.py`, `erudition/find.py` (new), `tests/test_server.py`, `tests/test_server_scope.py`, `tests/test_search_index.py`, `tests/test_find.py` (new), `tests/test_canary_v6.py`, `tests/operations/find.py` (new), `tests/operations/find.seen` (new), `specs/v27/`.
+**May touch:** `erudition/server.py`, `erudition/search_index.py`, `erudition/find.py` (new), `tests/test_server.py`, `tests/test_server_scope.py`, `tests/test_search_index.py`, `tests/test_find.py` (new), `tests/test_canary_v6.py`, `tests/operations/find.py` (new), `tests/operations/find.seen` (new), `scripts/find_bench.py` and `tests/test_find_bench.py` (the bench reads today's form of an answer, which changes here; each passage is a result of its own), `specs/v27/`.
 **Must not touch:** `erudition/passages.py` (a fault there goes back to the coordinator), `erudition/reader.py`, `erudition/ui.py`, `erudition/hooks.py`, `README.md`, `specs/board.md`.
 
 ## Depends on

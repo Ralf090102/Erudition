@@ -249,14 +249,8 @@ DAY = 24 * 3600
 SESSION = "11111111-2222-4333-8444-555555555555"
 
 
-def kept(vault: Path) -> list[dict]:
-    """The logins, without the links nobody used yet."""
-    path = vault / ".erudition/ui-logins.json"
-    return [entry for entry in json.loads(path.read_text(encoding="utf-8")) if "link" not in entry] if path.exists() else []
-
-
 def whose(vault: Path) -> list[tuple[str, str | None]]:
-    return sorted(((entry["account"], entry["thread"]) for entry in kept(vault)), key=str)
+    return sorted(((entry["account"], entry["thread"]) for entry in ui_world.used_logins(vault)), key=str)
 
 
 def control(vault: Path, action: str, **body: object) -> dict:
@@ -310,7 +304,7 @@ def test_the_disk_holds_no_key_and_only_its_owner_reads_the_logins(start_as, vau
     writes to a log file."""
     server = start_as("").login()
     tabs = [server, tab(server, vault, "acme"), tab(server, vault, "acme", "t-1")]
-    entries = {entry["hash"]: entry for entry in kept(vault)}
+    entries = {entry["hash"]: entry for entry in ui_world.used_logins(vault)}
     assert set(entries) == {hashlib.sha256(page.key.encode()).hexdigest() for page in tabs}
     assert all(set(entry) == {"hash", "account", "thread", "until", "port"} for entry in entries.values())
     assert {entry["port"] for entry in entries.values()} == {server.port}
@@ -410,7 +404,7 @@ def test_a_login_counts_only_at_the_port_it_was_made_at(start_as, vault):
             assert answers(page) == (403, "login") and hello(page, id_of(page.key))[1]["proof"] is None
         assert leaves(moved, server.key, "/api/capture", CAPTURED, theirs)[0] == 403
         assert control(vault, "thread-open", account="acme", thread="t-1") == {"open": False}
-        assert kept(vault) == []
+        assert ui_world.used_logins(vault) == []
         assert answers(tab(moved, vault, "personal")) == (200, None)
         quits(moved, vault)
     ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": old}))
@@ -421,12 +415,12 @@ def test_a_login_counts_only_at_the_port_it_was_made_at(start_as, vault):
 
 def test_a_login_that_runs_out_leaves_the_file_with_nobody_asking(start, vault):
     server = start(kept_login=1).login()
-    assert len(kept(vault)) == 1
+    assert len(ui_world.used_logins(vault)) == 1
     for _ in range(100):
-        if not kept(vault):
+        if not ui_world.used_logins(vault):
             break
         time.sleep(0.05)
-    assert kept(vault) == [] and server.ask("GET", "/api/home")[0] == 403
+    assert ui_world.used_logins(vault) == [] and server.ask("GET", "/api/home")[0] == 403
 
 
 @pytest.mark.parametrize("until", [float("nan"), float("inf"), 1e12, "soon", None, True])
@@ -547,7 +541,7 @@ def test_a_lock_that_cannot_be_read_ends_no_login_and_lets_none_pass(start_as, v
     assert answers(server) == answers(own) == (200, None)
     late.key = json.loads(late.use_link()[1])["key"]
     assert acme.ask("GET", "/api/home")[0] == 403 and beside.ask("GET", "/api/home")[0] == late.ask("GET", "/api/home")[0] == 503
-    assert len(kept(vault)) == 5
+    assert len(ui_world.used_logins(vault)) == 5
     (vault / access.LOCK_PATH).write_bytes(lock)
     assert names(acme) == ["Bakery"] and answers(own) == (200, None)
     assert answers(beside) == answers(late) == (403, "login") and ("personal", "t-1") not in whose(vault)
@@ -953,7 +947,7 @@ def looks(tab: Client) -> tuple[int, str | None]:
 
 
 def of_the_door(vault: Path) -> list[str]:
-    return [entry["account"] for entry in kept(vault) if "visit" in entry]
+    return [entry["account"] for entry in ui_world.used_logins(vault) if "visit" in entry]
 
 
 def test_a_key_and_a_link_open_only_at_the_door_they_were_given_at(open_door):

@@ -10,7 +10,7 @@
 6. **Claude-runs.** Interrupted at every moment, with v26's tool (`tests/operations/jobs.py`): nothing is without its refs, and the next run ends the removal or takes it back.
 7. **Claude-runs.** `undo` after `git gc --prune=now`: branch, upstream, worktree and files as before. With the name or the place taken: nothing changes.
 8. **Claude-runs.** Every edge case of `prd.md`. Held files and long paths on Windows, on the PC.
-9. **Claude-runs.** git is watched: no call names a remote, and the command works with the network off.
+9. **Claude-runs.** git is watched: no call names a remote, also in a partial clone whose reflog names a commit that only the remote has, and the command works with the network off.
 10. **Claude-runs.** From a work account's shell each form but `look --due` is refused and prints no repo's name; `look --due` writes the records and prints nothing, also when it fails. The records are in the sweep of `tests/test_canary_v6.py`, which the coordinator extends.
 11. **Claude-runs.** `look --due`: once a day, again after an hour when it failed, once when two start together, not when it is off; a look that hangs ends after its five minutes.
 12. **Claude-runs, on the real machine, a look alone.** The list of this repo beside the count in `evidence/before.md`: each worktree that is offered is gone through by hand, and each that differs from the count is explained. Time at most 60 seconds for the owner's repos. No name of a work repo is written down.
