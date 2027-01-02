@@ -151,6 +151,23 @@ def _synced(stage: Stage) -> None:
     stage.write("vault/01-Projects/Garden/Garden.md", NOTES["01-Projects/Garden/Garden.md"] + "- [ ] Water the quince\n")
 
 
+def on_a_tailnet(stage: Stage) -> object:
+    """This machine in a made-up network, whose stand-in for Tailscale lies on the stage and keeps what an earlier step set."""
+    import ssl
+
+    import ui_world
+    from erudition import door, tailscale
+
+    kept = stage.root / "tailnet" / "my-laptop.json"
+    was = kept.read_bytes() if kept.exists() else None
+    net = ui_world.Tailnet(stage.root)
+    machine = net.machine("my-laptop")
+    if was is not None:
+        kept.write_bytes(was)
+    return door.Way(tailscale.Tailscale(machine.command, answers_in=ui_world.PATIENT), ui_world.dialer(net.folder, net.port),
+                    lambda: ssl.create_default_context(cafile=net.trusted), within=ui_world.PATIENT)
+
+
 NOTEBOOK = World("a vault without git", vault, hidden=HIDDEN)
 OF_TUNDRA = World("the same vault, by the second account", vault, account="tundra", hidden=HIDDEN)
 WITH_A_DRAFT = World("a draft that waits", _with_a_draft, hidden=HIDDEN)

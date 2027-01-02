@@ -276,15 +276,16 @@ def hook(name: str, account: str = "", **given: Any) -> Step:
     return command("hook", name, *(["--scope", account] if account else []), stdin=json.dumps(given))
 
 
-def page(path: str, body: Mapping[str, Any], account: str = "personal", **headers: str) -> Step:
+def page(path: str, body: Mapping[str, Any], account: str = "personal", way: Callable[[Stage], Any] | None = None, **headers: str) -> Step:
     """What a button of the page asks the server: its status and its answer. The server and the login are there before the
-    first moment. It takes no look of its own at T3 Code, doctor or new versions."""
-    return _Page(path, body, account, headers)
+    first moment. It takes no look of its own at T3 Code, doctor or new versions. This machine has no Tailscale, unless `way`
+    makes a `door.Way` for the stage, as one into a `ui_world.Tailnet`; it is made before the first moment too."""
+    return _Page(path, body, account, way, headers)
 
 
 class _Page:
-    def __init__(self, path: str, body: Mapping[str, Any], account: str, headers: Mapping[str, str]) -> None:
-        self.path, self.body, self.account, self.headers = path, body, account, headers
+    def __init__(self, path: str, body: Mapping[str, Any], account: str, way: Callable[[Stage], Any] | None, headers: Mapping[str, str]) -> None:
+        self.path, self.body, self.account, self.way, self.headers = path, body, account, way, headers
 
     def ready(self, stage: Stage) -> None:
         from erudition import door, ui
@@ -293,7 +294,7 @@ class _Page:
         never = 1e9
         limits = ui.Limits(tick=never, look_every=never, look_lively=never, t3_every=never, t3_lists=never, doctor_look=never, version_look=never,
                            door_look=never, split_after=never)
-        self.server = ui.Server(from_machine(), limits, ("true",), started_as=self.account, way=door.Way(tailscale=lambda: None) if _way_takes_it(door) else None)
+        self.server = ui.Server(from_machine(), limits, ("true",), started_as=self.account, way=self.way(stage) if self.way else door.Way(tailscale=lambda: None) if _way_takes_it(door) else None)
         threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
         token = self.server.login_link(self.account).split("#login=")[1]
         self.server.syncer.ask = lambda *_, **__: None  # type: ignore[method-assign]
@@ -1281,8 +1282,9 @@ IS_TEMP = re.compile(r"(^|/)(\.write-|\.memory-|\.mirror-|\.ui-)[^/]*$|\.tmp$|\.
 IS_LOCK = re.compile(r"^(?!vault/System/).*\.lock(\.takeover)?$")
 DERIVED = ("vault/.erudition/lint.json", "vault/.erudition/hotspots.json")
 """What is made from the notes, as the views are: it says nothing more where a note is wrong already."""
-LOOSE = ("*.log", "*/temp/*", "*.sqlite*", "*.db", "*.db-*", "*/log.lock", "*/.erudition/.gitignore")
-"""No files that R4 compares: logs say what happened, which differs, and a database is asked by whoever plays one."""
+LOOSE = ("*.log", "*/temp/*", "*.sqlite*", "*.db", "*.db-*", "*/log.lock", "*/.erudition/.gitignore", "certificates/*", "tailnet/*.calls")
+"""No files that R4 compares: logs say what happened, which differs, and a database is asked by whoever plays one. The last
+two are `ui_world.Tailnet`'s own."""
 
 
 def views_of(stage: Stage) -> tuple[str, ...]:

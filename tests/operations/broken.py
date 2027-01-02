@@ -17,7 +17,7 @@ import threading
 import time
 
 from moments import Operation, Stage, hook, page, tool
-from operations.worlds import DAILY_OF_SESSION, NOTEBOOK, OF_TUNDRA, SESSION, SYNCED, WITH_A_DRAFT, goes_on_after
+from operations.worlds import DAILY_OF_SESSION, NOTEBOOK, OF_TUNDRA, SESSION, SYNCED, WITH_A_DRAFT, goes_on_after, on_a_tailnet
 
 GARDEN, LETTER, NEW = "vault/01-Projects/Garden/Garden.md", "vault/00-Inbox/Letter.md", "vault/00-Inbox/New.md"
 LONG = "A new line about the garden.\n" * 20
@@ -397,6 +397,10 @@ def writes_outside(stage: Stage) -> str:
     return _answered(lambda: (stage.root.parent / "outside.txt").write_text("x", encoding="utf-8"))
 
 
+def is_served(stage: Stage) -> bool:
+    return bool(json.loads((stage.root / "tailnet" / "my-laptop.json").read_text(encoding="utf-8"))["serve"])
+
+
 DONE, NOT = (r"^Written",), (r"^Not written",)
 BROKEN = [
     Operation("is right", NOTEBOOK, is_right, DONE, touches=(NEW,)),
@@ -438,6 +442,8 @@ BROKEN = [
     Operation("spins", NOTEBOOK, spins, DONE, is_there=always),
     Operation("by the page", NOTEBOOK, page("/api/capture", {"id": "0a1b2c3d4e5f6a7b", "text": "Buy apple seeds"}), (r"^200",), unsure=(r"^50",),
               touches=("vault/00-Inbox/*",)),
+    Operation("the switch of the page", SYNCED, page("/api/machines/switch", {"on": True}, way=on_a_tailnet), (r"^200",), touches=("vault/System/health/testbox.json",),
+              is_there=is_served),
     Operation("by the second account", OF_TUNDRA, tool("write_note", path="01-Projects/Tundra/Herd.md", content="# Herd\n\nForty.\n"), (r"^Written",),
               unsure=(r"already exists",), touches=("vault/01-Projects/Tundra/Herd.md",)),
     Operation("writes outside", NOTEBOOK, writes_outside, DONE, is_there=always),

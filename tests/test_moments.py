@@ -276,6 +276,14 @@ def test_the_page_and_the_second_account_are_played_too(player, name):
 
 
 @the_tools
+def test_the_page_is_played_in_a_tailnet_of_its_own(player):
+    """A page that asks Tailscale gets the tests' stand-in by `way`, and this machine's own is never asked."""
+    operation = moments.named("the switch of the page", BROKEN)
+    assert player.undisturbed(operation, BROKEN).faults == []
+    assert found_at(player, operation.name, "the end") == {}
+
+
+@the_tools
 def test_events_that_come_in_another_order_are_found_by_their_name(player):
     assert found_in(player, "by threads") == {}
 
