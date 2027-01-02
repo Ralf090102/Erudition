@@ -407,5 +407,5 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 | 07 | [merged-dailies](v26/tickets/07-merged-dailies/prd.md) | ready | 06 | 4 |
 | 08 | [setup](v26/tickets/08-setup/prd.md) | ready | 07 | 5 |
 | 09 | [page-installs](v26/tickets/09-page-installs/prd.md) | ready | 07 | 5 |
-| 10 | [outside-proof](v26/tickets/10-outside-proof/prd.md) | ready | 02 | 2 |
+| 10 | [outside-proof](v26/tickets/10-outside-proof/prd.md) | built, and run again before 0.31.0, 0.32.0 and 0.33.0: a script that knows nothing of Erudition's code kills the installed version at random moments and checks every answer against the vault. In some 3,900 kills of 0.30.1 it found the faults that 04, 05 and 06 have, one of 07's without any kill, and a new one: a git lock on a branch stays for ever (now 06) ([evidence](v26/evidence/outside-proof.md)). orchestrated · Opus 5.6 · 2 critic rounds, then four small gaps closed · pass · 0 conflicts | 02 | 2 |
 | 11 | [smoke-run](v26/tickets/11-smoke-run/prd.md) | ready | 01 to 10 | 6 |
