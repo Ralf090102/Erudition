@@ -34,6 +34,7 @@ NOT_PLAYED: dict[str, str] = dict.fromkeys((
     "git_utils.py commit_write",
     "git_utils.py fetch_upstream",
     "git_utils.py merge_upstream",
+    "git_utils.py unsafe_daily_lines",
     "health.py _write",
     "health.py publish_page",
     "hook_inputs.py _drop_old",
