@@ -49,6 +49,7 @@ if TYPE_CHECKING:
     from erudition.access import AccountView
 
 LOCK_NAME = "digest.lock"
+WAITS_FOR_GIT = "waiting for git"
 # platform: one `claude -p` summary can take a minute; a live run touches its lock before each session.
 _STALE_LOCK_SECONDS = 600
 _LOOKS_EVERY = 0.05
@@ -79,7 +80,7 @@ class Report:
 
     def text(self) -> str:
         sessions = sum(len(x) for x in (self.pending, self.updated, self.refused)) + sum(self.skipped.values())
-        if not sessions and not (self.git_written or self.git_duplicate or self.git_kept or self.would_write or self.errors):
+        if not sessions and not (self.git_written or self.git_duplicate or self.git_kept or self.would_write or self.errors or WAITS_FOR_GIT in self.git_skipped.values()):
             return f"Nothing to digest since {self.since or 'the last run'}."
         skipped = ", ".join(f"{n} {why}" for why, n in sorted(self.skipped.items()))
         fallback = ", ".join(f"{n} {why}" for why, n in sorted(self.fallback.items()))
@@ -607,7 +608,7 @@ def digest_git(ctx: Context, since: dt.datetime, report: Report, owed: Owed) -> 
         ctx.heartbeat()
         if not ctx.may_begin(draft.date):
             owed.add(draft.id)
-            report.git_skipped[draft.project] = "waiting for git"
+            report.git_skipped[draft.project] = WAITS_FOR_GIT
             continue
         try:
             with owed.daily(draft.date):

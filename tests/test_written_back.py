@@ -584,6 +584,11 @@ def test_a_commit_line_begins_no_daily_while_git_is_at_work(digests, monkeypatch
     assert "2 commits" in digests.said_of(5) and "git-20261205-widgetapp" not in digests.owed
 
 
+@pytest.mark.parametrize(("skipped", "says"), [({"WidgetApp": "waiting for git", "Notes": "vault"}, "WidgetApp (waiting for git)"), ({"Notes": "vault"}, "Nothing to digest since")])
+def test_a_run_that_only_left_commit_lines_waiting_says_so(skipped, says):
+    assert says in digest.Report(git_skipped=skipped).text()
+
+
 def test_a_session_that_waited_for_git_is_looked_at_by_a_run_that_comes_much_later(digests):
     mark = git_utils.cut_off_path(digests.world.vault)
     mark.parent.mkdir(exist_ok=True)
