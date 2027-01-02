@@ -22,6 +22,7 @@ from erudition import digest, pending, state
 from erudition.digest import Context, run_digest
 from erudition.interface import load_interface
 from erudition.manifest import AutomationSpec, Manifest
+from erudition.summarise import SummaryRefused
 
 INTERFACE = """\
 [folders]
@@ -615,7 +616,7 @@ class Drafted:
         monkeypatch.setattr(digest, "summarise", asked)
 
     def run(self, **more) -> digest.Report:
-        return run_digest(self.world.ctx(), session_id=WIDGET_SID, **more)
+        return run_digest(self.world.ctx(**more), session_id=WIDGET_SID)
 
     def goes_on(self, hour: int = 4, *more: str) -> None:
         transcript(self.world.tdir, WIDGET_SID, str(self.world.repo), f"2026-12-05T{hour:02}:00:00Z", prompts=("fix the widget", "and more", *more))
@@ -897,3 +898,38 @@ def test_a_command_of_a_full_disk_says_so_and_leaves_no_lock(commanded, monkeypa
 
 def drafts_of(world) -> list[str]:
     return [item.line for item in pending.list_pending(world.vault, world.interface, today=dt.date(2026, 12, 5))[0]]
+
+
+@pytest.mark.parametrize("is_there", [True, False], ids=["changed by hand", "deleted by hand"])
+def test_a_dry_run_writes_nothing_of_what_it_reads_in_the_note(drafted, is_there):
+    drafted.run()
+    drafted.note(waits=REWORDED if is_there else "")
+    drafted.goes_on()
+    files = {path: path.read_bytes() for path in drafted.world.vault.rglob("*") if path.is_file()}
+    said = drafted.run(dry_run=True)
+    assert said.skipped == {"changed by hand" if is_there else "reviewed": 1} and not said.would_write
+    assert {path: path.read_bytes() for path in drafted.world.vault.rglob("*") if path.is_file()} == files
+
+
+def test_a_decision_stays_known_though_the_summary_that_was_asked_for_meanwhile_is_refused(drafted, monkeypatch):
+    drafted.run()
+    drafted.goes_on()
+
+    def refuses(*_, **__):
+        drafted.decides(discard=[DRAFT])
+        return SummaryRefused(["token"])
+
+    monkeypatch.setattr(digest, "summarise", refuses)
+    drafted.run()
+    assert (drafted.status, drafted.lines) == ("discarded", [])
+
+
+def test_a_draft_stays_when_its_session_went_on_with_something_that_no_summary_may_say(drafted, monkeypatch):
+    drafted.run()
+    drafted.goes_on()
+    with monkeypatch.context() as refusing:
+        refusing.setattr(digest, "summarise", lambda *_, **__: SummaryRefused(["token"]))
+        assert drafted.run().refused == [f"{DRAFT} (token)"]
+    assert drafted.lines == [WAITS]
+    drafted.goes_on(5)
+    assert drafted.run().updated == [DRAFT] and drafted.lines == [WAITS_FULLY]

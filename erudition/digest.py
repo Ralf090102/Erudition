@@ -140,7 +140,6 @@ class OwedDraft:
     line: str
     day: str
     ended: str
-    over: tuple[str, ...]
 
 
 def _text(value: object) -> str:
@@ -154,9 +153,9 @@ class Owed:
     a commit line by its id, and the commits of a project and day that
     couldn't be looked for (`look`). It is given up after the days that
     counted commits are kept, which is before a decided draft is forgotten.
-    With a summary go the day of the Daily it is for, the line that it makes
-    and those that it replaces: a run that is killed between the note and the
-    state leaves them, and the next one knows its own line by them."""
+    With a summary go the day of the Daily it is for and the line that it
+    makes: a run that is killed between the note and the state leaves them,
+    and the next one knows its own line by them."""
 
     def __init__(self, data: dict, now: dt.datetime) -> None:
         self._now, oldest = _iso(now), now - dt.timedelta(days=gitsource.RETENTION_DAYS)
@@ -187,13 +186,12 @@ class Owed:
     def draft(self, name: str) -> OwedDraft:
         """What a run was about to write of the session, as far as it is known."""
         one = self.kept.get(name, {})
-        over = one.get("over")
         match one.get("summary"):
             case [str(ended), *_]:
                 pass
             case _:
                 ended = ""
-        return OwedDraft(_text(one.get("line")), _text(one.get("day")), ended, tuple(map(_text, over)) if isinstance(over, list) else ())
+        return OwedDraft(_text(one.get("line")), _text(one.get("day")), ended)
 
     @staticmethod
     def look(day: dt.date, project: str) -> str:
@@ -252,9 +250,9 @@ class Book:
             self._changed[id] = (was, entry)
             self._save()
 
-    def pays(self, name: str, summary: Summary, ended: str, draft: Draft, over: tuple[str, ...]) -> None:
+    def pays(self, name: str, summary: Summary, ended: str, draft: Draft) -> None:
         """Before the line is written. Raises NotKept."""
-        owed = {"summary": [ended, summary.what, summary.outcome], "day": draft.date, "line": draft.line(), "over": list(over)}
+        owed = {"summary": [ended, summary.what, summary.outcome], "day": draft.date, "line": draft.line()}
         if not owed.items() <= self.owed.kept.get(name, {}).items():
             self.owed.add(name, **owed)
             self._save()
@@ -283,7 +281,6 @@ class Found:
     person changed the line that waits, so it isn't renewed."""
 
     entry: dict
-    waiting: tuple[str, ...] = ()
     is_a_persons: bool = False
 
 
@@ -299,8 +296,8 @@ def by_the_note(ctx: Context, id: str, day: str, entry: dict, owed: OwedDraft) -
         entry = {**entry, "status": "pending", "date": day}
         if owed.line in stands.waiting:
             entry |= {"line": owed.line, "last_seen": owed.ended}
-        ours = {line for line in (_text(entry.get("line")), owed.line, *owed.over) if line}
-        return Found(entry, stands.waiting, bool(ours) and not ours.issuperset(stands.waiting))
+        ours = entry.get("line")
+        return Found(entry, is_a_persons=bool(ours) and set(stands.waiting) != {ours})
     if stands.is_logged:
         return Found(entry if status in DECIDED else {"last_seen": owed.ended or _iso(ctx.now), **entry, "status": "approved", "date": day})
     was_written = status == "pending" or "line" in entry
@@ -369,7 +366,7 @@ def digest_session(ctx: Context, path: Path, report: Report, book: Book) -> None
     if ctx.dry_run:
         report.would_write.append(f"{day} pending: {draft.line()}")
         return
-    book.pays(name, summary, ended, draft, found.waiting)
+    book.pays(name, summary, ended, draft)
     with book.owed.daily(day), logline.vault_lock(ctx.vault):
         was = book.now(key)
         found = by_the_note(ctx, key, day, was, owed)

@@ -504,6 +504,17 @@ def test_a_digest_whose_state_is_held_at_its_end_still_says_what_it_did(digested
     assert said.pending == ["111111112222"] and "wasn't kept" in said.errors[-1]
 
 
+def test_no_further_summary_is_asked_for_once_one_cant_be_kept(digests, monkeypatch):
+    """Each of them would be paid for again by the next run."""
+    for n in (2, 3):
+        transcript(digests.world.tdir, f"{n}2222222-2222-3333-4444-555555555555", str(digests.world.repo), "2026-12-05T03:30:00Z", title=f"Session {n}")
+    with monkeypatch.context() as full:
+        full.setattr(state, "save", lambda *_: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+        said = digests.run(5).errors
+    assert len(digests.asked) == 1 and "5 of the sessions wait for the next run" in said[0], "two of them are of no project"
+    assert len(digests.run(6).pending) == 3 and len(digests.asked) == 4
+
+
 @pytest.mark.parametrize("reads", [1, float("inf")])
 def test_a_daily_that_cant_be_searched_for_secrets_isnt_committed(digested, held, reads):  # noqa: F811
     day = digested.vault / "Daily/2026-12/2026-12-07.md"
