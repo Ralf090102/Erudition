@@ -5,13 +5,21 @@ is shown by each real run, which would find every line at fault."""
 
 from __future__ import annotations
 
+import ast
 import importlib.util
+import itertools
+import json
+import os
 import shutil
 import subprocess
 import sys
+import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+
+from lifelines import Lifelines
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "random_kills.py"
 _spec = importlib.util.spec_from_file_location("random_kills", SCRIPT)
@@ -221,3 +229,205 @@ def test_doctors_new_faults_are_named_and_its_old_ones_arent():
     assert random_kills.doctors_faults(before, before) == []
     (fault,) = random_kills.doctors_faults(before, after)
     assert fault.point == "doctor" and "the lock can't be read" in fault.says
+
+
+# --- the calls it makes -----------------------------------------------------------------------------------
+
+
+def calls(seed: int, number: int) -> list:
+    return list(itertools.islice(random_kills.calls(seed), number))
+
+
+def test_a_seed_plays_the_same_calls_in_the_same_order():
+    assert calls(7, 400) == calls(7, 400)
+    assert calls(7, 400)[:100] == calls(7, 100), "how many are played changes none"
+    assert calls(7, 50) != calls(8, 50)
+
+
+def test_the_calls_reach_every_kind_and_follow_a_draft_from_its_session_to_its_decision():
+    played = calls(3, 1000)
+    assert {call.kind for call in played} == set(random_kills.KINDS)
+    words = [word for call in played for word in call.words]
+    assert len(words) == len(set(words)) and all(random_kills.WORD.fullmatch(word) for word in words)
+    assert 150 < sum(call.alone for call in played) < 250, "one in five ends the program alone"
+    drafted, decided, went_on = set(), set(), 0
+    for call in played:
+        if call.kind in random_kills.DECISIONS:
+            assert call.target in drafted and call.target not in decided
+            decided.add(call.target)
+        elif call.target is not None and call.kind in random_kills.DRAFTING:
+            went_on += call.target in decided
+            drafted.add(call.target)
+    assert went_on > 20, "sessions go on after their draft was decided"
+
+
+def test_a_kill_counts_when_the_program_still_had_something_to_write():
+    times = random_kills.Times()
+    for last in (0.1, 0.2, 0.9):
+        times.first("Stop", last_change=last, end=1.0)
+    assert times.usual_end("Stop") == 1.0
+    times.killed("Stop", 0.19)
+    times.killed("Stop", 0.21)
+    assert times.met == {"Stop": 1} and times.kills == {"Stop": 2}
+
+
+# --- what it may end --------------------------------------------------------------------------------------
+
+SLEEPS = "import time; time.sleep(60)"
+
+
+@pytest.fixture
+def family(tmp_path) -> Iterator:
+    made = random_kills.Family(random_kills.a_word())
+    yield made
+    made.end_all()
+
+
+def started(argv: list[str], **env: str) -> subprocess.Popen:
+    return subprocess.Popen(argv, env={**os.environ, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def test_it_ends_all_that_it_started_and_nothing_else(family):
+    """Programs that sleep stand in for Erudition and for those of other agents and of the user."""
+    held, others = Lifelines(), Lifelines()
+    name, sleeps = random_kills.MARK, [sys.executable, "-c", others.line + "; " + SLEEPS]
+    strangers = {
+        "without the word": started(sleeps),
+        "with another run's": started(sleeps, **{name: random_kills.a_word()}),
+        "with a longer one": started(sleeps, **{name: family.word + "a"}),
+        "with the beginning of it": started(sleeps, **{name: family.word[:-1]}),
+        "with the word under another name": started(sleeps, SOMETHING=family.word),
+        "with the word in its command": started([*sleeps, f"{name}={family.word}"]),
+    }
+    try:
+        child = f"{held.line}; {SLEEPS}"
+        in_its_own_session = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {child!r}], start_new_session=True); {child}"
+        program = family.start([sys.executable, "-c", in_its_own_session], env=dict(os.environ))
+        assert [others._listener.accept()[0] for _ in strangers]
+        began = time.monotonic()
+        while family.running() < 2 and time.monotonic() - began < 30:
+            time.sleep(0.01)
+        family.end(program)
+        assert held.told(2) == "2 began, 2 ended"
+        assert family.running() == 0
+        assert {what: one.poll() for what, one in strangers.items()} == dict.fromkeys(strangers)
+    finally:
+        for one in strangers.values():
+            one.kill()
+            one.wait(10)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a job ends what was started in it, and what starts it isn't")
+def test_it_outlives_its_own_word(tmp_path):
+    word = random_kills.a_word()
+    code = f"import runpy, sys; it = runpy.run_path({str(SCRIPT)!r}); family = it['Family']({word!r}); family.end_all(); print('still here', family.running())"
+    done = subprocess.run([sys.executable, "-c", code], env={**os.environ, random_kills.MARK: word}, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=False)
+    assert done.stdout.strip() == "still here 0", done.stderr
+
+
+def test_the_program_alone_leaves_what_it_started(family):
+    held = Lifelines()
+    child = f"{held.line}; {SLEEPS}"
+    program = family.start([sys.executable, "-c", f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(60)"], env=dict(os.environ))
+    connection = held._listener.accept()[0]
+    with connection:
+        family.end(program, alone=True)
+        assert program.poll() is not None
+        assert family.running() == 1
+
+
+def test_an_answer_is_cut_at_a_megabyte_and_a_program_that_hangs_is_ended(family):
+    loud = family.start([sys.executable, "-c", "import sys; sys.stdout.write('a' * 3_000_000)"], env=dict(os.environ))
+    loud.communicated.wait(30)
+    assert loud.wait(30) == 0 and len(loud.said()) == 1_000_000
+    hangs = family.start([sys.executable, "-c", SLEEPS], env=dict(os.environ))
+    assert family.wait(hangs, limit=0.2) is False
+    assert hangs.poll() is not None and family.running() == 0
+
+
+# --- where it works ---------------------------------------------------------------------------------------
+
+
+def test_its_world_lies_in_its_own_folder_and_its_programs_are_told_of_nothing_else(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "real"))
+    monkeypatch.setenv("T3CODE_THREAD_ID", "real")
+    world = random_kills.World(tmp_path / "kills")
+    env = world.env("here")
+    assert not {"CLAUDE_CONFIG_DIR", "T3CODE_THREAD_ID", "ERUDITION_VAULT_PATH"} & set(env)
+    for name in ("HOME", "TMPDIR") if sys.platform != "win32" else ("USERPROFILE", "TEMP", "LOCALAPPDATA"):
+        assert Path(env[name]).is_relative_to(world.root)
+    random_kills.refuse_what_leads_out(world)
+
+
+@pytest.mark.parametrize("name", ["home", "vault", "other", "remote.git", "tmp"])
+def test_it_refuses_a_world_that_leads_out_of_its_folder(tmp_path, name):
+    (tmp_path / "real").mkdir()
+    (tmp_path / "kills").mkdir()
+    try:
+        (tmp_path / "kills" / name).symlink_to(tmp_path / "real", target_is_directory=True)
+    except OSError:
+        pytest.skip("this Windows makes no links without a right")
+    with pytest.raises(SystemExit, match="leads out of"):
+        random_kills.refuse_what_leads_out(random_kills.World(tmp_path / "kills"))
+
+
+def test_it_refuses_a_folder_that_holds_something(tmp_path):
+    (tmp_path / "my-notes").mkdir()
+    (tmp_path / "my-notes" / "one.md").write_text("mine", encoding="utf-8")
+    with pytest.raises(SystemExit, match="isn't empty"):
+        random_kills.World(tmp_path / "my-notes").make()
+    assert (tmp_path / "my-notes" / "one.md").read_text(encoding="utf-8") == "mine"
+
+
+def test_it_takes_nothing_from_the_package():
+    text = SCRIPT.read_text(encoding="utf-8")
+    imports = {alias.name.split(".")[0] for node in ast.walk(ast.parse(text)) if isinstance(node, ast.Import) for alias in node.names}
+    imports |= {(node.module or "").split(".")[0] for node in ast.walk(ast.parse(text)) if isinstance(node, ast.ImportFrom)}
+    assert imports <= sys.stdlib_module_names
+    done = subprocess.run([sys.executable, "-I", str(SCRIPT), "--help"], cwd=Path(sys.executable).anchor, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=False)
+    assert done.returncode == 0 and "--seed" in done.stdout
+
+
+# --- what an answer is ------------------------------------------------------------------------------------
+
+
+def answer(text: str, is_error: bool = False) -> str:
+    return json.dumps({"jsonrpc": "2.0", "id": "call", "result": {"content": [{"type": "text", "text": text}], "isError": is_error}})
+
+
+@pytest.mark.parametrize("line, is_done, is_refused", [
+    (answer("Logged to Daily/2027-01/2027-01-02.md: - [[Boat]] ..."), True, False),
+    (answer("Another writer holds the vault"), False, True),
+    (answer("Logged to nothing", is_error=True), False, True),
+    (None, False, False),
+], ids=["done", "refused", "an error", "no answer before the kill"])
+def test_only_an_answer_that_says_done_counts_as_one(line, is_done, is_refused):
+    play = random_kills.Play(calls(1, 1)[0], tool="append_log_line", good="^Logged to ")
+    judged = random_kills.judged(play, line, None)
+    assert (judged.is_done, judged.is_refused) == (is_done, is_refused)
+
+
+def test_the_last_change_counts_from_the_call_and_not_from_the_servers_start(tmp_path):
+    """A program that waits a second before it takes calls stands in for the server."""
+    server = tmp_path / "slow.py"
+    server.write_text("import json, sys, time, pathlib\ntime.sleep(1)\nfor line in sys.stdin:\n    asked = json.loads(line)\n    if asked.get('method') == 'tools/call': pathlib.Path(sys.argv[1]).touch()\n"
+                      "    if 'id' in asked: print(json.dumps({'id': asked['id'], 'result': {'content': [{'text': 'Written: it'}], 'isError': False}}, separators=(',', ':')), flush=True)\n", encoding="utf-8")
+    world = random_kills.World(tmp_path / "kills")
+    for folder in (world.vaults["here"], world.homes["here"], world.remote):
+        folder.mkdir(parents=True)
+    run = random_kills.Run(world, [sys.executable, str(server), str(world.vaults["here"] / "note.md")], seed=1, kills=1, every=1, first_times=1, same_day=False)
+    try:
+        outcome = run.make(random_kills.Play(calls(1, 1)[0], tool="write_note", good="^Written: "))
+    finally:
+        run.family.end_all()
+        run.log.close()
+    assert outcome.is_done
+    assert 0 < run.last_change() - outcome.called_at < 0.9
+
+
+def test_a_lock_of_the_programs_own_is_named_once_nothing_can_hold_it_any_more(clone):
+    (clone.folder / ".erudition").mkdir()
+    (clone.folder / ".erudition" / "sync.lock").write_text("4711 here", encoding="utf-8")
+    assert seen(clone) == [], "between two kills it may lie there: the next one that needs it takes it over"
+    (fault,) = random_kills.own_locks(clone.folder)
+    assert fault.point == "lock" and ".erudition/sync.lock" in fault.says
