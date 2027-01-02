@@ -100,6 +100,7 @@ class Clone:
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.name", "Someone")
         self.git("config", "user.email", "someone@example.com")
+        self.git("config", "maintenance.auto", "false")  # its lock, in the background, would be seen as one that was left
         for path, text in AFTER.items():
             self.write(path, text)
         self.write(".gitignore", "CURRENT.md\n.erudition/\n")

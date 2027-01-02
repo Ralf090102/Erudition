@@ -284,7 +284,9 @@ def git(folder: Path, *args: str, env: dict[str, str] | None = None, check: bool
     program = shutil.which("git", path=env["PATH"] if env else None)
     if program is None:
         raise SystemExit("git isn't on the PATH")
-    done = subprocess.run([program, "--no-optional-locks", "-C", str(folder), *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+    # platform: after a commit git tidies up in the background, and holds a lock that would be taken for one left behind
+    at_once = ("-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false")
+    done = subprocess.run([program, "--no-optional-locks", *at_once, "-C", str(folder), *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=60, check=False)
     if check and done.returncode:
         raise GitFailed(f"git {' '.join(args)} in {folder.name}: {(done.stderr or done.stdout).strip()[:500]}")
