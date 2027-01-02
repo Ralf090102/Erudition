@@ -67,6 +67,8 @@ if "PYTEST_XDIST_WORKER" not in os.environ:
 def pytest_addoption(parser):
     """What `test_moments.py` plays of Erudition's own operations; without one of these it holds the tool alone to its rules."""
     group = parser.getgroup("moments", "interrupted operations (tests/moments.py)")
+    if group.options:
+        return  # A run that gets this file as a plugin and has tests from here loads it twice (`runs` in test_suite_runs.py).
     group.addoption("--moments", metavar="WHICH", help="all; third-<n>: each kill, and of the other ways every third moment from the n-th on; ends: the first, the middle and the last of each way")
     group.addoption("--moment", metavar="NAME", help='one moment and nothing else, as a red play names it: "discard a draft/killed/7". What is known is red too')
     group.addoption("--moments-log", metavar="FILE", help="each play as a line of JSON at the end of this file, with its time and what it found")
