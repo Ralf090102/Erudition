@@ -27,6 +27,7 @@ writes nothing before its Stop, so that a commit which a kill kept from being pu
 
 `--same-day` lets the other machine write into today's Daily too, so that git has to merge two machines' Logs and drafts.
 Without it a fault that shows is none of a merged Daily.
+Few of those merges come after a decision, so a run without a fault says little about merged decisions.
 
 The same seed gives the same calls in the same order, and the same share of each call's usual time until the kill. Times
 differ from run to run, so a fault shows again when its seed is played again, or a few times. It ends with 0 without a
