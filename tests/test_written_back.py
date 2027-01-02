@@ -547,6 +547,43 @@ def test_no_further_summary_is_asked_for_once_one_cant_be_kept(digests, monkeypa
     assert len(digests.run(6).pending) == 3 and len(digests.asked) == asks + 3
 
 
+def test_what_one_failed_write_left_is_looked_at_by_a_run_that_comes_much_later(digests, monkeypatch):
+    """By then none of them is among the new ones."""
+    for n in (2, 3):
+        transcript(digests.world.tdir, f"{n}2222222-2222-3333-4444-555555555555", str(digests.world.repo), "2026-12-05T03:30:00Z", title=f"Session {n}")
+    save, asked = state.save, []
+
+    def fails_once(*given):
+        asked.append(given)
+        if len(asked) == 1:
+            raise OSError(28, "No space left on device")
+        save(*given)
+
+    monkeypatch.setattr(state, "save", fails_once)
+    assert not digests.run(5).pending and not digests.asked
+    assert len(digests.run(20).pending) == 3
+
+
+@pytest.mark.parametrize("is_there", [False, True], ids=["which git took away", "which is there"])
+def test_a_commit_line_begins_no_daily_while_git_is_at_work(digests, monkeypatch, is_there):
+    """It kept the undoing of a merge that was cut off from bringing back the day's Log."""
+    monkeypatch.setattr(digest, "PATIENCE_SECONDS", 0)
+    whole = digests.daily.read_bytes()
+    if not is_there:
+        digests.daily.unlink()
+    mark = git_utils.cut_off_path(digests.world.vault)
+    mark.parent.mkdir(exist_ok=True)
+    mark.write_text("{}", encoding="utf-8")
+    said = digests.run(7, 1)
+    assert said.git_skipped.get("WidgetApp") == (None if is_there else "waiting for git") and digests.daily.exists() is is_there
+    assert ("git-20261205-widgetapp" in digests.owed) is not is_there and ("2 commits" in digests.said_of(5)) is is_there
+    mark.unlink()
+    if not is_there:
+        digests.daily.write_bytes(whole)
+    digests.run(20)
+    assert "2 commits" in digests.said_of(5) and "git-20261205-widgetapp" not in digests.owed
+
+
 def test_a_session_that_waited_for_git_is_looked_at_by_a_run_that_comes_much_later(digests):
     mark = git_utils.cut_off_path(digests.world.vault)
     mark.parent.mkdir(exist_ok=True)

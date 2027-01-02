@@ -144,6 +144,15 @@ class Context:
             return ()
         return index.st_ino, index.st_mtime_ns, index.st_size
 
+    def may_begin(self, day: str) -> bool:
+        """Whether a Daily that isn't there may be begun: git may have taken
+        it away for a moment, and a new one would keep the undoing of a merge
+        that was cut off from bringing back the day's Log."""
+        while not (self.vault / self.interface.daily_path(dt.date.fromisoformat(day))).exists() and self.git_at_rest() is None:
+            if not self.may_wait_for_git():
+                return False
+        return True
+
     def may_wait_for_git(self) -> bool:
         """Waits a moment, if this run has one left."""
         if self._git == (False, None) or self._has_waited >= PATIENCE_SECONDS:
@@ -596,6 +605,10 @@ def digest_git(ctx: Context, since: dt.datetime, report: Report, owed: Owed) -> 
         if draft.date < begins.isoformat() and draft.id not in owed and draft.id not in found.new:
             continue
         ctx.heartbeat()
+        if not ctx.may_begin(draft.date):
+            owed.add(draft.id)
+            report.git_skipped[draft.project] = "waiting for git"
+            continue
         try:
             with owed.daily(draft.date):
                 _put_commits(ctx, draft, report)

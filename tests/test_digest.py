@@ -951,6 +951,34 @@ def test_what_it_wrote_is_kept_for_as_many_renewals_as_it_says(drafted, monkeypa
         drafted.run()
     entry = state.load(drafted.world.vault)["sessions"][DRAFT]
     assert len(entry["wrote"]) == digest.MOST_WRITTEN and "Fixed" not in json.dumps(entry)
+    assert entry["wrote"][-1] == digest.sum_of(drafted.lines[0].partition(": ")[2]), "the last ones, or its own line looks like a person's"
+
+
+def test_a_draft_that_a_merge_left_waiting_beside_its_line_in_the_log_is_an_approved_one(drafted):
+    """As every other reader takes the note."""
+    drafted.run()
+    drafted.note(log=LINE, waits=LINE)
+    drafted.goes_on()
+    drafted.asked = 0
+    assert drafted.run().skipped == {"reviewed": 1} and (drafted.status, drafted.asked) == ("approved", 0)
+
+
+def test_a_decided_draft_whose_daily_is_held_is_no_error(drafted, held):
+    drafted.run()
+    drafted.decides(approve=[DRAFT])
+    drafted.run()
+    drafted.goes_on()
+    held.add(drafted.daily.name)
+    said = drafted.run()
+    assert (said.skipped, said.errors) == ({"reviewed": 1}, [])
+
+
+def test_a_draft_whose_run_was_killed_is_known_though_its_session_logged_itself_since(drafted, monkeypatch):
+    drafted.killed(before="digest-state.json")
+    drafted.goes_on()
+    monkeypatch.setattr(digest, "logged_itself", lambda *_: True)
+    drafted.run()
+    assert drafted.status == "pending" and len(drafted.lines) == 1
 
 
 def test_a_decision_right_before_the_draft_is_written_isnt_undone(drafted, monkeypatch):
