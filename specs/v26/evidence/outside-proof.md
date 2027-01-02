@@ -185,3 +185,4 @@ The stand-ins for the kill are Python programs, since macOS hides the environmen
 | Version | Seed | Kills | Result |
 |---|---|---|---|
 | 0.30.1, to try the command, from `/` | 29 | 100 | ends with 1 after 2.7 minutes: 2 faults (`digest: already running`, plays 50 and 71), which 05 has |
+| 0.31.0 (504e641e) | 3100 | 1,000 | ends with 1 after 21.3 minutes: 6 faults of one kind, the script's own (`evidence/release-31-0.md`): a digest waits for git after a killed Stop, as it should, and the script asks it again without the Stop that ends the wait |
