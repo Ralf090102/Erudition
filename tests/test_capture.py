@@ -5,6 +5,8 @@ however often the page asks."""
 from __future__ import annotations
 
 import datetime as dt
+import json
+import os
 import subprocess
 import sys
 import threading
@@ -248,6 +250,43 @@ def test_a_capture_that_crashed_is_not_taken_for_a_note_that_came_since(tmp_path
     answer = again(tmp_path, "Order seeds", "one")
     assert (answer["state"], answer["path"]) == ("done", "00-Inbox/2026-12-22 1509 Order seeds.md")
     assert theirs.read_text(encoding="utf-8").endswith("theirs\n") and len(written(tmp_path)) == 2
+
+
+@pytest.mark.parametrize("edit", [lambda text: text + "Two bags.\n", lambda text: text.replace("Order seeds", "Order bulbs"),
+                                  lambda text: text.replace("type: capture\n", "type: capture\ntags: [garden]\n").replace("\n", "\r\n")])
+def test_a_capture_that_crashed_is_known_though_its_note_was_edited_since(tmp_path, monkeypatch, edit):
+    """By the second at which it was captured, which the list of ids holds."""
+    crashing(monkeypatch, tmp_path, "ids")
+    [rel] = written(tmp_path)
+    edited = edit((tmp_path / rel).read_text(encoding="utf-8")).encode()
+    (tmp_path / rel).write_bytes(edited)
+    assert again(tmp_path, "Order seeds", "one") == {"state": "done", "path": rel, "warnings": []}
+    assert written(tmp_path) == [rel] and (tmp_path / rel).read_bytes() == edited
+
+
+def test_a_capture_of_another_second_is_another_ones(tmp_path, monkeypatch):
+    crashing(monkeypatch, tmp_path, "note")
+    put(tmp_path, f"00-Inbox/{AT} Order seeds.md", "---\ntype: capture\ncaptured: 2026-12-22T15:04:59+08:00\n---\n\nOrder seeds, theirs\n")
+    assert again(tmp_path, "Order seeds", "one")["path"] == "00-Inbox/2026-12-22 1509 Order seeds.md"
+
+
+def test_a_capture_that_a_release_before_left_open_is_known_by_its_text(tmp_path, monkeypatch):
+    crashing(monkeypatch, tmp_path, "ids")
+    [rel] = written(tmp_path)
+    put(tmp_path, ".erudition/captures/personal.json", json.dumps({"ids": {"one": {"path": rel, "written": False}}}))
+    assert again(tmp_path, "Order seeds", "one")["path"] == rel and written(tmp_path) == [rel]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="chmod 000 denies reads only on POSIX non-root")
+def test_a_capture_whose_note_is_held_is_asked_again_and_not_written_twice(tmp_path, monkeypatch):
+    crashing(monkeypatch, tmp_path, "ids")
+    [rel] = written(tmp_path)
+    monkeypatch.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 0.05)
+    (tmp_path / rel).chmod(0)
+    with pytest.raises(dailynote.Held):
+        again(tmp_path, "Order seeds", "one")
+    (tmp_path / rel).chmod(0o644)
+    assert again(tmp_path, "Order seeds", "one")["path"] == rel and written(tmp_path) == [rel]
 
 
 def test_the_newest_ids_are_kept_and_each_account_has_its_own(tmp_path):
