@@ -169,6 +169,24 @@ def test_what_comes_after_a_write_is_a_moment_though_the_clock_stood_still(playe
     assert {"truncate vault/.erudition/each/a#1", "open vault/.erudition/each/a#2"} <= killed
 
 
+def test_a_file_that_is_as_long_as_before_can_have_changed(tmp_path):
+    """A text written through a handle that was open before, other rights, and another file in its place: no opening for writing comes just before."""
+    path, other = tmp_path / "a", tmp_path.parent / f"{tmp_path.name}-other"
+    for file in (path, other):
+        file.write_text("one", encoding="utf-8")
+        os.utime(file, (1_800_000_000, 1_800_000_000))
+    sums = [moments.sum_of(tmp_path)]
+    assert moments.sum_of(tmp_path) == sums[0]
+    if SYSTEM != "Windows":  # platform: a listing there doesn't tell a file's number
+        os.replace(other, path)
+        sums.append(moments.sum_of(tmp_path))
+    os.utime(path, (1_800_000_001, 1_800_000_001))
+    sums.append(moments.sum_of(tmp_path))
+    path.chmod(0o400)
+    sums.append(moments.sum_of(tmp_path))
+    assert len(set(sums)) == len(sums)
+
+
 def test_time_goes_by_also_in_what_eruditions_files_say(tmp_path):
     """A clock that reads the moment in a file finds it as much older as one that asks when the file was written."""
     stage = moments.Stage(tmp_path)
