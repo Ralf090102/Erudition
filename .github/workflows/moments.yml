@@ -8,6 +8,8 @@ on:
   schedule:
     - cron: "47 21 * * *"
   workflow_dispatch:
+  push:
+    branches: ["try/**"]
 
 permissions:
   contents: read
@@ -80,6 +82,26 @@ jobs:
       - name: What each play took and found
         if: ${{ !cancelled() }}
         run: cat moments.jsonl
+
+  new_tests_on_windows:
+    name: the new test files (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - run: uv pip install --system -e . --group dev
+      - shell: bash
+        run: |
+          mkdir -p /d/t
+          printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
+      - run: pytest tests/test_hook_speed.py tests/test_moments.py --numprocesses=auto --dist=loadgroup --durations=15
 
   moments:
     # The job that a full run ends with, by which the next one knows it.
