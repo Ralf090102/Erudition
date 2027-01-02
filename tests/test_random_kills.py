@@ -433,6 +433,19 @@ def answer(text: str, is_error: bool = False) -> str:
     return json.dumps({"jsonrpc": "2.0", "id": "call", "result": {"content": [{"type": "text", "text": text}], "isError": is_error}})
 
 
+@pytest.mark.parametrize("said, is_done", [
+    ("Written: Memory/feedback_one.md; indexed in Memory/MEMORY.md", True),
+    ("Written: Memory/feedback_one.md; not indexed: Memory/MEMORY.md is locked by another Erudition writer. Try again.", False),
+    ("Written: Memory/feedback_one.md (it was there already)", True),
+    ("Written: Memory/feedback_one.md (it was there already); not indexed: Memory/MEMORY.md is locked. Try again.", False),
+    ("Note already exists: Memory/feedback_one.md", True),
+    ("Nothing written: Memory/feedback_one.md is locked by another Erudition writer. Try again.", False),
+], ids=["new", "not indexed", "again", "again and not indexed", "again, in 0.30.1", "refused"])
+def test_a_memory_is_answered_once_it_is_indexed_too(said, is_done):
+    """The words of 0.30.1, and those that D19 gives a second saving."""
+    assert (random_kills.re.search(random_kills.SAVED, said) is not None) == is_done
+
+
 @pytest.mark.parametrize("line, is_done, is_refused", [
     (answer("Logged to Daily/2027-01/2027-01-02.md: - [[Boat]] ..."), True, False),
     (answer("Another writer holds the vault"), False, True),
@@ -585,8 +598,10 @@ def git(*asked):
 
 
 def stop():
+    if broken == "puts right later" and read(home / "pin"):
+        write(vault / "System/pins.toml", read(home / "pin"))
     git("add", "-A")
-    git("commit", "-q", "-m", "its own")
+    has_new = git("commit", "-q", "-m", "its own").returncode == 0
     if broken != "never pulls" or host == "other":
         git("pull", "-q", "--no-rebase", "--no-edit")
     if host == "other" and broken == "loses a line elsewhere":
@@ -595,7 +610,7 @@ def stop():
     if host == "other" and broken == "drafts elsewhere":
         write(day(), read(day()).replace("## Log (pending)\n", "## Log (pending)\n- [[Library]] Fixed the oven zqkmaybeaa \u2192 zqkmaybeaa works (auto:session@other) ^aaaaaaaabbbb\n"))
         git("commit", "-q", "-a", "-m", "drafted")
-    if broken != "never pushes" or host == "other":
+    if host == "other" or broken != "never pushes" and (has_new or broken != "never pushes an older commit"):
         git("push", "-q")
 
 
@@ -603,6 +618,11 @@ def tool(name, asked):
     if name == "append_log_line":
         if broken != "forgets Log lines":
             put(f"- [[{asked['project']}]] {asked['what']} \u2192 {asked['outcome']} (manual{acme})", "## Log")
+        if broken == "puts right later":
+            logged, _, waiting = read(day()).partition("## Log (pending)")
+            for line in waiting.split("\n"):
+                if line and line in logged:
+                    write(day(), logged + "## Log (pending)" + waiting.replace(line + "\n", ""))
         return "Logged to the day"
     if name == "write_note":
         write(vault / asked["path"], asked["content"])
@@ -612,11 +632,16 @@ def tool(name, asked):
         write(vault / asked["path"], read(vault / asked["path"]).replace(asked["old_string"], asked["new_string"]))
     if name == "save_memory":
         file, index = f"feedback_{asked['name']}.md", vault / "Memory/MEMORY.md"
+        was_there = (vault / "Memory" / file).exists()
+        if broken == "indexes only what was there" and not was_there:
+            write(home / "asked", read(home / "asked") + "1")
+            if read(home / "asked") == "1":
+                return "Nothing written. Try again."
         write(vault / "Memory" / file, f"---\nname: {asked['name']}\ndescription: {asked['description']}\n---\n\n{asked['content']}\n")
         line = f"- [{asked['name']}]({file}): {asked['description']}\n"
-        if line not in read(index):
+        if line not in read(index) and (was_there or broken != "indexes only what was there"):
             write(index, read(index) + line)
-        return "Written: it, and indexed"
+        return "Written: it (it was there already)" if was_there else "Written: it; indexed in the index"
     if name == "resolve_pending":
         edits = asked.get("edits", {})
         (number,) = [*edits, *asked.get("approve", []), *asked.get("discard", [])]
@@ -644,7 +669,8 @@ match args:
         if broken == "changes a note at its beginning":
             write(pathlib.Path(place, "Memory/MEMORY.md"), "# Memories\n")
     case ["doctor", *_]:
-        print(json.dumps({"checks": []}))
+        finds = broken == "breaks what doctor looks at" and "happened" in read(day())
+        print(json.dumps({"checks": [{"id": "reach", "status": "fail", "subject": None, "detail": "not reached"}] * finds}))
     case ["hook", "stop" | "repo-stop", *_]:
         if broken == "hangs":
             time.sleep(60)
@@ -658,9 +684,12 @@ match args:
     case ["digest", "--backfill"]:
         if broken == "its last digest harms a note":
             write(vault / "Notes/00/note-0000.md", "harmed\n")
+        if broken == "its last digest leaves its lock":
+            write(vault / ".erudition/digest.lock", "4711 here")
     case ["pin", version]:
         if broken != "forgets the pin":
             write(vault / "System/pins.toml", f'[erudition]\nversion = "{version}"\n')
+            write(home / "pin", read(vault / "System/pins.toml"))
         print("is pinned")
 '''
 
@@ -730,6 +759,8 @@ def test_a_run_without_a_fault_ends_with_0(run_of, capsys):
     ("hangs", ["Stop"], "hung"),
     ("changes a note at its beginning", [], "untouched"),
     ("its last digest harms a note", [], "untouched"),
+    ("its last digest leaves its lock", [], "lock"),
+    ("breaks what doctor looks at", ["log line"], "doctor"),
 ])
 def test_a_run_of_a_broken_program_ends_with_1_and_names_the_fault(run_of, capsys, monkeypatch, broken, kinds, point):
     if broken == "hangs":
@@ -820,6 +851,72 @@ def test_an_interrupted_memory_is_saved_again_before_a_look_judges_it(run_of):
     run.look(25)
     assert told(run) == []
     assert next(thing for thing in run.listed.things if thing.word == "zqkfirstaa").need == "once"
+
+
+def test_a_memory_that_was_answered_after_a_refusal_isnt_saved_again(run_of):
+    """Or the look would put right what was answered and isn't there."""
+    run = run_of("indexes only what was there")
+    run.patience = 5
+    played(run, "memory", "zqkfirstaa")
+    run.look(25)
+    assert told(run) == [("vault", "in part")]
+
+
+@pytest.mark.parametrize("has_another_fault", [False, True])
+@pytest.mark.parametrize("what", ["draft", "pin"])
+def test_what_was_wrong_before_a_look_and_right_after_it_is_written_down_by_its_name(run_of, what, has_another_fault):
+    run = run_of("puts right later")
+    if what == "draft":
+        played(run, "digest", "zqkfirstaa", 1)
+        played(run, "draft approved", "zqksecondb", 1, number=2)
+        line = next(line for line in (run.vault / run.listed.daily).read_text(encoding="utf-8").split("\n") if "zqkfirstaa" in line)
+        in_the_day(run, "## Log (pending)\n", f"## Log (pending)\n{line}\n")
+        then = call("digest", "zqkthirdcc", 1, number=50)
+    else:
+        played(run, "pin", "zqkfirstaa", 3)
+        random_kills.write(run.vault / random_kills.PINS, f'[erudition]\nversion = "{random_kills.VERSIONS[1]}"\n')
+        then = call("pin", "zqksecondb", 4, number=50)
+    if has_another_fault:
+        random_kills.write(run.vault / "Notes/00/note-0000.md", "changed\n")
+    run.play_of(then)
+    assert told(run) == [("vault", "untouched")] * has_another_fault, "what is right after a Stop is no fault"
+    (gone,) = [said["right_after_a_look"] for line in (run.world.root / "plays.jsonl").read_text(encoding="utf-8").splitlines() if "right_after_a_look" in (said := json.loads(line))]
+    assert len(gone) == 1 and ("zqkfirstaa" if what == "draft" else random_kills.PINS) in gone[0]
+    assert run.looked_at["things that were wrong before a look and right after it"] == 1
+
+
+@pytest.mark.parametrize("broken, points", [("", []), ("never pushes an older commit", [("vault", "git")])])
+def test_every_other_look_leaves_the_stop_only_a_push_to_do(run_of, broken, points):
+    run = run_of(broken)
+    played(run, "log line", "zqkfirstaa")
+    run.look(25)
+    assert told(run) == points
+    assert run.looked_at["commits that only waited for their push"] == 1
+
+
+def test_a_look_ends_nothing_of_gits_that_is_open_and_saves_no_file_that_nobody_knows(run_of):
+    run = run_of()
+    played(run, "log line", "zqkfirstaa")
+    head = run.vault / ".git" / "refs" / "heads" / "main"
+    before = head.read_text(encoding="utf-8")
+    for name, text in (("MERGE_HEAD", before), ("index.lock", "")):
+        random_kills.write(run.vault / ".git" / name, text)
+        run.leave_a_push()
+        assert head.read_text(encoding="utf-8") == before, name
+        (run.vault / ".git" / name).unlink()
+    random_kills.write(run.vault / "Notes" / "half.md.tmp", "half")
+    run.leave_a_push()
+    assert head.read_text(encoding="utf-8") != before
+    assert random_kills.git(run.vault, "status", "--porcelain").split() == ["??", "Notes/half.md.tmp"]
+
+
+def test_every_other_look_renews_a_draft_that_waits(run_of):
+    for broken, points in (("", []), ("keeps the old text", [("vault", "in part")])):
+        run = run_of(broken)
+        played(run, "digest", "zqkfirstaa", 1)
+        run.look(50)
+        assert told(run) == points
+        assert len(run.drafts[1].texts) == 2
 
 
 def test_what_a_look_has_seen_has_to_stay_and_what_it_hasnt_cant_come(run_of):

@@ -23,9 +23,10 @@ memory whose saving was cut off is saved again before the next look; what a look
 
 **A look,** after every 25 kills, lets one Stop run to its end in each clone and then reads all files. A fault is told once,
 and what is wrong is put right by hand or left out from then on, so that it doesn't hide the next one. Every other look
-writes nothing before its Stop, so that a commit which a kill kept from being pushed has to be pushed all the same. The
-others renew a draft and write a Log line first. What a call is about to build on (a draft, the pin) is held against the
-answers before it, and looked at on the spot when it isn't as they said, since the call would cover it up.
+commits by plain git before its Stop, so that the Stop has only a push to do, as after a kill between the two. The others
+renew a draft and write a Log line first. What a call is about to build on (a draft, the pin) is held against the answers
+before it, and looked at on the spot when it isn't as they said, since the call would cover it up. What is wrong before a
+look and right after its Stop is no fault. It is counted, and named in `plays.jsonl`.
 
 `--same-day` lets the other machine write into today's Daily too, so that git has to merge two machines' Logs and drafts.
 Without it a fault that shows is none of a merged Daily. Few of those merges come after a decision, so a run without a
@@ -331,11 +332,14 @@ def own_locks(vault: Path) -> list[Fault]:
     return [Fault(0, "lock", f"{path.relative_to(vault).as_posix()} is left: {path.read_bytes()[:80]!r}", vault.name) for path in sorted((vault / ".erudition").glob("*.lock"))]
 
 
+OPEN = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
+
+
 def _of_git(seen: Seen, env: dict[str, str] | None) -> Iterator[Fault]:
     vault, listed = seen.vault, seen.listed
     for lock in locks(vault):
         yield Fault(0, "lock", f"{lock.relative_to(vault).as_posix()} is left")
-    for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"):
+    for name in OPEN:
         if (vault / ".git" / name).exists():
             yield Fault(0, "git", f"{name}: something of git's is open")
             return
@@ -902,6 +906,9 @@ LIMIT = 90.0
 """The seconds after which an undisturbed call counts as hung, and is ended."""
 LOOK_EVERY = 25
 FIRST_TIMES = 20
+SAVED = r"^(?!.*; not indexed)(Written: .*(; indexed|\(it was there already\))|Note already exists)"
+"""What a memory's saving answers when the note and its line in the index are there, as it says. The last two are for one
+that is saved again."""
 NAMELESS = 31.0
 """The seconds after which a writer's lock is free whose holder was killed before its name was in it. Until then each
 writer says that it is held, and a Stop leaves its work to the next one."""
@@ -1142,8 +1149,13 @@ class Run:
                 thing = self._thing(call, [(f"Memory/{file}", body), (f"Memory/{file}", f"name: {word}"), (f"Memory/{file}", f"description: {about}"),
                                            ("Memory/MEMORY.md", f"- [{word}]({file}): {about}")])
                 arguments = {"type": "feedback", "name": word, "description": about, "content": body, "sessions": "2027-01-01"}
-                play = self._tool(call, thing, "save_memory", arguments, r"^Written: .*indexed", False)
-                play.killed = lambda: self.again.append((thing, arguments))
+                play = self._tool(call, thing, "save_memory", arguments, SAVED, False)
+                answered = play.done
+
+                def done() -> None:
+                    answered()
+                    self.again = [one for one in self.again if one[0] is not thing]  # else a look would put right what isn't there
+                play.done, play.killed = done, lambda: self.again.append((thing, arguments))
                 return play
             case "session's start":
                 return self.hook(call, "session-start", "SessionStart", self.vault)
@@ -1178,8 +1190,8 @@ class Run:
         return _pin(path.read_bytes() if (path := self.vault / PINS).is_file() else None) or ""
 
     def _pin(self, call: Call) -> Play:
-        if self.pinned() not in self.listed.pins:
-            self.look_now(call.number)
+        if wrong := self.wrong_pin():
+            self.look(call.number, before=wrong)
         turn = (call.target or 0) % len(VERSIONS)
         if turn == 0:  # a pin is only raised by the command; lowering it is a person's edit
             write(self.vault / PINS, f'[erudition]\nversion = "{VERSIONS[0]}"\n')
@@ -1189,22 +1201,18 @@ class Run:
 
     # - drafts
 
-    def wrongs(self, draft: Draft) -> list[Fault]:
-        """What the day's note says of this draft against what was answered."""
-        return list(_of_drafts(Seen(self.vault, replace(self.listed, drafts=[draft]), only=[self.listed.daily])))
+    def wrong_pin(self) -> list[Fault]:
+        return [Fault(0, "pin", f"{PINS} names {self.pinned()!r}, and not one of {sorted(self.listed.pins)}", of=(PINS,))] * (self.pinned() not in self.listed.pins)
+
+    def wrongs(self, *drafts: Draft) -> list[Fault]:
+        """What the day's note says of these drafts against what was answered."""
+        return list(_of_drafts(Seen(self.vault, replace(self.listed, drafts=list(drafts)), only=[self.listed.daily])))
 
     def hold(self, number: int, draft: Draft | None) -> None:
         """Before a call builds on a draft. Afterwards nobody could tell what was wrong before, since the call takes the
         text that it finds, or writes one in its place."""
-        if draft and self.wrongs(draft):
-            self.look_now(number)
-
-    def look_now(self, number: int) -> None:
-        """A look on the spot: what a git that was killed has left is put right first, and only what stays wrong is told."""
-        before = len(self.faults)
-        self.look(number)
-        if len(self.faults) == before:
-            self.looked_at["answers that a Stop had to bring back"] += 1
+        if draft and (wrong := self.wrongs(draft)):
+            self.look(number, before=wrong)
 
     def _transcript(self, call: Call) -> Path:
         folder = re.sub(r"[^A-Za-z0-9]", "-", str(self.code(call)))
@@ -1435,14 +1443,17 @@ class Run:
 
     # - the look
 
-    def look(self, number: int, is_last: bool = False) -> None:
+    def look(self, number: int, is_last: bool = False, before: Sequence[Fault] = ()) -> None:
+        """`before`: what a call saw wrong that was to build on it."""
         self.other.finish()
         if not self.family.wait(None, LIMIT):
             self.told([Fault(number, "hung", f"something that was started went on for {LIMIT:.0f} seconds")], number)
+        wrong = {fault.says: fault for fault in (*before, *self.wrongs(*self.listed.drafts), *self.wrong_pin()) if not self.listed.written_off.intersection(fault.of)}
+        told = len(self.faults)
         self.other.push()
         for thing, arguments in self.again:
             once_more = Play(Call(thing.play, "memory", (thing.word,), None, 0, 1, False, ""), tool="save_memory", arguments=arguments,
-                        good="^Written: |^Note already exists", done=functools.partial(setattr, thing, "need", "once"))
+                        good=SAVED, done=functools.partial(setattr, thing, "need", "once"))
             self.after(once_more, self.make(once_more), None, None)
             self.looked_at["memories saved again"] += 1
         self.again = []
@@ -1456,8 +1467,10 @@ class Run:
         self.let_nameless_locks_age()
         for lock in locks(self.vault):  # eleven minutes pass for it: no git runs here that could own it
             os.utime(lock, (time.time() - 11 * 60,) * 2)
+        if not is_fresh:
+            self.leave_a_push()
         self.log.write(json.dumps({"look_after": number, "stop_said": self.stop("here", self.vault)[-500:]}, ensure_ascii=False) + "\n")
-        is_level, before = is_fresh, len(self.faults)
+        is_level, at_the_stop = is_fresh, len(self.faults)
         faults = self.eyes("here", is_level)
         if blocked := [fault for fault in faults if fault.point in ("git", "lock")]:
             self.told(blocked, number)  # the others may only follow from it, and are told after it is mended
@@ -1476,14 +1489,33 @@ class Run:
         self.stop("other", self.other.vault)
         self.told(self.eyes("other", True), number)
         thing.on_its_way = True
-        if len(self.faults) == before:  # else it would only follow
+        if len(self.faults) == at_the_stop:  # else it would only follow
             self.told(apart(self.vault, self.other.vault, self.listed, self.world.env("here")), number)
         for account in (False, True):
             word_of = self.doctors_word(account)
             self.told(doctors_faults(self.doctor[account], word_of), number)
             self.doctor[account] = {"checks": [*self.doctor[account]["checks"], *word_of["checks"]]}
             self.looked_at["checks of doctor's"] += len(word_of["checks"])
+        named = {word for fault in self.faults[told:] for word in fault.of}
+        if right := [says for says, fault in wrong.items() if not named.intersection(fault.of)]:
+            self.looked_at["things that were wrong before a look and right after it"] += len(right)
+            self.log.write(json.dumps({"look_after": number, "right_after_a_look": right}, ensure_ascii=False) + "\n")
+        self.log.flush()
         self.last_look = number
+
+    def leave_a_push(self) -> None:
+        """A commit by plain git of what the calls left, as when a kill came between a Stop's commit and its push. What a
+        killed git has left open stays for the Stop to see to, and so does a file that nobody knows."""
+        env, mark = self.world.env("here"), self.vault / ".git"
+        if locks(self.vault) or any((mark / name).exists() for name in OPEN):
+            return
+        known = {*self.listed.base, *(path for thing in self.listed.things for path, _ in thing.parts), self.listed.daily, PINS}
+        with contextlib.suppress(GitFailed):
+            changed = git(self.vault, "-c", "core.quotePath=false", "status", "--porcelain", "-uall", "--no-renames", env=env).splitlines()
+            if paths := [path for line in changed if (path := line[3:].strip('"')) in known]:
+                git(self.vault, "add", "--", *paths, env=env)
+                git(self.vault, "commit", "-q", "-m", "not pushed yet", env=env)
+                self.looked_at["commits that only waited for their push"] += 1
 
     def renew(self, number: int) -> None:
         """The session of a draft that waits goes on, and its digest runs to its end, whatever the kills have left."""
