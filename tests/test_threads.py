@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -19,7 +20,7 @@ from pathlib import Path
 import pytest
 
 import ui_world
-from erudition import access, bootstrap, hooks, refusals, threads
+from erudition import access, bootstrap, dailynote, hooks, refusals, threads
 from erudition.manifest import load_manifest
 
 FIXTURES = Path(__file__).parent / "fixtures" / "t3"
@@ -87,9 +88,11 @@ class World:
     def __init__(self, tmp: Path, monkeypatch: pytest.MonkeyPatch):
         self.vault, self.home, self.code = tmp / "my-vault", tmp / "home", tmp / "code"
         self.env = monkeypatch
-        # A busy machine can take over 2 s to start the stub's Python; the
-        # tests that want a timeout set their own.
-        monkeypatch.setattr(threads, "SHOW_TIMEOUT", 30.0)
+        # A busy machine can take over 2 s to start the stub's Python, and over
+        # 200 ms to look at a few saved answers; the tests that want a timeout
+        # set their own.
+        for limit in ("SHOW_TIMEOUT", "_LOOKUP_SECONDS", "_LOOK_SECONDS"):
+            monkeypatch.setattr(threads, limit, 30.0)
         for name in [name for name in os.environ if name.startswith(("ERUDITION_", "CLAUDE_", "T3CODE"))]:
             monkeypatch.delenv(name)
         monkeypatch.delenv("ERU_AUTOMATION", raising=False)
@@ -590,6 +593,727 @@ def test_a_saved_answer_that_cannot_be_filtered_is_emptied(world, filtered):
 def test_a_file_that_is_no_saved_answer_of_this_account_is_left_alone(world, filtered, folder):
     path, said = saved(world.home / folder, "keep me")
     assert filtered("t3_thread_read", said) == threads.HIDDEN and path.read_text(encoding="utf-8") == "keep me"
+
+
+# --- saved answers that no filter dealt with, looked through at a session's start ------------
+#
+# A stand-in writes the file as Claude Code would. That Claude Code still names
+# and places it so isn't shown here.
+
+
+RESULTS = ".claude-acme/projects/-code/session/tool-results"
+
+
+def answer_file(world, answer: object, tool: str = "t3_thread_read", minutes: float = 11, name: str = "1-abc",
+                folder: Path | None = None) -> Path:
+    """An answer that was saved and that no filter saw."""
+    path = (folder or world.home / RESULTS) / f"mcp-t3-code-{tool}-{name}.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(answer if isinstance(answer, str) else json.dumps(answer), encoding="utf-8")
+    aged(path, minutes)
+    return path
+
+
+def aged(path: Path, minutes: float) -> None:
+    then = time.time() - minutes * 60
+    os.utime(path, (then, then))
+
+
+def words(folder: Path) -> list[str]:
+    """The files below `folder` that hold a word of the other account's thread."""
+    return [str(path.relative_to(folder)) for path in folder.rglob("*")
+            if path.is_file() and any(word in path.read_text(encoding="utf-8", errors="replace") for word in ("WORK-", "SAID-"))]
+
+
+def test_a_start_filters_a_saved_answer_that_no_filter_saw(world, capsys):
+    closed = answer_file(world, thread("claudeAgent", "p-home"))
+    opened = answer_file(world, thread("claudeAgent"), name="2-def")
+    own = json.dumps(thread())
+    kept = answer_file(world, own, name="3-ghi")
+    told = session_start(world, capsys, world.code / "Work-App")
+    assert json.loads(closed.read_text(encoding="utf-8"))["items"] == []
+    assert kinds(json.loads(opened.read_text(encoding="utf-8"))) == TALK
+    assert kept.read_text(encoding="utf-8") == own and "cleared" not in told
+
+
+def far(kind: str) -> tuple[str, object]:
+    """An answer that a question about a linked machine could have brought,
+    or that names no thread. This session's own thread and this machine would
+    each let it pass."""
+    calls = fixture("thread_calls")
+    queued = {"items": [{"queuedRunId": "run-3", "text": "WORK-queued", "truncated": False}], "nextCursor": None}
+    own_instance = thread(project="p-far")
+    search = fixture("thread_search")
+    search["matches"] = [search["matches"][0] | {"projectId": "p-far", "snippet": "SAID-far"}]
+    return {"a queue names no thread": ("t3_queue", queued),
+            "a question names no thread": ("t3_pending_request", calls["question"]),
+            "a run of a thread unknown here": ("t3_thread_wait", calls["wait"] | {"threadId": "t-far"}),
+            "a linked thread whose instance is named as ours": ("t3_thread_read", own_instance),
+            "a linked match": ("t3_thread_search", search),
+            "another form": ("t3_thread_read", {"thread": "WORK-x"}),
+            "no JSON": ("t3_thread_read", "WORK-x, cut off {"),
+            "no text": ("t3_thread_wait", [{"type": "image", "data": "SAID-x"}])}[kind]
+
+
+FAR = ["a queue names no thread", "a question names no thread", "a run of a thread unknown here",
+       "a linked thread whose instance is named as ours", "a linked match", "another form", "no JSON", "no text"]
+
+
+@pytest.mark.parametrize("kind", FAR)
+def test_what_a_saved_answer_does_not_name_is_not_taken_from_the_session(world, capsys, kind):
+    """The session has a thread of its own, which is the account's."""
+    world.knows(t_this=["p-work", "claude_acme"])
+    tool, answer = far(kind)
+    path = answer_file(world, answer, tool)
+    before = world.map()
+    session_start(world, capsys, world.code / "Work-App")
+    assert path.read_text(encoding="utf-8") == ""
+    assert world.map()["projects"] == before["projects"] and not world.map().get("linked")
+
+
+def told_of(path: Path) -> str:
+    """What the hook is given for an answer that was saved to `path`."""
+    return (f"Error: result (2,119,013 characters) exceeds maximum allowed tokens. Output has been saved to {path}.\n"
+            "Format: JSON\nUse offset and limit parameters to read portions of the file.")
+
+
+WHOSE = {"own": ("p-home", "claude_acme"), "open": ("p-work", "claudeAgent"), "closed": ("p-home", "claudeAgent")}
+MATCH = {"own": 0, "open": 1, "closed": 2}
+NAMES_NO_THREAD = ("t3_queue", "t3_pending_request")
+"""T3 Code's answers of these two never say whose thread they are about."""
+
+
+def of(world, tool: str, whose: str) -> object:
+    project, instance = WHOSE[whose]
+    world.knows(t_other=[project, instance])
+    if tool == "t3_thread_read":
+        return thread(instance, project)
+    if tool == "t3_thread_search":
+        found = fixture("thread_search")
+        return found | {"matches": [found["matches"][MATCH[whose]]]}
+    if tool == "t3_project_read":
+        return fixture("project_read") | {"workspaceRoot": str(world.code / PROJECTS[project])}
+    calls = fixture("thread_calls")
+    return calls[{"t3_thread_wait": "wait", "t3_queue": "queue", "t3_pending_request": "question"}[tool]]
+
+
+@pytest.mark.parametrize("whose", list(WHOSE))
+@pytest.mark.parametrize("tool", threads.TOOLS)
+def test_a_saved_answer_that_was_filtered_keeps_its_content(world, filtered, capsys, tool, whose):
+    """Looked at again as when the list of what was dealt with is lost."""
+    path = answer_file(world, of(world, tool, whose), tool)
+    filtered(tool, told_of(path), threadId="t-other", projectId="p-new", action="read")
+    first = path.read_bytes()
+    aged(path, 11)
+    shutil.rmtree(world.vault / ".erudition/t3-answers", ignore_errors=True)
+    session_start(world, capsys, world.code / "Work-App")
+    unjudgeable = tool in NAMES_NO_THREAD and whose != "closed"
+    assert path.read_bytes() == (b"" if unjudgeable else first)
+
+
+def linked_forms(world, filtered, kind: str) -> tuple[str, Path]:
+    """A saved answer of a linked machine's thread, filtered when asked."""
+    tool, answer, asked = "t3_thread_read", thread(project="p-far"), {"environmentId": "env-2"}
+    if kind == "search":
+        tool, answer = "t3_thread_search", fixture("thread_search")
+    if kind == "wait":
+        tool, answer, asked = "t3_thread_wait", fixture("thread_calls")["wait"], asked | {"threadId": "t-other"}
+    if kind == "a thread t3 does not know":
+        tool, answer, asked = "t3_thread_wait", fixture("thread_calls")["wait"], {"threadId": "t-other"}
+    if kind in ("no origin", "open"):
+        origin = "acme/app" if kind == "open" else None
+        filtered("t3_project_read", linked_project("D:/GitHub/Work-App", origin), projectId="p-far", **asked)
+    if kind == "closed":
+        filtered("t3_project_read", linked_project("D:/GitHub/Stray", "someone/x"), projectId="p-far", **asked)
+    path = answer_file(world, answer, tool)
+    filtered(tool, told_of(path), **asked)
+    return tool, path
+
+
+@pytest.mark.parametrize("items", ["every kind", "conversation only"])
+def test_a_raw_answer_with_a_note_of_t3_codes_own_is_not_taken_for_filtered(world, capsys, items):
+    answer = thread("claudeAgent", "p-home") | {"note": "Read the rest with itemId."}
+    if items == "conversation only":
+        answer["items"] = [item for item in answer["items"] if item["type"] in TALK]
+    path = answer_file(world, answer)
+    session_start(world, capsys, world.code / "Work-App")
+    assert json.loads(path.read_bytes())["items"] == [] and words(world.home / ".claude-acme") == []
+
+
+@pytest.mark.parametrize("kind", ["unknown", "no origin", "closed", "open", "search", "wait", "a thread t3 does not know"])
+def test_every_form_the_filter_writes_is_left_as_it_is(world, filtered, capsys, kind):
+    _, path = linked_forms(world, filtered, kind)
+    first = path.read_bytes()
+    assert b'"note": ' in first
+    aged(path, 11)
+    shutil.rmtree(world.vault / ".erudition/t3-answers", ignore_errors=True)
+    session_start(world, capsys, world.code / "Work-App")
+    assert path.read_bytes() == first
+
+
+@pytest.mark.parametrize("minutes, is_taken", [(0, False), (9, False), (11, True), (-60 * 24 * 30, True)],
+                         ids=["just written", "younger", "older", "dated in a month"])
+def test_only_a_saved_answer_older_than_ten_minutes_is_taken(world, capsys, minutes, is_taken):
+    """A younger one may still be in the hands of a running hook. A date in the
+    future would keep it there until that day."""
+    answer = thread("claudeAgent", "p-home")
+    path = answer_file(world, answer, minutes=minutes)
+    left = path.with_name(f"{path.name}.4711.tmp")
+    left.write_text("SAID-left", encoding="utf-8")
+    aged(left, minutes)
+    session_start(world, capsys, world.code / "Work-App")
+    assert (path.read_text(encoding="utf-8") != json.dumps(answer)) is is_taken
+    assert left.exists() is not is_taken
+
+
+def test_a_left_file_that_cant_be_deleted_is_tried_at_each_start(world, capsys, monkeypatch):
+    """Its folder changes no more, so nothing else would bring a start back to it."""
+    path = answer_file(world, thread("claudeAgent", "p-home"))
+    left = path.with_name(f"{path.name}.4711.tmp")
+    left.write_text("SAID-left", encoding="utf-8")
+    aged(left, 11)
+    unlink = Path.unlink
+
+    def refusing(self, missing_ok=False):
+        if self.name == left.name:
+            raise PermissionError(13, "held by another program", str(self))
+        unlink(self, missing_ok)
+
+    with monkeypatch.context() as holding:
+        holding.setattr(Path, "unlink", refusing)
+        holding.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 0.05)
+        session_start(world, capsys, world.code / "Work-App")
+        aged(path.parent, 11)
+        for _ in range(2):
+            session_start(world, capsys, world.code / "Work-App")
+    assert left.exists()
+    session_start(world, capsys, world.code / "Work-App")
+    assert not left.exists()
+
+
+COULD_NOT = "⚠️ A saved answer about other threads couldn't be cleared: "
+
+
+def held(monkeypatch, path: Path, reading: bool = False) -> None:
+    """A stand-in for another program that holds `path`, as Windows would
+    refuse it; that Windows refuses so isn't shown here."""
+    replace, read_bytes = os.replace, Path.read_bytes
+
+    def refusing(source, target):
+        if os.path.realpath(target) == os.path.realpath(path):
+            raise PermissionError(13, "held by another program", str(target))
+        replace(source, target)
+
+    def unreadable(self):
+        if os.path.realpath(self) == os.path.realpath(path):
+            raise PermissionError(13, "held by another program", str(self))
+        return read_bytes(self)
+
+    monkeypatch.setattr(os, "replace", refusing)
+    monkeypatch.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 0.05)
+    if reading:
+        monkeypatch.setattr(Path, "read_bytes", unreadable)
+
+
+@pytest.mark.parametrize("reading", [False, True], ids=["at the replace", "at the read too"])
+def test_a_held_answer_is_said_at_each_start_until_it_can_be_cleared(world, filtered, capsys, monkeypatch, reading):
+    answer = thread("claudeAgent", "p-home")
+    path = answer_file(world, answer)
+    with monkeypatch.context() as holding:
+        held(holding, path, reading)
+        assert filtered("t3_thread_read", told_of(path)) == threads.HIDDEN
+        aged(path, 11)
+        for _ in range(2):
+            told = session_start(world, capsys, world.code / "Work-App")
+            assert f"{COULD_NOT}{path}. Delete that file." in told.splitlines()
+        assert "WORK-" in path.read_bytes().decode() if not reading else True
+    told = session_start(world, capsys, world.code / "Work-App")
+    assert "cleared" not in told and words(world.home / ".claude-acme") == []
+
+
+def test_a_held_answer_that_can_be_emptied_says_nothing(world, capsys, monkeypatch):
+    """Read refused, replace not: what can't be judged is emptied."""
+    path = answer_file(world, thread("claudeAgent", "p-home"))
+    read_bytes = Path.read_bytes
+
+    def unreadable(self):
+        if self.name == path.name:
+            raise PermissionError(13, "held by another program", str(self))
+        return read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", unreadable)
+    assert "cleared" not in session_start(world, capsys, world.code / "Work-App")
+    monkeypatch.undo()
+    assert path.stat().st_size == 0
+
+
+@pytest.mark.parametrize("gone", [False, True], ids=["still listed", "gone"])
+def test_a_read_that_says_not_there_clears_nothing_while_the_file_is_listed(world, capsys, monkeypatch, gone):
+    path = answer_file(world, thread("claudeAgent", "p-home"))
+    read_bytes = Path.read_bytes
+
+    def not_there(self):
+        if self.name != path.name:
+            return read_bytes(self)
+        if gone:
+            os.remove(self)
+        raise FileNotFoundError(2, "not there", str(self))
+
+    with monkeypatch.context() as for_a_while:
+        for_a_while.setattr(Path, "read_bytes", not_there)
+        told = session_start(world, capsys, world.code / "Work-App")
+    assert (f"{COULD_NOT}{path}. Delete that file." in told.splitlines()) is not gone
+    if not gone:
+        assert "cleared" not in session_start(world, capsys, world.code / "Work-App")
+        assert words(world.home / ".claude-acme") == []
+
+
+def test_an_answer_that_cant_be_cleared_starves_none_of_the_older(world, capsys, monkeypatch):
+    """Here a start's time is over after one answer."""
+    monkeypatch.setattr(threads, "_LOOK_SECONDS", -1.0)
+    answer = thread("claudeAgent", "p-home")
+    stuck, *older = [answer_file(world, answer, minutes=11 + n, name=f"{n}-abc") for n in range(3)]
+    with monkeypatch.context() as holding:
+        held(holding, stuck)
+        for _ in range(3):
+            assert f"{COULD_NOT}{stuck}. Delete that file." in session_start(world, capsys, world.code / "Work-App")
+        assert all(b"WORK-" not in path.read_bytes() for path in older)
+    assert "cleared" not in session_start(world, capsys, world.code / "Work-App")
+    assert words(world.home / ".claude-acme") == []
+
+
+def test_those_that_cant_be_cleared_are_tried_in_turn(world, capsys, monkeypatch):
+    monkeypatch.setattr(threads, "_LOOK_SECONDS", -1.0)
+    answer = thread("claudeAgent", "p-home")
+    one, other = [answer_file(world, answer, minutes=11 + n, name=f"{n}-abc") for n in range(2)]
+    with monkeypatch.context() as holding:
+        held(holding, one)
+        with monkeypatch.context() as for_a_while:
+            held(for_a_while, other)
+            for _ in range(2):
+                session_start(world, capsys, world.code / "Work-App")
+        for _ in range(2):
+            session_start(world, capsys, world.code / "Work-App")
+        assert b"WORK-" not in other.read_bytes() and b"WORK-" in one.read_bytes()
+
+
+def listed(world) -> list[str]:
+    return json.loads((world.vault / ".erudition/t3-answers/acme.json").read_text(encoding="utf-8"))["files"]
+
+
+@pytest.mark.parametrize("answer", ["nothing to go", "something to go", "can't be filtered"])
+def test_what_the_filter_dealt_with_is_not_looked_at_again(world, filtered, capsys, answer):
+    """A linked machine's answer can't be judged without its question."""
+    filtered("t3_project_read", linked_project("D:/GitHub/Work-App", "acme/app"), projectId="p-far", environmentId="env-2")
+    read = thread(project="p-far")
+    read["items"] = [item for item in read["items"] if item["type"] in TALK]
+    if answer == "something to go":
+        read = thread(project="p-far")
+    if answer == "can't be filtered":
+        read = "SAID-cut off {"
+    path = answer_file(world, read)
+    filtered("t3_thread_read", told_of(path), environmentId="env-2")
+    first = path.read_bytes()
+    assert listed(world) == [f"session/{path.name}"]
+    aged(path, 11)
+    session_start(world, capsys, world.code / "Work-App")
+    assert path.read_bytes() == first
+
+
+def test_the_list_holds_the_newest_500(world, filtered, capsys):
+    kept = world.vault / ".erudition/t3-answers/acme.json"
+    ui_world.write(world.vault, ".erudition/t3-answers/acme.json", json.dumps({"files": [f"old/{n}" for n in range(500)]}))
+    path = answer_file(world, thread())
+    session_start(world, capsys, world.code / "Work-App")
+    assert listed(world) == [*(f"old/{n}" for n in range(1, 500)), f"session/{path.name}"]
+    assert kept.stat().st_size < 100_000
+
+
+@pytest.mark.parametrize("broken", ["", "[", "{\"files\": 3}", "[" * 100_000], ids=["empty", "cut", "another form", "deep"])
+def test_a_damaged_list_counts_for_nothing(world, capsys, broken):
+    ui_world.write(world.vault, ".erudition/t3-answers/acme.json", broken)
+    path = answer_file(world, thread("claudeAgent", "p-home"))
+    session_start(world, capsys, world.code / "Work-App")
+    assert words(world.home / ".claude-acme") == [] and listed(world) == [f"session/{path.name}"]
+
+
+def unreadable_list(monkeypatch) -> None:
+    """A stand-in for another program that holds the list of what was dealt with."""
+    read_bytes = Path.read_bytes
+
+    def refusing(self):
+        if self.name == "acme.json" and self.parent.name == "t3-answers":
+            raise PermissionError(13, "held by another program", str(self))
+        return read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", refusing)
+    monkeypatch.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 0.05)
+
+
+@pytest.mark.parametrize("refused_as", ["this machine does", "Windows does"])
+def test_a_list_that_is_a_folder_stops_no_answer_from_being_cleared(world, capsys, monkeypatch, refused_as):
+    (world.vault / ".erudition/t3-answers/acme.json").mkdir(parents=True)
+    answer_file(world, thread("claudeAgent", "p-home"))
+    if refused_as == "Windows does":
+        unreadable_list(monkeypatch)
+    assert "Scope acme" in session_start(world, capsys, world.code / "Work-App")
+    assert words(world.home / ".claude-acme") == []
+
+
+def started(world, capsys) -> tuple[str, str]:
+    """What the session is told, and what its start printed on stderr."""
+    capsys.readouterr()
+    stdin = json.dumps({"session_id": "s", "cwd": str(world.code / "Work-App")})
+    assert hooks.run_hook_cli(["hook", "session-start", "--scope", "acme"], stdin_text=stdin) == 0
+    said = capsys.readouterr()
+    return json.loads(said.out)["hookSpecificOutput"]["additionalContext"], said.err
+
+
+@pytest.mark.parametrize("dealt", ["a linked machine's open thread", "its own queue"])
+def test_a_held_list_empties_nothing_that_was_dealt_with(world, filtered, capsys, monkeypatch, dealt):
+    """Neither of the two could be judged again without its question."""
+    tool, answer, asked = "t3_queue", fixture("thread_calls")["queue"], {"threadId": "t-this", "action": "list"}
+    if dealt != "its own queue":
+        filtered("t3_project_read", linked_project("D:/GitHub/Work-App", "acme/app"), projectId="p-far", environmentId="env-2")
+        tool, answer, asked = "t3_thread_read", thread(project="p-far"), {"environmentId": "env-2"}
+        answer["items"] = [item for item in answer["items"] if item["type"] in TALK]
+    path = answer_file(world, answer, tool)
+    filtered(tool, told_of(path), **asked)
+    first = path.read_bytes()
+    assert first and listed(world) == [f"session/{path.name}"]
+    aged(path, 11)
+    with monkeypatch.context() as holding:
+        unreadable_list(holding)
+        started(world, capsys)
+    assert path.read_bytes() == first
+
+
+def test_a_held_list_leaves_the_look_out_until_the_next_start(world, capsys, monkeypatch):
+    ui_world.write(world.vault, ".erudition/t3-answers/acme.json", json.dumps({"files": ["old/1"]}))
+    path = answer_file(world, thread("claudeAgent", "p-home"))
+    first = path.read_bytes()
+    with monkeypatch.context() as holding:
+        unreadable_list(holding)
+        told, err = started(world, capsys)
+    assert "Scope acme" in told and "cleared" not in told
+    assert path.read_bytes() == first and listed(world) == ["old/1"]
+    assert [line for line in err.splitlines() if "saved answers not cleared" in line] == [
+        "saved answers not cleared: Held (the full error is in `erudition access show`, from the personal account)"]
+    started(world, capsys)
+    assert words(world.home / ".claude-acme") == [] and listed(world) == ["old/1", f"session/{path.name}"]
+
+
+def test_the_filter_takes_a_held_list_for_no_empty_one(world, filtered, monkeypatch):
+    """It writes the list with one name more, so what it can't read it must not write."""
+    ui_world.write(world.vault, ".erudition/t3-answers/acme.json", json.dumps({"files": ["old/1"]}))
+    path = answer_file(world, thread("claudeAgent", "p-home"))
+    with monkeypatch.context() as holding:
+        unreadable_list(holding)
+        assert "Erudition filtered that file" in filtered("t3_thread_read", told_of(path))
+    assert listed(world) == ["old/1"] and words(world.home / ".claude-acme") == []
+
+
+def linked(link: Path, to: Path) -> None:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(to, target_is_directory=to.is_dir())
+    except OSError:
+        pytest.skip("this Windows account may make no links")
+
+
+@pytest.mark.parametrize("level", ["file", "tool-results", "session", "project"])
+def test_a_link_that_leads_out_of_the_folder_is_never_followed(world, capsys, tmp_path, level):
+    outside = answer_file(world, thread("claudeAgent", "p-home"), folder=tmp_path / "outside/proj/sess/tool-results")
+    projects = world.home / ".claude-acme/projects"
+    link, to = {"file": (projects / "-code/session/tool-results" / outside.name, outside),
+                "tool-results": (projects / "-code/session/tool-results", outside.parent),
+                "session": (projects / "-code/sess", outside.parents[1]),
+                "project": (projects / "proj", outside.parents[2])}[level]
+    linked(link, to)
+    if os.utime in os.supports_follow_symlinks:
+        then = outside.stat().st_mtime
+        os.utime(link, (then, then), follow_symlinks=False)
+    before = outside.read_bytes()
+    assert "cleared" not in session_start(world, capsys, world.code / "Work-App")
+    assert outside.read_bytes() == before and link.is_symlink()
+
+
+def test_a_config_folder_that_is_a_link_is_looked_through(world, capsys, tmp_path):
+    home = world.home / ".claude-acme"
+    home.rmdir()
+    (tmp_path / "dotfiles").mkdir()
+    linked(home, tmp_path / "dotfiles")
+    path = answer_file(world, thread("claudeAgent", "p-home"))
+    session_start(world, capsys, world.code / "Work-App")
+    assert words(tmp_path / "dotfiles") == [] and path.stat().st_size > 0
+
+
+@pytest.mark.parametrize("which", [".claude-acme", ".claude-acme/projects"])
+def test_a_folder_that_leads_into_another_accounts_is_left_alone(world, capsys, which):
+    """Written, it would be that account's file."""
+    folder = world.home / which
+    theirs = world.home / (".claude" if which == ".claude-acme" else ".claude/projects")
+    path = answer_file(world, thread("claudeAgent", "p-home"), folder=world.home / ".claude/projects/-home/s/tool-results")
+    before = path.read_bytes()
+    if folder.exists():
+        folder.rmdir()
+    linked(folder, theirs)
+    assert "Scope acme" in session_start(world, capsys, world.code / "Work-App")
+    assert path.read_bytes() == before
+
+
+def test_without_a_config_folder_there_is_nothing_to_do(world, capsys):
+    (world.home / ".claude-acme").rmdir()
+    assert "cleared" not in session_start(world, capsys, world.code / "Work-App")
+    assert not (world.vault / ".erudition/t3-answers").exists()
+
+
+@pytest.mark.parametrize("unlisted", ["projects", "-code-2"])
+def test_a_folder_that_cannot_be_listed_costs_no_start(world, capsys, monkeypatch, unlisted):
+    path = answer_file(world, thread("claudeAgent", "p-home"))
+    (world.home / ".claude-acme/projects/-code-2/s/tool-results").mkdir(parents=True)
+    scandir = os.scandir
+
+    def refusing(folder="."):
+        if Path(folder).name == unlisted:
+            raise PermissionError(13, "not allowed", str(folder))
+        return scandir(folder)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "scandir", refusing)
+        told = session_start(world, capsys, world.code / "Work-App")
+    assert "Scope acme" in told and (words(world.home / ".claude-acme") == []) is (unlisted != "projects")
+    assert refusals.read(world.vault)[-1]["surface"] == "hook session-start"
+    assert path.exists()
+
+
+def test_a_folder_named_like_an_answer_is_no_answer(world, capsys):
+    folder = world.home / RESULTS / "mcp-t3-code-t3_thread_read-1-abc.txt"
+    folder.mkdir(parents=True)
+    ui_world.write(folder, "inside.txt", "keep me")
+    aged(folder, 11)
+    assert "cleared" not in session_start(world, capsys, world.code / "Work-App")
+    assert (folder / "inside.txt").read_text(encoding="utf-8") == "keep me"
+
+
+def test_what_another_tool_saved_is_left_alone(world, capsys):
+    path = answer_file(world, "SAID-x", "t3_thread_list")
+    session_start(world, capsys, world.code / "Work-App")
+    assert path.read_text(encoding="utf-8") == "SAID-x"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes")
+def test_a_named_pipe_that_is_named_like_an_answer_holds_no_start(world, capsys):
+    path = world.home / RESULTS / "mcp-t3-code-t3_thread_read-1-abc.txt"
+    path.parent.mkdir(parents=True)
+    os.mkfifo(path)
+    aged(path, 11)
+    assert "cleared" not in session_start(world, capsys, world.code / "Work-App")
+
+
+def test_an_account_that_was_approved_since_has_its_answers_cleared(world, filtered, capsys):
+    """While it wasn't, the filter could only hide the answer."""
+    approval = world.vault / access.LOCK_PATH
+    approved = approval.read_bytes()
+    approval.unlink()
+    path = answer_file(world, thread("claudeAgent", "p-home"))
+    assert filtered("t3_thread_read", told_of(path)) == threads.HIDDEN and "WORK-" in path.read_text(encoding="utf-8")
+    approval.write_bytes(approved)
+    aged(path, 11)
+    session_start(world, capsys, world.code / "Work-App")
+    assert words(world.home / ".claude-acme") == []
+
+
+def test_two_starts_at_once_clear_the_answers_once(world):
+    """As two processes, as two sessions that start together."""
+    paths = [answer_file(world, thread("claudeAgent", "p-home"), name=f"{n}-abc") for n in range(20)]
+    stdin = json.dumps({"session_id": "s", "cwd": str(world.code / "Work-App")})
+    patient = "import sys\nfrom erudition import cli, threads\nthreads._LOOK_SECONDS = 60\nsys.exit(cli.main(sys.argv[1:]))\n"
+    argv = [sys.executable, "-P", "-c", patient, "hook", "session-start", "--scope", "acme"]
+    both = [subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             encoding="utf-8") for _ in range(2)]
+    said = [one.communicate(stdin, timeout=60) for one in both]
+    assert all(one.returncode == 0 for one in both) and all("cleared" not in out for out, _ in said), said
+    assert words(world.home / ".claude-acme") == []
+    assert all(json.loads(path.read_text(encoding="utf-8"))["items"] == [] for path in paths)
+
+
+def test_a_start_that_runs_out_of_time_goes_on_at_the_next_with_the_newest_left(world, capsys, monkeypatch):
+    monkeypatch.setattr(threads, "_LOOK_SECONDS", 0)
+    paths = [answer_file(world, thread("claudeAgent", "p-home"), name=f"{minutes}-abc", minutes=minutes) for minutes in (30, 11, 20)]
+
+    def uncleared() -> list[int]:
+        return sorted(int(path.stem.split("-")[-2]) for path in paths if "WORK-" in path.read_text(encoding="utf-8"))
+
+    for left in ([20, 30], [30], []):
+        session_start(world, capsys, world.code / "Work-App")
+        assert uncleared() == left
+
+
+def test_a_folder_with_nothing_left_is_listed_again_only_once_it_changes(world, capsys, monkeypatch):
+    """Listing thousands of folders takes longer than a start may."""
+    answer_file(world, thread())
+    aged(world.home / RESULTS, 20)
+    listed_folders: list[str] = []
+    scandir = os.scandir
+
+    def watched(folder="."):
+        listed_folders.append(Path(folder).name)
+        return scandir(folder)
+
+    monkeypatch.setattr(os, "scandir", watched)
+    for _ in range(2):
+        session_start(world, capsys, world.code / "Work-App")
+    listed_folders.clear()
+    session_start(world, capsys, world.code / "Work-App")
+    assert "tool-results" not in listed_folders
+
+    later = answer_file(world, thread("claudeAgent", "p-home"), name="2-def")
+    session_start(world, capsys, world.code / "Work-App")
+    assert "tool-results" in listed_folders and json.loads(later.read_text(encoding="utf-8"))["items"] == []
+
+
+def recorded(world) -> dict:
+    return json.loads((world.vault / ".erudition/t3-answers/acme.json").read_text(encoding="utf-8")).get("folders", {})
+
+
+def test_a_folder_with_a_young_answer_is_listed_at_the_next_start(world, capsys):
+    path = answer_file(world, thread("claudeAgent", "p-home"), minutes=9)
+    aged(path.parent, 20)
+    session_start(world, capsys, world.code / "Work-App")
+    assert "WORK-" in path.read_text(encoding="utf-8")
+    aged(path, 11)
+    session_start(world, capsys, world.code / "Work-App")
+    assert words(world.home / ".claude-acme") == []
+
+
+def test_a_folder_that_changed_just_now_is_not_recorded(world, capsys):
+    """A file added within the same tick of the disk's clock would not change its time."""
+    answer_file(world, thread())
+    for _ in range(2):
+        session_start(world, capsys, world.code / "Work-App")
+    assert "-code/session" not in recorded(world)
+
+
+@pytest.mark.parametrize("answer", ["a run", "a thread read"])
+def test_this_sessions_own_thread_counts_for_nothing(world, capsys, answer):
+    """Another account ran it, in a project that is closed to this one. The
+    filter, asked by this session, would show its conversation."""
+    world.knows(t_this=["p-home", "claudeAgent"])
+    tool, given = "t3_thread_wait", fixture("thread_calls")["wait"] | {"threadId": "t-this"}
+    if answer == "a thread read":
+        tool, given = "t3_thread_read", thread(project="p-home", threadId="t-this")
+        given["recentRuns"][1]["providerInstanceId"] = "claudeAgent"
+        for item in given["items"]:
+            item["sourceThreadId"] = "t-this"
+    path = answer_file(world, given, tool)
+    session_start(world, capsys, world.code / "Work-App")
+    assert words(world.home / ".claude-acme") == [] and path.stat().st_size > 0
+
+
+def test_a_held_answer_keeps_its_folder_on_the_list_to_look_at(world, capsys, monkeypatch):
+    path = answer_file(world, thread("claudeAgent", "p-home"))
+    aged(path.parent, 20)
+    with monkeypatch.context() as holding:
+        held(holding, path)
+        assert COULD_NOT in session_start(world, capsys, world.code / "Work-App")
+    assert "cleared" not in session_start(world, capsys, world.code / "Work-App")
+    assert words(world.home / ".claude-acme") == []
+
+
+def test_what_a_start_cannot_do_is_told_without_a_word_of_it(world, capsys, monkeypatch):
+    """An error's text can quote a note or name another account."""
+    answer_file(world, thread("claudeAgent", "p-home"))
+
+    def boom(*args):
+        raise RuntimeError("WORK-secret")
+
+    monkeypatch.setattr(threads, "look_through_saved", boom)
+    capsys.readouterr()
+    assert hooks.run_hook_cli(["hook", "session-start", "--scope", "acme"],
+                              stdin_text=json.dumps({"session_id": "s", "cwd": str(world.code / "Work-App")})) == 0
+    said = capsys.readouterr()
+    assert "Scope acme" in json.loads(said.out)["hookSpecificOutput"]["additionalContext"]
+    assert "saved answers not cleared: RuntimeError" in said.err and "WORK-secret" not in said.err + said.out
+
+
+KILLED = """\
+import os, sys
+under, at, count = os.environ["KILL_UNDER"], int(os.environ["KILL_AT"]), 0
+
+
+def watch(event, args):
+    global count
+    if event in ("open", "os.rename", "os.remove", "os.mkdir", "os.truncate") and str(args[0]).startswith(under):
+        if count == at:
+            os._exit(9)
+        count += 1
+
+
+sys.addaudithook(watch)
+from erudition import cli
+sys.exit(cli.main(sys.argv[1:]))
+"""
+"""Ends the program before its `KILL_AT`th file event below `KILL_UNDER`, as a
+kill would: nothing of it is closed, removed or written after."""
+
+
+@pytest.mark.parametrize("answer", ["a closed thread", "one that can't be filtered"])
+def test_wherever_the_filter_is_killed_the_next_start_leaves_no_word(world, capsys, tmp_path, answer):
+    folder, workdir = world.home / ".claude-acme", world.vault / ".erudition"
+    raw = json.dumps(thread("claudeAgent", "p-home")) if answer == "a closed thread" else "WORK-x SAID-y, cut off {"
+    ends, found = [], set()
+    for at in range(200):
+        path = answer_file(world, raw, minutes=0)
+        shutil.rmtree(workdir / "t3-answers", ignore_errors=True)
+        stdin = json.dumps({"tool_name": "mcp__t3-code__t3_thread_read", "tool_input": {"threadId": "t-other"},
+                            "tool_response": told_of(path)})
+        done = subprocess.run([sys.executable, "-P", "-c", KILLED, "hook", "thread-filter", "--scope", "acme"], input=stdin,
+                              capture_output=True, text=True, encoding="utf-8", timeout=60,
+                              env={**os.environ, "KILL_UNDER": os.path.realpath(tmp_path), "KILL_AT": str(at)})
+        ends.append(done.returncode)
+        found.add(path.read_text(encoding="utf-8") == raw)
+        for left in [path, *path.parent.glob("*.tmp")]:
+            aged(left, 11)
+        session_start(world, capsys, world.code / "Work-App")
+        assert words(folder) == [], f"killed before event {at}: {done.stderr}"
+        assert not path.stat().st_size or json.loads(path.read_text(encoding="utf-8"))["items"] == [], at
+        if done.returncode == 0:
+            break
+    assert ends[-1] == 0 and set(ends[:-1]) == {9}, ends
+    assert found == {True, False}, "no kill on one side of the replacing"
+
+
+@pytest.mark.speed
+@pytest.mark.skipif(sys.platform == "win32", reason="the limit is the Mac's; Windows asks a folder's time far more slowly")
+def test_a_start_with_5000_sessions_and_nothing_to_do_is_quick(world, within, monkeypatch):
+    """Three of four sessions have saved results, and some of those an answer
+    that was dealt with before."""
+    projects = world.home / ".claude-acme/projects"
+    for project in range(100):
+        for session in range(50):
+            folder = projects / f"-code-{project}" / f"{project:04d}{session:04d}-0000-4000-8000-000000000000"
+            folder.mkdir(parents=True)
+            if session % 4:
+                (folder / "tool-results").mkdir()
+                (folder / "tool-results/toolu_1.txt").write_text("x", encoding="utf-8")
+                if session == 1:
+                    answer_file(world, thread(), folder=folder / "tool-results")
+                aged(folder / "tool-results", 20)
+    view = access.AccountView("acme", access.load_lock(world.vault), world.vault)
+    problems: list[BaseException] = []
+    with monkeypatch.context() as patient:
+        patient.setattr(threads, "_LOOK_SECONDS", 600)
+        threads.look_through_saved(view, problems.append)
+    threads.look_through_saved(view, problems.append)
+    assert len(listed(world)) == 100 and not problems
+    times = []
+    for _ in range(3):
+        begun = time.monotonic()
+        said = threads.look_through_saved(view, problems.append)
+        times.append(time.monotonic() - begun)
+    assert said == [] and not problems
+    within(min(times), 0.05)
 
 
 # --- session start and the settings --------------------------------------------------------
