@@ -459,7 +459,9 @@ def _lists() -> tuple[dict[str, list[writers.Seen]], dict[str, dict[str, str]]]:
 
 
 def test_r12_nothing_that_writes_is_forgotten():
-    problems = writers.wrong_with_the_areas() or writers.not_forgotten(writers.of_erudition(), *_lists())
+    hidden = [one for path in sorted(moments.PACKAGE.rglob("*.py"))
+              for one in writers.by_another_name(path.read_text(encoding="utf-8"), path.relative_to(moments.PACKAGE).as_posix())]
+    problems = hidden or writers.wrong_with_the_areas() or writers.not_forgotten(writers.of_erudition(), *_lists())
     assert not problems, _report(problems)
 
 
@@ -820,10 +822,30 @@ def test_rules_pass_code_that_follows_them():
     ("provider.open(transcript)", False), ("os.open(path, os.O_RDONLY)", False), ("os.open(path, os.O_CREAT | os.O_EXCL)", True), ("path.unlink()", True), ("path.mkdir()", True),
     ("shutil.rmtree(folder)", True), ("sqlite3.connect(path)", True), ("run_git(vault, 'add', '-A')", True), ("run_git(vault, 'log', '-1')", False),
     ("subprocess.run(['git', 'commit'])", True), ("dailynote.write_atomic(vault, rel, text)", True), ("names.remove(name)", False),
+    ("path.open(mode)", True), ("path.open(mode=how)", True), ("self.open(transcript)", False), ("os.open(path, flags)", True), ("os.open(path, os.O_RDONLY | more)", True),
+    ("os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))", False), ("os.fdopen(number, 'w')", True), ("os.fdopen(number)", False),
+    ("partial(os.replace, one, other)", True), ("call_soon(os.replace, one, other)", True), ("when_free(path.unlink)", True), ("when_free(run=path.unlink)", True),
+    ("one.append(dailynote.write_atomic)", True), ("names.append(one.name)", False), ("os.chmod(path, 0o600)", True), ("os.fchmod(number, 0o600)", True), ("path.chmod(0o600)", True),
+    ("subprocess.run(['git', *args])", True), ("subprocess.run(argv)", False), ("subprocess.run([git, '-C', str(vault), *args])", True), ("run_git(vault, *args)", True),
+    ("run_git(vault, *_QUIET, 'grep', '-z')", False), ("run_git(vault, command)", True), ("subprocess.run(['git', '-C', str(vault), 'status'])", False), ("_git(top, 'config', *args)", False),
 ])
 def test_r12_sees_what_writes(call, is_writing):
     found = list(writers.writers_in(f"class Kept:\n    def put(self):\n        def inner():\n            {call}\n", "kept.py"))
     assert found == ([("kept.py Kept.put", 4)] if is_writing else [])
+
+
+def test_r12_sees_a_writer_that_gets_another_name():
+    assert [name for name, _ in writers.writers_in("def put(one, other):\n    move = os.replace\n    move(one, other)\n", "kept.py")] == ["kept.py put"]
+
+
+@pytest.mark.parametrize(("line", "is_refused"), [
+    ("from os import replace", True), ("from shutil import rmtree as gone", True), ("import shutil as sh", True), ("import os as system", True), ("from subprocess import run", True),
+    ("from sqlite3 import connect", True), ("from os import *", True), ("from tempfile import mkstemp", True), ("import os", False), ("import os.path", False), ("from os import PathLike", False),
+    ("from shutil import which", False), ("from subprocess import TimeoutExpired", False), ("from dataclasses import replace", False)])
+def test_r12_refuses_a_writer_by_another_name(line, is_refused):
+    """Under a name of its own nobody could tell it from any other function."""
+    found = writers.by_another_name(f"import json\n{line}\n", "kept.py")
+    assert [one.partition(": ")[0] for one in found] == (["R12 kept.py:2"] if is_refused else [])
 
 
 def test_r12_names_a_new_writer_and_what_the_lists_say_wrongly(tmp_path):
