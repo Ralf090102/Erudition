@@ -301,6 +301,7 @@ def _write_vault_file(
     overwrite: bool,
     action: str,
     dry_run: bool,
+    but_for: re.Pattern[str] | None = None,
 ) -> str:
     """Shared write path for anything that writes a whole file to the vault:
     resolves the path, enforces the overwrite guard, previews or writes, and
@@ -314,6 +315,10 @@ def _write_vault_file(
     so no other Erudition writer's update lands in between; the search-index
     update and the git commit run after the lock is released. A dry run takes
     no lock.
+
+    With `but_for`, a note that holds the same words already, but for its
+    first line of that kind, is left as it is and not refused: whoever got no
+    answer asks again.
 
     A non-personal account writing outside its own professional zone adds
     itself to the note's `touched_by` frontmatter in the same write.
@@ -335,6 +340,8 @@ def _write_vault_file(
                 return f"Refused: {review.LOOSENS}."
 
             if existed and not overwrite:
+                if but_for is not None and but_for.sub("", old_content, count=1) == but_for.sub("", new_content.replace("\r\n", "\n"), count=1):
+                    return f"Dry run: would leave {path} as it is" if dry_run else f"Written: {path} (it was there already)"
                 return f"Note already exists: {path}. Pass overwrite=True to replace it."
 
             if dry_run:
@@ -355,18 +362,19 @@ def _write_vault_file(
     return result
 
 
-def _append_index_entry(index_path: str, title: str, link_target: str, description: str) -> None:
+def _append_index_entry(index_path: str, title: str, link_target: str, description: str) -> str | None:
     """Add a one-line pointer to a MEMORY.md-style index, unless one for this
     file already exists. Never refuses on an existing index — it's an append
-    target, not a create-once note. Raises TimeoutError when another writer
-    holds the vault's writer lock past its timeout.
+    target, not a create-once note. Returns what git said against committing
+    it. Raises TimeoutError when another writer holds the vault's writer lock
+    past its timeout.
     """
     target = _resolve(index_path)
     with logline.vault_lock(VAULT_PATH):
         existing, newline = dailynote.read(target) if target.exists() else ("", None)
 
         if f"({link_target})" in existing:
-            return
+            return None
 
         hook = "".join(f": {first}" for first in description.strip().splitlines()[:1])
         if existing and not existing.endswith("\n"):
@@ -374,8 +382,7 @@ def _append_index_entry(index_path: str, title: str, link_target: str, descripti
 
         _write_keeping_newline(target, f"{existing}- [{title}]({link_target}){hook}\n", newline)
 
-    if _config.auto_commit:
-        commit_write(VAULT_PATH, index_path, "update index")
+    return commit_write(VAULT_PATH, index_path, "update index") if _config.auto_commit else None
 
 
 def _write_keeping_newline(target: Path, text: str, newline: str | None) -> None:
@@ -787,6 +794,10 @@ def list_memory_types() -> str:
     return "\n".join(f"{name}: {kind.description}" for name, kind in sorted(_config.taxonomy.items()))
 
 
+_UPDATED = re.compile(r"^updated: .*$", re.MULTILINE)
+"""The day on which a memory was saved, which is none of its words."""
+
+
 @mcp.tool()
 @_memory_tool
 def save_memory(
@@ -808,6 +819,8 @@ def save_memory(
     When the vault declares a note interface, its [memory] table can require
     `sessions` and a provenance tag in the body; a memory missing either is
     refused. A file past the memory size tier is still written, with a warning.
+    Saving the same words again is safe: it answers that the memory was there
+    already, and adds the pointer if that is missing.
 
     Args:
         type: Must be one of the vault's configured taxonomy types (see the
@@ -854,16 +867,18 @@ def save_memory(
         + f"updated: {datetime.date.today().isoformat()}\n"
         "---\n\n" + content
     )
-    result = _write_vault_file(f"{_config.memory_folder}/{filename}", text, overwrite, "save memory", dry_run)
+    result = _write_vault_file(f"{_config.memory_folder}/{filename}", text, overwrite, "save memory", dry_run, but_for=_UPDATED)
 
     if result.startswith("Written:"):
         index_path = f"{_config.memory_folder}/MEMORY.md"
         try:
-            _append_index_entry(index_path, name, filename, description)
-            result += f"; indexed in {index_path}"
+            uncommitted = _append_index_entry(index_path, name, filename, description)
+            result += f"; indexed in {index_path}" + (f" ({uncommitted})" if uncommitted else "")
         except TimeoutError:
             result += f"; not indexed: {_locked_message(index_path)}"
-        except PermissionError as exc:
+        except (OSError, UnicodeError) as exc:
+            if _PLACE.is_left():
+                raise
             result += f"; not indexed: {index_path}: {exc}"
     tier = interface.tier_for("memory") if interface else None
     if tier is not None and result.startswith(("Written:", "Dry run")):
