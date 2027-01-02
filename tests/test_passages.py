@@ -124,6 +124,10 @@ def test_a_block_is_closed_by_its_own_kind_of_fence():
         assert [one.headings for one in found] == [(), (), ("Real",)], opening
 
 
+def test_a_tab_may_follow_the_marks_of_a_heading():
+    assert [one.headings for one in passages.cut("#\tA\n##\tB\n")] == [("A",), ("A", "B")]
+
+
 def test_underlined_headings_are_none_and_hashes_at_the_end_are_dropped():
     assert [one.headings for one in passages.cut("Title\n=====\n\nSub\n---\n")] == [()]
     assert [one.headings for one in passages.cut("## Closed ##\n#no heading\n ## indented\n")] == [("Closed",)]
@@ -223,6 +227,61 @@ def test_an_item_in_a_callout_stays_whole_with_what_belongs_to_it():
     first = f"> [!note] Keep\n> - {words('a', 400)}"
     second = f"> - {words('b', 500)}\n>\n>   {words('c', 500)}"
     assert texts(f"{first}\n{second}\n") == [first, second]
+
+
+CLOSED = {
+    "a code block": ["```", words("b", 220), "```"],
+    "a code block that is never closed": ["```", words("b", 220)],
+    "a table": ["| a |", "| --- |", f"| {words('b', 220)} |"],
+    "a heading": [f"## {words('b', 220)}"],
+    "a rule": [words("b", 220), "", "***"],
+    "an item without words": [words("b", 220), "", "-  "],
+    "an item that is a heading": [words("b", 220), "", "-  # b"],
+}
+
+
+@pytest.mark.parametrize(("opening", "inside", "end"), [
+    (*container, end) for container in (("> [!note] Run this", "> "), ("- Run this:", "  ")) for end in CLOSED
+    if (container[1], end) != ("  ", "a code block that is never closed")])
+def test_text_right_below_belongs_to_a_callout_or_an_item_only_where_a_paragraph_goes_on(opening, inside, end):
+    above, below = words("a", 1000), words("c", 1100)
+    block = "\n".join([opening, *(f"{inside}{line}" for line in CLOSED[end])])
+    assert texts(f"{above}\n\n{block}\n{below}\n") == [above, block, below]
+    assert texts(f"{above}\n\n{block}\n\n{below}\n") == [above, block, below]
+
+
+def test_a_rule_right_below_a_callout_or_an_item_is_no_part_of_it():
+    above, below = words("a", 1000), f"---\n{words('c', 1100)}"
+    for block in (f"> [!note] N\n> {words('b', 184)}", f"- {words('b', 90)}\n  {words('b', 103)}"):
+        assert len(f"{above}\n\n{block}") == 1200
+        assert texts(f"{above}\n\n{block}\n{below}\n") == [f"{above}\n\n{block}", below]
+
+
+@pytest.mark.parametrize(("block", "below"), [
+    (f"- {words('b', 200)}\n\n  > {words('c', 200)}", f"> [!note] N\n> {words('d', 900)}"),
+    (f"- {words('b', 200)}\n\n  | {words('c', 200)} |", f"| {words('d', 900)} |"),
+    (f"> {words('b', 200)}\n>\n> | {words('c', 200)} |", f"| {words('d', 900)} |"),
+], ids=["a quote in an item", "a table in an item", "a table in a callout"])
+def test_what_begins_in_an_item_or_a_callout_ends_with_it(block, below):
+    above = words("a", 900)
+    assert texts(f"{above}\n\n{block}\n{below}\n") == [above, block, below]
+
+
+def test_a_code_block_right_below_a_quote_is_no_part_of_it():
+    begun = f"{words('a', 400)}\n> {words('b', 500)}"
+    block = f"```\n{words('c', 400)}\n```"
+    assert texts(f"{begun}\n{block}\n") == [begun, block]
+
+
+def test_a_lazy_line_stays_with_the_nested_item_that_it_goes_on_with():
+    first, second = f"- {words('a', 500)}", f"  - {words('b', 400)}\n{words('c', 400)}"
+    assert texts(f"{first}\n{second}\n") == [first, second]
+
+
+def test_a_table_ends_with_its_last_row():
+    above, below = words("a", 900), words("c", 1000)
+    table = f"| a |\n| --- |\n| {words('b', 300)} |"
+    assert texts(f"{above}\n\n{table}\n{below}\n") == [above, table, below]
 
 
 def test_a_code_block_that_is_never_closed_stays_whole():
@@ -453,6 +512,12 @@ def test_a_path_names_the_headings_above_in_their_order():
     assert passages.section(text, "B > A > C") is None
 
 
+def test_a_path_goes_on_from_each_heading_above_that_fits():
+    text = "# a\n## b\n### a\n#### c\n"
+    for name in ("a > b > c", "a > c", "b > a > c"):
+        assert passages.section(text, name).places[0].first == 4, name
+
+
 def titles_alike(length):
     """A heading of each level and then only the deepest, all with one title."""
     return filled("###### a\n", "".join(f"{'#' * level} a\n" for level in range(1, 6)), length)
@@ -468,6 +533,7 @@ def test_a_name_loses_its_closing_hashes_as_a_title_does():
     text = "## C#\nx\n## **F#**\ny\n## Order\n"
     assert [passages.section(text, name).places[0].first for name in ("C#", "F#", "Order ##")] == [1, 3, 5]
     assert passages.section("# A\n## C#\n", "A > C#").places[0].first == 2
+    assert passages.section("# F#\n## C#\n", "F# > C#").places[0].first == 2
 
 
 def test_lines_are_named_as_the_outline_gives_them():
@@ -475,6 +541,19 @@ def test_lines_are_named_as_the_outline_gives_them():
     assert asked(TWICE, "L18-99") == ([(("Other", "Order"), 18, 19)], "\nx")
     assert [asked(TWICE, name) for name in ("L20-30", "L7-5", "L0-3", "Nope", "", "  ", "L3")] == [None] * 7
     assert asked("a\r\nb\r\n", "L1-2") == ([((), 1, 2)], "a\r\nb")
+
+
+def test_a_title_that_looks_like_lines_is_found_where_the_note_has_no_such_lines():
+    text = "# Review\n## L41-58\nx\n## L1-2\ny\n"
+    assert asked(text, "L41-58") == ([(("Review", "L41-58"), 2, 3)], "## L41-58\nx")
+    assert asked(text, "L1-2") == ([(("Review",), 1, 2)], "# Review\n## L41-58")
+
+
+def test_an_accent_counts_the_same_however_it_is_written():
+    one, two = "## Caf\u00e9_r\u00e9 x\n", "## Cafe\u0301_re\u0301 x\n"
+    for text in (one, two):
+        for name in ("Caf\u00e9_r\u00e9 x", "CAFE\u0301_RE\u0301 X"):
+            assert passages.section(text, name), (text, name)
 
 
 def test_headings_are_compared_without_case_emphasis_links_and_spaces():

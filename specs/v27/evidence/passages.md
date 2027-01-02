@@ -58,6 +58,30 @@ Each fault got its test first. Against the module as it was: 8 failed, 68 passed
 | `C#` found nothing for `## C#` | a name loses closing `#` as a title does | `a_name_loses_its_closing_hashes_as_a_title_does` |
 | rules without a test | see 7 | |
 
+## The critic's third round
+
+2027-01-02, evening. Two layouts cut a thing that fits: text right below a callout or an item that ends in a code block
+or a table, and a quote in an item that ran on into the callout below it. Nothing was lost in either. Cured as a rule,
+so for every end that leaves no paragraph open (code, a table, a heading, a rule, an item without words) and for
+everything that begins inside an item or a callout.
+
+```
+pytest -n 2 tests/test_passages.py tests/test_code_rules.py     155 passed in 17.34s
+pytest -n 2 -m speed tests/test_passages.py                     19 passed in 32.76s
+pytest -n 2 -m texts                                            19 passed in 9.06s
+```
+
+- **The critic's own generator and checker,** which read the ticket without the module, on the same 6,000 notes (141
+  million characters): 27 things that fit were cut before, none now. What it still lists are names of signs alone and
+  names that end in a bare ` > `, as before and as settled.
+- **This repo's 751 texts** are cut exactly as before, and their outlines are the same.
+- **Switched off, one at a time,** in copies, beside an unbroken one that stays green: 19 of 19 red, the critic's five
+  that no test had held among them (only the nearest heading above counts; only a space after `#`; a code fence goes on
+  with a quote; no line goes on with an item; a table goes on past its rows), and the closing `#` in a path's parts.
+- Small ones cured with it: an accent counts the same however it is written, and a heading titled `L41-58` is found
+  where the note has no such lines.
+- Left: `a_b` doesn't find `a\_b`, nor `x` a title `[x][1]`.
+
 ## 4: the edge cases of the PRD
 
 Each has its expected answer written into `tests/test_passages.py` by hand:

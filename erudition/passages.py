@@ -7,6 +7,7 @@ this module; `tests/test_passages.py` holds the two together."""
 from __future__ import annotations
 
 import re
+import unicodedata
 from bisect import bisect_right
 from itertools import accumulate
 from typing import NamedTuple
@@ -23,6 +24,7 @@ _UNDERSCORES_RE = re.compile(r"_+")
 _MARKS_RE = re.compile(r"(?:#{1,6}\s+)+")
 _ITEM_RE = re.compile(r"(?:[-*+]|\d{1,9}[.)])(?:\s|$)")
 _QUOTE_RE = re.compile(r"(?:\s*>[ \t]?)+")
+_HEADING_OR_RULE_RE = re.compile(r"#{1,6}(?:\s|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 _NO_BLANK_RE = re.compile(r"[^ ]")
 
 LIMIT = 1200
@@ -260,15 +262,17 @@ def _survey(lines: list[str], start: int, end: int, tables_whole: bool = True) -
     """The lines from `start` to before `end` that aren't empty, and of each one how a cut before it would rank by what
     it is (0 after an empty line, 1 an item of a list or a row of a table, 2 any other) and in how many things that stay
     whole it stands together with the line before it: code blocks, list items with what belongs to them, quotes and,
-    with `tables_whole`, tables."""
+    with `tables_whole`, tables. A line right below such a thing that isn't marked as part of it belongs to it only where
+    it goes on with a paragraph, and what begins inside one ends with it."""
     numbers: list[int] = []
     kinds: list[int] = []
     edges = [0] * (end - start + 2)
     items: list[tuple[int, int, int]] = []
     fence = quote_start = table_start = None
-    fence_start = fence_quotes = 0
+    fence_start = fence_quotes = table_quotes = 0
     last = start
     after_an_empty_line = True
+    in_a_paragraph = False
 
     def close(first: int) -> None:
         if last > first:
@@ -302,7 +306,8 @@ def _survey(lines: list[str], start: int, end: int, tables_whole: bool = True) -
             fence = None
         sign = content[:1]
         row = sign == "|"
-        item = not row and sign != "" and sign in "-*+0123456789" and _ITEM_RE.match(content) is not None
+        marked = _ITEM_RE.match(content) if sign and sign in "-*+0123456789" else None
+        item = marked is not None
         kind = 0 if after_an_empty_line else 1 if item or row else 2
         numbers.append(i)
         kinds.append(kind)
@@ -314,10 +319,13 @@ def _survey(lines: list[str], start: int, end: int, tables_whole: bool = True) -
                 close(fence_start)
                 fence = None
             continue
-        if table_start is not None and not row:
+        if table_start is not None and (not row or quotes != table_quotes):
             close(table_start)
             table_start = None
-        lazy = kind == 2 and not (mark or quotes)
+        said = content[marked.end():].lstrip() if marked else content
+        no_paragraph = not said or row or mark or said[0] in "#-*_" and _HEADING_OR_RULE_RE.match(said)
+        lazy = kind == 2 and in_a_paragraph and not (no_paragraph or quotes)
+        in_a_paragraph = not no_paragraph
         if quote_start is not None and not (quotes or lazy):
             close(quote_start)
             quote_start = None
@@ -328,11 +336,17 @@ def _survey(lines: list[str], start: int, end: int, tables_whole: bool = True) -
                     break
                 items.pop()
                 close(first)
+                if quote_start is not None and quote_start > first:
+                    close(quote_start)
+                    quote_start = None
+                if table_start is not None and table_start > first:
+                    close(table_start)
+                    table_start = None
         last = i
         if quotes and quote_start is None:
             quote_start = i
         if row and tables_whole and table_start is None:
-            table_start = i
+            table_start, table_quotes = i, quotes
         if item:
             items.append((inner, quotes, i))
         if mark:
@@ -505,7 +519,7 @@ def cut(text: str) -> list[Passage]:
 def _plain(title: str) -> str:
     """A heading as names are compared: without case, emphasis, links and numbers of spaces. One of signs alone is
     compared as written."""
-    written = title
+    written = title = unicodedata.normalize("NFC", title)
     if "[" in title:
         title = _LINK_RE.sub(r"\1", _WIKILINK_RE.sub(lambda m: m[1].rsplit("|", 1)[-1], title))
     title = _EMPHASIS_RE.sub("", title)
@@ -536,15 +550,15 @@ def _path_ends(wanted: str, above: set[int], own: str) -> set[int]:
 
 
 def section(text: str, name: str) -> Found | None:
-    """The section with the heading `name` and all below it. `A > B` names B under A, `L41-58` names lines. A name that
+    """The section with the heading `name` and all below it. `A > B` names B under A, `L41-58` names lines, or a heading
+    where the text has no such lines. A name that
     fits several gives their places, one that fits none gives nothing. The marks of a heading before a name count only
     if a heading has them in its title."""
     whole = _Text(text)
     headings, lines = whole.headings, whole.lines
     if named := _LINES_RE.fullmatch(name.strip()):
         first, last = int(named[1]) - 1, min(int(named[2]), len(lines)) - 1
-        if not 0 <= first <= last:
-            return None
+    if named and 0 <= first <= last:
         at = bisect_right(headings, first, key=lambda one: one[0])
         above_it: list[str] = []
         level_above = 7
