@@ -58,10 +58,13 @@ ON_MACS = ("macOS-3.11", "macOS-3.15")
 ON_A_PULL_REQUEST_LINUX_PLAYS = "all"
 """`all` moments of the operations, or `a third`: every kill, and a third of the other ways in turn, by the run's number.
 Windows plays the first, the middle and the last moment of each way, where a play takes ten times as long."""
-COSTS = {("Linux", "all"): 12, ("Linux", "a third"): 8, ("Windows", "ends"): 40, ("Windows", "all"): 110, ("macOS", "all"): 30}
-"""What an operation costs, in seconds of one processor: reckoned from a Mac (specs/v26/evidence/moments-cost.md)."""
+COSTS = {("Linux", "all"): 32, ("Linux", "a third"): 21, ("Windows", "ends"): 62, ("Windows", "all"): 195, ("macOS", "all"): 80}
+"""What an operation costs, in seconds of one processor, its workers' idle time in it. `ends` is measured on GitHub, and
+the others come from what 188 plays took there, raised to today's 252 (specs/v26/evidence/moments-cost.md)."""
 OF_A_PART, MOST_PARTS = 480, 6
 """What one job takes, whose machine has four processors, and the most jobs for one system: the account runs 20 at once."""
+MOST_AT_ONCE = {("Windows", "ends"): 1}
+"""How many of its parts one run plays, in turn by the run's number: six pull requests play all six, and each day does."""
 OPERATIONS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "operations")
 MEASURED = ("Windows-3.11", "Linux-3.15")
 PLAIN_FILE = {"000000", "100644"}
@@ -289,12 +292,24 @@ def operations_there(folder: str | os.PathLike[str] = OPERATIONS) -> int:
 
 def played_in(what: Iterable[tuple[str, str]], folder: str | os.PathLike[str] = OPERATIONS) -> list[dict[str, Any]]:
     """The matrix of the jobs that play them: for each system and which moments as many as the operations there are need."""
-    found = []
+    found, run = [], int(os.environ.get("GITHUB_RUN_NUMBER") or 0)
     for system, which in what:
         parts = min(MOST_PARTS, max(1, math.ceil(operations_there(folder) * COSTS[system, which] / OF_A_PART)))
-        its_name = f"third-{int(os.environ.get('GITHUB_RUN_NUMBER') or 0) % 3}" if which == "a third" else which
-        found += [{"os": RUNNERS[system], "which": its_name, "part": part, "parts": parts} for part in range(1, parts + 1)]
+        its_name = f"third-{run % 3}" if which == "a third" else which
+        at_once = min(parts, MOST_AT_ONCE.get((system, which), parts))
+        found += [{"os": RUNNERS[system], "which": its_name, "part": part, "parts": parts}
+                  for part in sorted((run * at_once + one) % parts + 1 for one in range(at_once))]
     return found
+
+
+def left_out(moments: str) -> list[str]:
+    """What the log of `look` says of the parts that another run plays."""
+    there: dict[tuple[str, int], list[str]] = {}
+    for one in json.loads(moments)["include"]:
+        there.setdefault((one["os"], one["parts"]), []).append(str(one["part"]))
+    names = {runner: system for system, runner in RUNNERS.items()}
+    return [f"The interrupted operations on {names[runner]}: part{'s' * (len(its) > 1)} {' and '.join(its)} of {parts} {'are' if len(its) > 1 else 'is'} "
+            "played here, in turn by the run's number. All are played each day." for (runner, parts), its in there.items() if len(its) < parts]
 
 
 def moments_of(given: argparse.Namespace) -> list[tuple[str, str]]:
@@ -432,7 +447,8 @@ def main(argv: list[str], ask: Ask = gh) -> int:
         tell("Every moment of every operation is played.", {"moments": matrix(played_in(moments_of_a_day()))})
     else:
         answer = look(given, ask)
-        tell(answer.why, for_the_jobs(answer, given))
+        handed_on = for_the_jobs(answer, given)
+        tell("\n".join([answer.why, *left_out(handed_on["moments"])]), handed_on)
     return 0
 
 

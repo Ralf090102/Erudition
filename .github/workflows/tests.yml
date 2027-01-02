@@ -110,8 +110,9 @@ jobs:
   moments:
     # Erudition's operations, interrupted at every moment (tests/moments.py): on Linux all of them, on Windows the first, the
     # middle and the last of each way, and all for a release. It stands before `test`, so that it starts with the first jobs.
-    # How many jobs there are follows from the number of operations (scripts/what_to_test.py). All of them on Windows are
-    # played each day (moments.yml).
+    # How many jobs there are follows from the number of operations (scripts/what_to_test.py). Windows takes one of them at
+    # most, but for a release: where there are more parts, each run plays the next one, `look` says which, and all are played
+    # each day (moments.yml).
     name: moments (${{ matrix.os == 'windows-latest' && 'Windows' || matrix.os == 'ubuntu-latest' && 'Linux' || 'macOS' }}, ${{ matrix.which }}, ${{ matrix.part }} of ${{ matrix.parts }})
     needs: [look]
     if: ${{ needs.look.outputs.asked == 'everything' }}

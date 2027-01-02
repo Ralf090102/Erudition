@@ -12,19 +12,25 @@ from typing import NamedTuple
 from moments import OPERATIONS as LISTS
 from moments import PACKAGE, SYSTEMS, WRITING_GITS, areas, named_in
 
-METHODS = {"write_text", "write_bytes", "unlink", "mkdir", "rmdir", "rename", "touch", "symlink_to", "hardlink_to", "truncate"}
+METHODS = {"write_text", "write_bytes", "unlink", "mkdir", "rmdir", "rename", "touch", "symlink_to", "hardlink_to", "truncate", "chmod"}
 """Of a path or an open file, whatever the thing before the dot is."""
 OF_MODULES = {
-    "os": {"replace", "rename", "renames", "remove", "unlink", "mkdir", "makedirs", "rmdir", "removedirs", "link", "symlink", "truncate", "ftruncate", "mkfifo"},
+    "os": {"replace", "rename", "renames", "remove", "unlink", "mkdir", "makedirs", "rmdir", "removedirs", "link", "symlink", "truncate", "ftruncate", "mkfifo", "chmod", "fchmod"},
     "shutil": {"copy", "copy2", "copyfile", "copyfileobj", "copytree", "move", "rmtree"},
     "tempfile": {"mkstemp", "mkdtemp", "NamedTemporaryFile", "TemporaryDirectory"},
     "sqlite3": {"connect"},
 }
+NEVER_BARE = {**OF_MODULES, "os": OF_MODULES["os"] | {"open", "fdopen"}, "subprocess": {"run", "Popen", "call", "check_call", "check_output"}}
+"""What the package calls by its module's name alone, since nobody can tell it from another function under a name of its own."""
 SHARED = {"write_atomic", "write_bytes_atomic", "replace_while", "file_lock", "_git_retrying_lock"}
 """Erudition's own writers: whoever calls one writes as well."""
-START_GIT = {"_with_the_remote", "_ran"}
-"""What starts a git without having it in its name."""
+RUN_GIT = {"run_git", "git_output", "_git", "_git_retrying_lock", "_with_the_remote", "_ran"}
+"""What starts a git in the folder that it gets first. One of these that hands on its own `*args` is judged where it is called."""
 FLAGS = {"O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND", "O_EXCL"}
+NO_MODES = {"transcript", "listed_as", "request", "link", "port", "machine"}
+"""What is given to an `open` that is no path's: one of the reader of a program's sessions, of the page or of a browser."""
+
+Function = ast.FunctionDef | ast.AsyncFunctionDef
 
 
 def _name(node: ast.expr) -> tuple[str, str]:
@@ -41,38 +47,91 @@ def _is_mode_to_write(call: ast.Call, at: int) -> bool:
     return not isinstance(mode, ast.Constant) or bool(set(str(mode.value)) & set("wax+"))
 
 
-def writes(call: ast.Call) -> bool:
-    before, name = _name(call.func)
+def _may_open_to_write(flags: ast.expr) -> bool:
+    """Whether it names a flag for that, or anything that isn't there to be read."""
+    named = {node.attr for node in ast.walk(flags) if isinstance(node, ast.Attribute)} | {node.value for node in ast.walk(flags) if isinstance(node, ast.Constant)}
+    return bool(named & FLAGS) or any(isinstance(node, ast.Name) and node.id not in ("os", "getattr") for node in ast.walk(flags))
+
+
+def _writes_by_git(words: list[ast.expr], function: Function | None) -> bool:
+    """Whether the command of these words, which begin behind `git` or its folder, writes, or can't be read here."""
+    handed_on = function.args.vararg.arg if function and function.args.vararg and function.name in RUN_GIT else ""
+    rest = iter(words)
+    for word in rest:
+        if isinstance(word, ast.Constant) and word.value in ("-C", "-c"):
+            next(rest, None)
+        elif isinstance(word, ast.Constant) and not str(word.value).startswith("-"):
+            return word.value in WRITING_GITS
+    return not any(isinstance(word, ast.Starred) and isinstance(word.value, ast.Name) and word.value.id == handed_on for word in words)
+
+
+def _is_git(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) and node.value == "git" or isinstance(node, ast.Name) and node.id == "git"
+
+
+def _is_a_writer(node: ast.AST, is_handed_over: bool) -> bool:
+    """Whether a function that writes is named here without being called. A method is one only where somebody is given it."""
+    if not isinstance(node, (ast.Attribute, ast.Name)) or not isinstance(node.ctx, ast.Load):
+        return False
+    before, name = _name(node)
+    return name in SHARED or name in OF_MODULES.get(before, ()) or is_handed_over and isinstance(node, ast.Attribute) and name in METHODS
+
+
+def writes(node: ast.AST, function: Function | None = None) -> bool:
+    """Whether a file, a folder or a repo is changed by what stands here itself, not by what stands within it."""
+    if isinstance(node, ast.List) and node.elts and _is_git(node.elts[0]):
+        return _writes_by_git(node.elts[1:], function)
+    if not isinstance(node, ast.Call):
+        return False
+    if any(_is_a_writer(given, is_handed_over=True) for given in (*node.args, *(word.value for word in node.keywords))):
+        return True
+    before, name = _name(node.func)
     if name in SHARED or name in OF_MODULES.get(before, ()):
         return True
     if before == "os" and name == "open":
-        return any(isinstance(node, ast.Attribute) and node.attr in FLAGS for arg in call.args[1:] for node in ast.walk(arg))
-    if isinstance(call.func, ast.Attribute):
+        return any(_may_open_to_write(arg) for arg in node.args[1:2])
+    if name == "fdopen" or name == "open" and (before == "io" or isinstance(node.func, ast.Name)):
+        return _is_mode_to_write(node, 1)
+    if isinstance(node.func, ast.Attribute):
         if name == "replace":  # a text's takes two, and that of a dataclass or a time names what it replaces
-            return len(call.args) == 1 and not call.keywords and not isinstance(call.args[0], ast.Starred)
-        if name == "open" and before not in ("os", "io"):  # what reads the sessions of a program has an `open` too, which takes a path
-            return _is_mode_to_write(call, 0) and not (call.args and not isinstance(call.args[0], ast.Constant))
+            return len(node.args) == 1 and not node.keywords and not isinstance(node.args[0], ast.Starred)
+        if name == "open":
+            return _is_mode_to_write(node, 0) and not (node.args and _name(node.args[0])[1] in NO_MODES)
         if name in METHODS:
             return True
-    if name == "open":
-        return _is_mode_to_write(call, 1)
-    words = [node.value for arg in call.args for node in (arg.elts if isinstance(arg, (ast.List, ast.Tuple)) else [arg]) if isinstance(node, ast.Constant)]
-    return ("git" in name or name in START_GIT or "git" in words) and any(word in WRITING_GITS for word in words)
+    if name in RUN_GIT and node.args:
+        return _writes_by_git(node.args[1:], function)
+    return "git" in name and any(isinstance(arg, ast.Constant) and arg.value in WRITING_GITS for arg in node.args)
 
 
 def writers_in(source: str, file: str) -> Iterator[tuple[str, int]]:
-    """Each call in it that writes: the function it stands in, and its line."""
-    def walk(node: ast.AST, names: tuple[str, ...], is_inside: bool) -> Iterator[tuple[str, int]]:
+    """Each place in it that writes: the function it stands in, and its line."""
+    def walk(node: ast.AST, names: tuple[str, ...], function: Function | None) -> Iterator[tuple[str, int]]:
+        called = node.func if isinstance(node, ast.Call) else None
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                yield from walk(child, names if is_inside else (*names, child.name), True)
+                yield from walk(child, names if function else (*names, child.name), child)
             elif isinstance(child, ast.ClassDef):
-                yield from walk(child, names if is_inside else (*names, child.name), is_inside)
+                yield from walk(child, names if function else (*names, child.name), function)
             else:
-                if isinstance(child, ast.Call) and writes(child):
-                    yield f"{file} {'.'.join(names) if is_inside else '<module>'}", child.lineno
-                yield from walk(child, names, is_inside)
-    yield from walk(ast.parse(source), (), False)
+                if writes(child, function) or called is None and not isinstance(node, ast.Attribute) and _is_a_writer(child, is_handed_over=False):
+                    yield f"{file} {'.'.join(names) if function else '<module>'}", child.lineno  # type: ignore[attr-defined]
+                yield from walk(child, names, function)
+    yield from walk(ast.parse(source), (), None)
+
+
+def by_another_name(source: str, file: str) -> list[str]:
+    """R12: where a module that writes, or a function of it, gets a name by which the rule doesn't know it."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            hidden = [f"{one.name} as {one.asname}" for one in node.names if one.name in NEVER_BARE and one.asname not in (None, one.name)]
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            hidden = [one.name for one in node.names if one.name in NEVER_BARE.get(node.module or "", ()) or one.name == "*" and node.module in NEVER_BARE]
+        else:
+            continue
+        found += [f"R12 {file}:{node.lineno}: {name} has a name here by which nobody sees that it writes. Import the module, and name it with each call" for name in hidden]
+    return found
 
 
 def writers_of(package: Path) -> dict[str, int]:

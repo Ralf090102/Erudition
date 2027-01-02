@@ -39,7 +39,11 @@ With a rule switched off, that rule's test is red and the other seven stay green
 | R3 | says so too early | R7 | tells the account |
 | R4 | counts twice | | |
 
-git and SQLite on Linux: the same tests run there, once the branch is pushed.
+On Linux the same tests of git and SQLite are green (the `test` jobs of run 53246893853 with Python 3.15).
+
+**The full disk on Windows** is a stand-in, since that system sets no largest size for a process's files: Python's own writes are refused, and what git and SQLite open isn't played. It began one file late, which GitHub's first run of all moments showed (`discard a draft/full` at the wrong event). `test_the_stand_in_for_a_full_disk_refuses_what_a_full_disk_refuses` was red for all five operations and holds it now, on each system. Over the six real operations the stand-in and the system's own full disk broke the same rules on the same files in all 21 plays that both have (on the Mac).
+
+**What is random is masked whole.** GitHub's Linux was red once because ten digits of a key's hash read as a time. Hashes, tokens and ids are now masked by their form, before times and numbers are. A line's `^id` stays as it is, since it says which line it is: before, one of twelve digits was masked by half, so two lines could look the same.
 
 ## 3. Half a file
 
@@ -78,6 +82,8 @@ All twenty are green, and so was the last run on 0.30.1. Of 188 plays, 183 gave 
 The ticket cuts a git by its time, and a git of some milliseconds isn't at the same place each time. So the check is **met for what is green or red, and not met moment for moment for these five**. It doesn't make a run red: `KNOWN` has the lock with `always=False`. Once 06 removes a left lock, both results are the same.
 
 The machine was between a load of 7 and one of 50 on ten cores. An earlier run was red once, by a fault of the tool: the answer of a step that ended between two looks was lost. It is held by `test_an_answer_that_comes_as_the_step_ends_is_heard`.
+
+GitHub's Windows left no lock at first. There the `git` on PATH only starts the real one, which went on when the tool ended the first; since the tool ends both, `index.lock` stays as on the Mac (`git add` at 50 and 75 %, `git commit` at 75 %), and the entry in `KNOWN` holds for all three systems. An entry is now called gone only by a run that played every moment of its way, and one with `always=False` by none.
 
 Five runs each on GitHub's Linux and Windows are still to be done (see `moments-cost.md`).
 

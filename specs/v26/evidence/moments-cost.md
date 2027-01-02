@@ -1,6 +1,6 @@
 # What the moments cost
 
-Ticket 03, the same day, Mac and state as [moments](moments.md). Everything about GitHub is **reckoned**: this branch hasn't been pushed, so nothing of it ran there yet.
+Ticket 03, the same day, Mac and state as [moments](moments.md). What GitHub took is measured in three runs of the same day: 53246893853 (the pull request's first), 53247937402 and 53249836955 (all moments on Windows, from a throwaway branch).
 
 ## On the Mac
 
@@ -19,33 +19,45 @@ All 188 plays of the six operations take 57 s in one process, on a Mac that was 
 
 Without copies, as on Windows, a play needs two processes that start by themselves. On this Mac (`MOMENTS_EACH_ALONE=1`) that was 0.85 s a play where the copies took 0.2 to 0.4 s.
 
+## On GitHub
+
+Six operations, four processors and four workers a machine:
+
+| What | Jobs | Plays | The tests took | That is, for an operation | The tests' own times added up | Reckoned before |
+|---|---|---|---|---|---|---|
+| Linux, all | 164894971894 | 182 | 35 s | **24 s** of one processor | 15 s | 12 s |
+| Windows, three of each way | 164894971846 | 69 | 93 s | **62 s** | 50 s | 40 s |
+| Windows, all | 164898909467 and …471 | 180 | 114 and 105 s | **146 s** | 99 s | 110 s |
+| Windows, all, once more | 164904371194 and …214 | 180 | 113 and 106 s | 146 s | 100 s | |
+
+`COSTS` has the first of the two numbers, in which workers also stand idle: with six operations the Stop alone is 34 s of Linux's 35. With more operations they fill up, so the truth lies between the two. Around the tests a job takes 14 s on Linux and 33 s on Windows. `COSTS` for the Mac (60 s) is still reckoned: twice what it was, as on Linux.
+
 ## The sum for 04 to 09 (D12)
 
 - **How many operations:** six today. 04 to 09 bring about 150, by their `prd.md`: 04 about 42, 05 25, 06 32, 07 10, 08 16, 09 25. That is my count, and each ticket puts its own here.
-- **What one costs:** 12 s of one processor on Linux for all moments, 40 s on Windows for the first, the middle and the last moment of each way. Both are reckoned from the Mac with something to spare.
-- **The pull request's run,** reckoned from the job times of run 53128028722 (29 jobs, 20 at once), with the jobs that `what_to_test.py` would make:
+- **The pull request's run** is reckoned from the 27 other jobs of run 53246893853, 20 at once. GitHub doesn't take the jobs in the order of the file: in that run the moments on Windows, the second in the matrix, waited eight minutes for a machine. So the first number of each pair is for the best case (the moments start first), the second the mean of 3,000 orders at random. Without moments the run takes 12.5 and 13.2 min.
 
-| Operations | Linux | Windows | The run with Linux alone | With both |
-|---|---|---|---|---|
-| none | | | 12.1 min | 12.1 min |
-| 6, today | 1 job of 1.1 min | 1 of 2.8 min | 12.1 min | 12.1 min |
-| 50 | 2 of 2.0 min | 5 of 3.5 min | 12.1 min | 12.8 min |
-| 150 | 4 of 2.6 min | 6 of 6.0 min | 12.4 min | **14.7 min** |
+| Operations | Linux, all | Windows, in a pull request | With Linux alone | With both | With all of Windows' parts |
+|---|---|---|---|---|---|
+| 6, today | 1 job of 0.8 min | 1 of 2.1 min | 12.5, 13.3 | 12.5, 13.4 | the same |
+| 50 | 3 of 1.9 min | 2 of 6, 2.7 min | 12.5, 13.5 | 12.5, 13.8 | 12.5, 14.4 |
+| 100 | 5 of 2.2 min | 2 of 6, 4.9 min | 12.5, 13.8 | 12.5, 14.4 | 13.0, 15.5 |
+| 150 | 6 of 2.7 min | 2 of 6, 7.0 min | 12.5, **14.1** | 12.7, **15.0** | 15.0, 16.3 |
 
-- **Linux fits into D12's one minute, so a pull request plays every moment there.** The way out that the user settled (every kill, and a third of the other ways in turn) is built and not switched on. It is one word in `scripts/what_to_test.py`: `ON_A_PULL_REQUEST_LINUX_PLAYS = "a third"`.
-- **Windows doesn't fit once most of 04 to 09 are in,** and that way out doesn't help, since it is about Linux. If the 40 s hold, the minute is used up at about 60 operations. The first ticket with many operations has to measure it. Then the choice is: Windows plays fewer moments for a pull request, or only in the daily run.
-- The number of jobs comes from the `.seen` lists, so no later ticket changes a workflow. Its numbers are `COSTS` in `scripts/what_to_test.py`, and they are to be put right by GitHub's first runs.
+- **Linux alone stays within D12's minute, just:** 0.9 min more with 150 operations. So a pull request plays every moment there, and the way out that the user settled (every kill, and a third of the other ways in turn) is built and not switched on. It would give back 0.3 min. It is one word in `scripts/what_to_test.py`: `ON_A_PULL_REQUEST_LINUX_PLAYS = "a third"`.
+- **Windows takes two jobs of a pull request at most** (plan.md, Amendments): where three of each way need more parts, two run in turn by the run's number, so three runs in a row play all six. The log of `look` says which. With Linux it is 1.8 min more with 150 operations, where all six parts would be 3.1.
+- **All moments on Windows,** each day and for a release's pull request: with 150 operations six jobs of 16 min, so a release's run gets longer than its longest job of today (12 min). Its limit is 30 min.
+- The number of jobs comes from the `.seen` lists, so no later ticket changes a workflow.
 
 ## Still to be started, after the push
 
-None of these commands was tried. `gh workflow run` takes a workflow only when its file is on `main`.
+`gh workflow run` takes a workflow only when its file is on `main`.
 
 | Check | What to start | What to read |
 |---|---|---|
-| 2, on Linux | nothing: the pull request's `test` jobs | `test_git_and_a_database_fail_by_themselves_on_a_full_disk` ran and is green |
 | 6, Linux and Windows, five each | five runs of `Tests` on the pull request: `gh run rerun <run>` once the one before is over | the jobs `moments (Linux, all, …)` and `moments (Windows, ends, …)`: the same lines in the step "What each play took and found" each time, but for the times and the gits that are cut |
-| 7 | nothing: the pull request's first run | its length beside the run of the pull request before it, and the longest job |
-| 8, Windows | after the merge `gh workflow run moments.yml`. Before it, a branch whose `moments.yml` also has `push:` under `on:` | `Moments` is green, and in that step's lines `played` is as large as `moments` for every operation and way |
+| 7 | nothing: the pull request's first green run | its length beside the run of the pull request before it. The first run (53246893853) was red for other reasons and took 17.9 min, with other runs of the account beside it |
+| 8, Windows | after the merge `gh workflow run moments.yml`. All moments were played there from the throwaway branch: run 53249836955 is green | `Moments` is green, and in that step's lines `played` is as large as `moments` for every operation and way |
 | 8, Mac | `gh workflow run daily-mac.yml --ref <branch>`, on a commit that is no pull request's head | the jobs `mac / moments (macOS, all, …)` and their time |
 
 ## 10. The hooks side by side

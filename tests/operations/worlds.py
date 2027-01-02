@@ -112,9 +112,14 @@ Garden = "Garden"
 """
 
 
-def goes_on(stage: Stage) -> str:
-    """The session went on after its draft was answered, ended again, and the next digest reads it."""
+def goes_on_after(stage: Stage) -> None:
+    """The session went on after its draft was answered, and ended again."""
     transcript(stage, "dig the bed", "and now the pond", ended=SESSION_ENDED + dt.timedelta(minutes=20))
+
+
+def goes_on(stage: Stage) -> str:
+    """And the next digest reads it."""
+    goes_on_after(stage)
     return command("digest", "--session", SESSION)(stage)
 
 
@@ -131,7 +136,7 @@ def _with_a_draft(stage: Stage) -> None:
 def _synced(stage: Stage) -> None:
     """A repo with a remote that has all of it but one changed note, after earlier Stops here."""
     vault(stage, "\n[git_sync]\nenabled = true\n")
-    stage.write("vault/.gitignore", ".erudition/\nDashboard.md\nMemory/CURRENT.md\n")
+    stage.write("vault/.gitignore", ".erudition/\nDashboard.md\nCURRENT.md\n")
     stage.write("vault/.gitattributes", "Daily/** merge=union\n")
     stage.git("init", "-q", "--bare", "-b", "main", str(stage.remote), at=".")
     stage.git("init", "-q", "-b", "main")
@@ -144,6 +149,23 @@ def _synced(stage: Stage) -> None:
         assert said == "{}", said
     assert not stage.git("status", "--porcelain"), "a Stop left something uncommitted"
     stage.write("vault/01-Projects/Garden/Garden.md", NOTES["01-Projects/Garden/Garden.md"] + "- [ ] Water the quince\n")
+
+
+def on_a_tailnet(stage: Stage) -> object:
+    """This machine in a made-up network, whose stand-in for Tailscale lies on the stage and keeps what an earlier step set."""
+    import ssl
+
+    import ui_world
+    from erudition import door, tailscale
+
+    kept = stage.root / "tailnet" / "my-laptop.json"
+    was = kept.read_bytes() if kept.exists() else None
+    net = ui_world.Tailnet(stage.root)
+    machine = net.machine("my-laptop")
+    if was is not None:
+        kept.write_bytes(was)
+    return door.Way(tailscale.Tailscale(machine.command, answers_in=ui_world.PATIENT), ui_world.dialer(net.folder, net.port),
+                    lambda: ssl.create_default_context(cafile=net.trusted), within=ui_world.PATIENT)
 
 
 NOTEBOOK = World("a vault without git", vault, hidden=HIDDEN)
