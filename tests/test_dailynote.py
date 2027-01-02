@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -18,6 +19,7 @@ def test_the_note_holds_old_or_new_text_at_every_moment(tmp_path, monkeypatch):
     target = tmp_path / "Daily" / "note.md"
     target.parent.mkdir()
     target.write_text("old text\n", encoding="utf-8")
+    dailynote.ensure_workdir(tmp_path / ".erudition")
     seen = []
     real_replace = os.replace
 
@@ -46,6 +48,7 @@ def test_newlines_round_trip(tmp_path):
 def test_a_failed_write_leaves_the_note_and_no_temp_file(tmp_path, monkeypatch):
     target = tmp_path / "n.md"
     target.write_text("kept\n", encoding="utf-8")
+    dailynote.ensure_workdir(tmp_path / ".erudition")
 
     def refuse(src, dst):
         raise OSError("disk full")
@@ -120,6 +123,58 @@ def test_a_write_removes_what_a_killed_one_left_an_hour_ago_and_nothing_else(tmp
     dailynote.write_atomic(tmp_path, tmp_path / "Note.md", "new\n")
     assert {p.name for p in workdir.iterdir()} == {".gitignore", *ages} - left
     assert (tmp_path / "Note.md").read_text(encoding="utf-8") == "new\n"
+
+
+OF_A_KILLED_RUN = [".ui-4711.tmp", ".ui-logins-4711.tmp", ".ui-machines-4711.tmp", ".ui-paired-4711.tmp", "hotspots.json.tmp",
+                   "sessions/split-0123456789abcdef01234567.4711-8350.tmp", "sessions/window-0123456789abcdef01234567.4711-8350.tmp"]
+"""Names that releases since 0.25 gave beside the files of `.erudition/`; the writes' own are in the test above."""
+
+
+def test_a_write_removes_each_kind_of_temp_file_from_where_it_was_made_and_from_nowhere_else(tmp_path):
+    workdir, notes = dailynote.ensure_workdir(tmp_path / ".erudition"), tmp_path / "Notes"
+    others = ["ui.json", ".ui-mine.tmp", "sessions/split-0123456789abcdef01234567.json", "sessions/mine.tmp"]
+    for path in [*(folder / name for folder in (workdir, notes) for name in OF_A_KILLED_RUN), *(workdir / name for name in others), workdir / ".ui-4712.tmp"]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("left", encoding="utf-8")
+        os.utime(path, (time.time() - 3700,) * 2)
+    os.utime(workdir / ".ui-4712.tmp")
+    dailynote.write_atomic(tmp_path, notes / "Note.md", "new\n")
+    found = {path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*") if path.is_file()}
+    assert found == {"Notes/Note.md", ".erudition/.gitignore", ".erudition/.ui-4712.tmp", *(f".erudition/{name}" for name in others), *(f"Notes/{name}" for name in OF_A_KILLED_RUN)}
+
+
+def test_beside_a_note_on_another_disk_only_a_writes_own_temp_files_go(tmp_path, monkeypatch):
+    """Such a note's temp file lies beside it, in a folder that is a person's. The disks are played."""
+    notes = tmp_path / "Notes"
+    notes.mkdir()
+    for name in [*OF_A_KILLED_RUN[:5], ".write-1-1.erudition.tmp"]:
+        (notes / name).write_text("left", encoding="utf-8")
+        os.utime(notes / name, (time.time() - 3700,) * 2)
+    stat_of = os.stat
+
+    def on_two_disks(path, *args, **more):
+        found = stat_of(path, *args, **more)
+        return os.stat_result((*found[:2], 4711, *found[3:10])) if not isinstance(path, int) and Path(path) == notes else found
+
+    monkeypatch.setattr(dailynote.os, "stat", on_two_disks)
+    dailynote.write_atomic(tmp_path, notes / "Note.md", "new\n")
+    monkeypatch.undo()
+    assert {path.name for path in notes.iterdir()} == {"Note.md", *OF_A_KILLED_RUN[:5]}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a file there has no such mode")
+@pytest.mark.parametrize("was", [None, 0o644], ids=["a new file", "one that others could read"])
+def test_a_private_file_is_its_owners_from_the_first_byte_on(tmp_path, monkeypatch, was):
+    target, seen = tmp_path / ".erudition" / "ui.json", []
+    if was:
+        dailynote.write_atomic(tmp_path, target, "old\n")
+        target.chmod(was)
+    for step in ("fchmod", "fsync"):
+        does = getattr(os, step)
+        monkeypatch.setattr(dailynote.os, step, lambda f, *to, does=does: (seen.append(os.fstat(f).st_mode & 0o777), does(f, *to)))
+    dailynote.write_atomic(tmp_path, target, "new\n", private=True)
+    assert (target.read_text(encoding="utf-8"), target.stat().st_mode & 0o777) == ("new\n", 0o600)
+    assert seen and set(seen) == {0o600}
 
 
 def test_a_leftover_that_cant_be_removed_costs_no_write(tmp_path, monkeypatch):
@@ -239,6 +294,38 @@ def test_workdir_ignores_itself(tmp_path):
     assert (tmp_path / ".erudition" / ".gitignore").read_text(encoding="utf-8").splitlines()[-1] == "*"
     ensure(tmp_path / "other")
     assert not (tmp_path / "other" / ".gitignore").exists()
+
+
+@pytest.mark.parametrize("held, is_made_anew", [("", True), ("# Derived, per mach", True), ("# Derived, per machine: never commit.\n", True), ("*.log\n", True),
+                                                ("# mine\r\n*\r\n!lint.json\r\n", False), ("/*\n", False), ("**\n", False), ("/**", False), ("**/* \n", False), ("*/\n", True)])
+def test_the_workdir_is_ignored_by_a_line_that_says_so(tmp_path, held, is_made_anew):
+    """A kill left a part of the file, or somebody wrote their own. Git says whether it does."""
+    ignore = dailynote.ensure_workdir(tmp_path / ".erudition") / ".gitignore"
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+
+    def is_ignored():
+        return subprocess.run(["git", "check-ignore", "-q", "--", ".erudition/search.db"], cwd=tmp_path, check=False).returncode == 0
+
+    ignore.write_bytes(held.encode())
+    assert is_ignored() is not is_made_anew
+    dailynote.ensure_workdir(ignore.parent)
+    assert (ignore.read_bytes() != held.encode()) is is_made_anew and is_ignored()
+    assert [path.name for path in ignore.parent.iterdir()] == [".gitignore"]
+
+
+def test_the_workdirs_ignore_file_is_never_away_while_it_is_made_anew(tmp_path, monkeypatch):
+    """Else a write that fails there leaves `.erudition/` open to git."""
+    ignore = dailynote.ensure_workdir(tmp_path / ".erudition") / ".gitignore"
+    ignore.write_bytes(b"lint.json\n")
+
+    def fails(*_):
+        raise OSError(28, "No space left on device")
+
+    for name in ("replace", "rename"):
+        monkeypatch.setattr(dailynote.os, name, fails)
+        monkeypatch.setattr(Path, name, fails)
+    dailynote.ensure_workdir(ignore.parent)
+    assert ignore.read_bytes() == b"lint.json\n" and [path.name for path in ignore.parent.iterdir()] == [".gitignore"]
 
 
 def test_state_save_creates_ignored_workdir(tmp_path):

@@ -1,24 +1,339 @@
+capture.py _Ids.keep	add to the inbox
+capture.py _Ids.keep	add to the inbox by the second account
+capture.py _Ids.keep	add to the inbox, edit it and send it again
+capture.py add	add to the inbox
+capture.py add	add to the inbox by the second account
+capture.py add	add to the inbox, edit it and send it again
+dailynote.py _drop_leftovers	append a Log line after a killed writer
+dailynote.py _opened_anew	accept the rules
+dailynote.py _opened_anew	add an objective
+dailynote.py _opened_anew	add to the inbox
+dailynote.py _opened_anew	add to the inbox by the second account
+dailynote.py _opened_anew	add to the inbox, edit it and send it again
 dailynote.py _opened_anew	append a Log line
+dailynote.py _opened_anew	append a Log line after a killed writer
+dailynote.py _opened_anew	append a Log line by the second account
 dailynote.py _opened_anew	append a Log line with an id
+dailynote.py _opened_anew	append to a note
+dailynote.py _opened_anew	append to a note by the second account
+dailynote.py _opened_anew	begin a Daily
+dailynote.py _opened_anew	bring a memory back
+dailynote.py _opened_anew	bring a memory back by the second account
+dailynote.py _opened_anew	change a memory
+dailynote.py _opened_anew	change a memory by the second account
+dailynote.py _opened_anew	delete a memory
+dailynote.py _opened_anew	delete a memory by the second account
+dailynote.py _opened_anew	empty the trash
+dailynote.py _opened_anew	keep a memory
+dailynote.py _opened_anew	keep a memory by the second account
+dailynote.py _opened_anew	mark what is new as seen
+dailynote.py _opened_anew	move an objective
+dailynote.py _opened_anew	raise the pin
+dailynote.py _opened_anew	raise the pin by the second account
+dailynote.py _opened_anew	render the views
+dailynote.py _opened_anew	replace words in a note
+dailynote.py _opened_anew	replace words in a note by the second account
+dailynote.py _opened_anew	save a memory
+dailynote.py _opened_anew	save a memory anew
+dailynote.py _opened_anew	save a memory that is committed
+dailynote.py _opened_anew	save the first memory
+dailynote.py _opened_anew	see what is new
+dailynote.py _opened_anew	tick an objective
+dailynote.py _opened_anew	tick an objective by the second account
 dailynote.py _opened_anew	write a note
+dailynote.py _opened_anew	write a note by the second account
+dailynote.py _opened_anew	write a note that is committed
+dailynote.py _opened_anew	write over a note
+dailynote.py _opened_anew	write the first note
+dailynote.py _replace_while	accept the rules
+dailynote.py _replace_while	add an objective
+dailynote.py _replace_while	add to the inbox
+dailynote.py _replace_while	add to the inbox by the second account
+dailynote.py _replace_while	add to the inbox, edit it and send it again
 dailynote.py _replace_while	append a Log line
+dailynote.py _replace_while	append a Log line after a killed writer
+dailynote.py _replace_while	append a Log line by the second account
 dailynote.py _replace_while	append a Log line with an id
+dailynote.py _replace_while	append to a note
+dailynote.py _replace_while	append to a note by the second account
+dailynote.py _replace_while	begin a Daily
+dailynote.py _replace_while	bring a memory back
+dailynote.py _replace_while	bring a memory back by the second account
+dailynote.py _replace_while	change a memory
+dailynote.py _replace_while	change a memory by the second account
+dailynote.py _replace_while	delete a memory
+dailynote.py _replace_while	delete a memory by the second account
+dailynote.py _replace_while	empty the trash
+dailynote.py _replace_while	keep a memory
+dailynote.py _replace_while	keep a memory by the second account
+dailynote.py _replace_while	mark what is new as seen
+dailynote.py _replace_while	move an objective
+dailynote.py _replace_while	raise the pin
+dailynote.py _replace_while	raise the pin by the second account
+dailynote.py _replace_while	render the views
+dailynote.py _replace_while	replace words in a note
+dailynote.py _replace_while	replace words in a note by the second account
+dailynote.py _replace_while	save a memory
+dailynote.py _replace_while	save a memory anew
+dailynote.py _replace_while	save a memory that is committed
+dailynote.py _replace_while	save the first memory
+dailynote.py _replace_while	see what is new
+dailynote.py _replace_while	tick an objective
+dailynote.py _replace_while	tick an objective by the second account
 dailynote.py _replace_while	write a note
+dailynote.py _replace_while	write a note by the second account
+dailynote.py _replace_while	write a note that is committed
+dailynote.py _replace_while	write over a note
+dailynote.py _replace_while	write the first note
+dailynote.py ensure_workdir	write the first note
+dailynote.py make_in	add to the inbox
+dailynote.py make_in	add to the inbox by the second account
+dailynote.py make_in	add to the inbox, edit it and send it again
+dailynote.py make_in	delete a memory
+dailynote.py make_in	delete a memory by the second account
+dailynote.py make_in	keep a memory
+dailynote.py make_in	keep a memory by the second account
+dailynote.py make_in	write the first note
+dailynote.py write_atomic	accept the rules
+dailynote.py write_atomic	add an objective
+dailynote.py write_atomic	add to the inbox
+dailynote.py write_atomic	add to the inbox by the second account
+dailynote.py write_atomic	add to the inbox, edit it and send it again
 dailynote.py write_atomic	append a Log line
+dailynote.py write_atomic	append a Log line after a killed writer
+dailynote.py write_atomic	append a Log line by the second account
 dailynote.py write_atomic	append a Log line with an id
+dailynote.py write_atomic	append to a note
+dailynote.py write_atomic	append to a note by the second account
+dailynote.py write_atomic	begin a Daily
+dailynote.py write_atomic	empty the trash
+dailynote.py write_atomic	keep a memory
+dailynote.py write_atomic	keep a memory by the second account
+dailynote.py write_atomic	mark what is new as seen
+dailynote.py write_atomic	move an objective
+dailynote.py write_atomic	raise the pin
+dailynote.py write_atomic	raise the pin by the second account
+dailynote.py write_atomic	render the views
+dailynote.py write_atomic	replace words in a note
+dailynote.py write_atomic	replace words in a note by the second account
+dailynote.py write_atomic	save a memory
+dailynote.py write_atomic	save a memory anew
+dailynote.py write_atomic	save a memory that is committed
+dailynote.py write_atomic	save the first memory
+dailynote.py write_atomic	see what is new
+dailynote.py write_atomic	tick an objective
+dailynote.py write_atomic	tick an objective by the second account
 dailynote.py write_atomic	write a note
+dailynote.py write_atomic	write a note by the second account
+dailynote.py write_atomic	write a note that is committed
+dailynote.py write_atomic	write over a note
+dailynote.py write_atomic	write the first note
+dailynote.py write_bytes_atomic	accept the rules
+dailynote.py write_bytes_atomic	add an objective
+dailynote.py write_bytes_atomic	add to the inbox
+dailynote.py write_bytes_atomic	add to the inbox by the second account
+dailynote.py write_bytes_atomic	add to the inbox, edit it and send it again
 dailynote.py write_bytes_atomic	append a Log line
+dailynote.py write_bytes_atomic	append a Log line after a killed writer
+dailynote.py write_bytes_atomic	append a Log line by the second account
 dailynote.py write_bytes_atomic	append a Log line with an id
+dailynote.py write_bytes_atomic	append to a note
+dailynote.py write_bytes_atomic	append to a note by the second account
+dailynote.py write_bytes_atomic	begin a Daily
+dailynote.py write_bytes_atomic	delete a memory
+dailynote.py write_bytes_atomic	delete a memory by the second account
+dailynote.py write_bytes_atomic	empty the trash
+dailynote.py write_bytes_atomic	keep a memory
+dailynote.py write_bytes_atomic	keep a memory by the second account
+dailynote.py write_bytes_atomic	mark what is new as seen
+dailynote.py write_bytes_atomic	move an objective
+dailynote.py write_bytes_atomic	raise the pin
+dailynote.py write_bytes_atomic	raise the pin by the second account
+dailynote.py write_bytes_atomic	render the views
+dailynote.py write_bytes_atomic	replace words in a note
+dailynote.py write_bytes_atomic	replace words in a note by the second account
+dailynote.py write_bytes_atomic	save a memory
+dailynote.py write_bytes_atomic	save a memory anew
+dailynote.py write_bytes_atomic	save a memory that is committed
+dailynote.py write_bytes_atomic	save the first memory
+dailynote.py write_bytes_atomic	see what is new
+dailynote.py write_bytes_atomic	tick an objective
+dailynote.py write_bytes_atomic	tick an objective by the second account
 dailynote.py write_bytes_atomic	write a note
+dailynote.py write_bytes_atomic	write a note by the second account
+dailynote.py write_bytes_atomic	write a note that is committed
+dailynote.py write_bytes_atomic	write over a note
+dailynote.py write_bytes_atomic	write the first note
+denyrules.py _Settings.write	render the views
+denyrules.py _write_record	render the views
+git_utils.py commit_write	save a memory that is committed
+git_utils.py commit_write	write a note that is committed
+home.py MarkStore.mark	mark what is new as seen
+home.py SeenStore._visit	empty the trash
+home.py SeenStore._visit	see what is new
+home.py SeenStore.visit	empty the trash
+home.py SeenStore.visit	see what is new
+lint.py _accept_rules	accept the rules
 logline.py _log	append a Log line
+logline.py _log	append a Log line after a killed writer
+logline.py _log	append a Log line by the second account
 logline.py _log	append a Log line with an id
+logline.py _log	begin a Daily
+logline.py _remove_lock	add an objective
+logline.py _remove_lock	add to the inbox
+logline.py _remove_lock	add to the inbox by the second account
+logline.py _remove_lock	add to the inbox, edit it and send it again
 logline.py _remove_lock	append a Log line
+logline.py _remove_lock	append a Log line after a killed writer
+logline.py _remove_lock	append a Log line by the second account
 logline.py _remove_lock	append a Log line with an id
+logline.py _remove_lock	append to a note
+logline.py _remove_lock	append to a note by the second account
+logline.py _remove_lock	begin a Daily
+logline.py _remove_lock	bring a memory back
+logline.py _remove_lock	bring a memory back by the second account
+logline.py _remove_lock	change a memory
+logline.py _remove_lock	change a memory by the second account
+logline.py _remove_lock	delete a memory
+logline.py _remove_lock	delete a memory by the second account
+logline.py _remove_lock	empty the trash
+logline.py _remove_lock	keep a memory
+logline.py _remove_lock	keep a memory by the second account
+logline.py _remove_lock	keep nothing any longer
+logline.py _remove_lock	mark what is new as seen
+logline.py _remove_lock	move an objective
+logline.py _remove_lock	raise the pin
+logline.py _remove_lock	raise the pin by the second account
+logline.py _remove_lock	render the views
+logline.py _remove_lock	replace words in a note
+logline.py _remove_lock	replace words in a note by the second account
+logline.py _remove_lock	save a memory
+logline.py _remove_lock	save a memory anew
+logline.py _remove_lock	save a memory that is committed
+logline.py _remove_lock	save the first memory
+logline.py _remove_lock	see what is new
+logline.py _remove_lock	tick an objective
+logline.py _remove_lock	tick an objective by the second account
 logline.py _remove_lock	write a note
+logline.py _remove_lock	write a note by the second account
+logline.py _remove_lock	write a note that is committed
+logline.py _remove_lock	write over a note
+logline.py _remove_lock	write the first note
+logline.py _take_over	append a Log line after a killed writer
+logline.py file_lock	add an objective
+logline.py file_lock	add to the inbox
+logline.py file_lock	add to the inbox by the second account
+logline.py file_lock	add to the inbox, edit it and send it again
 logline.py file_lock	append a Log line
+logline.py file_lock	append a Log line after a killed writer
+logline.py file_lock	append a Log line by the second account
 logline.py file_lock	append a Log line with an id
+logline.py file_lock	append to a note
+logline.py file_lock	append to a note by the second account
+logline.py file_lock	begin a Daily
+logline.py file_lock	bring a memory back
+logline.py file_lock	bring a memory back by the second account
+logline.py file_lock	change a memory
+logline.py file_lock	change a memory by the second account
+logline.py file_lock	delete a memory
+logline.py file_lock	delete a memory by the second account
+logline.py file_lock	empty the trash
+logline.py file_lock	keep a memory
+logline.py file_lock	keep a memory by the second account
+logline.py file_lock	keep nothing any longer
+logline.py file_lock	mark what is new as seen
+logline.py file_lock	move an objective
+logline.py file_lock	raise the pin
+logline.py file_lock	raise the pin by the second account
+logline.py file_lock	render the views
+logline.py file_lock	replace words in a note
+logline.py file_lock	replace words in a note by the second account
+logline.py file_lock	save a memory
+logline.py file_lock	save a memory anew
+logline.py file_lock	save a memory that is committed
+logline.py file_lock	save the first memory
+logline.py file_lock	see what is new
+logline.py file_lock	tick an objective
+logline.py file_lock	tick an objective by the second account
 logline.py file_lock	write a note
+logline.py file_lock	write a note by the second account
+logline.py file_lock	write a note that is committed
+logline.py file_lock	write over a note
+logline.py file_lock	write the first note
+memories.py Memories._drop	bring a memory back
+memories.py Memories._drop	bring a memory back by the second account
+memories.py Memories._drop	empty the trash
+memories.py Memories._locked	bring a memory back
+memories.py Memories._locked	bring a memory back by the second account
+memories.py Memories._locked	change a memory
+memories.py Memories._locked	change a memory by the second account
+memories.py Memories._locked	delete a memory
+memories.py Memories._locked	delete a memory by the second account
+memories.py Memories._remove	delete a memory
+memories.py Memories._remove	delete a memory by the second account
+memories.py Memories._swap	bring a memory back
+memories.py Memories._swap	bring a memory back by the second account
+memories.py Memories._swap	change a memory
+memories.py Memories._swap	change a memory by the second account
+memories.py Memories._swap	delete a memory
+memories.py Memories._swap	delete a memory by the second account
+memories.py Memories._take_lines_out	delete a memory
+memories.py Memories._take_lines_out	delete a memory by the second account
+memories.py _unlink_if_it_holds	delete a memory
+memories.py _unlink_if_it_holds	delete a memory by the second account
+memoryuse.py Tidying._alone	keep a memory
+memoryuse.py Tidying._alone	keep a memory by the second account
+memoryuse.py Tidying._alone	keep nothing any longer
+memoryuse.py Tidying._write	keep a memory
+memoryuse.py Tidying._write	keep a memory by the second account
+memoryuse.py _remove	keep nothing any longer
+objectives.py change	add an objective
+objectives.py change	move an objective
+objectives.py change	tick an objective
+objectives.py change	tick an objective by the second account
+pins.py _run	raise the pin
+pins.py _run	raise the pin by the second account
+render.py _drop_old_temp	render the views
+render.py _write	render the views
+search_index.py open_index	add an objective
+search_index.py open_index	add to the inbox
+search_index.py open_index	add to the inbox by the second account
+search_index.py open_index	add to the inbox, edit it and send it again
 search_index.py open_index	append a Log line
+search_index.py open_index	append a Log line after a killed writer
+search_index.py open_index	append a Log line by the second account
 search_index.py open_index	append a Log line with an id
+search_index.py open_index	append to a note
+search_index.py open_index	append to a note by the second account
+search_index.py open_index	begin a Daily
+search_index.py open_index	bring a memory back
+search_index.py open_index	build the search index anew
+search_index.py open_index	change a memory
+search_index.py open_index	delete a memory
+search_index.py open_index	move an objective
+search_index.py open_index	replace words in a note
+search_index.py open_index	replace words in a note by the second account
+search_index.py open_index	save a memory
+search_index.py open_index	save a memory anew
+search_index.py open_index	save a memory that is committed
+search_index.py open_index	save the first memory
+search_index.py open_index	tick an objective
+search_index.py open_index	tick an objective by the second account
 search_index.py open_index	write a note
+search_index.py open_index	write a note by the second account
+search_index.py open_index	write a note that is committed
+search_index.py open_index	write over a note
+search_index.py open_index	write the first note
+server.py _write_keeping_newline	append to a note
+server.py _write_keeping_newline	append to a note by the second account
+server.py _write_keeping_newline	replace words in a note
+server.py _write_keeping_newline	replace words in a note by the second account
+server.py _write_keeping_newline	save a memory
+server.py _write_keeping_newline	save a memory anew
+server.py _write_keeping_newline	save a memory that is committed
+server.py _write_keeping_newline	save the first memory
 server.py _write_keeping_newline	write a note
+server.py _write_keeping_newline	write a note by the second account
+server.py _write_keeping_newline	write a note that is committed
+server.py _write_keeping_newline	write over a note
+server.py _write_keeping_newline	write the first note

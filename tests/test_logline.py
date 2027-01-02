@@ -1,7 +1,12 @@
 """Tests for erudition/logline.py and the append_log_line MCP tool."""
 
+import os
+import stat
+import sys
 import threading
+import time
 from datetime import date, datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -115,6 +120,43 @@ def test_missing_template_still_creates_a_daily(vault, interface):
     text = _daily(vault)
     assert "date: 2026-12-05" in text
     assert text.rstrip().endswith("## Log\n- [[Alpha]] did a thing (manual)")
+
+
+needs_modes = pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="chmod 000 denies reads only on POSIX non-root")
+"""The mode stands in for a program that holds the file, as only Windows knows one."""
+
+
+@needs_modes
+def test_a_daily_waits_for_its_template(vault, interface, monkeypatch):
+    monkeypatch.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 30)
+    template = vault / "Templates/Daily.md"
+    template.chmod(0)
+    later = threading.Timer(0.2, lambda: template.chmod(0o644))
+    later.start()
+    _log(vault, interface)
+    later.join()
+    assert "## Goals" in _daily(vault)
+
+
+def test_a_folder_in_the_templates_place_is_no_template(vault, interface):
+    (vault / "Templates/Daily.md").unlink()
+    (vault / "Templates/Daily.md").mkdir()
+    assert _log(vault, interface).status == "written"
+
+
+def test_the_same_words_said_twice_stand_there_twice(vault, interface):
+    """Without an id nothing tells a second event from a call made again, and a line too many is better than one that is lost."""
+    for _ in range(2):
+        assert _log(vault, interface).status == "written"
+    assert _daily(vault).count("- [[Alpha]] did a thing (manual)\n") == 2
+
+
+def test_half_of_a_character_is_written_as_an_unknown_one(vault, interface):
+    """JSON can carry it and UTF-8 can't."""
+    result = append_log_line(vault, interface, "Alp\ud83dha", "sowed \ude00 and \ud83c\udf31", "\ud83d", date=DAY)
+    assert result.status == "written"
+    assert "- [[Alp\ufffdha]] sowed \ufffd and \U0001f331 → \ufffd (manual)\n" in _daily(vault)
+    assert result.message.encode("utf-8")
 
 
 def test_title_placeholder_is_the_file_name(vault, interface):
@@ -320,6 +362,49 @@ def test_tool_reports_lock_timeout(server, vault_path, monkeypatch):
     assert server.append_log_line("Alpha", "x", date=DAY).startswith("Not logged:")
 
 
+@needs_modes
+@pytest.mark.parametrize("held", ["Templates/Daily.md", "Templates", DAILY])
+def test_tool_says_that_nothing_was_written_when_a_file_it_needs_is_held(server, vault_path, monkeypatch, held):
+    """It names no folder: the template may lie where the account can't read."""
+    _write(vault_path, "System/note-interface.toml", INTERFACE)
+    _manifest(vault_path)
+    _write(vault_path, "Templates/Daily.md", TEMPLATE)
+    path = _write(vault_path, DAILY, TEMPLATE) if held == DAILY else vault_path / held
+    monkeypatch.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 0.05)
+    mode = path.stat().st_mode
+    path.chmod(0)
+    try:
+        said = server.append_log_line("Alpha", "x", date=DAY)
+    finally:
+        path.chmod(mode)
+    name = "2026-12-05.md" if held == DAILY else "Daily.md"
+    assert said == f"Not logged: {name} can't be read or written; another program may be using it. Nothing was written. Try again."
+    assert _daily(vault_path) == TEMPLATE if held == DAILY else not (vault_path / DAILY).exists()
+
+
+@needs_modes
+def test_tool_says_logged_when_the_project_lies_in_a_folder_that_nobody_may_enter(server, vault_path, monkeypatch):
+    """The look for the project comes after the write, so it can't say that nothing was written. `Path.is_file` raises
+    there on Python 3.11 to 3.13; the stand-in does on every other too."""
+    def is_file(path):
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except FileNotFoundError:
+            return False
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    _write(vault_path, "System/note-interface.toml", INTERFACE)
+    _manifest(vault_path)
+    closed = _write(vault_path, "Closed/Plan.md", "# Plan\n").parent
+    closed.chmod(0)
+    try:
+        said = server.append_log_line("Closed/Plan", "x", date=DAY)
+    finally:
+        closed.chmod(0o755)
+    assert said.startswith(f"Logged to {DAILY} (created): - [[Closed/Plan]] x (manual)")
+    assert _daily(vault_path).count("[[Closed/Plan]]") == 1
+
+
 def test_upsert_replaces_by_id_and_keeps_crlf(vault, interface):
     from erudition.logline import Draft, upsert_log_line
 
@@ -403,6 +488,22 @@ def test_log_lock_is_reentrant(tmp_path):
             assert path.exists()
         assert path.exists()
     assert not path.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows tells whether somebody has the lock open (`test_access_at_once.py`)")
+def test_an_empty_lock_is_taken_over_after_half_a_minute_and_not_before(tmp_path):
+    """Its writer can be one that is stopped between making it and writing its name, which nobody can tell from one that was
+    killed there. Taken over too early, both write, and a line that was answered as written is lost."""
+    path = tmp_path / "log.lock"
+    path.touch()
+    os.utime(path, (time.time() - 25,) * 2)
+    with pytest.raises(TimeoutError), logline.file_lock(path, wait=0.2):
+        pass
+    assert path.read_bytes() == b""
+    os.utime(path, (time.time() - 31,) * 2)
+    with logline.file_lock(path, wait=5):
+        assert path.read_bytes()
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_upsert_validates(vault, interface):

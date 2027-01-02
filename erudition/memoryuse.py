@@ -28,7 +28,7 @@ from erudition import access, changes, commands, lint, logline, memories, sessio
 from erudition.access import AccountView
 from erudition.bootstrap import _remove_link
 from erudition.config import EruditionConfig
-from erudition.dailynote import WORKDIR, _retrying, read_text, write_atomic
+from erudition.dailynote import WORKDIR, _retrying, make_sure_of, read_text, write_atomic
 from erudition.interface import Interface
 from erudition.manifest import folded
 from erudition.memory_sync import claude_project_slug
@@ -1075,11 +1075,14 @@ class Tidying:
 
     def _done(self, view: AccountView | None) -> dict[str, Any]:
         """The list after a change that was made; the `state` "done" alone when
-        the list can't be told now. A failure would deny the change."""
+        the list can't be told now. A failure would deny the change, so only
+        a vault that went, perhaps with the kept file as it was, is one."""
         try:
-            return self.document(view)
+            answer = self.document(view)
         except (OSError, changes.NotBuilt):
-            return {"state": "done"}
+            answer = {"state": "done"}
+        make_sure_of(self.vault)
+        return answer
 
     def stop(self) -> None:
         """Read no further transcript: the server is ending."""

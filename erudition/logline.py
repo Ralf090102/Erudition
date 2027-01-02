@@ -230,10 +230,8 @@ def _dailies(vault: Path, interface: Interface, days: int | None, today: dt.date
 
 def neutralise(text: str) -> str:
     """Text that can't break a Log line's shape: no wikilink brackets, no
-    arrow, no `^id`, one line, and no half of a character that JSON can
-    carry and UTF-8 can't."""
-    whole = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
-    text = _one_line(whole).replace("[[", "[").replace("]]", "]").replace("→", "->")
+    arrow, no `^id`, one line, and no half of a character."""
+    text = _one_line(_whole(text)).replace("[[", "[").replace("]]", "]").replace("→", "->")
     return re.sub(r"(^|\s)\^(?=\S)", r"\1", text)
 
 
@@ -271,7 +269,7 @@ def append_log_line(
     """Append one Log line to the date's Daily. `account` is the
     non-personal account writing it, from the account resolver; the caller's
     `source` may never name one."""
-    return _log(vault, interface, Draft(project, what, outcome, source, id, date, account), replace=False)
+    return _log(vault, interface, Draft(_whole(project), _whole(what), _whole(outcome), source, id, date, account), replace=False)
 
 
 def existing_line(vault: Path, interface: Interface, date: str, id: str) -> str | None:
@@ -381,11 +379,22 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
+def _whole(text: str) -> str:
+    """With the sign for an unknown character in place of half of one, which
+    JSON can carry and UTF-8 can't."""
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
 def _from_template(vault: Path, interface: Interface, day: dt.date, title: str) -> str:
+    """The text a Daily begins with. Raises OSError for a template that is
+    there and can't be read: a Daily begun without it never gets its
+    sections."""
     template = vault / interface.folders.daily_template
     try:
-        text = template.read_text(encoding="utf-8")
-    except OSError:
+        text = None if template.is_dir() else dailynote.read_text(template)
+    except (FileNotFoundError, NotADirectoryError):
+        text = None
+    if text is None:
         text = "---\ntype: daily\ndate: {{date:YYYY-MM-DD}}\n---\n\n# {{date:YYYY-MM-DD}}\n\n## Log\n"
 
     def fill(match: re.Match[str]) -> str:
@@ -408,7 +417,8 @@ def _resolves(vault: Path, link: str) -> bool:
     if not target:
         return False
     name = target if target.endswith(".md") else f"{target}.md"
-    if "/" in target and (vault / name).is_file():
+    # platform: `Path.is_file` raises for a folder that can't be entered on Python 3.11 to 3.13, and the line is written by now.
+    if "/" in target and os.path.isfile(vault / name):
         return True
     wanted = same_path_key(Path(name).name)
     return any(same_path_key(one) == wanted for at, _, names in access.walk(vault)
