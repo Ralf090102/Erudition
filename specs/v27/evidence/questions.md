@@ -68,7 +68,7 @@ Two limits, found by the critic:
 
 ## Words that a passage cuts in two
 
-Not counted yet: `erudition/passages.py` (04) isn't on this branch. Once it is: `python scripts/find_bench.py cuts erudition.passages.cut`.
+One of the 60 answers stands in no passage whole (`python scripts/find_bench.py cuts erudition.passages.cut`, 2027-01-02, with 04 merged).
 
 ## Nothing of it in the repo (check 6)
 
