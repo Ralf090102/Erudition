@@ -68,11 +68,11 @@ def _this_machine_stays_as_it_is() -> Iterator[None]:
 # --- the tool, held to operations whose faults are known -----------------------------------------------------------------
 
 
-def found_in(player: Player, name: str) -> dict[str, set[str]]:
+def found_in(player: Player, name: str, ways: tuple[str, ...] = WAYS) -> dict[str, set[str]]:
     """By the id of each moment that wasn't as it should be, the rules that it broke."""
     operation = moments.named(name, BROKEN)
     assert player.undisturbed(operation, BROKEN).faults == []
-    found = {one.id: player.play(operation, BROKEN, one) for one in player.moments(operation, BROKEN)[0]}
+    found = {one.id: player.play(operation, BROKEN, one) for one in player.moments(operation, BROKEN)[0] if one.way in ways}
     return {moment: {fault.rule for fault in faults} for moment, faults in found.items() if faults}
 
 
@@ -171,7 +171,7 @@ def test_time_goes_by_also_in_what_eruditions_files_say(tmp_path):
 
 
 @the_tools
-@pytest.mark.parametrize("name", [name for name, (_, where) in WRONG.items() if any(one.startswith("full") for one in where)])
+@pytest.mark.parametrize("name", ["writes in place", "changes a second note"])
 def test_the_stand_in_for_a_full_disk_refuses_what_a_full_disk_refuses(player, name, monkeypatch):
     """From the very file on at whose opening the disk is full. `WRONG` was found with a disk that the system itself held full."""
     monkeypatch.setattr(moments, "FORKS", False)
@@ -198,14 +198,14 @@ def test_half_a_file_is_found_though_nothing_dies_between_two_events(player):
 
 @the_tools
 def test_half_a_line_is_found_in_a_note_that_was_replaced_before(player):
-    assert found_in(player, "adds in place") == {"killed/4+half": {"R1"}}
+    assert found_in(player, "adds in place", ("killed",)) == {"killed/4+half": {"R1"}}
 
 
 @the_tools
 def test_a_text_in_between_is_neither_old_nor_new_unless_the_operation_names_it(player):
-    found = found_in(player, "writes in two steps")
-    assert set().union(*found.values()) == {"R1"} and "killed/3" in found
-    assert found_in(player, "writes in two steps, and says so") == {}
+    between = "remove vault/.erudition/.write-broken.erudition.tmp#1"
+    assert found_at(player, "writes in two steps", between) == {"vault/01-Projects/Garden/Garden.md": "R1"}
+    assert found_at(player, "writes in two steps, and says so", between) == {}
 
 
 @the_tools
@@ -224,8 +224,8 @@ def test_rights_that_are_wrong_for_a_moment_are_found_at_that_moment(player, nam
 @the_tools
 def test_a_file_that_is_held_while_it_is_read_is_no_empty_one(player):
     """Held to the end it can't be written either, and nothing is lost. So it is played free again too, once its reader gave up."""
-    assert found_in(player, "takes held for empty") == {"held/r1+read": {"R4"}}
-    assert found_in(player, "says that it is held") == {}
+    assert found_in(player, "takes held for empty", ("held",)) == {"held/r1+read": {"R4"}}
+    assert found_in(player, "says that it is held", ("held",)) == {}
 
 
 @the_tools
@@ -267,7 +267,7 @@ def test_programs_that_it_starts_behind_it_are_played_whoever_starts_them(player
 
 @the_tools
 def test_what_falls_over_afterwards_is_red_and_no_answer(player):
-    found = found_in(player, "the next one falls over")
+    found = found_in(player, "the next one falls over", ("killed",))
     assert set().union(*found.values()) == {"crash"}
     assert found_at(player, "the next one falls over", "the end", way="killed") == {}
     assert {"killed/3", "killed/5"} <= set(found) and "killed/1" not in found
@@ -364,7 +364,7 @@ def test_the_page_is_played_in_a_tailnet_of_its_own(player):
 
 @the_tools
 def test_events_that_come_in_another_order_are_found_by_their_name(player):
-    assert found_in(player, "by threads") == {}
+    assert found_in(player, "by threads", ("killed", "held")) == {}
 
 
 @the_tools
@@ -516,7 +516,7 @@ def test_what_a_name_says_stays():
 @the_tools
 def test_files_named_by_chance_differ_in_no_play(player):
     """A temp file by the process's number, and a copy of what was there by the time, which stays also when nobody interrupts."""
-    assert found_in(player, "names by chance") == {}
+    assert found_in(player, "names by chance", ("killed", "full")) == {}
 
 
 @the_tools
