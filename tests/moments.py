@@ -1546,7 +1546,7 @@ class Judge:
 
     def nobody_reads(self, *answers: Answer) -> None:
         """R7."""
-        world, stage = self.operation.world, self.player.stage
+        world = self.operation.world
         for account, words in world.hidden.items():
             for answer in answers:
                 if account == world.account and (word := next((word for word in words if word in (answer.text or "") + answer.said), None)):
@@ -1557,7 +1557,6 @@ class Judge:
                     if word := next((word for word in words if word in text), None):
                         line = next(line for line in text.splitlines() if word in line)
                         self.add("R7", rel, f"{rel}, which {account} may read, holds {word!r}: {line[:300]}")
-        del stage
 
     def _read_by(self, account: str) -> Iterator[tuple[str, Path]]:
         from erudition import access

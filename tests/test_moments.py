@@ -179,12 +179,10 @@ def test_what_grows_without_end_is_ended_and_told(player, monkeypatch):
 @the_tools
 @pytest.mark.skipif(SYSTEM == "Windows", reason="Windows has no such limit")
 def test_what_nobody_watches_any_more_ends_by_itself(player, monkeypatch):
-    """The system ends it at its processor time: here before the one that waits for it does."""
+    """The system ends it at its processor time. Were it the one that waits for it, the message would say after how long."""
     monkeypatch.setattr(moments, "MOST_WORK", 1)
-    begun = time.monotonic()
-    with pytest.raises(AssertionError, match="gave no answer"):
+    with pytest.raises(AssertionError, match="gave no answer though nobody interrupted it:"):
         player.undisturbed(moments.named("spins", BROKEN), BROKEN)
-    assert time.monotonic() - begun < moments.HANGS / 2
 
 
 @the_tools
