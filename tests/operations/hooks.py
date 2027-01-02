@@ -14,10 +14,12 @@ OPERATIONS = [
     Operation("a Stop with a remote", SYNCED, next_stop(), done=(), unsure=(r"^\{",), again=False, is_there=_is_at_the_remote),
 ]
 LEFT_LOCK = "ticket 06: a lock of git's (index.lock, HEAD.lock, a branch's) stays when git is ended, and each later sync fails (D22)"
+THEIR_LOCK = "ticket 06: the remote is a folder on this disk, so its side of a push is ended too and leaves the lock of its branch there"
 GITS_LOCK = "vault/.git/*.lock"
 KNOWN: list[Known] = [
     Known("a Stop with a remote", "killed", "R5", "start git *", GITS_LOCK, LEFT_LOCK, cut=True),
     Known("a Stop with a remote", "killed", "R4", "start git *", "git status", LEFT_LOCK, cut=True, beside=GITS_LOCK),
+    Known("a Stop with a remote", "killed", "R4", "start git push*", "the remote", THEIR_LOCK, cut=True),
 ]
 NOT_PLAYED: dict[str, str] = dict.fromkeys((
     "arrivals.py keep",
