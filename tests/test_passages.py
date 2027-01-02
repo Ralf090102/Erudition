@@ -129,6 +129,16 @@ def test_underlined_headings_are_none_and_hashes_at_the_end_are_dropped():
     assert [one.headings for one in passages.cut("## Closed ##\n#no heading\n ## indented\n")] == [("Closed",)]
 
 
+def test_a_title_keeps_the_code_that_it_begins_with():
+    text = "# `cut`\na\n## `cut` and more ##\nb\n### a `b` c\nd\n"
+    titles = ("`cut`", "`cut` and more", "a `b` c")
+    assert [one.headings for one in passages.cut(text)] == [titles[:1], titles[:2], titles]
+    assert [one.title for one in passages.outline(text).sections] == [*titles]
+    for name, first in (("`cut`", 1), ("cut", 1), ("cut and more", 3), ("cut > `cut` and more", 3)):
+        assert [place.first for place in passages.section(text, name).places] == [first]
+    assert passages.section(text, "and more") is None
+
+
 def test_empty_front_matter_only_and_windows_line_ends():
     assert passages.cut("") == [] == passages.cut("\n \n\n")
     assert brief(passages.cut("---\na: 1\n---\n")) == [((), 1, 3, "---\na: 1\n---")]
@@ -416,7 +426,8 @@ def test_a_name_that_fits_several_gives_their_places():
 def test_a_path_names_a_section_below_another():
     assert asked(TWICE, "Launch > Order") == ([(("Launch", "Order"), 5, 11)], "## Order\n\n1. ship\n\n### Detail\n\nd")
     assert asked(TWICE, "launch >  detail") == ([(("Launch", "Order", "Detail"), 9, 11)], "### Detail\n\nd")
-    assert asked(TWICE, "Other > Detail") is None
+    assert asked(TWICE, "Other > Detail") is None and asked(TWICE, "Launch / Order") is None
+    assert asked("# A\n##  \nx\n", "A > ") is None
     assert asked("## a > b\nt\n", "a > b") == ([(("a > b",), 1, 2)], "## a > b\nt")
 
 
@@ -440,6 +451,17 @@ def test_a_path_names_the_headings_above_in_their_order():
     text = "# A\n## B\n### C\nx\n"
     assert passages.section(text, "A > B > C").places[0].first == 3
     assert passages.section(text, "B > A > C") is None
+
+
+def titles_alike(length):
+    """A heading of each level and then only the deepest, all with one title."""
+    return filled("###### a\n", "".join(f"{'#' * level} a\n" for level in range(1, 6)), length)
+
+
+def test_a_path_through_titles_alike_costs_few_steps():
+    text = titles_alike(5000)
+    assert len(run_within(lambda: passages.section(text, "a > a > a"), 9 * len(text)).places) > 500
+    assert run_within(lambda: passages.section(text, "b > a > a > a > a > a"), 9 * len(text)) is None
 
 
 def test_a_name_loses_its_closing_hashes_as_a_title_does():
@@ -615,14 +637,10 @@ def repo_texts():
 
 
 def headings_of_lint(text, hidden):
-    """Line, from 1, level and title of each heading, as `lint` reads the note."""
-    note = lint.parse_note("n.md", text.replace("\r\n", "\n"), len(text))
-    return [(line + 1, level, title) for line, level, title in note.headings if line not in hidden]
-
-
-def as_lint_has_it(title):
-    """A title with its inline code blanked, which `lint` does before it reads a heading."""
-    return re.sub(r"`+[^`\n]*`+", lambda m: " " * len(m[0]), title).strip().rstrip("#").rstrip()
+    """Line, from 1, level and title of each heading that `lint` finds in the note. The title is the one in the text, since
+    `lint` blanks the code in it."""
+    note, lines = lint.parse_note("n.md", text.replace("\r\n", "\n"), len(text)), text.split("\n")
+    return [(line + 1, level, lines[line].lstrip("#").strip().rstrip("#").rstrip()) for line, level, _ in note.headings if line not in hidden]
 
 
 def paths(headings, count):
@@ -652,7 +670,7 @@ def holds_the_passages(name, text, headings):
         else:
             assert one.text == named, (name, one.first, one.last)
         assert len(one.text) <= passages.LIMIT or len(one.text.split()) == 1, (name, one.first, len(one.text))
-        assert tuple(map(as_lint_has_it, one.headings)) == above[one.first], (name, one.first)
+        assert one.headings == above[one.first], (name, one.first)
     assert not text[end:].strip(), (name, "the end is left out")
     assert {line for line, _, _ in headings} <= {one.first for one in found}, name
     for one in found[:1] + found[-1:]:
@@ -663,7 +681,7 @@ def holds_the_outline(name, text, headings, asked_for):
     """Check 2: every section that the outline names comes by its name or by its lines, and is what the outline said."""
     made = passages.outline(text)
     lines = text.split("\n")
-    assert [(one.first, one.level, as_lint_has_it(one.title)) for one in made.sections] == headings, name
+    assert [(one.first, one.level, one.title) for one in made.sections] == headings, name
     for one in [*made.sections, *([made.head] if made.head else [])]:
         held = "\n".join(lines[one.first - 1:one.last]).removesuffix("\r")
         assert len(held) == one.chars, (name, one.first)
@@ -758,3 +776,11 @@ def test_a_megabyte_of_a_hard_kind_takes_a_second_at_most(kind, within):
     assert found[0].first == 1 and found[-1].last == last
     assert 0 < len(shown) <= passages.OUTLINE_LIMIT
     assert (len(named.places) == last) if kind == "headings only" else named is None
+
+
+@pytest.mark.speed
+@pytest.mark.parametrize("path", ["a > a", "b > a > a > a", "b > a > a > a > a > a"])
+def test_a_path_in_a_megabyte_of_titles_alike_takes_a_second_at_most(path, within):
+    text = titles_alike(1_000_000)
+    found = within.passes(lambda: passages.section(text, path), A_SECOND, "section by path")
+    assert found is None if path.startswith("b") else len(found.places) > 100_000

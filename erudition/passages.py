@@ -12,7 +12,7 @@ from itertools import accumulate
 from typing import NamedTuple
 
 _FENCE_RE = re.compile(r"\s*(```|~~~)")
-_HEADING_RE = re.compile(r"(#{1,6})\s+(.*)")
+_HEADING_RE = re.compile(r"(#{1,6})\s")
 _INLINE_CODE_RE = re.compile(r"`+[^`\n]*`+")
 _COMMENTS = (("<!--", "-->"), ("%%", "%%"))
 _LINES_RE = re.compile(r"[Ll](\d{1,9})-[Ll]?(\d{1,9})")
@@ -32,7 +32,6 @@ _HEAD_SHOWN = 600
 _LONG_SECTION = 1500
 _BEGINNING = 80
 _TITLE_SHOWN = 200
-_ROOM_FOR_THE_REST = 80
 _STEP = 200
 _WITHIN_A_LINE = 1 << 30
 
@@ -216,7 +215,7 @@ def _headings(lines: list[str]) -> list[tuple[int, int, str]]:
         if line.startswith("#"):
             prose = _INLINE_CODE_RE.sub(lambda m: " " * len(m[0]), line) if "`" in line else line
             if prose.startswith("#") and (match := _HEADING_RE.match(prose)):
-                found.append((i, len(match[1]), _unclosed(line[match.start(2):].strip())))
+                found.append((i, len(match[1]), _unclosed(line[match.end(1):].strip())))
         if "%%" in line or "<!--" in line or "-->" in line:
             _comments(line, i, opened, hidden)
     if not hidden:
@@ -529,15 +528,11 @@ def _wanted(name: str) -> set[str]:
     return forms - {""}
 
 
-def _names(wanted: str, above: list[str], own: str) -> bool:
-    """Whether `wanted` is the heading `own`, or a path to it: of the headings `above` it any, in their order, and
-    then it, with ` > ` between. A title may hold that sign itself."""
-    if not own or not wanted.endswith(own):
-        return False
-    if wanted == own:
-        return True
-    rest = wanted[:-len(own)]
-    return rest.endswith(" > ") and any(_names(rest[:-3], above[:i], up) for i, up in enumerate(above))
+def _path_ends(wanted: str, above: set[int], own: str) -> set[int]:
+    """Where in `wanted` a path may end with the heading `own`: one that begins with it, or goes on with it behind ` > `
+    where one of the headings above it ended, which is `above`. A title may hold that sign itself."""
+    begins = [0, *(end + 3 for end in above if wanted.startswith(" > ", end))]
+    return {begin + len(own) for begin in begins if own and wanted.startswith(own, begin)}
 
 
 def section(text: str, name: str) -> Found | None:
@@ -558,24 +553,26 @@ def section(text: str, name: str) -> Found | None:
                 above_it.append(title)
                 level_above = level
         return Found((Place(tuple(reversed(above_it)), first + 1, last + 1),), whole.slice(first, last))
-    if not (wanted := _wanted(name)):
+    if not (wanted := [*_wanted(name)]):
         return None
     plains: dict[str, str] = {}
     places = []
-    path: list[tuple[int, str, str]] = []
+    path: list[tuple[int, str, list[set[int]]]] = []
+    nothing: list[set[int]] = [set() for _ in wanted]
     for (line, level, title), end in zip(headings, _ends(headings, len(lines)), strict=True):
         while path and path[-1][0] >= level:
             path.pop()
         plain = plains.get(title)
         if plain is None:
             plain = plains[title] = _plain(title)
-        may = any(one.endswith(plain) for one in wanted)
-        if may and any(_names(one, [up for _, up, _ in path], plain) for one in wanted):
+        above = path[-1][2] if path else nothing
+        here = [_path_ends(one, ends, plain) for one, ends in zip(wanted, above, strict=True)]
+        if any(len(one) in ends for one, ends in zip(wanted, here, strict=True)):
             end -= 1
             while end > line and not lines[end].strip():
                 end -= 1
-            places.append(Place((*(written for _, _, written in path), title), line + 1, end + 1))
-        path.append((level, plain, title))
+            places.append(Place((*(up for _, up, _ in path), title), line + 1, end + 1))
+        path.append((level, title, [ends | more for ends, more in zip(above, here, strict=True)] if any(here) else above))
     if not places:
         marks = _MARKS_RE.match(name.strip())
         return section(text, name.strip()[marks.end():]) if marks else None
