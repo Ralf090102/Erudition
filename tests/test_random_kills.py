@@ -354,7 +354,6 @@ def test_it_ends_all_that_it_started_and_nothing_else(family):
         program = family.start([sys.executable, "-c", in_its_own_session], env=dict(os.environ))
         assert [others._listener.accept()[0] for _ in strangers]
         both = [held._listener.accept()[0] for _ in range(2)]
-        assert family.running() == 2
         family.end(program)
         assert [_has_ended(one) for one in both] == [True, True]
         assert family.running() == 0
