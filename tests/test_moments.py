@@ -143,6 +143,38 @@ def test_a_text_in_between_is_neither_old_nor_new_unless_the_operation_names_it(
 
 
 @the_tools
+@pytest.mark.skipif(SYSTEM == "Windows", reason="Windows knows no rights of others in a file's mode")
+@pytest.mark.parametrize("name", ["readable for a moment", "readable for a moment, by its number"])
+def test_rights_that_are_wrong_for_a_moment_are_found_at_that_moment(player, name):
+    """A change of rights is a moment too, so what was asked for is asked for before it and after it."""
+    operation = moments.named(name, BROKEN)
+    assert [(fault.rule, fault.file) for fault in player.undisturbed(operation, BROKEN).faults] == [("asked", "others can read the secret")]
+    killed = [one for one in player.moments(operation, BROKEN)[0] if one.way == "killed" and not one.more]
+    found = {one.event: {fault.rule for fault in player.play(operation, BROKEN, one) or []} for one in killed}
+    assert {event for event, rules in found.items() if rules} == {"chmod home/secret.json#1"}
+    assert {rule for rules in found.values() for rule in rules} == {"asked"}
+
+
+@the_tools
+def test_a_file_that_is_held_while_it_is_read_is_no_empty_one(player):
+    """Held to the end it can't be written either, and nothing is lost. So it is played free again too, once its reader gave up."""
+    assert found_in(player, "takes held for empty") == {"held/r1+read": {"R4"}}
+    assert found_in(player, "says that it is held") == {}
+
+
+@the_tools
+def test_what_is_held_while_it_is_read_are_eruditions_own_files_and_the_notes_it_touches(player):
+    """Not each note that a look over the whole vault reads."""
+    operation = moments.named("reads all there is", BROKEN)
+    read = [one for one in player.moments(operation, BROKEN)[0] if one.is_read]
+    files = sorted(["home/.config/erudition/erudition.toml", "vault/System/access.lock", "vault/System/machines.toml", "vault/System/note-interface.toml",
+                    "vault/.erudition/.gitignore", "vault/.erudition/ids.json", "vault/01-Projects/Garden/Garden.md", "vault/Memory/MEMORY.md"])
+    for more in ("", "read"):
+        assert sorted(one.event for one in read if one.more == more) == [f"read {file}" for file in files]
+    assert len({one.id for one in read}) == 2 * len(files)
+
+
+@the_tools
 def test_programs_that_it_starts_behind_it_are_played_whoever_starts_them(player):
     """By the operation, and by the same again after a kill. Between two starts no file changes, and it is a moment."""
     operation = moments.named("starts programs", BROKEN)

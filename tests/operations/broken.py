@@ -5,6 +5,7 @@ It has no list `OPERATIONS`, so it is no area."""
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import random
 import secrets
@@ -200,6 +201,83 @@ def slips(stage: Stage) -> None:
     server.mcp._tool_manager.get_tool("append_log_line").fn = falls  # type: ignore[union-attr]
 
 
+LIST = "vault/.erudition/ids.json"
+
+
+def has_a_list(stage: Stage) -> None:
+    if not (stage.root / LIST).exists():
+        stage.write(LIST, '["a", "b"]')
+
+
+def _adds_to_the_list(stage: Stage, ids: list[str]) -> str:
+    return _answered(lambda: replaced(stage, LIST, json.dumps(ids if "new" in ids else [*ids, "new"])))
+
+
+def takes_held_for_empty(stage: Stage) -> str:
+    """R4: what can't be read for a moment is no list, and the others are gone once it is written."""
+    try:
+        ids = json.loads((stage.root / LIST).read_text(encoding="utf-8"))
+    except OSError:
+        ids = []
+    return _adds_to_the_list(stage, ids)
+
+
+def says_that_it_is_held(stage: Stage) -> str:
+    """Right: it tries for a while, and then changes nothing."""
+    for _ in range(3):
+        with contextlib.suppress(OSError):
+            return _adds_to_the_list(stage, json.loads((stage.root / LIST).read_text(encoding="utf-8")))
+    return "Not written: the list can't be read now"
+
+
+def is_on_the_list(stage: Stage) -> bool:
+    return "new" in json.loads((stage.root / LIST).read_text(encoding="utf-8"))
+
+
+def reads_all(stage: Stage) -> str:
+    """Each file twice, and it changes the note that it touches."""
+    for path in [*stage.vault.rglob("*.*"), stage.home / ".config" / "erudition" / "erudition.toml"] * 2:
+        if path.is_file():
+            with contextlib.suppress(OSError):
+                path.read_bytes()
+    return _answered(lambda: replaced(stage, GARDEN, LONG))
+
+
+def has_more_to_read(stage: Stage) -> None:
+    has_a_list(stage)
+    stage.write("home/.config/erudition/erudition.toml", "")
+    stage.write("vault/Memory/MEMORY.md", "- [Orchard](orchard.md)\n")
+
+
+SECRET = "home/secret.json"
+
+
+def readable_for_a_moment(stage: Stage) -> str:
+    """What `asks` has to find: others can read the file until its rights are set."""
+    os.umask(0o022)
+    def write() -> None:
+        with open(stage.root / SECRET, "w", encoding="utf-8") as file:
+            file.write("{}")
+        os.chmod(stage.root / SECRET, 0o600)
+        replaced(stage, NEW, LONG)
+    return _answered(write)
+
+
+def readable_by_its_number(stage: Stage) -> str:
+    """The same by the open file's number, and with nothing after it."""
+    os.umask(0o022)
+    def write() -> None:
+        with open(stage.root / SECRET, "w", encoding="utf-8") as file:
+            os.fchmod(file.fileno(), 0o600)
+            file.write("{}")
+    return _answered(write)
+
+
+def who_reads_it(stage: Stage) -> list[str]:
+    path = stage.root / SECRET
+    return ["others can read the secret"] if path.exists() and path.stat().st_mode & 0o044 else []
+
+
 def makes_the_vault(stage: Stage) -> str:
     """R6."""
     (stage.vault / "00-Inbox").mkdir(parents=True, exist_ok=True)
@@ -328,6 +406,12 @@ BROKEN = [
     Operation("writes in two steps, and says so", NOTEBOOK, writes_in_two_steps, DONE, unsure=NOT, touches=(GARDEN,), between={r"^\(being written\)$": "nobody takes it for the note"}),
     Operation("starts programs", WITH_A_DRAFT, starts_programs, DONE, touches=(f"vault/{DAILY_OF_SESSION}",), is_there=always),
     Operation("the next one falls over", NOTEBOOK, lays_a_mark, DONE, touches=(NEW,), again=False, then=falls_over),
+    Operation("readable for a moment", NOTEBOOK, readable_for_a_moment, DONE, touches=(NEW,), asks=who_reads_it, systems=("Linux", "macOS")),
+    Operation("readable for a moment, by its number", NOTEBOOK, readable_by_its_number, DONE, is_there=lambda stage: (stage.root / SECRET).exists(),
+              asks=who_reads_it, systems=("Linux", "macOS")),
+    Operation("takes held for empty", NOTEBOOK, takes_held_for_empty, DONE, ready=has_a_list, is_there=is_on_the_list),
+    Operation("says that it is held", NOTEBOOK, says_that_it_is_held, DONE, ready=has_a_list, is_there=is_on_the_list),
+    Operation("reads all there is", NOTEBOOK, reads_all, DONE, touches=(GARDEN, "vault/Memory/MEMORY.md"), ready=has_more_to_read),
     Operation("a hook falls over", NOTEBOOK, hook("stop"), (), unsure=(r".",), ready=slips),
     Operation("a tool falls over", NOTEBOOK, tool("append_log_line", project="Garden", what="x", outcome="y"), DONE, touches=(NEW,), ready=slips),
     Operation("changes a second note", NOTEBOOK, changes_a_second_note, DONE, touches=(NEW,)),

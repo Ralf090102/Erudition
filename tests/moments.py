@@ -2,15 +2,17 @@
 
 An OPERATION is one thing that a person, an agent or a hook does (`Operation`); they stand in `operations/<area>.py`. A
 MOMENT is the instant just before one file event of it, and the one after the last, before its answer is out. File events
-are those that Python tells an audit hook: a file made, emptied or opened for writing, renamed, linked, removed or cut; a
-folder made or removed; a program started; a database opened. A PLAY is one operation, interrupted once at one moment in
-one way, and what follows.
+are those that Python tells an audit hook: a file made, emptied or opened for writing, renamed, linked, removed or cut, or
+given other rights; a folder made or removed; a program started; a database opened. For "held" alone the first opening for
+reading of each of `OWN` and of the notes that it touches is one too. A PLAY is one operation, interrupted once at one
+moment in one way, and what follows.
 
     killed  the process ends there, and no `finally` runs. A file that is written in place is also left with half of what it
             got (`7+half`), and a git that writes is ended together with the process after a part of its time (`7+50%`)
     moved   the vault's folder is renamed, and the operation goes on; so is each folder of `Operation.moves` (`moved home/x`)
     held    from then on nobody can open, rename or remove the file that the event is about. On Windows also once with a file
-            that is really held (`7+real`)
+            that is really held (`7+real`). One that is read is held to the end (`r2`), and once more only until its reader
+            gave up and something happens to another file (`r2+read`): what was taken for empty can be written then
     full    from then on no byte can be written into any file, while files can still be made, renamed and removed
 
 Then the vault is at its place again, the file free and the disk empty. Half a minute goes by, what follows comes, and the
@@ -333,7 +335,10 @@ STAMP = re.compile(r"(?<!\d)\d{8}[-T]\d{6,9}Z?(?!\d)")
 PROCESS = re.compile(r"(?<=[.-])\d+(?:-\d+)?(?=\.tmp(?![\w.]))")
 """The number of the process, and of its thread, in a temp file's name: `.settings.json.98701.tmp`."""
 MINUTE = re.compile(r"(?<=\d{4}-\d\d-\d\d )\d{4}(?= )")
-HEARD = {"open", "os.rename", "os.remove", "os.link", "os.symlink", "os.truncate", "os.mkdir", "os.rmdir", "sqlite3.connect", "subprocess.Popen"}
+OWN = ("vault/.erudition/*", "home/.config/erudition/*", "vault/System/*.toml", "vault/System/*.lock", "*/MEMORY.md")
+"""Erudition's own files: what it keeps, its config, the map of machines, the lock of the accounts, the interface and the list
+of memories. One that is held while it is read is played, as are the notes that the operation touches."""
+HEARD = {"open", "os.chmod", "os.rename", "os.remove", "os.link", "os.symlink", "os.truncate", "os.mkdir", "os.rmdir", "sqlite3.connect", "subprocess.Popen"}
 
 
 class Event(NamedTuple):
@@ -421,6 +426,9 @@ class Ear:
         """Claude Code names a project's folder by the whole path of it, which is another one on each machine."""
         self.way, self.at, self.more = asked.get("way"), asked.get("at", 0), asked.get("more", "")
         self.events: list[list[Any]] = []
+        self.reads: list[str] = []
+        """Each of the files to watch that was opened to be read, in the order of the first time."""
+        self.is_for_one_read = False
         self.wrong: dict[str, str] = {}
         self.counted: dict[str, int] = {}
         self.held = ""
@@ -473,10 +481,12 @@ class Ear:
     def _heard(self, event: str, args: tuple[Any, ...]) -> None:
         kind = event.removeprefix("os.")
         if event == "subprocess.Popen":
+            self._is_free_again("")
             return self._starts(argv_of(args[0], args[1]))
         paths = [path for path in (self._path(event, args, at) for at in ((0, 1) if event in ("os.rename", "os.link", "os.symlink") else (0,))) if path]
         if not paths or paths[0] == os.path.abspath(os.devnull):
             return None
+        self._is_free_again(paths[0])
         opens = event == "open" and isinstance(args[2], int) and args[2] & OPENS_TO_WRITE
         # platform: a file made through `opener` is told twice, by io.open and by the os.open in it.
         is_second = opens and args[1] is None and getattr(self.of_thread, "last", None) == (paths[0], "by mode")
@@ -486,6 +496,8 @@ class Ear:
                 about = paths[-1] if os.path.lexists(paths[-1]) else paths[0]
                 label = {"rename": "rename to", "link": "link to", "symlink": "link to", "sqlite3.connect": "database"}.get(kind, kind)
                 self._moment(f"{label} {self._named(paths[-1])}", about, bool(opens) or event == "sqlite3.connect", event == "open", paths)
+        else:
+            self._reads(paths[0])
         if self.held and self.held in paths and os.path.lexists(self.held):
             if event == "sqlite3.connect":
                 import sqlite3
@@ -494,20 +506,37 @@ class Ear:
             raise PermissionError(13, "It is being used by another process (played)", self.held)
         return None
 
+    def _reads(self, path: str) -> None:
+        """A file is opened to be read. The first time is a moment, for "held" alone."""
+        rel = self._named(path)
+        if rel in self.reads or not path.startswith(self.root) or not matches(rel, self.asked["watched"]) or not os.path.isfile(path):
+            return
+        self.reads.append(rel)
+        if self.way == "held" and self.asked["event"] == f"read {rel}":
+            self.tell({"reached": True})
+            self.held, self.is_for_one_read = path, self.more == "read"
+
+    def _is_free_again(self, path: str) -> None:
+        """Its reader has given up, since something happens to another file: to nothing with a path, when a program starts."""
+        if self.is_for_one_read and path != self.held:
+            self.held, self.is_for_one_read = "", False
+
     def _path(self, event: str, args: tuple[Any, ...], at: int) -> str:
         path = args[at]
         if event == "os.symlink" and at == 0:
             return ""
+        if event == "os.chmod" and isinstance(path, int):
+            return _path_of(path)
         if isinstance(path, int):
             return ""
         name = os.fsdecode(path) if isinstance(path, (str, bytes, os.PathLike)) else ""
         if name == ":memory:" or not name:
             return ""
-        below = {"os.rename": 2, "os.link": 2, "os.remove": 1, "os.rmdir": 1, "os.mkdir": 2, "os.symlink": 2}.get(event)
+        below = {"os.rename": 2, "os.link": 2, "os.remove": 1, "os.rmdir": 1, "os.mkdir": 2, "os.chmod": 2, "os.symlink": 2}.get(event)
         if below is not None and not os.path.isabs(name):
             number = args[below + at] if event in ("os.rename", "os.link") else args[below] if len(args) > below else -1
             if isinstance(number, int) and number >= 0:
-                name = os.path.join(_folder_of(number), name)
+                name = os.path.join(_path_of(number), name)
         return os.path.abspath(name)
 
     def _named(self, path: str) -> str:
@@ -645,12 +674,20 @@ class Ear:
             self.wrong.setdefault(said, f"after {label}")
 
 
-def _folder_of(number: int) -> str:
-    """The path of an open folder, which `shutil.rmtree` names its files by."""
+def _path_of(number: int) -> str:
+    """The path of an open file, which `os.fchmod` is given, or of an open folder, by which `shutil.rmtree` names its files."""
     if sys.platform == "darwin":
         import fcntl
 
         return os.fsdecode(fcntl.fcntl(number, fcntl.F_GETPATH, b"\0" * 1024).rstrip(b"\0"))
+    if sys.platform == "win32":
+        import msvcrt
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetFinalPathNameByHandleW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32]
+        found = ctypes.create_unicode_buffer(32768)
+        kernel.GetFinalPathNameByHandleW(msvcrt.get_osfhandle(number), found, len(found), 0)
+        return found.value.removeprefix("\\\\?\\")
     return os.readlink(f"/proc/self/fd/{number}")
 
 
@@ -856,7 +893,7 @@ def _runs(stage: Stage, asked: Mapping[str, Any], number: int) -> None:
         return
     if is_played:
         ear.ends()
-    tell({"answer": answer[:MOST_SAID], "events": ear.events, "wrong": ear.wrong})
+    tell({"answer": answer[:MOST_SAID], "events": ear.events, "reads": ear.reads, "wrong": ear.wrong})
 
 
 def _tells_when_a_hook_fails(tell: Callable[[dict[str, Any]], None], is_interrupted: bool) -> None:
@@ -1217,8 +1254,13 @@ class Moment(NamedTuple):
         return self.more.endswith("%")
 
     @property
+    def is_read(self) -> bool:
+        """Whether a file is opened to be read there. Then `number` counts those."""
+        return self.event.startswith("read ")
+
+    @property
     def id(self) -> str:
-        return f"{self.way}/{self.number}{'+' if self.more else ''}{self.more}"
+        return f"{self.way}/{'r' if self.is_read else ''}{self.number}{'+' if self.more else ''}{self.more}"
 
 
 END = "the end"
@@ -1306,6 +1348,7 @@ class Undisturbed(NamedTuple):
     """The run that nobody interrupted: what there was before, right after it, and in the end."""
 
     events: list[Event]
+    reads: list[str]
     before: State
     after: State
     final: State
@@ -1397,7 +1440,7 @@ class Player:
     def _undisturbed(self, operation: Operation, module: str) -> Undisturbed:
         runner = self.lay(operation, module)
         before, views = self.looks(operation), views_of(self.stage)
-        answer = runner.step(operation, "run", way=None)
+        answer = runner.step(operation, "run", way=None, watched=(*OWN, *operation.touches, *operation.whole))
         found = Judge(self, operation, views)
         if answer.text is None or answer.told_of("fell"):
             ended = f", and was ended {answer.ended_for}" if answer.ended_for else ""
@@ -1415,7 +1458,7 @@ class Player:
         if operation.is_there is not None and operation.is_there(self.stage) is not True:
             raise AssertionError(f"{operation.name}: nobody interrupted it, and its effect isn't there. It answered {answer.text[:500]!r}\n{answer.said[-1500:]}")
         if operation.done and self.says(operation, answer.text) != "done":
-            found.add("R3", "", f"nobody interrupted it, and the answer doesn't say that it is done: {answer.text[:500]!r}")
+            found.add("R3", "its effect", f"nobody interrupted it, and the answer doesn't say that it is done: {answer.text[:500]!r}")
         found.nobody_reads(answer)
         if operation.done and operation.is_there is None and before.notes == after.notes:
             raise AssertionError(f"{operation.name} changed no note, so nothing says whether its answers are true. {ADD_IS_THERE}")
@@ -1424,7 +1467,7 @@ class Player:
             found.ended(one)
         if stopped := next((one for one in followed if one.step == "stop" and not (one.text or "").startswith("{")), None):
             raise AssertionError(f"the Stop after {operation.name} doesn't work: {stopped.text}\n{stopped.told_of('fell') or stopped.said[-3000:]}")
-        return Undisturbed(events, before, after, self.looks(operation, with_git=True), views, found.faults)
+        return Undisturbed(events, told["reads"], before, after, self.looks(operation, with_git=True), views, found.faults)
 
     def says(self, operation: Operation, answer: str) -> str:
         for name, patterns in (("unsure", operation.unsure), ("done", operation.done)):
@@ -1480,24 +1523,25 @@ class Player:
         found += [Moment("killed", at, labels[at - 1], f"{part}%") for at, event in enumerate(events, 1) if event.took for part in PARTS]
         for folder in ("vault", *operation.moves):
             found += [Moment("moved" if folder == "vault" else f"moved {folder}", at, label) for at, label in enumerate(labels, 1)]
-        held = [Moment("held", at, labels[at - 1]) for at, event in enumerate(events, 1) if event.is_there and not event.label.startswith(("mkdir", "rmdir"))]
+        held = [Moment("held", at, labels[at - 1]) for at, event in enumerate(events, 1) if event.is_there and not event.label.startswith(("mkdir", "rmdir", "chmod"))]
         full = [Moment("full", at, labels[at - 1]) for at, event in enumerate(events, 1)
                 if event.writes and (FORKS or event.label.startswith("open"))]
         if SYSTEM == "Windows" and held:
             replaces = [one for one in held if one.event.startswith("rename to vault/") and "/.erudition/" not in one.event]
             held.append((replaces or held)[0]._replace(more="real"))
         left_out |= {"held": len(events) - len({one.number for one in held}), "full": len(events) - len(full)}
+        held += [Moment("held", at, f"read {file}", more) for at, file in enumerate(self.undisturbed(operation, module).reads, 1) for more in ("", "read")]
         return found + held + full, left_out
 
     def play(self, operation: Operation, module: str, moment: Moment) -> list[Fault] | None:
         """What was wrong; None when the system refused to be played so."""
         known = self.undisturbed(operation, module)
-        event = known.events[moment.number - 1] if moment.number <= len(known.events) else None
+        event = known.events[moment.number - 1] if moment.number <= len(known.events) and not moment.is_read else None
         folder = moment.way.partition(" ")[2] or "vault"
         cut = 0.0 if event is None else event.half if moment.more == "half" else event.took * int(moment.more[:-1]) / 100 if moment.is_cut else 0.0
         runner = self.lay(operation, module)
-        answer = runner.step(operation, "run", way=moment.way.partition(" ")[0], at=moment.number, event=moment.event, more=moment.more, cut=cut, folder=folder,
-                             threads=operation.threads)
+        answer = runner.step(operation, "run", way=moment.way.partition(" ")[0], at=0 if moment.is_read else moment.number, event=moment.event, more=moment.more, cut=cut, folder=folder,
+                             threads=operation.threads, watched=(*OWN, *operation.touches, *operation.whole))
         if answer.told_of("refused"):
             return None
         self.answered = answer.text
@@ -1691,7 +1735,7 @@ class Judge:
             should = self.known.after.notes if said == "done" else self.known.before.notes
             wrong = next((rel for rel in sorted({*should, *notes}) if should.get(rel) != notes.get(rel) and matches(rel, self.operation.touches)), "")
             told = {True: "it is there", False: "it isn't there", None: "a part of it is there"}[is_there]
-            self.add("R3", wrong, f"the answer says {'that it is done' if said == 'done' else 'that it is not done'}, and {told}: {answer.text[:300]!r}"
+            self.add("R3", wrong or "its effect", f"the answer says {'that it is done' if said == 'done' else 'that it is not done'}, and {told}: {answer.text[:300]!r}"
                                   + (f"\n      {wrong}: {differs(should.get(wrong), notes.get(wrong))}" if wrong else ""))
 
     def asked(self) -> None:
