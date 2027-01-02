@@ -230,6 +230,7 @@ def scope_session_start(name: str, hook_input: dict) -> dict:
     lines = [*said, *_status_lines(config, manifest, scoped=True)]
     refresh_deny_rules(config.vault_path, name)
     _learn_t3_project(config.vault_path, name, hook_input)
+    lines += _saved_answers(config.vault_path, name, view)
     if _hooks_out_of_date(view):
         lines.append(f"Erudition's hooks for this account are out of date: run `erudition bootstrap --yes --scope {name}` "
                      "from the personal account.")
@@ -255,6 +256,21 @@ def _learn_t3_project(vault: Path, name: str, hook_input: dict) -> None:
         threads.learn_own_thread(vault, Path(folder))
     except Exception as exc:  # noqa: BLE001
         err(f"T3 Code project not learned: {scoped_error(exc, name, 'session-start', vault)}")
+
+
+def _saved_answers(vault: Path, name: str, view: access.AccountView) -> list[str]:
+    """Filter what T3 Code answered that was saved before `thread-filter` could
+    run. Fails open: the start goes on."""
+    def report(exc: BaseException) -> None:
+        err(f"saved answers not cleared: {scoped_error(exc, name, 'session-start', vault)}")
+
+    try:
+        from erudition import threads
+
+        return threads.look_through_saved(view, report)
+    except Exception as exc:  # noqa: BLE001
+        report(exc)
+        return []
 
 
 def _hooks_out_of_date(view: access.AccountView) -> bool:
