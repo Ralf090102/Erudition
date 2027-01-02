@@ -669,15 +669,19 @@ def test_the_first_round_asks_about_what_was_written_last_first(vault, tmp_path)
 
 def test_the_refresh_asks_forty_slow_threads_at_once_and_a_hanging_one_holds_up_none(vault, tmp_path):
     """`ask` stands in for `t3 thread show`: 0.2 s each, one that hangs. The
-    open page's account's threads are asked about first."""
+    open page's account's threads are asked about first: the first ones wait
+    for each other, so a slow asker isn't overtaken by what was behind it."""
     plant_threads(vault, tmp_path, 40)
     binding = threadpage._file(vault, "thread-bakery", ".json")
     binding.write_text(json.dumps({**json.loads(binding.read_text(encoding="utf-8")), "at": "2099-01-01T00:00:00+00:00"}),
                        encoding="utf-8")
-    hangs, told = threading.Event(), []
+    hangs, told, at_once = threading.Event(), [], threading.Event()
 
     def ask(thread: str) -> threadpage.T3Said | None:
         told.append(thread)
+        if len(told) >= ui.T3_ASKS_AT_ONCE:
+            at_once.set()
+        at_once.wait(ui_world.PATIENT)
         if thread == "thread-planted-7":
             hangs.wait(60)
             return None
