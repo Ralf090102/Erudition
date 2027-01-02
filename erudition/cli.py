@@ -210,6 +210,8 @@ RUNNERS: dict[str, tuple[str, str]] = {
     "pin": ("erudition.pins", "run"),
     "upgrade": ("erudition.upgrade", "run"),
     "ui": ("erudition.ui", "run"),
+    "verify": ("erudition.verify", "run"),
+    "jobs": ("erudition.jobs", "run"),
 }
 COMMANDS = tuple(RUNNERS)
 USAGE = (
