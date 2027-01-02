@@ -58,9 +58,9 @@ ON_MACS = ("macOS-3.11", "macOS-3.15")
 ON_A_PULL_REQUEST_LINUX_PLAYS = "all"
 """`all` moments of the operations, or `a third`: every kill, and a third of the other ways in turn, by the run's number.
 Windows plays the first, the middle and the last moment of each way, where a play takes ten times as long."""
-COSTS = {("Linux", "all"): 32, ("Linux", "a third"): 21, ("Windows", "ends"): 62, ("Windows", "all"): 195, ("macOS", "all"): 80}
-"""What an operation costs, in seconds of one processor, its workers' idle time in it. `ends` is measured on GitHub, and
-the others come from what 188 plays took there, raised to today's 252 (specs/v26/evidence/moments-cost.md)."""
+COSTS = {("Linux", "all"): 37, ("Linux", "a third"): 24, ("Windows", "ends"): 62, ("Windows", "all"): 266, ("macOS", "all"): 82}
+"""What an operation costs, in seconds of one processor, its workers' idle time in it. All come from
+what GitHub measured, raised to today's 288 plays; `ends` is as measured, since it plays as many as before (specs/v26/evidence/moments-cost.md)."""
 OF_A_PART, MOST_PARTS = 480, 6
 """What one job takes, whose machine has four processors, and the most jobs for one system: the account runs 20 at once."""
 MOST_AT_ONCE = {("Windows", "ends"): 1}

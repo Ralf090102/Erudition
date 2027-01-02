@@ -24,6 +24,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import secrets
 import sys
 import time
 from contextlib import contextmanager, suppress
@@ -31,14 +32,14 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterator
 
-from erudition import gitsource, logline, pending, state
+from erudition import dailynote, git_utils, gitsource, logline, pending, state
 from erudition.config import from_working_folder
 from erudition.interface import Interface, InterfaceError
 from erudition.logline import Draft
 from erudition.manifest import AutomationSpec, ManifestError, machine_name, path_under
 from erudition.redact import redact
 from erudition.summarise import Summary, SummaryRefused, summarise
-from erudition.transcript import Session, find_transcripts, logged_itself, parse, project_for, record_for_llm
+from erudition.transcript import Session, list_transcripts, logged_itself, parse, project_for, record_for_llm
 from erudition.dailynote import Held, ensure_workdir
 from erudition.vault import Vault
 
@@ -126,13 +127,35 @@ def _iso(stamp: dt.datetime) -> str:
 _CANT_BE_WRITTEN = (OSError, UnicodeError)
 
 
+class NotKept(Exception):
+    """The digest's state can't be written now, so a summary that is paid for would be lost."""
+
+
+class GitAtWork(Exception):
+    """The Daily may be half written, so that a draft isn't in it says nothing."""
+
+
+@dataclass(frozen=True)
+class OwedDraft:
+    line: str
+    day: str
+    ended: str
+
+
+def _text(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
 class Owed:
     """What the runs until now couldn't do because a file couldn't be read or
     replaced, and which a later one tries again, however long ago it was: a
     session by the name of its transcript, with the summary that was paid for,
     a commit line by its id, and the commits of a project and day that
     couldn't be looked for (`look`). It is given up after the days that
-    counted commits are kept, which is before a decided draft is forgotten."""
+    counted commits are kept, which is before a decided draft is forgotten.
+    With a summary go the day of the Daily it is for and the line that it
+    makes: a run that is killed between the note and the state leaves them,
+    and the next one knows its own line by them."""
 
     def __init__(self, data: dict, now: dt.datetime) -> None:
         self._now, oldest = _iso(now), now - dt.timedelta(days=gitsource.RETENTION_DAYS)
@@ -160,6 +183,16 @@ class Owed:
                 return Summary(what, outcome, "llm")
         return None
 
+    def draft(self, name: str) -> OwedDraft:
+        """What a run was about to write of the session, as far as it is known."""
+        one = self.kept.get(name, {})
+        match one.get("summary"):
+            case [str(ended), *_]:
+                pass
+            case _:
+                ended = ""
+        return OwedDraft(_text(one.get("line")), _text(one.get("day")), ended)
+
     @staticmethod
     def look(day: dt.date, project: str) -> str:
         return f"commits {gitsource.rollup_id(day, project)}"
@@ -186,13 +219,110 @@ def _days(first: dt.date, last: dt.date) -> list[dt.date]:
     return [first + dt.timedelta(days=n) for n in range((last - first).days + 1)]
 
 
-def digest_session(ctx: Context, path: Path, report: Report, data: dict, owed: Owed) -> None:
-    """One transcript into one pending line. `data` is the loaded state,
-    updated in place. A session keeps the Daily it was first drafted in:
-    one resumed after midnight updates that line instead of starting a
-    second one in the next Daily. That Daily is read before the summariser
-    is asked, which costs money: it raises when it can't be. What the
-    summariser said is `owed` until it stands in the Daily."""
+class Book:
+    """The digest's state in one run. What became of a session is on the disk
+    before the next one is looked at, so a run that is ended has paid for what
+    it asked. Each write changes only what this run did: what `resolve_pending`
+    or a person decided meanwhile stays."""
+
+    def __init__(self, ctx: Context, data: dict) -> None:
+        self._vault, self._is_dry = ctx.vault, ctx.dry_run
+        self.sessions: dict[str, dict] = data["sessions"]
+        self.owed = Owed(data, ctx.now)
+        self._changed: dict[str, tuple[dict, dict]] = {}
+
+    def entry(self, id: str) -> dict:
+        entry = self.sessions.get(id)
+        return entry if isinstance(entry, dict) else {}
+
+    def now(self, id: str) -> dict:
+        """The session's entry as the file has it at this moment."""
+        try:
+            entry = state.load_to_write(self._vault)["sessions"].get(id)
+        except OSError as exc:
+            raise NotKept(str(exc)) from exc
+        return entry if isinstance(entry, dict) else {}
+
+    def keep(self, id: str, was: dict, entry: dict) -> None:
+        """The session's entry, in the place of `was`. Raises NotKept."""
+        self.sessions[id] = entry
+        if entry != was:
+            self._changed[id] = (was, entry)
+            self._save()
+
+    def pays(self, name: str, summary: Summary, ended: str, draft: Draft) -> None:
+        """Before the line is written. Raises NotKept."""
+        owed = {"summary": [ended, summary.what, summary.outcome], "day": draft.date, "line": draft.line()}
+        if not owed.items() <= self.owed.kept.get(name, {}).items():
+            self.owed.add(name, **owed)
+            self._save()
+
+    def _save(self) -> None:
+        if not self._is_dry:
+            try:
+                self.save()
+            except OSError as exc:
+                raise NotKept(str(exc)) from exc
+
+    def save(self, **more: Any) -> None:
+        """With `more` of the file's own fields. Raises OSError."""
+        with state.editing(self._vault) as live:
+            for id, (was, entry) in self._changed.items():
+                if (live["sessions"].get(id) or {}) == was:
+                    live["sessions"][id] = entry
+            live["owed"] = self.owed.kept
+            live.update(more)
+        self._changed.clear()
+
+
+@dataclass(frozen=True)
+class Found:
+    """What the state has to say of a draft, by the note. `is_a_persons`: a
+    person changed the line that waits, so it isn't renewed."""
+
+    entry: dict
+    is_a_persons: bool = False
+
+
+DECIDED = ("approved", "discarded")
+
+
+def by_the_note(ctx: Context, id: str, day: str, entry: dict, owed: OwedDraft) -> Found:
+    """The note decides what became of a draft, whoever decided it and
+    whether the state was told or not. Raises GitAtWork, and what
+    `pending.standing` raises."""
+    stands, status = pending.standing(ctx.vault, ctx.interface, day, id), entry.get("status")
+    if stands.waiting:
+        entry = {**entry, "status": "pending", "date": day}
+        if owed.line in stands.waiting:
+            entry |= {"line": owed.line, "last_seen": owed.ended}
+        ours = entry.get("line")
+        return Found(entry, is_a_persons=bool(ours) and set(stands.waiting) != {ours})
+    if stands.is_logged:
+        return Found(entry if status in DECIDED else {"last_seen": owed.ended or _iso(ctx.now), **entry, "status": "approved", "date": day})
+    was_written = status == "pending" or "line" in entry
+    if status in DECIDED or not stands.is_daily_there or not (was_written or owed.line):
+        return Found(entry)
+    if _is_git_at_work(ctx.vault):
+        raise GitAtWork
+    return Found({**entry, "status": "discarded"} if was_written else entry)
+
+
+def _is_git_at_work(vault: Path) -> bool:
+    """Whether a merge or anything else of git's is under way in the vault, or was cut off there."""
+    if git_utils.cut_off_path(vault).exists():
+        return True
+    folder = git_utils.git_folder(vault)
+    return folder is not None and (git_utils.operation_in_progress(vault, folder) is not None or (folder / "index.lock").exists())
+
+
+def digest_session(ctx: Context, path: Path, report: Report, book: Book) -> None:
+    """One transcript into one pending line. A session keeps the Daily it was
+    first drafted in: one resumed after midnight updates that line instead of
+    starting a second one in the next Daily. What became of its draft is read
+    in that Daily, before the summariser is asked, which costs money, and once
+    more right before the draft is written, since somebody may decide while
+    it thinks. Raises when the Daily can't be read or written."""
     session = parse(path)
     if session is None:
         report.skip("no prompts")
@@ -206,30 +336,29 @@ def digest_session(ctx: Context, path: Path, report: Report, data: dict, owed: O
     if not scope_session_filter(project, ctx.scope, ctx.interface.folders.projects):
         report.skip("outside the scope")
         return
-    key = session.short_id
-    entry = data["sessions"].get(key, {})
-    if entry.get("status") in ("discarded", "approved"):
-        report.skip("reviewed")
-        return
+    key, name = session.short_id, path.stem
+    was, owed = book.entry(key), book.owed.draft(name)
     ended = _iso(session.ended) if session.ended else ""
-    if entry.get("status") != "pending" and logged_itself(session, project):
+    day = was.get("date") or owed.day or (session.ended or ctx.now).astimezone().date().isoformat()
+    has_logged, found = logged_itself(session, project), Found(was)
+    if not has_logged or owed.line or was.get("status") in ("pending", *DECIDED):
+        try:
+            found = _looked_up(ctx, key, day, was, owed, book)
+        except _CANT_BE_WRITTEN:
+            if was.get("status") not in DECIDED:
+                raise
+    if has_logged and found.entry.get("status") not in ("pending", *DECIDED):
         report.skip("logged in session")
-        if not ctx.dry_run:
-            data["sessions"][key] = {"status": "logged", "last_seen": ended}
+        book.keep(key, was, {**was, "status": "logged", "last_seen": ended})
         return
-    seen = state._parse(entry.get("last_seen"))
-    if seen and session.ended and seen >= session.ended and entry.get("status") in ("pending", "refused"):
-        report.skip("unchanged")
+    if why := _not_to_draft(found, session):
+        report.skip(why)
+        book.keep(key, was, found.entry)
         return
-
-    day = entry.get("date") or (session.ended or ctx.now).astimezone().date().isoformat()
-    with owed.daily(day):
-        logline.existing_line(ctx.vault, ctx.interface, day, key)
-    summary = owed.summary(path.stem, ended) or _summary(ctx, session, project, report)
+    summary = book.owed.summary(name, ended) or _summary(ctx, session, project, report)
     if not isinstance(summary, Summary):
         report.refused.append(f"{key} ({', '.join(summary.rules)})")
-        if not ctx.dry_run:
-            data["sessions"][key] = {"status": "refused", "last_seen": ended}
+        book.keep(key, was, {**found.entry, "status": "refused", "last_seen": ended})
         return
 
     draft = Draft(project, summary.what, summary.outcome, f"auto:session@{os_tag()}", key, day,
@@ -237,20 +366,48 @@ def digest_session(ctx: Context, path: Path, report: Report, data: dict, owed: O
     if ctx.dry_run:
         report.would_write.append(f"{day} pending: {draft.line()}")
         return
-    owed.add(path.stem, summary=[ended, summary.what, summary.outcome])
-    with owed.daily(day):
+    book.pays(name, summary, ended, draft)
+    with book.owed.daily(day), logline.vault_lock(ctx.vault):
+        was = book.now(key)
+        found = by_the_note(ctx, key, day, was, owed)
+        if found.entry.get("status") in DECIDED or found.is_a_persons:
+            report.skip("changed by hand" if found.is_a_persons else "reviewed")
+            book.keep(key, was, found.entry)
+            return
         result = pending.add_pending(ctx.vault, ctx.interface, draft)
-    if result.status == "refused":
-        report.errors.append(f"{key}: {result.message}")
-        return
-    logged = result.status == "duplicate" and "Already logged" in result.message
-    data["sessions"][key] = {"status": "approved" if logged else "pending", "last_seen": ended, "date": day}
-    if result.status == "written":
-        report.pending.append(key)
-    elif result.status == "updated":
-        report.updated.append(key)
-    else:
-        report.skip("reviewed" if logged else "unchanged")
+        if result.status == "refused":
+            report.errors.append(f"{key}: {result.message}")
+            return
+        if result.status == "written":
+            report.pending.append(key)
+        elif result.status == "updated":
+            report.updated.append(key)
+        else:
+            report.skip("unchanged")
+        book.keep(key, was, {"status": "pending", "last_seen": ended, "date": day, "line": draft.line()})
+
+
+def _looked_up(ctx: Context, key: str, day: str, was: dict, owed: OwedDraft, book: Book) -> Found:
+    """That a draft was discarded is said only under the writers' lock: no
+    merge of Erudition's writes the Daily meanwhile."""
+    with book.owed.daily(day):
+        found = by_the_note(ctx, key, day, was, owed)
+        if found.entry.get("status") != "discarded" or found.entry == was or ctx.dry_run:
+            return found
+        with logline.vault_lock(ctx.vault):
+            return by_the_note(ctx, key, day, was, owed)
+
+
+def _not_to_draft(found: Found, session: Session) -> str | None:
+    """Why the session gets no new draft; None when it gets one."""
+    status, seen = found.entry.get("status"), state._parse(found.entry.get("last_seen"))
+    if status in DECIDED:
+        return "reviewed"
+    if found.is_a_persons:
+        return "changed by hand"
+    if seen and session.ended and seen >= session.ended and status in ("pending", "refused"):
+        return "unchanged"
+    return None
 
 
 def _summary(ctx: Context, session: Session, project: str, report: Report) -> Summary | SummaryRefused:
@@ -319,10 +476,12 @@ def digest_git(ctx: Context, since: dt.datetime, report: Report, owed: Owed) -> 
         found = gitsource.git_lines(ctx.projects_root, ctx.spec, dt.datetime.combine(begins, dt.time.min).astimezone(), ctx.vault,
                                     ctx.spec.deny_terms, today=today, earlier=first)
     except _CANT_BE_WRITTEN:
+        owed.add(gitsource.COUNTED)
         for project in first:
             for day in window:
                 owed.add(owed.look(day, project))
         raise
+    owed.done(gitsource.COUNTED)
     report.git_skipped.update(found.skipped)
     for draft in found.drafts:
         if draft.date < begins.isoformat() and draft.id not in owed and draft.id not in found.new:
@@ -336,18 +495,23 @@ def digest_git(ctx: Context, since: dt.datetime, report: Report, owed: Owed) -> 
             owed.add(draft.id)
             said = f"git {draft.date}: {exc.__class__.__name__}: {exc}"
             report.errors += [said] if said not in report.errors else []
+    is_stored = ctx.dry_run or _is_stored(ctx, found.counted, today, report)
     for project in first:
-        if project in found.failed:
+        if project in found.failed or not is_stored:
             for day in window:
                 owed.add(owed.look(day, project))
         else:
             for day in _days(first[project], today):
                 owed.done(owed.look(day, project))
-    if not ctx.dry_run:
-        try:
-            gitsource.store_counted(ctx.vault, found.counted, today)
-        except OSError as exc:
-            report.errors.append(f"git: counted commits not stored ({exc.__class__.__name__})")
+
+
+def _is_stored(ctx: Context, counted: gitsource.Counted, today: dt.date, report: Report) -> bool:
+    try:
+        gitsource.store_counted(ctx.vault, counted, today)
+    except OSError as exc:
+        report.errors.append(f"git: counted commits not stored ({exc.__class__.__name__})")
+        return False
+    return True
 
 
 def _put_commits(ctx: Context, draft: Draft, report: Report) -> None:
@@ -374,7 +538,7 @@ def _put_commits(ctx: Context, draft: Draft, report: Report) -> None:
         report.errors.append(f"git {draft.id}: {result.message}")
 
 
-def backfill_candidates(ctx: Context, since: dt.datetime, owed: Owed) -> list[Path]:
+def backfill_candidates(ctx: Context, paths: list[Path], since: dt.datetime, report: Report, owed: Owed) -> list[Path]:
     """Transcripts quiet since before now - quiet_minutes that are `owed` or
     changed after `since` - quiet_minutes: one the last run skipped as not
     yet quiet is older than that run by up to the window (state skips
@@ -383,14 +547,31 @@ def backfill_candidates(ctx: Context, since: dt.datetime, owed: Owed) -> list[Pa
     quiet = ctx.now - window
     since = since - window
     out = []
-    for path in find_transcripts(ctx.transcripts_dir):
+    for path in paths:
         try:
             mtime = dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc)
-        except OSError:
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            report.errors.append(f"{path.name}: {exc.__class__.__name__}: {exc}")
+            owed.add(path.stem)
             continue
         if (since < mtime or path.stem in owed) and mtime <= quiet:
             out.append(path)
     return out
+
+
+def _first_unlisted(ctx: Context, since: dt.datetime, owed: Owed, is_listed: bool) -> dt.datetime:
+    """From when on sessions may have ended that no run has seen: `since`, or
+    that of the first run that couldn't list them, which is owed until one can."""
+    name = "sessions" if ctx.scope is None else f"sessions of {ctx.scope.name}"
+    before = state._parse(owed.kept.get(name, {}).get("from"))
+    begins = min(since, before) if before else since
+    if is_listed:
+        owed.done(name)
+    else:
+        owed.add(name, **{"from": _iso(begins)})
+    return begins
 
 
 def run_digest(
@@ -400,27 +581,33 @@ def run_digest(
     backfill: bool = False,
 ) -> Report:
     """Digest one session, or every quiet transcript since the last run, plus
-    git. The state is saved by merging into the live file: a resolve_pending
-    that ran meanwhile wins for its ids."""
+    git."""
     report = Report()
     try:
         data = state.load_to_write(ctx.vault)
     except Held:
         report.errors.append(f"nothing was digested: {state.state_path(ctx.vault).name}, which knows the decided drafts, can't be read; another program may be using it")
         return report
-    owed = Owed(data, ctx.now)
+    book = Book(ctx, data)
+    owed = book.owed
+    paths, unlisted = ([], []) if transcript and not backfill else list_transcripts(ctx.transcripts_dir)
+    why = f"a folder of sessions can't be listed ({pending.why_failed(unlisted[0])}); its sessions wait for the next run" if unlisted else ""
     if session_id or transcript:
-        path = transcript or next((p for p in find_transcripts(ctx.transcripts_dir) if p.stem == session_id), None)
+        path = transcript or next((p for p in paths if p.stem == session_id), None)
         if path is None or not path.is_file():
-            report.errors.append(f"no transcript for session {session_id}")
+            report.errors.append(f"no transcript for session {session_id}" + (f": {why}" if why else ""))
+            if session_id and why:
+                owed.add(session_id)
         else:
-            _guarded(ctx, path, report, data, owed)
+            _digest_each(ctx, [path], report, book)
     if backfill:
         last = state._parse(data.get(ctx.last_run_key))
         since = last or (ctx.now - dt.timedelta(days=ctx.spec.backfill_days))
         report.since = _iso(since)
-        for path in backfill_candidates(ctx, since, owed):
-            _guarded(ctx, path, report, data, owed)
+        if why:
+            report.errors.append(why)
+        from_then = _first_unlisted(ctx, since, owed, is_listed=not why)
+        _digest_each(ctx, backfill_candidates(ctx, paths, from_then, report, owed), report, book)
         if ctx.scope is None:
             try:
                 digest_git(ctx, since, report, owed)
@@ -428,27 +615,32 @@ def run_digest(
                 report.errors.append(f"git: {exc}")
     if not ctx.dry_run:
         try:
-            with state.editing(ctx.vault) as live:
-                for key, entry in data["sessions"].items():
-                    if live["sessions"].get(key, {}).get("status") not in ("discarded", "approved"):
-                        live["sessions"][key] = entry
-                live["owed"] = owed.kept
-                if backfill:
-                    live[ctx.last_run_key] = _iso(ctx.now)
+            book.save(**({ctx.last_run_key: _iso(ctx.now)} if backfill else {}))
         except OSError as exc:
             report.errors.append(f"what this run did wasn't kept, so the next one looks at it again: {exc}")
     return report
 
 
-def _guarded(ctx: Context, path: Path, report: Report, data: dict, owed: Owed) -> None:
-    ctx.heartbeat()
-    try:
-        digest_session(ctx, path, report, data, owed)
-        owed.done(path.stem)
-    except Exception as exc:  # noqa: BLE001
-        report.errors.append(f"{path.name}: {exc.__class__.__name__}: {exc}")
-        if isinstance(exc, _CANT_BE_WRITTEN):
-            owed.add(path.stem)
+def _digest_each(ctx: Context, paths: list[Path], report: Report, book: Book) -> None:
+    """Until the state can't be written: each further summary would be paid
+    for again, so what is left waits for the next run."""
+    for at, path in enumerate(paths):
+        ctx.heartbeat()
+        try:
+            digest_session(ctx, path, report, book)
+            book.owed.done(path.stem)
+        except NotKept as exc:
+            for left in paths[at:]:
+                book.owed.add(left.stem)
+            report.errors.append(f"{path.name}: {exc}; {len(paths) - at} of the sessions wait for the next run")
+            return
+        except GitAtWork:
+            report.skip("waiting for git")
+            book.owed.add(path.stem)
+        except Exception as exc:  # noqa: BLE001
+            report.errors.append(f"{path.name}: {exc.__class__.__name__}: {exc}")
+            if isinstance(exc, _CANT_BE_WRITTEN):
+                book.owed.add(path.stem)
 
 
 @contextmanager
@@ -459,22 +651,63 @@ def _run_lock(vault: Path) -> Iterator[Path | None]:
     lock it thought stale, deleting theirs would let a third one start."""
     path = Path(vault) / ".erudition" / LOCK_NAME
     ensure_workdir(path.parent)
-    try:
-        if path.exists():
-            logline._take_over(path, _STALE_LOCK_SECONDS)
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except (FileExistsError, PermissionError):
+    mine = f"{os.getpid()} {machine_name()} {time.time_ns()}"
+    if path.exists():
+        logline._take_over(path, _STALE_LOCK_SECONDS)
+    if not _is_made(path, mine):
         yield None
         return
-    mine = f"{os.getpid()} {machine_name()} {time.time_ns()}"
     try:
-        os.write(fd, mine.encode())
-        os.close(fd)
         yield path
     finally:
+        with suppress(OSError, UnicodeDecodeError):
+            if dailynote.read_text(path, within=1) == mine:
+                dailynote.delete(path, within=1)
+
+
+def _is_made(path: Path, text: str) -> bool:
+    """Whether `path` wasn't there and is now, with `text` in it from its
+    first moment on: a run that is killed while it makes its lock leaves none
+    without a name, which nobody could tell from one that is at work."""
+    beside = path.with_name(f".write-{secrets.token_hex(16)}.erudition.tmp")
+    try:
+        beside.write_text(text, encoding="utf-8")
+        return _has_taken_its_place(beside, path) or _is_made_in_two_steps(path, text)
+    except FileExistsError:
+        return False
+    finally:
         with suppress(OSError):
-            if path.read_text(encoding="utf-8") == mine:
-                path.unlink()
+            beside.unlink(missing_ok=True)
+
+
+def _has_taken_its_place(beside: Path, path: Path) -> bool:
+    """False on a disk that can't do that. Raises FileExistsError."""
+    try:
+        if sys.platform == "win32":
+            # platform: a rename on Windows replaces nothing.
+            dailynote._retrying(lambda: os.rename(beside, path), beside, within=1)
+        else:
+            os.link(beside, path)
+    except FileExistsError:
+        raise
+    except OSError:
+        return False
+    return True
+
+
+def _is_made_in_two_steps(path: Path, text: str) -> bool:
+    # platform: a disk of another system, as exFAT, has no links.
+    try:
+        lock = open(path, "x", encoding="utf-8")
+    except PermissionError:
+        return False
+    try:
+        with lock:
+            lock.write(text)
+    except OSError:
+        dailynote.delete(path, within=1)
+        raise
+    return True
 
 
 def load_context(
@@ -568,22 +801,22 @@ def run(args: list[str]) -> int:
 
     try:
         ctx, why = load_context(opts.dry_run, opts.scope, opts.transcript)
-    except (EruditionConfigError, ManifestError, InterfaceError, ScopeError) as exc:
-        print(f"⚠️ digest: {exc}")
-        return 1
-    if ctx is None:
-        print(f"digest: {why}")
-        return 0
-    with _run_lock(ctx.vault) as ctx.lock_path:
-        if ctx.lock_path is None:
-            print("digest: already running")
+        if ctx is None:
+            print(f"digest: {why}")
             return 0
-        report = run_digest(
-            ctx,
-            session_id=opts.session,
-            transcript=Path(opts.transcript) if opts.transcript else None,
-            backfill=opts.backfill or opts.then_backfill,
-        )
+        with _run_lock(ctx.vault) as ctx.lock_path:
+            if ctx.lock_path is None:
+                print("digest: already running")
+                return 0
+            report = run_digest(
+                ctx,
+                session_id=opts.session,
+                transcript=Path(opts.transcript) if opts.transcript else None,
+                backfill=opts.backfill or opts.then_backfill,
+            )
+    except (EruditionConfigError, ManifestError, InterfaceError, ScopeError, OSError) as exc:
+        print(f"⚠️ digest: {pending.why_failed(exc)}")
+        return 1
     dropped = report.skipped.get("outside the scope", 0)
     if dropped:
         print(f"digest: {dropped} session(s) dropped: no log grant on their project", file=sys.stderr)

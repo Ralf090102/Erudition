@@ -33,7 +33,7 @@ A place in CI; the page's buttons (the tool of 03 plays their handlers); power l
 
 ## Edge cases
 
-A kill before the program did anything, and one after its answer was out and not yet read: both are "not answered" to the list; the clock at midnight (the script sets the zone as the tests do); the other clone pushing at the same second; a run that is stopped by hand leaves nothing running; the Mac's clean-up of old files at 03:35 (the folder lies outside the system's temp folder).
+A kill before the program did anything is "not answered" to the list, one after its answer was out and not yet read is an answer; the clock at midnight (the script sets the zone as the tests do); the other clone pushing at the same second; a run that is stopped by hand leaves nothing running; the Mac's clean-up of old files at 03:35 (the folder lies outside the system's temp folder).
 
 ## Files
 

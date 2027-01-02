@@ -13,8 +13,8 @@ def _is_at_the_remote(stage: Stage) -> bool:
 OPERATIONS = [
     Operation("a Stop with a remote", SYNCED, next_stop(), done=(), unsure=(r"^\{",), again=False, is_there=_is_at_the_remote),
 ]
-LEFT_LOCK = "ticket 06: git's index.lock stays when git is ended, and each later sync fails (D22)"
-GITS_LOCK = "vault/.git/index.lock"
+LEFT_LOCK = "ticket 06: a lock of git's (index.lock, HEAD.lock, a branch's) stays when git is ended, and each later sync fails (D22)"
+GITS_LOCK = "vault/.git/*.lock"
 KNOWN: list[Known] = [
     Known("a Stop with a remote", "killed", "R5", "start git *", GITS_LOCK, LEFT_LOCK, cut=True),
     Known("a Stop with a remote", "killed", "R4", "start git *", "git status", LEFT_LOCK, cut=True, beside=GITS_LOCK),
