@@ -101,7 +101,7 @@ jobs:
         run: |
           mkdir -p /d/t
           printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
-      - run: pytest tests/test_hook_speed.py tests/test_moments.py --numprocesses=auto --dist=loadgroup --durations=15
+      - run: pytest tests/test_moments.py tests/test_capture.py tests/test_dailynote.py tests/test_logline.py tests/test_server.py tests/test_render_dashboard.py tests/test_access_at_once.py --numprocesses=auto --dist=loadgroup --durations=15
 
   moments:
     # The job that a full run ends with, by which the next one knows it.
