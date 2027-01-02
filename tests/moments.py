@@ -215,7 +215,7 @@ class Known:
     """For the plays that end a git by its time, and for those alone. How far it came differs, so no run says that such an
     entry is gone; the log says how often it was seen."""
     beside: str = ""
-    """The file of another fault that has to be in the same play, as git's `index.lock`, of which this one comes."""
+    """The file of another fault that has to be in the same play, as a lock of git's, of which this one comes. `*` stands for anything."""
 
     def __post_init__(self) -> None:
         if self.file.strip("*") == "":

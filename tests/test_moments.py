@@ -570,7 +570,7 @@ def is_known(entry: Known, operation: str, moment: Moment, fault: Fault, faults:
     """`faults` is all that the play found."""
     return (entry.operation, entry.way, entry.rule) == (operation, moment.way, fault.rule) and SYSTEM in entry.systems \
         and entry.cut is moment.is_cut and fnmatchcase(moment.event, entry.event) and fnmatchcase(fault.file, entry.file) \
-        and (not entry.beside or entry.beside in {one.file for one in faults})
+        and (not entry.beside or any(fnmatchcase(one.file, entry.beside) for one in faults))
 
 
 def shows(entry: Known, operation: str, moment: Moment, faults: list[Fault] | None) -> bool:
@@ -620,6 +620,9 @@ def test_an_entry_covers_only_the_file_and_the_kind_of_play_that_it_names():
     beside = known("start git *", "the remote", cut=True, beside=LOCK)
     assert not is_known(beside, "x", cut, fault, [fault]), "without git's lock it is another fault"
     assert is_known(beside, "x", cut, fault, [fault, lock])
+    any_lock = known("start git *", "the remote", cut=True, beside="vault/.git/*.lock")
+    assert is_known(any_lock, "x", cut, fault, [fault, Fault("R5", "vault/.git/refs/heads/main.lock", "")])
+    assert not is_known(any_lock, "x", cut, fault, [fault, Fault("R5", "vault/.erudition/sync.lock", "")])
 
 
 def test_an_entry_names_its_file():
