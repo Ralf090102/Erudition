@@ -305,6 +305,19 @@ def lays_the_settings_aside(stage: Stage) -> str:
     return "Written" if "erudition" in settings else _answered(write)
 
 
+def takes_the_settings_away_first(stage: Stage) -> str:
+    """R1: between the two there are none, and a kill there leaves it so."""
+    path = stage.root / SETTINGS
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except OSError:
+        return "Not written: the settings can't be read now"
+    def write() -> None:
+        path.unlink(missing_ok=True)
+        replaced(stage, SETTINGS, json.dumps({**settings, "erudition": 1}))
+    return _answered(write)
+
+
 def has_the_setting(stage: Stage) -> bool:
     try:
         return "erudition" in json.loads((stage.root / SETTINGS).read_text(encoding="utf-8"))
@@ -613,6 +626,8 @@ BROKEN = [
     Operation("takes held settings for none", NOTEBOOK, takes_held_settings_for_none, DONE, ready=has_a_persons_settings, is_there=has_the_setting),
     Operation("adds a setting", NOTEBOOK, adds_a_setting, DONE, ready=has_a_persons_settings, whole=(SETTINGS,)),
     Operation("lays the settings aside", NOTEBOOK, lays_the_settings_aside, DONE, ready=has_a_persons_settings, is_there=has_the_setting),
+    Operation("takes the settings away first", NOTEBOOK, takes_the_settings_away_first, DONE, ready=has_a_persons_settings, is_there=has_the_setting),
+    Operation("takes the settings away first, and names them", NOTEBOOK, takes_the_settings_away_first, DONE, ready=has_a_persons_settings, whole=(SETTINGS,)),
     Operation("leaves it readable", NOTEBOOK, leaves_it_readable, DONE, is_there=lambda stage: (stage.root / SECRET).exists(), systems=("Linux", "macOS")),
     Operation("what follows ends with 1", NOTEBOOK, is_right, DONE, touches=(NEW,), then=command("no-such-command")),
     Operation("what follows ends with 1, and it says so", NOTEBOOK, is_right, DONE, touches=(NEW,), then=command("lint", "--no-such-option"), then_ends=(2,)),

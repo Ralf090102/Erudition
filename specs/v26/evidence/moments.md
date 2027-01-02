@@ -201,6 +201,19 @@ The last one is none of this tool's: the fault is there in every run, also in th
 
 The critic's own operations say the same: the wrong ones are found, and the right ones (one that refuses, two notes at once, one that counts up, one with a program behind it, one of the page) are clean. The critic's switch of the page shows two faults of today's Erudition, for 09: `.ui-machines-*.tmp` stays after a kill, and the answer says `"on": false` though the switch is on.
 
+## After a third, narrow look
+
+The user decided that a fresh reviewer looks at the eight cures alone (`a90895f6` to `1746ce00`): **pass**. Each holds against the second critic's break and against one of the reviewer's own, by the right rule and at the right moment. All 288 plays and the tool's own tests were green once more. Four points that 04, 06, 08 and 09 would have met were cured after the merge, each with a test that was red before:
+
+| What was wrong | Now |
+|---|---|
+| A lock that is left and stops nobody was red by R4, and this page told to name it in `apart`. That hid a lock that its process keeps after an error | R4 leaves locks to R5, which tells them where they stop somebody. `apart` is for a lock that is kept on purpose |
+| `ready` put back a file that an interruption had taken away, so its loss was never seen | That is a crash, with the words that help. What an operation replaces or removes is in its world |
+| `tool("save_memory", name=…)` couldn't be written | It can |
+| An entry in `KNOWN` could have the pattern `.` or `^[-+] ` | Refused, as any pattern that fits every line |
+
+It also found a fault of today's Erudition that is told once the template is in `touches`: a Daily is begun without its template while that is held (04, point 7).
+
 ## For the backlog
 
 - R12 doesn't see `zipfile`, `shutil.unpack_archive`, `Path.replace(a, b)`, `p.open(**how)`, and git's `stash`, `tag`, `branch`, `config` and `worktree add`. Today's package writes with none of them.
@@ -209,6 +222,9 @@ The critic's own operations say the same: the wrong ones are found, and the righ
 - "ticket 0x plays it" in `NOT_PLAYED` never gets red by itself once that ticket is closed. So 09's last check is that no such entry is left.
 - An empty folder that is left behind isn't seen: R5 and R4 compare files.
 - R7 reads what files hold, and no file's name.
-- A lock file that stays and stops nobody is red by R4, as `ui-settings.lock` may be. Whoever plays it says so in `apart`, with the reason.
+- An entry in `KNOWN` whose pattern fits a doubled Log line also fits a torn one, and the same line five times. Of two faults in one file a play tells the first alone, so wrong rights, or a loss in the same file, hide behind a known one.
+- Not seen: a file that is read through a link's name, or by a child process (named in `whole`, the first is); a file inside a folder that is renamed into place; a folder's rights; a lock of a dead process that is taken over and then kept; the first half of a file that is written in place, renamed away and written again.
+- An operation that needs no lock the second time is told by R5 as "stopped the next one" when its lock is left.
+- The entry of "a Stop with a remote" for `git status` names no line, so beside a lock of git's that is left it hides any other change that isn't committed. 06 cures the fault and takes the entry out.
 - The stand-in for a file that is held answers with Windows' error, and only for what Python itself opens. What git and SQLite do with a held file isn't played, but for the one real one on Windows.
 - Seen with the critic's own cases, and true of Erudition today: `bootstrap` leaves `.settings.json.*.tmp` and `.erudition.toml.*.tmp` when it is killed, and writes the settings in several steps (08); `door.write_private` leaves `.ui-*.tmp` (09), and `versions.put` `.shim-*.new` (09); after a killed start a session's `hints/*.json` differs (06).
