@@ -379,7 +379,7 @@ def test_what_takes_longer_than_in_the_other_version_is_said_by_hook(account, sm
             return real_run(argv, **more)
         done = real_run(argv, **more)
         runs[0] += 1
-        clock[0] += 0.100 + 0.001 * runs[0] + (0.050 if "stop" in argv and "new" in argv[0] else 0.0)
+        clock[0] += 0.100 + 0.001 * runs[0] + (0.050 if "stop" in argv and Path(argv[0]).parent.name == "new" else 0.0)
         return done
 
     monkeypatch.setattr(hook_speed, "BESIDE_TIMES", 4)
