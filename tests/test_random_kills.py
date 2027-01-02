@@ -151,6 +151,14 @@ def _add(path: str, line: str, before: str):
     return lambda clone: clone.change(path, before, line + "\n" + before)
 
 
+def _move(line: str, under: str):
+    """To the place right below a heading, or to the top of the file."""
+    def change(clone):
+        text = clone.read(DAY).replace(line + "\n", "")
+        clone.write(DAY, text.replace(under + "\n", f"{under}\n{line}\n", 1) if under else f"{line}\n{text}")
+    return change
+
+
 WRONG = {
     "an answered line is missing": (_drop(DAY, log_line("zqanswered")), 1, "lost"),
     "an answered line is there twice": (_add(DAY, log_line("zqanswered"), log_line("zqbykilled")), 1, "twice"),
@@ -158,6 +166,11 @@ WRONG = {
     "half of an answered line": (lambda c: c.change(DAY, log_line("zqanswered"), log_line("zqanswered")[:30]), 1, "in part"),
     "an unanswered line is there twice": (_add(DAY, log_line("zqbykilled"), log_line("zqbykilled")), 2, "twice"),
     "half of an unanswered line": (lambda c: c.change(DAY, log_line("zqbykilled"), log_line("zqbykilled")[:30]), 2, "in part"),
+    "an answered line stands under another heading": (_move(log_line("zqanswered"), "## Goals"), 1, "out of place"),
+    "an answered line waits like a draft": (_move(log_line("zqanswered"), PENDING), 1, "out of place"),
+    "an answered line stands above the first heading": (_move(log_line("zqanswered"), ""), 1, "out of place"),
+    "an unanswered line stands under another heading": (_move(log_line("zqbykilled"), "## Goals"), 2, "out of place"),
+    "the pin's file is gone": (lambda c: (c.folder / "System/pins.toml").unlink(), 0, "pin"),
     "a new note is missing": (lambda c: (c.folder / NEW).unlink(), 4, "lost"),
     "a new note ends too early": (lambda c: c.change(NEW, "last zqnoteaaaa\n", ""), 4, "in part"),
     "half of what was added": (_drop(WORK, "- and its end zqaddedaaa"), 5, "in part"),
@@ -196,6 +209,29 @@ def test_a_temp_file_that_was_committed_and_then_deleted_is_named(clone):
     (clone.folder / "Notes/.new.md.tmp").unlink()
     clone.save()
     assert seen(clone) == [(0, "name")]
+
+
+def test_a_file_that_came_in_with_a_merge_or_under_another_name_is_named(clone):
+    for name, stays in ((".erudition/x.json", True), ("Notes/.new.md.tmp", False)):
+        start = clone.git("rev-parse", "HEAD").strip()
+        clone.git("switch", "-q", "-c", "elsewhere")
+        clone.save()
+        clone.git("switch", "-q", "main")
+        clone.save()
+        clone.git("merge", "-q", "--no-commit", "--no-ff", "elsewhere")
+        clone.write(name, "{}")
+        clone.git("add", "-f", name)
+        clone.git("commit", "-q", "-m", "merged")
+        if not stays:
+            clone.git("rm", "-q", "-f", name)
+            clone.git("commit", "-q", "-m", "dropped")
+        assert seen(clone) == [(0, "name")], name
+        clone.git("reset", "-q", "--hard", start)
+        clone.git("branch", "-q", "-D", "elsewhere")
+    for old, new in ((NEW, "Notes/new.md.tmp"), ("Notes/new.md.tmp", NEW)):
+        clone.git("mv", old, new)
+        clone.git("commit", "-q", "-m", "renamed")
+    assert seen(clone) == [(0, "name")], "renamed and back"
 
 
 def test_what_git_was_left_with_is_named(clone):
@@ -483,3 +519,360 @@ def test_a_digest_that_finds_its_draft_there_already_has_answered(tmp_path):
     play = run.play_of(random_kills.Call(1, "digest", ("zqkaaaaaaa", "zqkbbbbbbb"), 1, 0, 1, False, ""))
     for said, is_done in (("1 pending, 0 updated, 0 skipped", True), ("0 pending, 0 updated, 1 skipped (1 unchanged), 0 refused", True), ("digest: already running", False)):
         assert random_kills.judged(play, said, 0).is_done == is_done, said
+
+
+# --- the run, with a stand-in for Erudition ---------------------------------------------------------------
+
+STAND_IN = r'''"""Does what Erudition promises to the few calls of a run, in its words, and breaks one promise when it is told to. It
+writes each file at once, and starts nothing that goes on."""
+import hashlib, json, os, pathlib, re, subprocess, sys, time
+
+broken, *args = sys.argv[1:]
+home, host = pathlib.Path(os.environ["HOME"]), os.environ["ERUDITION_HOST"]
+acme = ", acme" if "CLAUDE_CONFIG_DIR" in os.environ else ""
+known, decided = home / "its-vault", home / "decided"
+
+
+def read(path):
+    return path.read_text("utf-8") if path.exists() else ""
+
+
+vault = pathlib.Path(read(known))
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    (home / "half").write_text(text, "utf-8", newline="\n")
+    os.replace(home / "half", path)
+
+
+def day():
+    zone = 8 * 3600 if os.environ["TZ"] == "PHT-8" else 0
+    return vault / time.strftime("Daily/%Y-%m/%Y-%m-%d.md", time.gmtime(time.time() + zone))
+
+
+def put(line, under):
+    lines = (read(day()) or read(vault / "Templates/Daily.md")).rstrip("\n").split("\n")
+    if under not in lines:
+        lines += ["", under]
+    at = lines.index(under) + 1
+    while at < len(lines) and lines[at].startswith("- "):
+        at += 1
+    write(day(), "\n".join([*lines[:at], line, *lines[at:]]) + "\n")
+
+
+def digest(session, transcript):
+    said = read(pathlib.Path(transcript))
+    word, number = re.findall("zq[a-z]{8}", said)[-1], hashlib.sha256(session.encode()).hexdigest()[:12]
+    project = pathlib.PurePath(json.loads(said.split("\n")[0])["cwd"]).name.capitalize()
+    line = f"- [[{project}]] Fixed the oven {word} \u2192 {word} works (auto:session@{host}) ^{number}"
+    old = re.search(rf"^.* \^{number}$", read(day()).partition("## Log (pending)")[2], re.M)
+    if old:
+        if broken != "keeps the old text":
+            write(day(), read(day()).replace(old[0], line))
+        return "0 pending, 1 updated"
+    if number in read(decided):
+        return "0 pending, 0 updated, 1 skipped"
+    if broken != "answers without a draft":
+        put(line, "## Log (pending)")
+    return "1 pending, 0 updated"
+
+
+def git(*asked):
+    return subprocess.run(["git", "-c", "maintenance.auto=false", "-c", "gc.auto=0", "-C", str(vault), *asked], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+
+
+def stop():
+    git("add", "-A")
+    git("commit", "-q", "-m", "its own")
+    if broken != "never pulls" or host == "other":
+        git("pull", "-q", "--no-rebase", "--no-edit")
+    if host == "other" and broken == "loses a line elsewhere":
+        write(day(), re.sub("(?m)^.*zqkmaybeaa.*\n", "", read(day())))
+        git("commit", "-q", "-a", "-m", "lost")
+    if host == "other" and broken == "drafts elsewhere":
+        write(day(), read(day()).replace("## Log (pending)\n", "## Log (pending)\n- [[Library]] Fixed the oven zqkmaybeaa \u2192 zqkmaybeaa works (auto:session@other) ^aaaaaaaabbbb\n"))
+        git("commit", "-q", "-a", "-m", "drafted")
+    if broken != "never pushes" or host == "other":
+        git("push", "-q")
+
+
+def tool(name, asked):
+    if name == "append_log_line":
+        if broken != "forgets Log lines":
+            put(f"- [[{asked['project']}]] {asked['what']} \u2192 {asked['outcome']} (manual{acme})", "## Log")
+        return "Logged to the day"
+    if name == "write_note":
+        write(vault / asked["path"], asked["content"])
+    if name == "append_to_note":
+        write(vault / asked["path"], read(vault / asked["path"]) + "\n" + asked["content"])
+    if name == "str_replace_in_note":
+        write(vault / asked["path"], read(vault / asked["path"]).replace(asked["old_string"], asked["new_string"]))
+    if name == "save_memory":
+        file, index = f"feedback_{asked['name']}.md", vault / "Memory/MEMORY.md"
+        write(vault / "Memory" / file, f"---\nname: {asked['name']}\ndescription: {asked['description']}\n---\n\n{asked['content']}\n")
+        line = f"- [{asked['name']}]({file}): {asked['description']}\n"
+        if line not in read(index):
+            write(index, read(index) + line)
+        return "Written: it, and indexed"
+    if name == "resolve_pending":
+        edits = asked.get("edits", {})
+        (number,) = [*edits, *asked.get("approve", []), *asked.get("discard", [])]
+        line = re.search(rf"^(- \[\[.*?\]\] )(.*)( \(auto:.*\) \^{number})$", read(day()), re.M)
+        if not line:
+            return "No such draft"
+        write(decided, read(decided) + number + "\n")
+        write(day(), read(day()).replace(line[0] + "\n", ""))
+        if "discard" in asked:
+            return "Discarded 1: it"
+        put(line[1] + edits.get(number, line[2]) + line[3], "## Log")
+        return "Approved 1: it"
+    return "Written: it"
+
+
+match args:
+    case []:
+        for line in sys.stdin:
+            asked = json.loads(line)
+            text = tool(asked["params"]["name"], asked["params"]["arguments"]) if asked["method"] == "tools/call" else ""
+            if "id" in asked:
+                print(json.dumps({"jsonrpc": "2.0", "id": asked["id"], "result": {"content": [{"type": "text", "text": text}], "isError": False}}, separators=(",", ":")), flush=True)
+    case ["bootstrap", "--yes", "--vault", place]:
+        write(known, place)
+        if broken == "changes a note at its beginning":
+            write(pathlib.Path(place, "Memory/MEMORY.md"), "# Memories\n")
+    case ["doctor", *_]:
+        print(json.dumps({"checks": []}))
+    case ["hook", "stop" | "repo-stop", *_]:
+        if broken == "hangs":
+            time.sleep(60)
+        stop()
+    case ["hook", "session-end", *_]:
+        asked = json.load(sys.stdin)
+        if broken != "drafts nothing at a session's end":
+            digest(asked["session_id"], asked["transcript_path"])
+    case ["digest", "--session", session, "--transcript", transcript]:
+        print(digest(session, transcript))
+    case ["digest", "--backfill"]:
+        if broken == "its last digest harms a note":
+            write(vault / "Notes/00/note-0000.md", "harmed\n")
+    case ["pin", version]:
+        if broken != "forgets the pin":
+            write(vault / "System/pins.toml", f'[erudition]\nversion = "{version}"\n')
+        print("is pinned")
+'''
+
+
+@pytest.fixture
+def run_of(tmp_path, monkeypatch) -> Iterator:
+    """A run in a small vault. What Erudition itself answers and writes is shown by the real runs alone."""
+    for name, number in (("NOTES", 60), ("DAILIES", 3), ("MEMORIES", 4), ("WORKED_ON", 10), ("ROWS", 3)):
+        monkeypatch.setattr(random_kills, name, number)
+    (tmp_path / "stand_in.py").write_text(STAND_IN, encoding="utf-8")
+    runs: list = []
+
+    def make(broken: str = "", ready: bool = True):
+        world = random_kills.World(tmp_path / f"kills-{len(runs)}")
+        world.make()
+        run = random_kills.Run(world, [sys.executable, str(tmp_path / "stand_in.py"), broken], seed=1, kills=0, every=25, first_times=1, same_day=False)
+        runs.append(run)
+        if ready:
+            run.set_up()
+        return run
+    yield make
+    for run in runs:
+        run.family.end_all()
+        run.log.close()
+
+
+def call(kind: str, word: str, target: int | None = None, number: int = 1):
+    return random_kills.Call(number, kind, (word, "zqkotherrr"), target, 0, 1, False, "")
+
+
+def played(run, *args, **more) -> None:
+    """To its end, as the first calls are."""
+    play = run.play_of(call(*args, **more))
+    run.after(play, run.make(play), None, None)
+
+
+def told(run) -> list[tuple[str, str]]:
+    return [(fault.clone, fault.point) for fault in run.faults]
+
+
+def in_the_day(run, old: str, new: str) -> None:
+    day = run.vault / run.listed.daily
+    text = day.read_text(encoding="utf-8")
+    assert old in text
+    day.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
+
+
+def drafted(word: str) -> str:
+    return f"Fixed the oven {word} → {word} works"
+
+
+def test_a_run_without_a_fault_ends_with_0(run_of, capsys):
+    run = run_of(ready=False)
+    assert run.go() == 0, capsys.readouterr().out
+    assert capsys.readouterr().out.rstrip().endswith("no fault")
+    assert set(run.times.ends) == set(random_kills.KINDS), "each kind ran to its end"
+
+
+@pytest.mark.parametrize("broken, kinds, point", [
+    ("forgets Log lines", ["log line"], "lost"),
+    ("keeps the old text", ["digest", "draft approved"], "in part"),
+    ("answers without a draft", ["digest", "draft approved"], "lost"),
+    ("drafts nothing at a session's end", ["session's end"], "lost"),
+    ("forgets the pin", ["pin"], "pin"),
+    ("never pushes", [], "git"),
+    ("never pulls", ["log line"], "lost"),
+    ("hangs", ["Stop"], "hung"),
+    ("changes a note at its beginning", [], "untouched"),
+    ("its last digest harms a note", [], "untouched"),
+])
+def test_a_run_of_a_broken_program_ends_with_1_and_names_the_fault(run_of, capsys, monkeypatch, broken, kinds, point):
+    if broken == "hangs":
+        monkeypatch.setattr(random_kills, "LIMIT", 2.0)
+    first_calls = random_kills.first_calls
+    monkeypatch.setattr(random_kills, "first_calls", lambda *args: (call for call in first_calls(*args) if call.kind in kinds))
+    run = run_of(broken, ready=False)
+    assert run.go() == 1
+    assert point in {fault.point for fault in run.faults}, run.faults
+    last = capsys.readouterr().out.rstrip().split("\n")[-1]
+    assert "--seed 1 " in last and " --first 1 " in last and " --every 25" in last, "how to play it again"
+
+
+@pytest.mark.parametrize("then", ["draft approved", "draft edited", "draft discarded", "digest", "session's end"])
+@pytest.mark.parametrize("is_gone, point", [(True, "lost"), (False, "in part")], ids=["gone", "older"])
+def test_what_was_answered_about_a_draft_is_held_against_the_note_before_anything_builds_on_it(run_of, then, is_gone, point):
+    run = run_of()
+    played(run, "digest", "zqkbeforea", 1)
+    played(run, "digest", "zqkfirstaa", 1, number=2)
+    line = next(line for line in (run.vault / run.listed.daily).read_text(encoding="utf-8").split("\n") if "zqkfirstaa" in line)
+    in_the_day(run, line + "\n", "" if is_gone else line.replace("zqkfirstaa", "zqkbeforea") + "\n")
+    run.play_of(call(then, "zqksecondb", 1, number=3))
+    assert told(run) == [("vault", point)]
+
+
+@pytest.mark.parametrize("broken, points", [("", []), ("answers without a draft", [("vault", "lost")])])
+def test_a_draft_that_nobody_answered_for_is_digested_again_and_then_held_to_its_answer(run_of, broken, points):
+    run = run_of(broken)
+    run.play_of(call("digest", "zqkfirstaa", 1))  # and killed before it did anything
+    assert (run.play_of(call("draft approved", "zqksecondb", 1, number=2)) is None) == bool(points)
+    assert told(run) == points
+
+
+def test_a_decision_that_was_cut_off_leaves_the_draft_with_its_text(run_of):
+    run = run_of()
+    played(run, "digest", "zqkbeforea", 1)
+    played(run, "digest", "zqkfirstaa", 1, number=2)
+    for kind in ("draft approved", "draft edited", "draft discarded"):
+        run.play_of(call(kind, "zqksecondb", 1, number=3)).killed()
+        assert (run.drafts[1].state, run.drafts[1].text) == ("waiting", drafted("zqkfirstaa")), kind
+    play = run.play_of(call("draft discarded", "zqksecondb", 1, number=4))
+    run.make(play)
+    play.killed()
+    assert run.drafts[1].state == "discarded", "it took effect before its answer"
+
+
+def test_a_renewal_that_was_cut_off_leaves_the_old_text_or_the_new_one_and_what_was_seen_stays(run_of):
+    run = run_of()
+    played(run, "digest", "zqkfirstaa", 1)
+    run.play_of(call("digest", "zqksecondb", 1, number=2))
+    run.look(25)
+    assert told(run) == [], "the old one"
+    in_the_day(run, drafted("zqkfirstaa"), drafted("zqksecondb"))
+    run.look(75)
+    assert told(run) == [], "the new one"
+    in_the_day(run, drafted("zqksecondb"), drafted("zqkfirstaa"))
+    run.look(125)
+    assert told(run) == [("vault", "in part")], "back to the old one, and told once"
+
+
+def test_a_pin_that_was_answered_is_held_against_the_file_before_the_next_one(run_of):
+    run = run_of()
+    played(run, "pin", "zqkfirstaa", 3)
+    random_kills.write(run.vault / random_kills.PINS, f'[erudition]\nversion = "{random_kills.VERSIONS[1]}"\n')
+    played(run, "pin", "zqksecondb", 4, number=2)
+    assert told(run) == [("vault", "pin")]
+
+
+def test_an_interrupted_memory_is_saved_again_before_a_look_judges_it(run_of):
+    run = run_of()
+    play = run.play_of(call("memory", "zqkfirstaa"))
+    asked = play.arguments
+    random_kills.write(run.vault / "Memory/feedback_zqkfirstaa.md", f"---\nname: {asked['name']}\ndescription: {asked['description']}\n---\n\n{asked['content']}\n")
+    play.killed()
+    run.look(25)
+    assert told(run) == []
+    assert next(thing for thing in run.listed.things if thing.word == "zqkfirstaa").need == "once"
+
+
+def test_what_a_look_has_seen_has_to_stay_and_what_it_hasnt_cant_come(run_of):
+    run = run_of()
+    played(run, "log line", "zqkanswera")
+    for word in ("zqkthereaa", "zqkabsenta"):
+        run.play_of(call("log line", word))
+    lines = {thing.word: thing.parts[0][1] for thing in run.listed.things if thing.what == "log line"}
+    in_the_day(run, "## Log\n", f"## Log\n{lines['zqkthereaa']}\n")
+    run.look(25)
+    assert told(run) == []
+    in_the_day(run, lines["zqkthereaa"], lines["zqkabsenta"])
+    run.look(75)
+    assert sorted(told(run)) == [("vault", "came back"), ("vault", "lost")]
+
+
+@pytest.mark.parametrize("broken, kind, point", [("loses a line elsewhere", "log line", "lost"), ("drafts elsewhere", "digest", "apart")])
+def test_two_clones_cant_disagree_about_what_nobody_answered_for(run_of, broken, kind, point):
+    run = run_of(broken)
+    played(run, "digest", "zqkfirstaa", 1)
+    play = run.play_of(call(kind, "zqkmaybeaa", 2, number=2))
+    if kind == "log line":
+        run.make(play)
+    run.look(25)
+    assert told(run) == [("other", point)]
+
+
+def test_a_look_at_a_clone_that_hasnt_heard_of_the_newest_commit_goes_on(run_of):
+    run = run_of()
+    run.other.writes(call("Stop", "zqkfirstaa"), "zqkelsewhe")
+    run.other.push()
+    assert run.eyes("here", False) == []
+
+
+def test_a_clone_that_git_cant_read_is_told(run_of):
+    run = run_of()
+    (run.vault / ".git" / "HEAD").write_text("nothing", encoding="utf-8")
+    assert [fault.point for fault in run.eyes("here", True)] == ["git"]
+
+
+def test_a_script_that_falls_over_still_reports_and_ends_with_1(run_of, capsys, monkeypatch):
+    run = run_of(ready=False)
+    monkeypatch.setattr(run, "set_up", lambda: {}["a mistake of the script's"])
+    assert run.go() == 1
+    said = capsys.readouterr().out.rstrip().split("\n")
+    assert "a mistake of the script's" in said[-2] and said[-1].startswith("1 faults")
+
+
+def test_an_answer_that_was_given_before_the_kill_counts_though_nobody_had_read_it(run_of, monkeypatch):
+    run = run_of()
+    play, reads = run.play_of(call("log line", "zqkfirstaa")), random_kills.Program.line_with
+    monkeypatch.setattr(random_kills.Program, "line_with", lambda self, text, until: None if '"call"' in text and self.poll() is None else reads(self, text, until))
+    assert run.make(play, kill_after=2.0).is_done
+
+
+def test_the_longest_refusal_is_printed(run_of, capsys):
+    run = run_of(ready=False)
+    run.longest_refusal = 12.34
+    run.report(0)
+    assert "12.3 seconds" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("place", [".claude/kills", ".config/kills", ".local/share/kills", "repo/kills", "notes/kills"])
+def test_it_refuses_a_real_place_before_it_makes_anything(tmp_path, monkeypatch, place):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+    (tmp_path / "notes" / ".obsidian").mkdir(parents=True)
+    world = random_kills.World(tmp_path / place)
+    with pytest.raises(SystemExit, match="lies in"):
+        world.make()
+    assert not world.root.exists()

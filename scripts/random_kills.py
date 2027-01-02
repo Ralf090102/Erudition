@@ -17,17 +17,19 @@ fault: delete it afterwards.
 nobody can look into another program's environment, the job that it started them in.
 
 **A kill** comes at a random instant between the call and a little after its usual end, which the first 20 runs of each kind
-tell. In one of five it ends the program alone. A call counts as done only when its answer was here before the kill. Three
+tell. In one of five it ends the program alone. A call counts as done only when its answer was given before the kill. Three
 things are as a person or an agent sees them: a draft whose decision was cut off is decided when the note shows it so; a
 memory whose saving was cut off is saved again before the next look; what a look has found once has to stay.
 
 **A look,** after every 25 kills, lets one Stop run to its end in each clone and then reads all files. A fault is told once,
 and what is wrong is put right by hand or left out from then on, so that it doesn't hide the next one. Every other look
-writes nothing before its Stop, so that a commit which a kill kept from being pushed has to be pushed all the same.
+writes nothing before its Stop, so that a commit which a kill kept from being pushed has to be pushed all the same. The
+others renew a draft and write a Log line first. What a call is about to build on (a draft, the pin) is held against the
+answers before it, and looked at on the spot when it isn't as they said, since the call would cover it up.
 
 `--same-day` lets the other machine write into today's Daily too, so that git has to merge two machines' Logs and drafts.
-Without it a fault that shows is none of a merged Daily.
-Few of those merges come after a decision, so a run without a fault says little about merged decisions.
+Without it a fault that shows is none of a merged Daily. Few of those merges come after a decision, so a run without a
+fault says little about merged decisions.
 
 The same seed gives the same calls in the same order, and the same share of each call's usual time until the kill. Times
 differ from run to run, so a fault shows again when its seed is played again, or a few times. It ends with 0 without a
@@ -58,6 +60,7 @@ import tempfile
 import threading
 import time
 import tomllib
+import traceback
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
@@ -92,8 +95,8 @@ class Thing:
 
 @dataclass
 class Draft:
-    """A session's draft. `texts` has one for each time that the session went on, by its word; `text` is the one that has
-    to be there, once that is known. `state`: "maybe", "waiting", "approved", "discarded"."""
+    """A session's draft. `texts` has one for each time that the session went on, by its word; `text` is the one that was
+    answered or seen last. `state`: "maybe", "waiting", "approved", "discarded"."""
 
     play: int
     project: str
@@ -101,6 +104,16 @@ class Draft:
     state: str = "maybe"
     text: str = ""
     session: str = ""
+    edits: list[str] = field(default_factory=list)
+    """The words of the texts that an edit gave it, or may have."""
+
+    def words(self) -> tuple[str, ...]:
+        return (*self.texts, *self.edits)
+
+    def may_wait_as(self) -> list[str]:
+        """The text that was answered or seen last, or one of a later digest that nobody heard of."""
+        texts = list(self.texts.values())
+        return texts[texts.index(self.text):] if self.text in texts else texts
 
 
 @dataclass
@@ -141,9 +154,10 @@ def _places(lines: Sequence[str], block: Sequence[str]) -> list[int]:
 class Seen:
     """A vault's files as they are on the disk, and which of their lines somebody on the list answers for."""
 
-    def __init__(self, vault: Path, listed: Listed):
+    def __init__(self, vault: Path, listed: Listed, only: Sequence[str] = ()):
         self.vault, self.listed = vault, listed
-        self.raw = {path.relative_to(vault).as_posix(): path.read_bytes() for path in _ours(vault)}
+        paths = [vault / name for name in only if (vault / name).is_file()] if only else _ours(vault)
+        self.raw = {path.relative_to(vault).as_posix(): path.read_bytes() for path in paths}
         self.lines = {path: raw.decode("utf-8", errors="replace").replace("\r\n", "\n").split("\n") for path, raw in self.raw.items()}
         self.words: Counter[str] = Counter()
         for path, raw in self.raw.items():
@@ -155,21 +169,26 @@ class Seen:
     def is_rendered(self, path: str) -> bool:
         return any(fnmatch.fnmatchcase(path, pattern) for pattern in self.listed.rendered)
 
-    def count(self, path: str, text: str) -> int:
+    def find(self, path: str, text: str) -> list[int]:
         block = text.split("\n")
         found = _places(self.lines.get(path, []), block)
         for n in found:
             self.accounted.setdefault(path, set()).update(range(n, n + len(block)))
-        return len(found)
+        return found
+
+    def is_in_the_log(self, path: str, n: int) -> bool:
+        return next((line for line in reversed(self.lines[path][:n]) if line.startswith("## ")), "") == LOG
 
     def thing(self, thing: Thing) -> str:
-        """"absent", "present", "twice" or "in part"."""
-        counts = [self.count(path, text) for path, text in thing.parts]
+        """"absent", "present", "out of place" (a Log line that isn't in the Log), "twice" or "in part"."""
+        places = [self.find(path, text) for path, text in thing.parts]
+        counts = [len(found) for found in places]
         others = self.words[thing.word] - sum(count * text.count(thing.word) for count, (_, text) in zip(counts, thing.parts, strict=True))
         if not any(counts) and not others:
             return "absent"
         if set(counts) == {1} and not others:
-            return "present"
+            strays = [path for (path, _), (n,) in zip(thing.parts, places, strict=True) if path.startswith("Daily/") and not self.is_in_the_log(path, n)]
+            return "out of place" if strays else "present"
         if min(counts) >= 1:
             return "twice"
         self.broken.update(path for path, _ in thing.parts)
@@ -179,7 +198,7 @@ class Seen:
         """The texts of its lines that wait and that are in a Log, and how many lines hold one of its words elsewhere or
         in another form."""
         waiting, logged, others = [], [], 0
-        words = {*draft.texts, *WORD.findall(draft.text)}
+        words = set(draft.words())
         for path, lines in self.lines.items():
             if self.is_rendered(path):
                 continue
@@ -206,7 +225,7 @@ def _of_things(seen: Seen) -> Iterator[Fault]:
             continue
         need = "maybe" if thing.on_its_way and thing.need == "once" else thing.need
         where = f"{thing.what} {thing.word} in {thing.parts[0][0]}"
-        if found in ("twice", "in part"):
+        if found in ("twice", "in part", "out of place"):
             yield Fault(thing.play, found, f"{where} is there {found}", of=(thing.word,))
         elif need == "once" and found == "absent":
             yield Fault(thing.play, "lost", f"{where} was answered and isn't there", of=(thing.word,))
@@ -219,21 +238,23 @@ def _of_things(seen: Seen) -> Iterator[Fault]:
 def _of_drafts(seen: Seen) -> Iterator[Fault]:
     for draft in seen.listed.drafts:
         waiting, logged, others = seen.drafts(draft)
-        if seen.listed.written_off.intersection(draft.texts):
+        if seen.listed.written_off.intersection(draft.words()):
             continue
-        name = f"the draft {'/'.join(draft.texts)}"
         found = f"{len(waiting)} waiting, {len(logged)} in a Log, {others} in another form"
+        point = says = ""
         if others:
-            yield Fault(draft.play, "in part", f"{name} ({draft.state}): {found}", of=(*draft.texts,))
+            point, says = "in part", f"is {draft.state}: {found}"
         elif draft.state in ("approved", "discarded"):
             if waiting or logged != [draft.text] * (draft.state == "approved"):
-                yield Fault(draft.play, draft.state, f"{name} was {draft.state}: {found}", of=(*draft.texts,))
+                point, says = draft.state, f"was {draft.state}: {found}"
         elif logged or len(waiting) > 1:
-            yield Fault(draft.play, "twice" if waiting else "undecided", f"{name} waits for a decision: {found}", of=(*draft.texts,))
+            point, says = "twice" if waiting else "undecided", f"waits for a decision: {found}"
         elif draft.state == "waiting" and not waiting:
-            yield Fault(draft.play, "lost", f"{name} was answered and doesn't wait", of=(*draft.texts,))
-        elif any(text != draft.text if draft.text else text not in draft.texts.values() for text in waiting):
-            yield Fault(draft.play, "in part", f"{name} waits with the text {waiting[0]!r}", of=(*draft.texts,))
+            point, says = "lost", "was answered and doesn't wait"
+        elif waiting and waiting[0] not in draft.may_wait_as():
+            point, says = "in part", f"waits with the text {waiting[0]!r}, and not as {draft.may_wait_as()}"
+        if point:
+            yield Fault(draft.play, point, f"the draft {'/'.join(draft.words())} {says}", of=draft.words())
 
 
 def _of_the_rest(seen: Seen) -> Iterator[Fault]:
@@ -248,7 +269,7 @@ def _of_the_rest(seen: Seen) -> Iterator[Fault]:
         if path not in known:
             yield Fault(0, "name", f"{path}: nobody knows this file", of=(path,))
         elif path == PINS:
-            if raw and _pin(raw) not in listed.pins:
+            if _pin(raw) not in listed.pins:
                 yield Fault(0, "pin", f"{path} names {_pin(raw)!r}, and not one of {sorted(listed.pins)}", of=(path,))
         elif raw is None:
             if base is not None:
@@ -274,9 +295,9 @@ def _around(seen: Seen, path: str, base: str, is_new: bool) -> Iterator[Fault]:
         yield Fault(0, "untouched", f"{path}: lines that nobody wrote {list(more)[:3]}, lines that are gone {list(less)[:3]}", of=(path,))
 
 
-def _pin(raw: bytes) -> str | None:
+def _pin(raw: bytes | None) -> str | None:
     try:
-        return tomllib.loads(raw.decode("utf-8"))["erudition"]["version"]
+        return tomllib.loads((raw or b"").decode("utf-8"))["erudition"]["version"]
     except (ValueError, KeyError, TypeError):
         return None
 
@@ -287,8 +308,11 @@ def git(folder: Path, *args: str, env: dict[str, str] | None = None, check: bool
         raise SystemExit("git isn't on the PATH")
     # platform: after a commit git tidies up in the background, and holds a lock that would be taken for one left behind
     at_once = ("-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false")
-    done = subprocess.run([program, "--no-optional-locks", *at_once, "-C", str(folder), *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=60, check=False)
+    try:
+        done = subprocess.run([program, "--no-optional-locks", *at_once, "-C", str(folder), *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=60, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise GitFailed(f"git {' '.join(args)} in {folder.name} had no end in {exc.timeout:.0f} seconds") from exc
     if check and done.returncode:
         raise GitFailed(f"git {' '.join(args)} in {folder.name}: {(done.stderr or done.stdout).strip()[:500]}")
     return done.stdout
@@ -320,7 +344,8 @@ def _of_git(seen: Seen, env: dict[str, str] | None) -> Iterator[Fault]:
         if len(unknown) < len(changed):
             yield Fault(0, "git", f"{len(changed)} changes aren't committed: {changed[:3]}")
     known = {*listed.base, *(path for thing in listed.things for path, _ in thing.parts), listed.daily, PINS, *listed.written_off}
-    for path in sorted(set(git(vault, "-c", "core.quotePath=false", "log", "--diff-filter=A", "--name-only", "--format=", env=env).split("\n")) - {""} - known):
+    # `-m`: also what a merge brought that neither side had
+    for path in sorted(set(git(vault, "-c", "core.quotePath=false", "log", "-m", "--no-renames", "--diff-filter=A", "--name-only", "--format=", env=env).split("\n")) - {""} - known):
         if not seen.is_rendered(path) and path not in seen.raw:
             yield Fault(0, "name", f"{path} was committed, and nobody knows this file", of=(path,))
 
@@ -330,6 +355,18 @@ def look(vault: Path, listed: Listed, env: dict[str, str] | None = None) -> list
     seen = Seen(vault, listed)
     faults = [*_of_things(seen), *_of_drafts(seen), *_of_the_rest(seen), *_of_git(seen, env)]
     return [replace(fault, clone=vault.name) for fault in faults]
+
+
+def apart(here: Path, other: Path, listed: Listed, env: dict[str, str] | None = None) -> list[Fault]:
+    """What two clones disagree about, but for what the other one has pushed and this one hasn't pulled."""
+    def files(vault: Path) -> dict[str, str]:
+        lines = git(vault, "-c", "core.quotePath=false", "ls-tree", "-r", "HEAD", env=env).splitlines()
+        return {path: about for about, _, path in (line.partition("\t") for line in lines)}
+
+    ours, theirs = files(here), files(other)
+    on_their_way = {path for thing in listed.things if thing.on_its_way for path, _ in thing.parts}
+    return [Fault(0, "apart", f"{path} isn't the same in both clones", other.name, (path,)) for path in sorted({*ours, *theirs} - on_their_way - listed.written_off)
+            if ours.get(path) != theirs.get(path) and not any(fnmatch.fnmatchcase(path, pattern) for pattern in listed.rendered)]
 
 
 def doctors_faults(before: dict[str, Any], after: dict[str, Any]) -> list[Fault]:
@@ -418,9 +455,9 @@ def first_calls(seed: int, times: int) -> Iterator[Call]:
     words, sessions = Words(chance, "f"), itertools.count()
     number, rows = itertools.count(-10_000), itertools.count(100_000)
     for turn in range(times):
-        for before, decision in zip(("digest", "session's end", "digest"), sorted(DECISIONS), strict=True):
-            session = next(sessions)
-            for kind in (before, decision):
+        for drafting, decision in zip((("digest", "digest"), ("session's end", "digest"), ("digest", "session's end")), sorted(DECISIONS), strict=True):
+            session = next(sessions)  # drafted, renewed, decided
+            for kind in (*drafting, decision):
                 yield Call(next(number), kind, (words.one(), words.one()), session, chance.randrange(10**6), 1, False, "")
         for kind in [kind for kind in KINDS if kind not in DECISIONS | DRAFTING]:
             target = next(rows) if kind == "text replaced" else turn if kind == "pin" else None
@@ -674,6 +711,8 @@ NOTES, DAILIES, PROJECTS, MEMORIES = 1500, 90, 12, 60
 WORKED_ON, ROWS = 40, 40
 """The notes that calls write to, and the rows of each that wait to be replaced. Every fifth is the account's."""
 
+ITS_OWN: set[str] = set()
+"""What the program may change of these files when it is set up."""
 RENDERED = {"CURRENT.md", "Dashboard.md", "System/Installed.md", "System/health/*.json"}
 REPOS = {"bakery": "Bakery", "garden": "Garden", "library": "Library"}
 OTHERS = ("Boat", "Choir", "House", "Kitchen", "Music", "Orchard", "Travel", "Workshop")
@@ -779,8 +818,8 @@ class World:
     def make(self) -> None:
         if self.root.exists() and any(self.root.iterdir()):
             raise SystemExit(f"{self.root} isn't empty: name a new folder")
-        self.root.mkdir(parents=True, exist_ok=True)
         refuse_what_leads_out(self)
+        self.root.mkdir(parents=True, exist_ok=True)
         for folder in (*self.homes.values(), self.tmp, self.bin, *(self.code / name for name in (*REPOS, "acme-app"))):
             folder.mkdir(parents=True)
         for home in self.homes.values():
@@ -885,6 +924,8 @@ class Play:
     """What an answer that says "done" holds, as a pattern."""
     done: Callable[[], None] = lambda: None
     killed: Callable[[], None] = lambda: None
+    ended: Callable[[], None] = lambda: None
+    """What it means when nobody interrupts it and all that it started has ended too."""
 
 
 @dataclass
@@ -993,6 +1034,7 @@ class Run:
         self.faults: list[Fault] = []
         self.doctor: dict[bool, dict[str, Any]] = {}
         self.looked_at: Counter[str] = Counter()
+        self.longest_refusal = 0.0
         self.void = 0
         self.last_look = 0
         self.began = time.monotonic()
@@ -1045,6 +1087,9 @@ class Run:
             time.sleep(min(0.001, max(0.0, began + kill_after - time.perf_counter())))
         after = time.perf_counter() - began
         self.family.end(program, alone=alone and server is None and program.poll() is None)
+        if server and line is None:  # an answer that it had given, and that lay in the pipe when the kill came
+            program.communicated.wait(1)
+            line = program.line_with('"id":"call"', 0)
         return replace(judged(play, line, program.poll()), after=after, called_at=called_at, said=line or program.said()[-300:])
 
     def _to_its_end(self, play: Play, program: Program, began: float) -> Outcome:
@@ -1065,6 +1110,7 @@ class Run:
         if kind in DECISIONS:
             return self._decision(call, self.drafts[call.target or 0])
         if kind in DRAFTING:
+            self.hold(call.number, self.drafts.get(call.target or 0))
             return self._digest(call, self._goes_on(call))
         if kind in STOPS:
             path = f"Notes/By hand/{word}.md" if kind != "Stop of the account" else f"01-Projects/Acme/by-hand-{word}.md"
@@ -1116,7 +1162,7 @@ class Run:
         raise AssertionError(kind)
 
     def code(self, call: Call) -> Path:
-        return self.world.code / list(REPOS)[(call.target or call.place) % len(REPOS)]
+        return self.world.code / list(REPOS)[(call.place if call.target is None else call.target) % len(REPOS)]
 
     def _thing(self, call: Call, parts: list[tuple[str, str]], instead: Thing | None = None) -> Thing:
         thing = Thing(call.number, call.kind, call.words[0], parts, "once" if call.kind in STOPS else "maybe", instead)
@@ -1130,15 +1176,37 @@ class Run:
                 thing.instead.need = "never"
         return Play(call, tool=tool, arguments=arguments, account=account, good=good, done=done)
 
+    def pinned(self) -> str:
+        return _pin(path.read_bytes() if (path := self.vault / PINS).is_file() else None) or ""
+
     def _pin(self, call: Call) -> Play:
+        if self.pinned() not in self.listed.pins:
+            self.look_now(call.number)
         turn = (call.target or 0) % len(VERSIONS)
         if turn == 0:  # a pin is only raised by the command; lowering it is a person's edit
             write(self.vault / PINS, f'[erudition]\nversion = "{VERSIONS[0]}"\n')
-        now, wanted = _pin((self.vault / PINS).read_bytes()) or "", VERSIONS[max(1, turn)]
+        now, wanted = self.pinned(), VERSIONS[max(1, turn)]
         self.listed.pins = {now, wanted}
         return Play(call, ("pin", wanted), good="is pinned|already", done=lambda: setattr(self.listed, "pins", {wanted}))
 
     # - drafts
+
+    def wrongs(self, draft: Draft) -> list[Fault]:
+        """What the day's note says of this draft against what was answered."""
+        return list(_of_drafts(Seen(self.vault, replace(self.listed, drafts=[draft]), only=[self.listed.daily])))
+
+    def hold(self, number: int, draft: Draft | None) -> None:
+        """Before a call builds on a draft. Afterwards nobody could tell what was wrong before, since the call takes the
+        text that it finds, or writes one in its place."""
+        if draft and self.wrongs(draft):
+            self.look_now(number)
+
+    def look_now(self, number: int) -> None:
+        """A look on the spot: what a git that was killed has left is put right first, and only what stays wrong is told."""
+        before = len(self.faults)
+        self.look(number)
+        if len(self.faults) == before:
+            self.looked_at["answers that a Stop had to bring back"] += 1
 
     def _transcript(self, call: Call) -> Path:
         folder = re.sub(r"[^A-Za-z0-9]", "-", str(self.code(call)))
@@ -1162,39 +1230,45 @@ class Run:
         return draft
 
     def _digest(self, call: Call, draft: Draft) -> Play:
-        transcript, newest = self._transcript(call), draft.texts[call.words[0]]
-        if draft.state == "waiting":
-            draft.text = ""  # the old text or the new one, until the digest has answered
+        transcript, newest = self._transcript(call), list(draft.texts.values())[-1]
 
         def done() -> None:
             if draft.state in ("maybe", "waiting"):
                 draft.state, draft.text = "waiting", newest
         if call.kind == "session's end":
-            return self.hook(call, "session-end", "SessionEnd", self.code(call), session=draft.session, transcript=transcript)
+            return replace(self.hook(call, "session-end", "SessionEnd", self.code(call), session=draft.session, transcript=transcript), ended=done)
         return Play(call, ("digest", "--session", draft.session, "--transcript", str(transcript)), done=done,
                     good=r"[1-9]\d* (pending|updated|unchanged)" if draft.state in ("maybe", "waiting") else "")
 
+    def _waiting(self, draft: Draft) -> tuple[str, str] | None:
+        """Text and id of its line that waits in the day's note."""
+        return next(((text, number) for section, text, number in self._lines_of(draft) if section == PENDING), None)
+
     def _lines_of(self, draft: Draft) -> Iterator[tuple[str, str, str]]:
         """Section, text and id of each line that the draft has in the day's note."""
-        section = ""
-        for line in (self.vault / self.listed.daily).read_text(encoding="utf-8").split("\n"):
+        section, day = "", self.vault / self.listed.daily
+        for line in day.read_text(encoding="utf-8").split("\n") if day.is_file() else ():
             section = line if line.startswith("## ") else section
-            if any(word in line for word in {*draft.texts, *WORD.findall(draft.text)}) and (form := re.fullmatch(r"- \[\[[^\]]*\]\] (.*) \(.*\) \^(\w+)", line)):
+            if any(word in line for word in draft.words()) and (form := re.fullmatch(r"- \[\[[^\]]*\]\] (.*) \(.*\) \^(\w+)", line)):
                 yield section, form[1], form[2]
 
     def _decision(self, call: Call, draft: Draft) -> Play | None:
-        waits = next((found for found in self._lines_of(draft) if found[0] == PENDING), None) if (self.vault / self.listed.daily).exists() else None
-        if waits is None and draft.state in ("maybe", "waiting"):
-            transcript = next((self.home / ".claude" / "projects").rglob(f"{draft.session}.jsonl"))
-            self.make(Play(call, ("digest", "--session", draft.session, "--transcript", str(transcript))))
-            waits = next((found for found in self._lines_of(draft) if found[0] == PENDING), None)
-        if waits is None:
+        self.hold(call.number, draft)
+        if self._waiting(draft) is None and draft.state == "maybe":  # nobody was told that it waits, so it is digested again
+            again = self._digest(replace(call, kind="digest"), draft)
+            self.after(again, self.make(again), None, None)
+            self.hold(call.number, draft)
+        waits = self._waiting(draft)
+        if waits is None or draft.state not in ("maybe", "waiting"):
             return None
-        _, text, number = waits
+        text, number = waits
+        if text in draft.may_wait_as():
+            draft.state, draft.text = "waiting", text  # the decision is about what was seen here
         kept = text
         arguments: dict[str, Any] = {"approve" if call.kind == "draft approved" else "discard": [number]}
         if call.kind == "draft edited":
-            kept = draft.texts[call.words[0]] = f"Rebuilt the oven {call.words[0]} → {call.words[0]} holds"
+            draft.edits.append(call.words[0])
+            kept = f"Rebuilt the oven {call.words[0]} → {call.words[0]} holds"
             arguments = {"edits": {number: kept}}
         outcome = "discarded" if call.kind == "draft discarded" else "approved"
 
@@ -1203,20 +1277,18 @@ class Run:
 
         def killed() -> None:
             """What the note shows now is what a person goes by, and an agent that asks again is told that there is no such
-            draft. So a decision that took effect there has to hold."""
-            lines = list(self._lines_of(draft))
-            if any(section == PENDING for section, _, _ in lines) and not any(section == LOG for section, _, _ in lines):
-                draft.state, draft.text = "waiting", ""
-            else:
+            draft. So a decision that took effect there has to hold, and without one the draft waits as it did."""
+            sections = {section for section, _, _ in self._lines_of(draft)}
+            if PENDING not in sections or LOG in sections:
                 done()
         return Play(call, tool="resolve_pending", arguments=arguments, good="^(Approved|Discarded) 1: ", done=done, killed=killed)
 
     # - the run
 
     def go(self) -> int:
-        self.set_up()
         number = 0
         try:
+            self.set_up()
             first = list(first_calls(self.seed, self.first_times))
             for n, call in enumerate(first, 1):
                 self.play_first(call)
@@ -1232,12 +1304,15 @@ class Run:
                 if number % self.every == 0:
                     self.look(number)
                 if number % 100 == 0:
-                    print(f"{number} kills, {sum(self.times.met.values())} met a running write, {len(self.faults)} faults, {(time.monotonic() - self.began) / 60:.1f} minutes", flush=True)
+                    print(f"{number} kills, {sum(self.times.met.values())} came while something was still to be written, {len(self.faults)} faults, {(time.monotonic() - self.began) / 60:.1f} minutes", flush=True)
             if number % self.every:
                 self.look(number)
             self.last_words(number)
         except Hung as exc:
             self.told([Fault(number, "hung", str(exc))], number)
+        except Exception as exc:  # noqa: BLE001  whatever it is, the faults found so far are reported, and it is one more
+            traceback.print_exc()
+            self._say(Fault(number, "broke off", f"the script itself fell over: {type(exc).__name__}: {exc}"), number)
         finally:
             self.other.finish()
             self.family.end_all()
@@ -1261,6 +1336,8 @@ class Run:
         self.other.push()
         self.stop("here", self.vault)
         self.listed.base = {path.relative_to(self.vault).as_posix(): path.read_bytes() for path in _ours(self.vault)}
+        changed = [path for path, text in world.content().items() if self.listed.base.get(path) != text.encode()]
+        self.told([Fault(0, "untouched", f"{path} isn't what it was before the first call", "vault", (path,)) for path in changed if path not in ITS_OWN], 0)
         for path, raw in sorted(self.listed.base.items()):
             for line in raw.decode("utf-8").split("\n") if "/work-" in path else ():
                 if found := WORD.search(line):
@@ -1268,6 +1345,8 @@ class Run:
         random.Random("rows").shuffle(self.rows)
         self.listed.things += self.rows
         self.doctor = {account: self.doctors_word(account) for account in (False, True)}
+        if known := doctors_faults({"checks": []}, {"checks": [check for said in self.doctor.values() for check in said["checks"]]}):
+            print("before the first call, and not told again: " + "; ".join(fault.says[:150] for fault in known), flush=True)
         self.ready = time.monotonic()
         server = self.serve(False)
         if not self.family.running():
@@ -1294,6 +1373,7 @@ class Run:
             outcome = self.make(play)
             self.times.first(call.kind, max(0.0, self.last_change() - outcome.called_at), outcome.after)
             self.after(play, outcome, None, None)
+            play.ended()
 
     def last_change(self) -> float:
         newest = 0.0
@@ -1334,16 +1414,17 @@ class Run:
         """A call that was refused is made again, as the answer says ("Try again"), once all is quiet: a real holder has
         ended by then, and the lock of one that was killed is taken over within half a minute. Only what still refuses
         is a fault."""
-        number, until = play.call.number, time.monotonic() + self.patience
+        number, began = play.call.number, time.monotonic()
         while True:
             if not self.family.wait(None, LIMIT):
                 raise Hung(f"what the call before {number} left went on for {LIMIT:.0f} seconds")
             outcome = self.make(play)
             if outcome.is_done:
                 self.looked_at["refused calls that went through when made again"] += 1
+                self.longest_refusal = max(self.longest_refusal, time.monotonic() - began)
                 play.done()
                 return
-            if "try again" not in outcome.said.lower() or time.monotonic() > until:
+            if "try again" not in outcome.said.lower() or time.monotonic() > began + self.patience:
                 break
             time.sleep(0.5)
         self.told([Fault(number, "refused", f"{play.call.kind}, and nothing that could hold it runs: {outcome.said[-300:]!r}")], number)
@@ -1370,20 +1451,26 @@ class Run:
         is_fresh = (number // self.every) % 2 == 0
         if is_fresh:
             word = self.look_words.one()
-            call = Call(number, "log line", (word, word), None, 0, 1, False, "")
-            play = self.play_of(call)
+            play = self.play_of(Call(number, "log line", (word, word), None, 0, 1, False, ""))
             assert play
             self.after(play, self.make(play), None, None)
+            self.renew(number)
         self.let_nameless_locks_age()
         for lock in locks(self.vault):  # eleven minutes pass for it: no git runs here that could own it
             os.utime(lock, (time.time() - 11 * 60,) * 2)
         self.log.write(json.dumps({"look_after": number, "stop_said": self.stop("here", self.vault)[-500:]}, ensure_ascii=False) + "\n")
-        faults = self.eyes("here", is_fresh)
+        is_level, before = is_fresh, len(self.faults)
+        faults = self.eyes("here", is_level)
         if blocked := [fault for fault in faults if fault.point in ("git", "lock")]:
             self.told(blocked, number)  # the others may only follow from it, and are told after it is mended
             self.mend()
-            faults = self.eyes("here", True)
+            is_level, stay = True, self.eyes("here", True)
+            if gone := {fault.says for fault in faults} - {fault.says for fault in (*blocked, *stay)}:
+                self.looked_at["things that only a lock or an open merge made look wrong"] += len(gone)
+                self.log.write(json.dumps({"look_after": number, "gone_once_mended": sorted(gone)}, ensure_ascii=False) + "\n")
+            faults = stay
         self.told(faults, number)
+        self.settle()  # before the other clone is looked at, so that it can't disagree about what nobody answered for
         word = self.look_words.one()
         thing = Thing(number, "note of the other machine", word, [(f"Notes/Other/{word}.md", f"# At a look {word}")])
         write(self.other.vault / thing.parts[0][0], thing.parts[0][1] + "\n")
@@ -1391,13 +1478,25 @@ class Run:
         self.stop("other", self.other.vault)
         self.told(self.eyes("other", True), number)
         thing.on_its_way = True
+        if len(self.faults) == before:  # else it would only follow
+            self.told(apart(self.vault, self.other.vault, self.listed, self.world.env("here")), number)
         for account in (False, True):
             word_of = self.doctors_word(account)
             self.told(doctors_faults(self.doctor[account], word_of), number)
             self.doctor[account] = {"checks": [*self.doctor[account]["checks"], *word_of["checks"]]}
             self.looked_at["checks of doctor's"] += len(word_of["checks"])
-        self.settle()
         self.last_look = number
+
+    def renew(self, number: int) -> None:
+        """The session of a draft that waits goes on, and its digest runs to its end, whatever the kills have left."""
+        waiting = [(target, draft) for target, draft in self.drafts.items() if draft.state == "waiting" and not self.listed.written_off.intersection(draft.words()) and not self.wrongs(draft)]
+        if waiting:
+            target, draft = waiting[-1]
+            word = self.look_words.one()
+            call = Call(number, "digest", (word, word), target, 0, 1, False, "")
+            play = self._digest(call, self._goes_on(call))
+            self.after(play, self.make(play), None, None)
+            self.looked_at["drafts renewed at a look"] += 1
 
     def let_nameless_locks_age(self) -> None:
         """Not the digest's: that one holds up the next ten minutes, and a call that it refuses tells of it."""
@@ -1408,11 +1507,11 @@ class Run:
                 time.sleep(max(0.0, lock.stat().st_mtime + NAMELESS - time.time()))
 
     def last_words(self, number: int) -> None:
-        """A start, a digest and a Stop to their ends: after them no lock of the program's own may be left."""
+        """A start, a digest and a Stop to their ends: they harm nothing, and no lock of the program's own may be left."""
         nobody = Call(number, "session's start", (), None, 0, 1, False, "")
         self.make(self.hook(nobody, "session-start", "SessionStart", self.vault))
         self.command("digest", "--backfill")
-        self.stop("here", self.vault)
+        self.look(number)
         self.told(own_locks(self.vault), number)
 
     look_words = Words(random.Random("looks"), "l")
@@ -1423,12 +1522,16 @@ class Run:
         on_their_way = [thing for thing in self.listed.things if thing.on_its_way]
         for thing in on_their_way:
             thing.on_its_way = not is_level
-        faults = look(vault, self.listed, self.world.env(machine))
+        env = self.world.env(machine)
+        try:
+            faults = look(vault, self.listed, env)
+            # asked of the remote, which says nothing of a commit that it doesn't have
+            if not faults and git(self.world.remote, "rev-list", "--count", f"main..{git(vault, 'rev-parse', 'HEAD', env=env).strip()}", env=env, check=False).strip() != "0":
+                faults = [Fault(0, "git", "the newest commit wasn't pushed", vault.name)]
+        except GitFailed as exc:
+            faults = [Fault(0, "git", f"git can't look at it: {exc}", vault.name)]
         for thing in on_their_way:
             thing.on_its_way = machine == "other" or not is_level
-        env = self.world.env(machine)
-        if not faults and (ahead := git(vault, "rev-list", "--count", git(self.world.remote, "rev-parse", "main", env=env).strip() + "..HEAD", env=env).strip()) != "0":
-            faults = [Fault(0, "git", f"{ahead} commits weren't pushed", vault.name)]
         self.looked_at["files"] += len(self.listed.base)
         self.looked_at["things"] += len(self.listed.things) + len(self.listed.drafts)
         self.looked_at["clones"] += 1
@@ -1454,11 +1557,14 @@ class Run:
 
     def told(self, faults: Sequence[Fault], number: int) -> None:
         for fault in faults:
-            self.faults.append(fault)
-            print(f"FAULT {fault.point} [{fault.clone or 'here'}] play {fault.play}, seen after {number} (looked before after {self.last_look}): {fault.says}", flush=True)
+            self._say(fault, number)
             self.listed.written_off.update(fault.of)
         if faults:
             self.keep(number)
+
+    def _say(self, fault: Fault, number: int) -> None:
+        self.faults.append(fault)
+        print(f"FAULT {fault.point} [{fault.clone or 'here'}] play {fault.play}, seen after {number} (looked before after {self.last_look}): {fault.says}", flush=True)
 
     def keep(self, number: int) -> None:
         """What the vault looked like, for whoever judges the fault."""
@@ -1481,23 +1587,26 @@ class Run:
             if thing.need == "maybe" and thing.word not in self.listed.written_off:
                 thing.need = "once" if seen.thing(thing) == "present" else "never"
         for draft in self.listed.drafts:
-            if draft.state == "maybe" and seen.drafts(draft)[0]:
-                draft.state = "waiting"
-        now = {_pin((self.vault / PINS).read_bytes()) or ""}
-        self.listed.pins = now & self.listed.pins or self.listed.pins
+            waiting = seen.drafts(draft)[0]
+            if draft.state in ("maybe", "waiting") and len(waiting) == 1 and waiting[0] in draft.may_wait_as():
+                draft.state, draft.text = "waiting", waiting[0]
+        self.listed.pins = {self.pinned()} & self.listed.pins or self.listed.pins
 
     def report(self, number: int) -> int:
         times = self.times
-        print(f"\nseed {self.seed}: {sum(times.kills.values())} kills in {(time.monotonic() - self.began) / 60:.1f} minutes, {sum(times.met.values())} met a running write, {self.void} calls had nothing to work on")
+        print(f"\nseed {self.seed}: {sum(times.kills.values())} kills in {(time.monotonic() - self.began) / 60:.1f} minutes, {sum(times.met.values())} came while something was still to be written, {self.void} calls had nothing to work on")
         for kind in KINDS:
             if times.ends.get(kind):
                 share = f"{100 * times.met[kind] / times.kills[kind]:3.0f} %" if times.kills[kind] else "  –  "
-                print(f"  {kind:26} {times.kills[kind]:4} kills, {share} met a write; to its end {1000 * times.usual_end(kind):5.0f} ms, its last change after {1000 * statistics.median(times.last_changes[kind]):5.0f} ms")
+                print(f"  {kind:26} {times.kills[kind]:4} kills, {share} with something still to write; to its end {1000 * times.usual_end(kind):5.0f} ms, its last change after {1000 * statistics.median(times.last_changes[kind]):5.0f} ms")
         print("looked at: " + ", ".join(f"{count} {what}" for what, count in self.looked_at.items()))
+        if self.longest_refusal:
+            print(f"the longest time for which a call was refused, and then went through: {self.longest_refusal:.1f} seconds")
         for fault in self.faults:
             print(f"FAULT {fault.point} [{fault.clone or 'here'}] play {fault.play}: {fault.says}")
         if self.faults:
-            print(f"{len(self.faults)} faults. To play them again: --seed {self.seed} --kills {number}{' --same-day' if self.other.same_day else ''}; each call is in {self.world.root / 'plays.jsonl'}, what was found in {self.world.root / 'faults'}")
+            again = f"--seed {self.seed} --kills {sum(times.kills.values())} --first {self.first_times} --every {self.every}{' --same-day' if self.other.same_day else ''}"
+            print(f"{len(self.faults)} faults. To play them again: {again}; each call is in {self.world.root / 'plays.jsonl'}, what was found in {self.world.root / 'faults'}")
         else:
             print("no fault")
         return 1 if self.faults else 0
