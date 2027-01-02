@@ -205,6 +205,14 @@ def test_over_the_limit_the_beginnings_go_first():
     assert len(re.findall(r"^  L", shown, re.M)) + int(re.search(r"\((\d+) beginnings aren't shown\)$", shown)[1]) == 60
 
 
+def test_no_beginning_is_shown_while_a_heading_is_left_out_even_where_one_would_fit():
+    note = "## Short items\n\n" + "- a\n" * 600 + "".join(f"## {'t' * 200} {n}\n" for n in range(40))
+    shown = passages.outline(note).as_text().split("\n")
+    assert [line for line in shown if line.startswith("  L")] == []
+    assert shown[-1] == f"({41 - len(shown) + 1} headings and 600 beginnings aren't shown)"
+    assert len("\n".join(shown)) <= len(note) // 3 - 100, "room for a beginning is left"
+
+
 def test_then_the_deepest_headings_go():
     note = "".join(f"# P{n}\n" + "".join(f"## M{n}.{i}\n### D{n}.{i}\n{words('a', 100)}\n" for i in range(80)) for n in range(3))
     shown = passages.outline(note).as_text()
@@ -268,6 +276,60 @@ def test_importing_it_loads_no_other_part_of_erudition():
     assert said.stdout.split() == ["erudition", "erudition.passages"]
 
 
+def lines_of(found):
+    return [(one.first, one.last) for one in found]
+
+
+def test_an_empty_text_and_front_matter_alone():
+    assert passages.outline("") == passages.Outline(0, None, "", ())
+    assert passages.outline("").as_text() == "" and passages.section("", "a") is None and passages.section("", "L1-1") is None
+    made = passages.outline("---\na: 1\n---\n")
+    assert made == passages.Outline(13, passages.Entry(0, "", 1, 3, 12), "---\na: 1\n---", ())
+    assert passages.section("---\na: 1\n---\n", "a") is None
+
+
+def test_a_code_block_that_is_never_closed():
+    text = "# A\n```\n# b\n\nc"
+    assert brief(passages.cut(text)) == [(("A",), 1, 5, text)]
+    assert [one.title for one in passages.outline(text).sections] == ["A"]
+    assert passages.section(text, "b") is None
+
+
+def test_five_thousand_headings():
+    text = "".join(f"# H{n}\n" for n in range(5000))
+    found = passages.cut(text)
+    assert len(found) == 5000 and found[-1] == (("H4999",), 5000, 5000, "# H4999")
+    made = passages.outline(text)
+    assert len(made.sections) == 5000
+    shown = made.as_text().split("\n")
+    assert shown[:2] == ["L1-1 # H0 (4)", "L2-2 # H1 (4)"] and len("\n".join(shown)) <= 4000
+    assert shown[-1] == f"({5000 - len(shown) + 1:,} headings aren't shown)"
+    assert passages.section(text, "h4999").places == (passages.Place(("H4999",), 5000, 5000),)
+
+
+def test_a_line_of_a_megabyte():
+    line = "x" * 1_000_000
+    assert brief(passages.cut(line)) == [((), 1, 1, line)]
+    assert passages.section(line, "L1-1").text == line
+    assert passages.outline(line).as_text() == "x" * 600 + "\n… (the head is L1-1, 1,000,000 characters)"
+
+
+def test_a_table_of_three_thousand_rows():
+    text = "".join(f"| {n:04} | abcdefgh |\n" for n in range(3000))
+    assert lines_of(passages.cut(text)) == [(first, first + 59) for first in range(1, 3000, 60)]
+
+
+def test_letters_that_take_two_code_units_count_as_one():
+    (only,) = passages.outline("# 𝔄𝔅\n\n𝔄\n").sections
+    assert (only.title, only.chars) == ("𝔄𝔅", 7)
+    assert lines_of(passages.cut("𝔄" * 1200)) == [(1, 1)] and len(passages.cut("𝔄𝔅 " * 500)) == 2
+
+
+def test_windows_line_ends_in_the_outline():
+    made = passages.outline("# A\r\none\r\n## B\r\n")
+    assert [(one.level, one.title, one.first, one.last) for one in made.sections] == [(1, "A", 1, 3), (2, "B", 3, 3)]
+
+
 def test_a_name_of_signs_alone_is_compared_as_written():
     assert passages.section("## **\n## ==\n", "**").places == (passages.Place(("**",), 1, 1),)
 
@@ -325,7 +387,8 @@ def made_up(seed):
     """A note and the numbers, from 0, of its lines that look like headings and stand in a comment."""
     rng = random.Random(seed)
     lines, hidden = [], set()
-    if rng.random() < 0.4:
+    front = rng.random() < 0.4
+    if front:
         lines += ["---", "type: plan", *rng.choice((["# a comment of YAML"], ["tags: [a, b]"])), "---"]
     for _ in range(rng.choice((0, 1, 5, 20, 60, 150))):
         lines += block(rng, hidden)
@@ -333,6 +396,8 @@ def made_up(seed):
             lines.append("")
     if rng.random() < 0.05:
         lines += [rng.choice(("```", "<!-- never closed", "%% never closed")), "# after it", sentence(rng, 9)]
+    if not front and lines[:1] == ["---"]:
+        lines.insert(0, "")
     numbers = {i for i, line in enumerate(lines) if id(line) in hidden}
     end = rng.choice(("\n", "\r\n"))
     return end.join(lines) + rng.choice((end, "")), numbers
