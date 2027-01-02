@@ -99,3 +99,9 @@ Each was switched off alone in `scripts/find_bench.py`, `tests/test_find_bench.p
 | `leaks` reads the commits' messages | 1 |
 | median (mean): characters, those of the first five, time | 1, 1, 1 |
 | the first search isn't timed with the others | 1 |
+
+## After the second critic
+
+This critic passed the ticket and named four small things, cured on the merged branch: the fifth result has a test, as the sixth had; so has an answer in a result that goes on past the limit; an opening of the 40 is kept when the next one is written and when the play breaks; and a search that works only while its results are taken is timed with that work, its first call too. Each of the five rules, switched off alone, turns one test red and no other. Today's score is the same after it.
+
+Measured besides, on the 20: one ranking of single lines finds 7 with one line to a result and 14 with many, so each passage has to be a result of its own (now in the script's docstring and in the tickets 06 and 07). The size of the passages alone moved a score by 2 of 20, as much as the mark for meaning, so every way in 06 ranks the same passages.

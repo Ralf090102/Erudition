@@ -418,7 +418,7 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 | 02 | [verify](v27/tickets/02-verify/prd.md) | ready | – | 1 |
 | 03 | [jobs](v27/tickets/03-jobs/prd.md) | ready | – | 1 |
 | 04 | [passages](v27/tickets/04-passages/prd.md) | ready | – | 1 |
-| 05 | [questions](v27/tickets/05-questions/prd.md) | ready | – | 1 |
+| 05 | [questions](v27/tickets/05-questions/prd.md) | done (2027-01-02): 60 questions with known answers, kept outside the repo, and a script that says how many a search finds within the first 6,000 characters of its five first results. Today's search finds 3 of the 20 that tune and 7 of the 40 that judge, 4 and 14 at any length, with 70,000 characters an answer at the median ([evidence](v27/evidence/questions.md)). Answers that a passage cuts in two are counted once 04 is in. orchestrated · Opus 5.6 · 2 critic rounds · pass · 0 conflicts | – | 1 |
 | 06 | [meaning-trial](v27/tickets/06-meaning-trial/prd.md) | ready | 04, 05 | 2 |
 | 07 | [search](v27/tickets/07-search/prd.md) | ready | 06; v26's 06 | 3 |
 | 08 | [stop-check](v27/tickets/08-stop-check/prd.md) | ready | 02; v26's 07 | 3 |

@@ -59,8 +59,14 @@ def two_of_three(vault, query):
         "coins": [("specs/v4/plan.md", "A loaf costs four coins.")],
     }.get(query, [])
 
+def fifth(vault, query):
+    return [("specs/v9/plan.md", "nothing here")] * 4 + two_of_three(vault, query)
+
 def sixth(vault, query):
     return [("specs/v9/plan.md", "nothing here")] * 5 + two_of_three(vault, query)
+
+def breaks(vault, query):
+    raise ValueError("half way")
 
 def unreadable(vault, query):
     if query in ("bakery opens", "opening day"):
@@ -83,6 +89,10 @@ def ends_at_the_limit(vault, query):
 
 def ends_past_the_limit(vault, query):
     return after(3000, 2000, 1000 - 32)
+
+def goes_on_past_the_limit(vault, query):
+    *before, (path, text) = after(3000, 2000, 0)
+    return [*before, (path, text + "x" * 5000)]
 
 def uneven(vault, query):
     """Five short answers and a long one."""
@@ -128,6 +138,12 @@ find_bench.time = Clock
 def search(vault, query):
     Clock.now += {"first": 9, "oven": 7}.get(query, 1)
     return []
+
+def gives_one_by_one(vault, query):
+    def results():
+        yield from search(vault, query)
+
+    return find_bench.Answer(results(), 0)
 '''
 
 
@@ -208,13 +224,18 @@ def test_found_is_two_of_three_queries_with_the_words_in_the_first_five(bench):
     assert row(printed, "single queries that found") == ["3 of 6", "2 of 9"]
 
 
-def test_the_sixth_result_counts_for_nothing(bench):
+def test_the_fifth_result_counts_and_the_sixth_doesnt(bench):
+    printed = bench("play", "made_searches.fifth", "--open", "a test")
+    assert row(printed, "found") == ["1 of 2", "1 of 3"]
+    assert row(printed, "right note") == ["2 of 2", "1 of 3"]
+
     printed = bench("play", "made_searches.sixth", "--open", "a test")
     assert row(printed, "found") == ["0 of 2", "0 of 3"]
     assert row(printed, "right note") == ["0 of 2", "0 of 3"]
 
 
-@pytest.mark.parametrize(("search", "found"), [("ends_at_the_limit", "1 of 2"), ("ends_past_the_limit", "0 of 2")])
+@pytest.mark.parametrize(("search", "found"), [
+    ("ends_at_the_limit", "1 of 2"), ("ends_past_the_limit", "0 of 2"), ("goes_on_past_the_limit", "1 of 2")])
 def test_found_looks_at_the_first_6000_characters_one_result_after_the_other(bench, search, found):
     """Else a search wins by giving whole notes."""
     printed = bench("play", f"made_searches.{search}", "--each")
@@ -248,8 +269,10 @@ def test_the_median_is_of_single_queries(bench):
     assert row(printed, "characters of the first five, median") == ["30"]
 
 
-def test_the_first_search_isnt_timed_with_the_others(bench):
-    printed = bench("play", "clocked.search")
+@pytest.mark.parametrize("search", ["search", "gives_one_by_one"])
+def test_the_first_search_isnt_timed_with_the_others(bench, search):
+    """One that works only while its results are taken takes as long as one that gives them at once."""
+    printed = bench("play", f"clocked.{search}")
     assert row(printed, "time of a search, median") == ["1000.0 ms"]
     assert row(printed, "time of a search, slowest") == ["7000.0 ms"]
     assert "makes: 9.0 s" in printed
@@ -271,6 +294,10 @@ def test_the_judging_set_stays_shut_until_it_is_opened_with_a_reason(bench, fold
     [line] = (folder / "openings.md").read_text(encoding="utf-8").splitlines()
     assert re.match(r"- \d{4}-\d\d-\d\d \d\d:\d\d\b", line)
     assert "the baseline" in line and "made_searches.two_of_three" in line
+
+    bench("play", "made_searches.breaks", "--open", "one that broke", code=1)
+    first, second = (folder / "openings.md").read_text(encoding="utf-8").splitlines()
+    assert first == line and "one that broke" in second
 
 
 def test_each_names_questions_by_their_number_alone(bench):

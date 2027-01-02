@@ -7,8 +7,8 @@
     python scripts/find_bench.py check | prove | draw --seed N | vault FOLDER | leaks BASE
 
 What is searched is a vault made of this repo's markdown texts at commit e5808d4c, without `specs/v27/`, which talks
-about these searches, and of a note interface, which makes `04-Archive/` the archive. `play` builds it in a temp folder, searches with a home folder and settings of its own, and
-deletes both. `vault` leaves one in FOLDER.
+about these searches, and of a note interface, which makes `04-Archive/` the archive. `play` builds it in a temp folder,
+searches with a home folder and settings of its own, and deletes both. `vault` leaves one in FOLDER.
 
 The questions lie outside every repo, in the folder that ERUDITION_FIND_BENCH names, else a search would find them:
 
@@ -31,7 +31,8 @@ To add a search, write a Python function and name it with its module (`PYTHONPAT
 
     def search(vault: Path, query: str) -> list[tuple[str, str]]
 
-It gives its results in order, each with the note's path in the vault and the text it shows. One that also shows something
+It gives its results in order, each with the note's path in the vault and the text it shows. One that gives passages gives
+each as a result of its own: many in one would count as one, and find twice as much for it. One that also shows something
 beside them, such as a count of further notes, returns an `Answer` with the characters of all it gave. It raises
 `Unreadable` for a query that it can't read, which counts as not found. Its first call isn't timed with the others: there
 it may load a model or make an index, below `vault / ".erudition"`. A trial keeps its function in its own folder; once
@@ -272,17 +273,22 @@ class Score(NamedTuple):
         return f"{sum(self.holds(key, what) for key in self.each)} of {len(self.each)}"
 
 
+def asked_of(search: Search, vault: Path, query: str) -> Answer:
+    """What the search gives, with its results taken: one may work only then."""
+    given = search(vault, query)
+    if isinstance(given, Answer):
+        return given._replace(results=list(given.results))
+    results = list(given)
+    return Answer(results, sum(len(path) + len(text) for path, text in results))
+
+
 def one_query(search: Search, vault: Path, query: str, answer: str, notes: set[str]) -> Played:
     began = time.perf_counter()
     try:
-        given = search(vault, query)
-        if not isinstance(given, Answer):
-            given = list(given)
+        given = asked_of(search, vault, query)
     except Unreadable:
         return Played(False, False, False, 0, 0, time.perf_counter() - began, True, False)
     seconds = time.perf_counter() - began
-    if not isinstance(given, Answer):
-        given = Answer(given, sum(len(path) + len(text) for path, text in given))
     first = list(given.results)[:FIRST]
     wanted, left, found = squeezed(answer), WITHIN, False
     for _, text in first:
@@ -355,7 +361,7 @@ def play_command(args: argparse.Namespace) -> int:
     with a_vault() as vault:
         began = time.perf_counter()
         with contextlib.suppress(Unreadable):
-            search(vault, "first")
+            asked_of(search, vault, "first")
         first = time.perf_counter() - began
         score = play(search, vault, asked, typed)
     print(score_table(args.search, {title: score.of(each) for title, each in sets.items()}, first))
