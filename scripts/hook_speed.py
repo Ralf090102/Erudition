@@ -16,7 +16,7 @@ one in `~/.claude`.
     --server  what the page's server that runs now takes of a core, and what it is asked and builds: over 30 seconds,
               and since its start
 
-    --beside  five hooks of two versions in turns, 40 times each: a start, a message, a Stop with nothing to do, a Stop
+    --beside  five hooks of two versions in turns, 80 times each: a start, a message, a Stop with nothing to do, a Stop
               with one changed note and a remote, and `git-guard`. Each version has a made-up home, a vault of 1,500
               notes and a remote of its own, so nothing of this machine is read or written. Give both by the path in
               their version's folder, or both as launchers, and let nothing else run meanwhile
@@ -48,7 +48,7 @@ from typing import Any, NamedTuple
 
 WINDOWS = sys.platform == "win32"
 TIMES, APART = 25, 30.0
-BESIDE_TIMES, NOTES, DAILIES = 40, 1500, 60
+BESIDE_TIMES, NOTES, DAILIES = 80, 1500, 60
 HOOK = re.compile(r"""\berudition(?:\.exe)?["']?\s+hook\s+([a-z-]+)(?:\s+--scope\s+([\w.-]+))?""")
 IS_SERVER = re.compile(r"""^"?[^"]*python[\w.]*"?\s.*[\\/]erudition(?:\.exe|\.cmd|-script\.py)?"?\s+ui(?:\s+(?:--background|--no-open))*\s*$""", re.IGNORECASE)
 COUNTED = {"questions": "questions", "vault walks": "walks through the vault", "documents built": "documents built", "documents sent": "sent"}
@@ -334,7 +334,7 @@ class Side:
         if what == CHANGED and (self._git("status", "--porcelain") or self._git("rev-parse", "main") != self._git("rev-parse", "main", at=self.root / "remote.git")):
             raise CantMeasure(f"{what} left the changed note here, so it did less than one that works.")
         if name == "session-start":
-            _nothing_behind()
+            _nothing_behind(self.vault)
         return took
 
 
@@ -348,11 +348,17 @@ HOOKS: dict[str, tuple[str, str, dict[str, Any]]] = {
 }
 
 
-def _nothing_behind() -> None:
-    """Waits until the program that a start leaves behind is done, since it would work beside the next hook."""
-    until = time.monotonic() + 60
-    argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _PROCESSES] if WINDOWS else ["ps", "-axo", "args="]
-    while re.search(r"\bhook catch-up\b", _said(argv)):
+LONGEST_BEHIND = 60.0
+
+
+def _nothing_behind(vault: Path) -> None:
+    """Waits until the program that a start leaves behind is done, since it would work beside the next hook. It is known by
+    the vault among its variables, since another session's may run too; Windows doesn't tell them, so there any is waited for."""
+    until = time.monotonic() + LONGEST_BEHIND
+    argv = (["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _PROCESSES] if WINDOWS
+            else ["ps", "-axwwE", "-o", "args="] if sys.platform == "darwin" else ["ps", "axeww", "-o", "args="])
+    its_own = "" if WINDOWS else rf".* ERUDITION_VAULT_PATH={re.escape(str(vault))}(?: |$)"
+    while re.search(rf"\bhook catch-up\b{its_own}", _said(argv), re.MULTILINE):
         if time.monotonic() > until:
             raise CantMeasure("the program behind a start didn't end within a minute.")
         time.sleep(0.05)

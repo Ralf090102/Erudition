@@ -361,7 +361,7 @@ if "stop" in sys.argv:
 def small(monkeypatch):
     for name, much in (("BESIDE_TIMES", 2), ("NOTES", 30), ("DAILIES", 3)):
         monkeypatch.setattr(hook_speed, name, much)
-    monkeypatch.setattr(hook_speed, "_nothing_behind", lambda: None)
+    monkeypatch.setattr(hook_speed, "_nothing_behind", lambda vault: None)
 
 
 def differences(told: str) -> dict[str, tuple[float, float]]:
@@ -442,3 +442,19 @@ def test_the_real_hooks_run_side_by_side(account, small, tmp_path, monkeypatch, 
     assert own
     code, told = said(capsys, "--program", own, "--beside", own)
     assert code == 0 and differences(told).keys() == FIVE, told
+
+
+@pytest.mark.skipif(os.name == "nt", reason="platform: Windows doesn't tell a process's variables, so there each one is waited for")
+def test_only_the_program_behind_its_own_start_is_waited_for(tmp_path, monkeypatch):
+    """Another session's may hang on this machine meanwhile."""
+    monkeypatch.setattr(hook_speed, "LONGEST_BEHIND", 1.0)
+    behind = [sys.executable, "-c", "import time; print(1, flush=True); time.sleep(60)", "hook", "catch-up"]
+    with subprocess.Popen(behind, env={**os.environ, "ERUDITION_VAULT_PATH": str(tmp_path / "another")}, stdout=subprocess.PIPE) as one:
+        try:
+            one.stdout.readline()
+            hook_speed._nothing_behind(tmp_path / "my-vault")
+            with pytest.raises(hook_speed.CantMeasure, match="behind a start didn't end"):
+                hook_speed._nothing_behind(tmp_path / "another")
+        finally:
+            one.kill()
+    hook_speed._nothing_behind(tmp_path / "another")
