@@ -30,4 +30,4 @@ An area that doesn't exist, or whose note is held; a project with several areas;
 
 ## Depends on
 
-09 (`bootstrap.py`), and time before 13.
+v26's 08 on `main` (`bootstrap.py`), and time before 13.

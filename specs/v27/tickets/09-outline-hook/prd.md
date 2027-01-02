@@ -1,4 +1,6 @@
-# 09 outline-hook
+# 09 outline-hook (struck on 2027-01-02)
+
+**Not built.** Its trial found 11% less read over all turns, and 15% were asked for (`specs/v27/evidence/outline-trial.md`). What follows is the ticket as it was signed off.
 
 When Claude Code's own Read would open a long note or spec whole, the agent gets the outline first and reads the part it needs.
 

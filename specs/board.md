@@ -422,9 +422,9 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 | 06 | [meaning-trial](v27/tickets/06-meaning-trial/prd.md) | done (2027-01-02), not passed: of the 40 questions words alone find 18 and words with meaning 19, where four more were asked for; today's search finds 7. The ranking by words goes into 07. Played again by the coordinator, the same question by question. The times were taken at a load of 6, not on a quiet Mac ([evidence](v27/evidence/meaning-trial.md)). orchestrated · Opus 5.6 · no critic, the last run played again instead · pass · 0 conflicts | 04, 05 | 2 |
 | 07 | [search](v27/tickets/07-search/prd.md) | ready | 06; v26's 06 | 3 |
 | 08 | [stop-check](v27/tickets/08-stop-check/prd.md) | ready | 02; v26's 07 | 3 |
-| 09 | [outline-hook](v27/tickets/09-outline-hook/prd.md) | ready | 04, 08; v26's 08 | 4 |
+| 09 | [outline-hook](v27/tickets/09-outline-hook/prd.md) | struck (2027-01-02) by the trial it begins with: in 30 sessions as many facts with the outline as without (174 of 180 each), but only 11% fewer characters read over all turns, where 15% were asked for. Counted again by the coordinator with a script of its own, the same to the last character ([evidence](v27/evidence/outline-trial.md)). orchestrated · Opus 5.6 · no critic, counted again instead · struck by its mark · 0 conflicts | 04, 08; v26's 08 | 4 |
 | 10 | [jobs-page](v27/tickets/10-jobs-page/prd.md) | ready | 03; v26's 09 | 4 |
 | 11 | [meaning](v27/tickets/11-meaning/prd.md) | struck (2027-01-02): 06 wasn't passed | 06 passes | 5 |
-| 12 | [inputs-and-agents](v27/tickets/12-inputs-and-agents/prd.md) | ready | 09, time | 5 |
+| 12 | [inputs-and-agents](v27/tickets/12-inputs-and-agents/prd.md) | ready | v26's 08, time | 5 |
 | 13 | [outside-proof](v27/tickets/13-outside-proof/prd.md) | ready | all that is built | 6 |
 | 14 | [smoke-run](v27/tickets/14-smoke-run/prd.md) | ready | 13, installed | 7 |
