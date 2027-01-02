@@ -472,3 +472,14 @@ def test_a_look_waits_for_a_writers_lock_without_a_name_and_for_no_other(tmp_pat
     run.let_nameless_locks_age()
     assert time.time() - (own / "log.lock").stat().st_mtime >= random_kills.NAMELESS
     assert dict(run.looked_at) == {"waits for a writer's lock without a name": 1}
+
+
+def test_a_digest_that_finds_its_draft_there_already_has_answered(tmp_path):
+    """One in the background was quicker."""
+    world = random_kills.World(tmp_path / "kills")
+    world.root.mkdir()
+    run = random_kills.Run(world, ["none"], seed=1, kills=1, every=1, first_times=1, same_day=False)
+    run.log.close()
+    play = run.play_of(random_kills.Call(1, "digest", ("zqkaaaaaaa", "zqkbbbbbbb"), 1, 0, 1, False, ""))
+    for said, is_done in (("1 pending, 0 updated, 0 skipped", True), ("0 pending, 0 updated, 1 skipped (1 unchanged), 0 refused", True), ("digest: already running", False)):
+        assert random_kills.judged(play, said, 0).is_done == is_done, said

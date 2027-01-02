@@ -1171,7 +1171,7 @@ class Run:
         if call.kind == "session's end":
             return self.hook(call, "session-end", "SessionEnd", self.code(call), session=draft.session, transcript=transcript)
         return Play(call, ("digest", "--session", draft.session, "--transcript", str(transcript)), done=done,
-                    good=r"[1-9]\d* (pending|updated)" if draft.state in ("maybe", "waiting") else "")
+                    good=r"[1-9]\d* (pending|updated|unchanged)" if draft.state in ("maybe", "waiting") else "")
 
     def _lines_of(self, draft: Draft) -> Iterator[tuple[str, str, str]]:
         """Section, text and id of each line that the draft has in the day's note."""
