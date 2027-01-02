@@ -163,3 +163,4 @@ A fresh reader without my reasoning went through the plan on 2027-01-01 and had 
 ## Amendments
 
 - **2027-01-02, 03:** the tool, its tests and R12 find the area files below `tests/operations/` by themselves, since v27 is built beside v26 and adds its own. Small, and asked for by v27's coordinating thread. An area without its list of seen functions, a list without its area, and a folder with no area at all are red.
+- **2027-01-02, 06:** it plays the look at saved answers too, and may change `threads.py` and `manifest.py`. Three reviews of 02 in a row found the same fault in another file each: what is held for a moment was taken for empty, and an answer of the account's own was emptied. Three were cured in 02. The two that are left are rarer than D4's bar for holding 0.30.1, and the moments find what else there is.
