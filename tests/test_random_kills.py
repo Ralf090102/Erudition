@@ -325,6 +325,17 @@ def started(argv: list[str], **env: str) -> subprocess.Popen:
     return subprocess.Popen(argv, env={**os.environ, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def _has_ended(connection) -> bool:
+    with connection:
+        connection.settimeout(10)
+        try:
+            return connection.recv(1) == b""
+        except ConnectionResetError:  # platform: how Windows tells that a program was ended
+            return True
+        except TimeoutError:
+            return False
+
+
 def test_it_ends_all_that_it_started_and_nothing_else(family):
     """Programs that sleep stand in for Erudition and for those of other agents and of the user."""
     held, others = Lifelines(), Lifelines()
@@ -342,11 +353,10 @@ def test_it_ends_all_that_it_started_and_nothing_else(family):
         in_its_own_session = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {child!r}], start_new_session=True); {child}"
         program = family.start([sys.executable, "-c", in_its_own_session], env=dict(os.environ))
         assert [others._listener.accept()[0] for _ in strangers]
-        began = time.monotonic()
-        while family.running() < 2 and time.monotonic() - began < 30:
-            time.sleep(0.01)
+        both = [held._listener.accept()[0] for _ in range(2)]
+        assert family.running() == 2
         family.end(program)
-        assert held.told(2) == "2 began, 2 ended"
+        assert [_has_ended(one) for one in both] == [True, True]
         assert family.running() == 0
         assert {what: one.poll() for what, one in strangers.items()} == dict.fromkeys(strangers)
     finally:
@@ -473,7 +483,8 @@ def test_the_last_change_counts_from_the_call_and_not_from_the_servers_start(tmp
         run.family.end_all()
         run.log.close()
     assert outcome.is_done
-    assert 0 < run.last_change() - outcome.called_at < 0.9
+    # platform: Linux dates a file by its clock's last tick, so up to 10 ms before now.
+    assert -0.05 < run.last_change() - outcome.called_at < 0.9
 
 
 def test_a_lock_of_the_programs_own_is_named_once_nothing_can_hold_it_any_more(clone):
