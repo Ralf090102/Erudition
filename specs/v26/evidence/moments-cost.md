@@ -57,6 +57,7 @@ Six operations, four processors and four workers a machine, before the critic's 
 - The number of jobs comes from the `.seen` lists, so no later ticket changes a workflow.
 - **Each of 04 to 09 adds its line here:** how many operations it brought, and their plays. The coordinator looks at this sum with GitHub's measured times before each release.
   - **04:** 42 operations and 1,560 plays since the critic's first round. Measured before it: 37 operations, 1,447 plays, 255 s of one processor on the Mac one after the other, 3 min with two workers: 6.9 s and 39 plays an operation, where the first six took 23 s and 48. Three of the 37 were among those six. The dearest: the views 36 s, a deleted memory 16 s, the emptied trash 13 s.
+  - **05:** 19 operations, 1,498 plays, 1,072 s when the plays' own times are added up, 9 min with two workers on the Mac at a load of 13 to 17 from other builds: 56 s and 79 plays an operation. On a quieter Mac, before the critic's round, 1,439 plays took 664 s. Two of the 19 were among the first six. The dearest is three sessions and the commits of two days (296 plays).
 
 ## Still to be started, after the push
 
