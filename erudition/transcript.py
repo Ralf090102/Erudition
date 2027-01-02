@@ -364,6 +364,24 @@ def find_transcripts(transcripts_dir: str | Path) -> list[Path]:
     return sorted(Path(transcripts_dir).glob("*/*.jsonl"))
 
 
+def list_transcripts(transcripts_dir: str | Path) -> tuple[list[Path], list[OSError]]:
+    """The same, and why each folder that is there can't be listed: whoever
+    never looks again must know that there may be more."""
+    unlisted: list[OSError] = []
+
+    def entries(folder: Path) -> list[Path]:
+        try:
+            return sorted(folder.iterdir())
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+        except OSError as exc:
+            unlisted.append(exc)
+            return []
+
+    found = [path for folder in entries(Path(transcripts_dir)) for path in entries(folder) if path.suffix == ".jsonl"]
+    return found, unlisted
+
+
 def _cut(text: str, limit: int) -> str:
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"

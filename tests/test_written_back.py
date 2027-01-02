@@ -6,6 +6,7 @@ import dataclasses
 import datetime as dt
 import json
 import os
+import subprocess
 from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
@@ -287,6 +288,84 @@ def test_a_transcript_that_was_held_is_drafted_by_a_later_run(digests, monkeypat
     monkeypatch.setattr(Path, "open", held_once)
     assert any(WIDGET_SID in one for one in digests.run(5).errors) and list(digests.owed) == [WIDGET_SID]
     assert digests.run(20).pending == ["111111112222"] and not digests.owed
+
+
+class Unlisted:
+    """A folder whose files can't be listed now."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.names: set[str] = set()
+        for of, name in ((os, "listdir"), (os, "scandir")):
+            monkeypatch.setattr(of, name, self._asked(getattr(of, name)))
+
+    def _asked(self, lists):
+        def listed(path=".", *given):
+            if Path(os.fsdecode(path)).name in self.names:
+                raise PermissionError(13, "Permission denied", str(path))
+            return lists(path, *given)
+        return listed
+
+
+@pytest.mark.parametrize("folder", ["transcripts", "slug"], ids=["all of them", "one project's"])
+def test_the_sessions_of_a_folder_that_cant_be_listed_are_looked_at_by_the_next_run(digests, monkeypatch, folder):
+    """It looked as if there were none, and the next run asked only for those after it."""
+    unlisted = Unlisted(monkeypatch)
+    digests.run(4)
+    unlisted.names.add(folder)
+    [said] = [one for day in (6, 20) for one in digests.run(day).errors if "can't be listed" in one][1:]
+    assert folder in said and "the next run" in said
+    unlisted.names.clear()
+    assert digests.run(30).pending == ["111111112222"] and not digests.owed
+
+
+def test_a_session_that_ended_while_its_folder_couldnt_be_listed_is_owed(digests, monkeypatch):
+    unlisted = Unlisted(monkeypatch)
+    unlisted.names.add("slug")
+    now = dt.datetime(2026, 12, 20, tzinfo=dt.timezone.utc)
+    [said] = digest.run_digest(digests.world.ctx(now=now), session_id=WIDGET_SID).errors
+    assert WIDGET_SID in said and "slug: Permission denied" in said and WIDGET_SID in digests.owed
+    unlisted.names.clear()
+    digests.run(4)
+    assert digests.run(21).pending == ["111111112222"] and not digests.owed
+
+
+@pytest.mark.parametrize("asked", ["config", "worktree"])
+def test_commits_are_looked_for_again_after_any_question_that_git_didnt_answer(digests, monkeypatch, asked):
+    """The first run is the last whose window holds them."""
+    git(digests.world.repo, "worktree", "add", "-q", "--detach", str(digests.world.root / "beside"))
+    when = {name: "2026-12-05T04:00:00+00:00" for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE")}
+    git(digests.world.root / "beside", "commit", "-q", "--allow-empty", "-m", "Beside it", env=when)
+    run = git_utils.run_git
+
+    def too_slow(repo, *args, **more):
+        if args[0] == asked:
+            raise subprocess.TimeoutExpired("git", 10)
+        return run(repo, *args, **more)
+
+    with monkeypatch.context() as slow:
+        slow.setattr(git_utils, "run_git", too_slow)
+        assert digests.run(7, 1).git_skipped["Widget"] == f"git {asked} failed"
+    assert "commits git-20261205-widgetapp" in digests.owed
+    digests.run(20)
+    assert "3 commits" in digests.said_of(5) and not digests.owed
+
+
+def test_commits_whose_count_couldnt_be_kept_are_counted_by_the_next_run(digests, monkeypatch):
+    """They stood in the Daily and never again among those counted, so a
+    branch that was deleted lowered the next count."""
+    replace, counted = os.replace, gitsource.counted_dir(digests.world.vault) / "2026-12-05.json"
+
+    def replaces(source, target, **more):
+        if Path(target) == counted:
+            raise PermissionError(13, "It is being used by another process", str(target))
+        return replace(source, target, **more)
+
+    with monkeypatch.context() as held:
+        held.setattr(os, "replace", replaces)
+        assert digests.run(7, 1).errors == ["git: counted commits not stored (PermissionError)"]
+    assert "2 commits" in digests.said_of(5) and not counted.exists()
+    digests.run(20)
+    assert counted.exists() and digests.said_of(5).count("commits") == 1 and not digests.owed
 
 
 @pytest.mark.parametrize("fails", ["the counted commits are held", "git"])

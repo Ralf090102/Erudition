@@ -2,6 +2,7 @@
 --home tmp_path (the healthy baseline), breaks one thing, and reads the report.
 """
 
+import datetime as dt
 import fnmatch
 import json
 import os
@@ -17,8 +18,8 @@ import pytest
 
 import erudition
 import ui_world
-from erudition import bootstrap, doctor, versions
-from erudition.manifest import DEFAULT_MANIFEST_PATH
+from erudition import bootstrap, doctor, gitsource, state, versions
+from erudition.manifest import DEFAULT_MANIFEST_PATH, AutomationSpec, Manifest
 from test_bootstrap import _snapshot, setup  # noqa: F401  (setup is a fixture)
 
 # A fake `claude` whose `mcp get` only reads, like the real one.
@@ -688,3 +689,21 @@ def test_the_version_that_the_machine_goes_back_to_replaces_what_the_newer_one_f
     check = "server" if result == "failed" else None
     (home / "state.json").write_text(versions.State(result, NEWER, RUNS, check, previous=NEWER).text(), encoding="utf-8")
     assert overtaken("personal", RUNS, NEWER) == kept
+
+
+@pytest.mark.parametrize(("hours", "is_held", "is_on", "is_told"), [
+    (25, True, True, True), (23, True, True, False), (25, False, True, False), (25, True, False, False), (None, True, True, False)])
+def test_a_day_of_counted_commits_that_stays_held_is_named(tmp_path, held, hours, is_held, is_on, is_told):
+    """No commit is counted meanwhile, and only the digest's own log said so."""
+    day = gitsource.counted_dir(tmp_path) / "2026-12-01.json"
+    day.parent.mkdir(parents=True)
+    day.write_text("{}", encoding="utf-8")
+    now = dt.datetime.now(dt.timezone.utc)
+    owed = {} if hours is None else {gitsource.COUNTED: {"since": (now - dt.timedelta(hours=hours)).isoformat()}}
+    state.save(tmp_path, {"sessions": {}, "owed": owed})
+    if is_held:
+        held.add(day.name, float("inf"))
+    said = doctor.Report(tmp_path, True, echo=False)
+    doctor.check_counted(said, tmp_path, Manifest(automation=AutomationSpec(enabled=is_on)))
+    assert [(one.status, one.subject) for one in said.records] == ([("warn", "git-counted")] if is_told else [])
+    assert not is_told or ".erudition/git-counted/2026-12-01.json can't be read" in said.records[0].detail and "delete it" in said.records[0].detail

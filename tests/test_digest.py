@@ -21,7 +21,7 @@ import pytest
 from erudition import digest, pending, state
 from erudition.digest import Context, run_digest
 from erudition.interface import load_interface
-from erudition.manifest import AutomationSpec, Manifest, machine_name
+from erudition.manifest import AutomationSpec, Manifest
 
 INTERFACE = """\
 [folders]

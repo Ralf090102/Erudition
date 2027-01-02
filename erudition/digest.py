@@ -39,7 +39,7 @@ from erudition.logline import Draft
 from erudition.manifest import AutomationSpec, ManifestError, machine_name, path_under
 from erudition.redact import redact
 from erudition.summarise import Summary, SummaryRefused, summarise
-from erudition.transcript import Session, find_transcripts, logged_itself, parse, project_for, record_for_llm
+from erudition.transcript import Session, list_transcripts, logged_itself, parse, project_for, record_for_llm
 from erudition.dailynote import Held, ensure_workdir
 from erudition.vault import Vault
 
@@ -479,10 +479,12 @@ def digest_git(ctx: Context, since: dt.datetime, report: Report, owed: Owed) -> 
         found = gitsource.git_lines(ctx.projects_root, ctx.spec, dt.datetime.combine(begins, dt.time.min).astimezone(), ctx.vault,
                                     ctx.spec.deny_terms, today=today, earlier=first)
     except _CANT_BE_WRITTEN:
+        owed.add(gitsource.COUNTED)
         for project in first:
             for day in window:
                 owed.add(owed.look(day, project))
         raise
+    owed.done(gitsource.COUNTED)
     report.git_skipped.update(found.skipped)
     for draft in found.drafts:
         if draft.date < begins.isoformat() and draft.id not in owed and draft.id not in found.new:
@@ -496,18 +498,23 @@ def digest_git(ctx: Context, since: dt.datetime, report: Report, owed: Owed) -> 
             owed.add(draft.id)
             said = f"git {draft.date}: {exc.__class__.__name__}: {exc}"
             report.errors += [said] if said not in report.errors else []
+    is_stored = ctx.dry_run or _is_stored(ctx, found.counted, today, report)
     for project in first:
-        if project in found.failed:
+        if project in found.failed or not is_stored:
             for day in window:
                 owed.add(owed.look(day, project))
         else:
             for day in _days(first[project], today):
                 owed.done(owed.look(day, project))
-    if not ctx.dry_run:
-        try:
-            gitsource.store_counted(ctx.vault, found.counted, today)
-        except OSError as exc:
-            report.errors.append(f"git: counted commits not stored ({exc.__class__.__name__})")
+
+
+def _is_stored(ctx: Context, counted: gitsource.Counted, today: dt.date, report: Report) -> bool:
+    try:
+        gitsource.store_counted(ctx.vault, counted, today)
+    except OSError as exc:
+        report.errors.append(f"git: counted commits not stored ({exc.__class__.__name__})")
+        return False
+    return True
 
 
 def _put_commits(ctx: Context, draft: Draft, report: Report) -> None:
@@ -534,7 +541,7 @@ def _put_commits(ctx: Context, draft: Draft, report: Report) -> None:
         report.errors.append(f"git {draft.id}: {result.message}")
 
 
-def backfill_candidates(ctx: Context, since: dt.datetime, owed: Owed) -> list[Path]:
+def backfill_candidates(ctx: Context, paths: list[Path], since: dt.datetime, report: Report, owed: Owed) -> list[Path]:
     """Transcripts quiet since before now - quiet_minutes that are `owed` or
     changed after `since` - quiet_minutes: one the last run skipped as not
     yet quiet is older than that run by up to the window (state skips
@@ -543,14 +550,31 @@ def backfill_candidates(ctx: Context, since: dt.datetime, owed: Owed) -> list[Pa
     quiet = ctx.now - window
     since = since - window
     out = []
-    for path in find_transcripts(ctx.transcripts_dir):
+    for path in paths:
         try:
             mtime = dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc)
-        except OSError:
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            report.errors.append(f"{path.name}: {exc.__class__.__name__}: {exc}")
+            owed.add(path.stem)
             continue
         if (since < mtime or path.stem in owed) and mtime <= quiet:
             out.append(path)
     return out
+
+
+def _first_unlisted(ctx: Context, since: dt.datetime, owed: Owed, is_listed: bool) -> dt.datetime:
+    """From when on sessions may have ended that no run has seen: `since`, or
+    that of the first run that couldn't list them, which is owed until one can."""
+    name = "sessions" if ctx.scope is None else f"sessions of {ctx.scope.name}"
+    before = state._parse(owed.kept.get(name, {}).get("from"))
+    begins = min(since, before) if before else since
+    if is_listed:
+        owed.done(name)
+    else:
+        owed.add(name, **{"from": _iso(begins)})
+    return begins
 
 
 def run_digest(
@@ -569,17 +593,24 @@ def run_digest(
         return report
     book = Book(ctx, data)
     owed = book.owed
+    paths, unlisted = ([], []) if transcript and not backfill else list_transcripts(ctx.transcripts_dir)
+    why = f"a folder of sessions can't be listed ({pending.why_failed(unlisted[0])}); its sessions wait for the next run" if unlisted else ""
     if session_id or transcript:
-        path = transcript or next((p for p in find_transcripts(ctx.transcripts_dir) if p.stem == session_id), None)
+        path = transcript or next((p for p in paths if p.stem == session_id), None)
         if path is None or not path.is_file():
-            report.errors.append(f"no transcript for session {session_id}")
+            report.errors.append(f"no transcript for session {session_id}" + (f": {why}" if why else ""))
+            if session_id and why:
+                owed.add(session_id)
         else:
             _digest_each(ctx, [path], report, book)
     if backfill:
         last = state._parse(data.get(ctx.last_run_key))
         since = last or (ctx.now - dt.timedelta(days=ctx.spec.backfill_days))
         report.since = _iso(since)
-        _digest_each(ctx, backfill_candidates(ctx, since, owed), report, book)
+        if why:
+            report.errors.append(why)
+        from_then = _first_unlisted(ctx, since, owed, is_listed=not why)
+        _digest_each(ctx, backfill_candidates(ctx, paths, from_then, report, owed), report, book)
         if ctx.scope is None:
             try:
                 digest_git(ctx, since, report, owed)
