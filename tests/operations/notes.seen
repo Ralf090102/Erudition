@@ -1,0 +1,24 @@
+dailynote.py _opened_anew	append a Log line
+dailynote.py _opened_anew	append a Log line with an id
+dailynote.py _opened_anew	write a note
+dailynote.py _replace_while	append a Log line
+dailynote.py _replace_while	append a Log line with an id
+dailynote.py _replace_while	write a note
+dailynote.py write_atomic	append a Log line
+dailynote.py write_atomic	append a Log line with an id
+dailynote.py write_atomic	write a note
+dailynote.py write_bytes_atomic	append a Log line
+dailynote.py write_bytes_atomic	append a Log line with an id
+dailynote.py write_bytes_atomic	write a note
+logline.py _log	append a Log line
+logline.py _log	append a Log line with an id
+logline.py _remove_lock	append a Log line
+logline.py _remove_lock	append a Log line with an id
+logline.py _remove_lock	write a note
+logline.py file_lock	append a Log line
+logline.py file_lock	append a Log line with an id
+logline.py file_lock	write a note
+search_index.py open_index	append a Log line
+search_index.py open_index	append a Log line with an id
+search_index.py open_index	write a note
+server.py _write_keeping_newline	write a note

@@ -7,6 +7,7 @@
   what_to_test.py prove   the same, and what `tests` said: --asked, --cells, --upgrades, --relied-on;
                           --results "<job>=<its result> ..."
   what_to_test.py hand-in --cells <those that ran>
+  what_to_test.py moments --repo <owner>/<name> --event <GitHub's name of the event>
 
 It reads the checkout that GitHub made for the run: its merge of a pull request with `main`, or the push to `main`, with
 the parents beside it (`fetch-depth: 2`).
@@ -26,19 +27,23 @@ is asked for its file. `speed` does the same for the run of Speed, which hands i
 `prove` is asked by the last job of Tests, since `nothing` lets a release go out: it looks itself whether the named run was
 green, reads its file and compares the tree with its own checkout. Exit 1 when what ran isn't what had to.
 
-`tests` and `speed` write their answer to GITHUB_OUTPUT, and why to the log and GitHub's summary of the job."""
+`moments` says for the daily run which interrupted operations it plays (tests/moments.py): all that a pull request leaves
+out. For Tests the same stands in the answer of `tests`.
+
+`tests`, `speed` and `moments` write their answer to GITHUB_OUTPUT, and why to the log and GitHub's summary of the job."""
 
 import argparse
 import datetime as dt
 import io
 import json
+import math
 import os
 import re
 import subprocess
 import sys
 import time
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, NamedTuple
 
 GH = ["gh"]
@@ -50,6 +55,17 @@ ON_MAIN = ("Windows-3.11", "Windows-3.15", "Linux-3.11", "Linux-3.15")
 ON_A_PULL_REQUEST = ("Windows-3.11", "Linux-3.11", "Linux-3.15")
 ON_MACS = ("macOS-3.11", "macOS-3.15")
 """A cell is a system with a version of Python; in each, its parts together run the whole suite once."""
+ON_A_PULL_REQUEST_LINUX_PLAYS = "all"
+"""`all` moments of the operations, or `a third`: every kill, and a third of the other ways in turn, by the run's number.
+Windows plays the first, the middle and the last moment of each way, where a play takes ten times as long."""
+COSTS = {("Linux", "all"): 37, ("Linux", "a third"): 24, ("Windows", "ends"): 62, ("Windows", "all"): 266, ("macOS", "all"): 82}
+"""What an operation costs, in seconds of one processor, its workers' idle time in it. All come from
+what GitHub measured, raised to today's 288 plays; `ends` is as measured, since it plays as many as before (specs/v26/evidence/moments-cost.md)."""
+OF_A_PART, MOST_PARTS = 480, 6
+"""What one job takes, whose machine has four processors, and the most jobs for one system: the account runs 20 at once."""
+MOST_AT_ONCE = {("Windows", "ends"): 1}
+"""How many of its parts one run plays, in turn by the run's number: six pull requests play all six, and each day does."""
+OPERATIONS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "operations")
 MEASURED = ("Windows-3.11", "Linux-3.15")
 PLAIN_FILE = {"000000", "100644"}
 """The modes git gives a plain file, and one that isn't there."""
@@ -264,14 +280,62 @@ def shards(given: argparse.Namespace) -> dict[str, int]:
     return {"Windows": 10 if cells_of(given) == ON_A_PULL_REQUEST else 6, "Linux": 3, "macOS": 6}
 
 
+def operations_there(folder: str | os.PathLike[str] = OPERATIONS) -> int:
+    """How many operations `tests/moments.py` plays, by the lists of what they write."""
+    names = set()
+    for name in os.listdir(folder):
+        if name.endswith(".seen"):
+            with open(os.path.join(folder, name), encoding="utf-8") as file:
+                names |= {line.rstrip("\n").split("\t")[1] for line in file if "\t" in line}
+    return len(names)
+
+
+def played_in(what: Iterable[tuple[str, str]], folder: str | os.PathLike[str] = OPERATIONS) -> list[dict[str, Any]]:
+    """The matrix of the jobs that play them: for each system and which moments as many as the operations there are need."""
+    found, run = [], int(os.environ.get("GITHUB_RUN_NUMBER") or 0)
+    for system, which in what:
+        parts = min(MOST_PARTS, max(1, math.ceil(operations_there(folder) * COSTS[system, which] / OF_A_PART)))
+        its_name = f"third-{run % 3}" if which == "a third" else which
+        at_once = min(parts, MOST_AT_ONCE.get((system, which), parts))
+        found += [{"os": RUNNERS[system], "which": its_name, "part": part, "parts": parts}
+                  for part in sorted((run * at_once + one) % parts + 1 for one in range(at_once))]
+    return found
+
+
+def left_out(moments: str) -> list[str]:
+    """What the log of `look` says of the parts that another run plays."""
+    there: dict[tuple[str, int], list[str]] = {}
+    for one in json.loads(moments)["include"]:
+        there.setdefault((one["os"], one["parts"]), []).append(str(one["part"]))
+    names = {runner: system for system, runner in RUNNERS.items()}
+    return [f"The interrupted operations on {names[runner]}: part{'s' * (len(its) > 1)} {' and '.join(its)} of {parts} {'are' if len(its) > 1 else 'is'} "
+            "played here, in turn by the run's number. All are played each day." for (runner, parts), its in there.items() if len(its) < parts]
+
+
+def moments_of(given: argparse.Namespace) -> list[tuple[str, str]]:
+    """What a run of Tests plays that tests everything."""
+    if given.only_macos:
+        return [("macOS", "all")]
+    return [("Linux", "all"), ("Windows", "all")] if is_release(given) else [("Linux", ON_A_PULL_REQUEST_LINUX_PLAYS), ("Windows", "ends")]
+
+
+def moments_of_a_day() -> list[tuple[str, str]]:
+    return [*([("Linux", "all")] if ON_A_PULL_REQUEST_LINUX_PLAYS != "all" else []), ("Windows", "all")]
+
+
+def matrix(entries: list[dict[str, Any]]) -> str:
+    return json.dumps({"include": entries})
+
+
 def for_the_jobs(answer: Answer, given: argparse.Namespace) -> dict[str, str]:
     """`tests` is the matrix of the job `test`, one entry a part; `cells` says the same to the summary, as `<cell>/<parts>`."""
     of = shards(given)
     parts = [{"os": RUNNERS[system], "python-version": python, "shard": shard}
              for system, python in (cell.split("-") for cell in answer.cells) for shard in range(1, of[system] + 1)]
-    return {"asked": answer.asked, "cells": " ".join(f"{cell}/{of[cell.split('-')[0]]}" for cell in answer.cells), "tests": json.dumps({"include": parts}),
+    return {"asked": answer.asked, "cells": " ".join(f"{cell}/{of[cell.split('-')[0]]}" for cell in answer.cells), "tests": matrix(parts),
             "shards": json.dumps({RUNNERS[system]: count for system, count in of.items()}),
-            "upgrades": json.dumps([RUNNERS[system] for system in answer.upgrades]), "relied-on": answer.relied_on}
+            "upgrades": json.dumps([RUNNERS[system] for system in answer.upgrades]), "relied-on": answer.relied_on,
+            "moments": matrix(played_in(moments_of(given)) if answer.asked == EVERYTHING else [])}
 
 
 def is_measured(given: argparse.Namespace, ask: Ask) -> tuple[bool, str]:
@@ -283,13 +347,13 @@ def is_measured(given: argparse.Namespace, ask: Ask) -> tuple[bool, str]:
 
 
 ENDS = {
-    EVERYTHING: "look=success test=success texts=skipped smoke=success upgrade=success walks=success",
-    REST: "look=success test=success texts=skipped smoke=success upgrade=skipped walks=skipped",
-    NOTHING: "look=success test=skipped texts=skipped smoke=success upgrade=skipped walks=skipped",
-    TEXTS: "look=success test=skipped texts=success smoke=success upgrade=skipped walks=skipped",
+    EVERYTHING: "look=success test=success texts=skipped smoke=success upgrade=success walks=success moments=success",
+    REST: "look=success test=success texts=skipped smoke=success upgrade=skipped walks=skipped moments=skipped",
+    NOTHING: "look=success test=skipped texts=skipped smoke=success upgrade=skipped walks=skipped moments=skipped",
+    TEXTS: "look=success test=skipped texts=success smoke=success upgrade=skipped walks=skipped moments=skipped",
 }
 """How the jobs end that the summary needs. `smoke` is a required check, so it reports always, if only that it had nothing to do."""
-ENDS_ON_MACS = "look=success test=success texts=skipped smoke=skipped upgrade=success walks=skipped"
+ENDS_ON_MACS = "look=success test=success texts=skipped smoke=skipped upgrade=success walks=skipped moments=success"
 
 
 def prove(given: argparse.Namespace, ask: Ask) -> list[str]:
@@ -356,7 +420,7 @@ def tell(why: str, handed_on: dict[str, str]) -> None:
 def main(argv: list[str], ask: Ask = gh) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     jobs = parser.add_subparsers(dest="job", required=True)
-    for job in ("tests", "speed", "prove"):
+    for job in ("tests", "speed", "moments", "prove"):
         one = jobs.add_parser(job)
         for name in ("--repo", "--event"):
             one.add_argument(name, required=True)
@@ -379,9 +443,12 @@ def main(argv: list[str], ask: Ask = gh) -> int:
     elif given.job == "speed":
         measured, why = is_measured(given, ask)
         tell(why, {"is-measured": str(measured).lower()})
+    elif given.job == "moments":
+        tell("Every moment of every operation is played.", {"moments": matrix(played_in(moments_of_a_day()))})
     else:
         answer = look(given, ask)
-        tell(answer.why, for_the_jobs(answer, given))
+        handed_on = for_the_jobs(answer, given)
+        tell("\n".join([answer.why, *left_out(handed_on["moments"])]), handed_on)
     return 0
 
 
