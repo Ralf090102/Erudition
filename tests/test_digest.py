@@ -745,7 +745,8 @@ def test_what_is_decided_while_the_summariser_thinks_stays(drafted, what):
     drafted.run()
     drafted.goes_on()
     drafted.asked, drafted.meanwhile = 0, lambda: decides(drafted)
-    drafted.run()
+    said = {"deleted by hand": "gone from its note", "reworded by hand": "changed by hand"}.get(what, "reviewed")
+    assert drafted.run().skipped == {said: 1}
     assert (drafted.status, drafted.lines, drafted.asked) == (status, lines, 1)
     drafted.meanwhile = lambda: None
     drafted.goes_on(5, "and the paint")

@@ -34,7 +34,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterator
 
-from erudition import dailynote, git_utils, gitsource, logline, pending, state
+from erudition import dailynote, git_utils, gitsource, logline, pending, state, verdicts
 from erudition.config import from_working_folder
 from erudition.interface import Interface, InterfaceError
 from erudition.logline import Draft
@@ -305,6 +305,10 @@ class Book:
         entry = self.sessions.get(id)
         return entry if isinstance(entry, dict) else {}
 
+    def is_judged(self, id: str) -> bool:
+        """Whether somebody decided the draft on this machine, as far as it was written down."""
+        return any(one.id == id for one in verdicts.read(self._vault)[0])
+
     def now(self, id: str) -> dict:
         """The session's entry as the file has it at this moment."""
         try:
@@ -396,13 +400,13 @@ def _read_off(ctx: Context, id: str, day: str, entry: dict, owed: OwedDraft) -> 
         return Found(entry)
     if stands.is_empty:
         raise Waits("its Daily, which is empty")
-    return Found({**entry, "status": "discarded", "is_gone": True} if was_written else entry)
+    return Found({**entry, "status": "discarded"} if was_written else entry)
 
 
 def _that_waits(waiting: tuple[str, ...], day: str, entry: dict, owed: OwedDraft) -> Found:
     """A draft that a version before 0.31 wrote has no `wrote`: its line counts as the digest's own, as it did there."""
     is_of_before = entry.get("status") == "pending" and "wrote" not in entry
-    entry = {key: value for key, value in entry.items() if key != "is_gone"} | {"status": "pending", "date": day}
+    entry = {**entry, "status": "pending", "date": day}
     if owed.line in waiting or owed.line and not is_of_before:
         entry["wrote"] = _wrote(entry, owed.line)
     if owed.line in waiting or owed.ended and "last_seen" not in entry:
@@ -445,7 +449,7 @@ def digest_session(ctx: Context, path: Path, report: Report, book: Book) -> None
         report.skip("logged in session")
         book.keep(key, was, {**was, "status": "logged", "last_seen": ended})
         return
-    if why := _not_to_draft(found, session):
+    if why := _not_to_draft(found, session, book):
         report.skip(why)
         book.keep(key, was, found.entry)
         return
@@ -468,7 +472,7 @@ def digest_session(ctx: Context, path: Path, report: Report, book: Book) -> None
     with book.owed.daily(day), logline.vault_lock(ctx.vault):
         was = book.now(key)
         found = by_the_note(ctx, key, day, was, owed)
-        if why := _stays(found):
+        if why := _stays(found, key, book):
             report.skip(why)
             book.keep(key, was, found.entry)
             return
@@ -497,16 +501,17 @@ def _looked_up(ctx: Context, key: str, day: str, was: dict, owed: OwedDraft, boo
             return by_the_note(ctx, key, day, was, owed)
 
 
-def _stays(found: Found) -> str | None:
+def _stays(found: Found, id: str, book: Book) -> str | None:
     """Why what is in the note isn't the digest's to change any more."""
-    if found.entry.get("status") in DECIDED:
-        return "gone from its note" if found.entry.get("is_gone") else "reviewed"
+    status = found.entry.get("status")
+    if status in DECIDED:
+        return "gone from its note" if status == "discarded" and not book.is_judged(id) else "reviewed"
     return "changed by hand" if found.is_a_persons else None
 
 
-def _not_to_draft(found: Found, session: Session) -> str | None:
+def _not_to_draft(found: Found, session: Session, book: Book) -> str | None:
     """Why the session gets no new draft; None when it gets one."""
-    if why := _stays(found):
+    if why := _stays(found, session.short_id, book):
         return why
     status, seen = found.entry.get("status"), state._parse(found.entry.get("last_seen"))
     if seen and session.ended and seen >= session.ended and status in ("pending", "refused"):
@@ -861,7 +866,7 @@ def _print_stats(days: int, args: list[str]) -> int:
     """`erudition digest --stats`: needs only the vault, not automation or
     the note interface. The records name personal projects, so only the
     personal account reads them."""
-    from erudition import cli, verdicts
+    from erudition import cli
     from erudition.config import EruditionConfigError
 
     refusal = cli.account_refusal("erudition digest --stats", args)
