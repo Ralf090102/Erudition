@@ -317,6 +317,8 @@ class _Page:
         threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
         token = self.server.login_link(self.account).split("#login=")[1]
         self.server.syncer.ask = lambda *_, **__: None  # type: ignore[method-assign]
+        # Each request wakes these two, and they read the accounts' lock when they come to it.
+        self.server.t3.asked = self.server.t3.lists.wanted = lambda *_, **__: None  # type: ignore[method-assign]
         self.key = json.loads(self._ask("/api/login", {"token": token}, {})[1])["key"]
 
     def _ask(self, path: str, body: Mapping[str, Any], headers: Mapping[str, str]) -> tuple[int, str]:
