@@ -4,6 +4,7 @@
     python scripts/hook_speed.py --real --days 7 --until 2026-12-28
     python scripts/hook_speed.py --run
     python scripts/hook_speed.py --server
+    python scripts/hook_speed.py --program <new> --beside <old>    # two versions, and nothing else
 
 It needs only Python and an installed `erudition`, and measures the account that `CLAUDE_CONFIG_DIR` names, else the
 one in `~/.claude`.
@@ -14,6 +15,11 @@ one in `~/.claude`.
               25 times each, in turns with a bare start of the same Python. Quiet hooks write nothing into the vault
     --server  what the page's server that runs now takes of a core, and what it is asked and builds: over 30 seconds,
               and since its start
+
+    --beside  five hooks of two versions in turns, 40 times each: a start, a message, a Stop with nothing to do, a Stop
+              with one changed note and a remote, and `git-guard`. Each version has a made-up home, a vault of 1,500
+              notes and a remote of its own, so nothing of this machine is read or written. Give both by the path in
+              their version's folder, or both as launchers, and let nothing else run meanwhile
 
 `--program <path>` measures another `erudition` than the one on PATH.
 
@@ -34,6 +40,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -41,6 +48,7 @@ from typing import Any, NamedTuple
 
 WINDOWS = sys.platform == "win32"
 TIMES, APART = 25, 30.0
+BESIDE_TIMES, NOTES, DAILIES = 40, 1500, 60
 HOOK = re.compile(r"""\berudition(?:\.exe)?["']?\s+hook\s+([a-z-]+)(?:\s+--scope\s+([\w.-]+))?""")
 IS_SERVER = re.compile(r"""^"?[^"]*python[\w.]*"?\s.*[\\/]erudition(?:\.exe|\.cmd|-script\.py)?"?\s+ui(?:\s+(?:--background|--no-open))*\s*$""", re.IGNORECASE)
 COUNTED = {"questions": "questions", "vault walks": "walks through the vault", "documents built": "documents built", "documents sent": "sent"}
@@ -169,11 +177,12 @@ def _scope() -> list[str]:
     return [part for scope in scopes for part in ("--scope", scope)]
 
 
-def _took(argv: Sequence[str], given: str, what: str) -> float:
-    """Milliseconds from its start to its end. One that fails or says something did other work than what is measured."""
+def _took(argv: Sequence[str], given: str, what: str, speaks: bool = False, **where: Any) -> float:
+    """Milliseconds from its start to its end. One that fails did other work than what is measured, and so did one that
+    says something, or that says nothing where it `speaks`."""
     began = time.perf_counter()
     try:
-        done = subprocess.run(argv, input=given, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False)
+        done = subprocess.run(argv, input=given, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False, **where)
     except subprocess.TimeoutExpired:
         raise CantMeasure(f"{what} didn't end within a minute.") from None
     except OSError as exc:
@@ -181,8 +190,11 @@ def _took(argv: Sequence[str], given: str, what: str) -> float:
     took = (time.perf_counter() - began) * 1000
     if done.returncode:
         raise CantMeasure(f"{what} ended with {done.returncode}.")
-    if done.stderr.strip() or done.stdout.strip() not in ("", "{}"):
+    is_quiet = done.stdout.strip() in ("", "{}")
+    if done.stderr.strip() or not is_quiet and not speaks:
         raise CantMeasure(f"{what} said something, so it did more than a quiet one.")
+    if is_quiet and speaks:
+        raise CantMeasure(f"{what} said nothing, so it did less than one that works.")
     return took
 
 
@@ -203,6 +215,166 @@ def run(program: str) -> list[str]:
     median = {what: statistics.median(each) for what, each in took.items()}
     return [f"Run {TIMES} times each, in turns; medians:", f"  {bare:<28} {median[bare]:.0f} ms",
             *(f"  {what:<28} {median[what]:.0f} ms, {median[what] / median[bare]:.1f} bare starts" for what in ("git-guard", "prompt"))]
+
+
+# --- two versions side by side ------------------------------------------------------------------------------------
+
+
+INTERFACE = """\
+[folders]
+projects = "01-Projects"
+daily = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"
+daily_template = "Templates/Daily.md"
+
+[log]
+sources = ["manual", "auto:session@*", "auto:git"]
+"""
+MANIFEST = """\
+[notes]
+interface = "System/note-interface.toml"
+
+[hosts.testbox]
+projects_root = '{code}'
+
+[git_sync]
+enabled = true
+
+[access]
+schema = 2
+
+[accounts.north]
+config_dir = "~/.claude-north"
+grants = [{{ zone = "professional/north", allow = ["read", "write", "log"] }}]
+
+[zones."professional/north"]
+notes = ["01-Projects/Project-01"]
+"""
+SAYS = "The bed by the wall gets the morning sun, so the [[Project-{}]] seeds went there first and the rest waited for rain.\n"
+
+
+class Side:
+    """One of the two versions, with a home, a vault, a repo and a remote of its own. All of it is made up."""
+
+    def __init__(self, program: str, root: Path) -> None:
+        self.program, self.root, self.vault, self.repo = program, root, root / "my-vault", root / "code" / "Project-02"
+        self.note = self.vault / "01-Projects" / "Project-02" / "Project-02.md"
+        home = root / "home"
+        kept = ("PATH", "TZ", "SYSTEMROOT", "SystemRoot", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "ERUDITION_HOME")
+        self.env = {name: os.environ[name] for name in kept if name in os.environ} | {
+            "HOME": str(home), "USERPROFILE": str(home), "APPDATA": str(home / "AppData" / "Roaming"), "LOCALAPPDATA": str(home / "AppData" / "Local"),
+            "TMPDIR": str(root / "temp"), "TEMP": str(root / "temp"), "TMP": str(root / "temp"), "LANG": "C.UTF-8", "PYTHONUTF8": "1",
+            "ERUDITION_VAULT_PATH": str(self.vault), "ERUDITION_HOST": "testbox", "T3CODE_CLI_PATH": str(root / "no-t3"),
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"), "GIT_TERMINAL_PROMPT": "0"}
+        for folder in (home / ".claude-north", root / "temp", self.repo):
+            folder.mkdir(parents=True)
+        (home / ".gitconfig").write_text("[user]\nname = Ada\nemail = ada@example.com\n[commit]\ngpgsign = false\n[init]\ndefaultBranch = main\n"
+                                         "[gc]\nauto = 0\n[maintenance]\nauto = false\n", encoding="utf-8")
+        (home / ".claude-north" / "settings.json").write_text("{}\n", encoding="utf-8")
+        for rel, text in self._notes():
+            (self.vault / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.vault / rel).write_text(text, encoding="utf-8")
+        self._git("init", "-q", at=self.repo)
+        self._git("init", "-q", "--bare", str(root / "remote.git"), at=root)
+        self._git("init", "-q")
+        self._does("access", "approve", "--yes")
+        self._git("add", "-A")
+        self._git("commit", "-q", "-m", "first")
+        self._git("remote", "add", "origin", str(root / "remote.git"))
+        self._git("push", "-q", "-u", "origin", "main")
+
+    def _notes(self) -> Iterator[tuple[str, str]]:
+        """`NOTES` notes, the template among them, with a project for each thirty, and `DAILIES` Dailies up to today."""
+        yield "System/note-interface.toml", INTERFACE
+        yield "System/machines.toml", MANIFEST.format(code=(self.root / "code").as_posix())
+        yield ".gitignore", ".erudition/\nDashboard.md\nMemory/CURRENT.md\n"
+        yield ".gitattributes", "Daily/** merge=union\n"
+        yield "Templates/Daily.md", "---\ntype: daily\n---\n\n## Goals\n-\n\n## Log\n-\n\n## Notes\n"
+        projects = max(3, NOTES // 30)
+        for at in range(1, NOTES):
+            name = f"Project-{1 + at % projects:02}"
+            if at <= projects:
+                steps = "".join(f"- [ ] Step {step} of {name}\n" for step in range(1, 9))
+                gotchas = "".join(f"- {SAYS.format(f'{step:02}')}" for step in range(1, 9))
+                yield f"01-Projects/{name}/{name}.md", f"---\ntype: project\n---\n\n# {name}\n\n## Objectives\n{steps}\n## Gotchas\n{gotchas}"
+            elif at % 10 == 0:
+                yield f"Memory/fact-{at}.md", (f"---\nname: fact-{at}\ndescription: What {name} taught in step {at}\nmetadata:\n  type: project\n---\n\n"
+                                              f"{SAYS.format(name[-2:])}")
+            else:
+                yield f"01-Projects/{name}/Note-{at}.md", f"# Note {at}\n\n" + SAYS.format(f"{1 + at % 7:02}") * 12
+        for back in range(DAILIES):
+            day = dt.date.today() - dt.timedelta(days=back)
+            log = "".join(f"- [[Project-{1 + (back + line) % projects:02}]] Dug bed {line} → it is deep enough (manual)\n" for line in range(12))
+            yield f"Daily/{day:%Y-%m}/{day}.md", f"---\ntype: daily\ndate: {day}\n---\n\n# {day}\n\n## Goals\n- Dig\n\n## Log\n{log}\n## Notes\n"
+
+    def _git(self, *args: str, at: Path | None = None) -> str:
+        return self._runs(["git", *args], at or self.vault, "git")
+
+    def _does(self, *args: str) -> str:
+        return self._runs([self.program, *args], self.vault, f"`erudition {args[0]}`")
+
+    def _runs(self, argv: Sequence[str], at: Path, what: str) -> str:
+        try:
+            return subprocess.run(argv, cwd=at, env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                  timeout=120, check=True).stdout
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise CantMeasure(f"{what} failed in the made-up vault ({type(exc).__name__}).") from None
+
+    def hook(self, what: str, turn: int) -> float:
+        """Plays one, with what has to be there before it, and looks afterwards whether it did its work."""
+        name, event, more = HOOKS[what]
+        given = {"session_id": f"hook-speed-{turn}", "transcript_path": str(self.root / "home" / ".claude" / "projects" / "none.jsonl"), "cwd": str(self.repo),
+                 "hook_event_name": event, **more}
+        scope, env = [], {**self.env, "CLAUDE_PROJECT_DIR": str(self.repo)}
+        if name == "git-guard":
+            scope, env["CLAUDE_CONFIG_DIR"] = ["--scope", "north"], str(self.root / "home" / ".claude-north")
+        if what == CHANGED:
+            with open(self.note, "a", encoding="utf-8") as note:
+                note.write(f"- {turn}: {SAYS.format('02')}")
+        took = _took([self.program, "hook", name, *scope], json.dumps(given), what, speaks=name == "session-start", env=env, cwd=self.repo)
+        if what == CHANGED and (self._git("status", "--porcelain") or self._git("rev-parse", "main") != self._git("rev-parse", "main", at=self.root / "remote.git")):
+            raise CantMeasure(f"{what} left the changed note here, so it did less than one that works.")
+        if name == "session-start":
+            _nothing_behind()
+        return took
+
+
+CHANGED = "a Stop with a changed note"
+HOOKS: dict[str, tuple[str, str, dict[str, Any]]] = {
+    "a start": ("session-start", "SessionStart", {"source": "startup"}),
+    "a message": ("prompt", "UserPromptSubmit", {"prompt": PROMPT}),
+    "a Stop with nothing to do": ("stop", "Stop", {"stop_hook_active": False}),
+    CHANGED: ("stop", "Stop", {"stop_hook_active": False}),
+    "git-guard": ("git-guard", "PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "ls -la"}}),
+}
+
+
+def _nothing_behind() -> None:
+    """Waits until the program that a start leaves behind is done, since it would work beside the next hook."""
+    until = time.monotonic() + 60
+    argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _PROCESSES] if WINDOWS else ["ps", "-axo", "args="]
+    while re.search(r"\bhook catch-up\b", _said(argv)):
+        if time.monotonic() > until:
+            raise CantMeasure("the program behind a start didn't end within a minute.")
+        time.sleep(0.05)
+
+
+def beside(program: str, other: str) -> list[str]:
+    """In each turn both are asked the same right after each other, and who comes first changes, so that a machine that gets
+    slower or faster slows both. What counts is the median of these differences."""
+    took: dict[str, list[tuple[float, float]]] = {what: [] for what in HOOKS}
+    with tempfile.TemporaryDirectory(prefix="hook-speed-", ignore_cleanup_errors=True) as folder:
+        sides = [Side(one, Path(folder).resolve() / name) for one, name in ((program, "this"), (other, "that"))]
+        for turn in range(BESIDE_TIMES + 1):
+            for what in HOOKS:
+                ms = {at: sides[at].hook(what, turn) for at in ((0, 1) if turn % 2 == 0 else (1, 0))}
+                if turn:  # the first of each reads its files from the disk
+                    took[what].append((ms[0], ms[1]))
+    rows = []
+    for what, pairs in took.items():
+        mine, others = (statistics.median(pair[at] for pair in pairs) for at in (0, 1))
+        more = statistics.median(one - two for one, two in pairs)
+        rows.append(f"  {what:<28} {mine:.0f} ms beside {others:.0f} ms, {more:+.1f} ms, {100 * more / others:+.1f} %")
+    return [f"Beside Erudition {version_of(other)}, {BESIDE_TIMES} times each in turns, in made-up vaults of {NOTES} notes; medians, and the median difference:", *rows]
 
 
 # --- the page's server ----------------------------------------------------------------------------------------
@@ -316,10 +488,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.add_argument(f"--{part}", action="store_true", help=what)
     parser.add_argument("--days", type=int, default=7, help="with --real: how many days, the last one among them (7)")
     parser.add_argument("--until", type=dt.date.fromisoformat, default=None, help="with --real: the last day, YYYY-MM-DD (today)")
+    parser.add_argument("--beside", metavar="PROGRAM", help="another installed version's `erudition`: both versions' hooks in turns, in made-up vaults")
     parser.add_argument("--program", help="the `erudition` to measure, else the one on PATH")
     args = parser.parse_args(argv)
-    parts = {"real": lambda: real(args.days, args.until or dt.date.today()), "run": lambda: run(program_at(args.program)), "server": lambda: server(program_at(args.program))}
-    wanted = [part for part in parts if getattr(args, part)] or list(parts)
+    parts = {"real": lambda: real(args.days, args.until or dt.date.today()), "run": lambda: run(program_at(args.program)), "server": lambda: server(program_at(args.program)),
+             "beside": lambda: beside(program_at(args.program), program_at(args.beside))}
+    wanted = [part for part in parts if getattr(args, part)] or [part for part in parts if part != "beside"]
     print(f"Erudition {version_of(args.program)} on {machine()}", flush=True)
     code = 0
     for part in wanted:
