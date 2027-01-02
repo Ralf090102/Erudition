@@ -245,20 +245,20 @@ def on_windows(given: dict[str, str]) -> list[tuple[int, int]]:
 
 
 @pytest.mark.parametrize(("operations", "parts"), [(6, 1), (15, 2), (20, 3), (150, 6)])
-def test_a_pull_request_never_takes_more_than_two_jobs_of_windows_and_a_few_of_them_play_every_part(script, look, repo, monkeypatch, operations, parts):
+def test_a_pull_request_never_takes_more_than_one_job_of_windows_and_a_few_of_them_play_every_part(script, look, repo, monkeypatch, operations, parts):
     """The account has 20 machines, and each job of Windows takes one from the tests that the pull request waits for."""
     repo.change({"erudition/a.py": "a = 2\n"})
     monkeypatch.setattr(script, "operations_there", lambda folder: operations)
     seen: set[int] = set()
-    for number in (71, 72, 73):
+    for number in range(71, 71 + 6):
         monkeypatch.setenv("GITHUB_RUN_NUMBER", str(number))
         given, said = look(*ORDINARY)
         its = on_windows(given)
-        assert len(set(its)) == len(its) == min(parts, 2) and {of for _, of in its} == {parts}
-        seen |= {part for part, _ in its}
+        [(part, of)] = its
+        assert of == parts
+        seen.add(part)
         assert look(*ORDINARY)[0] == given, "a run that is started again plays the same"
-        named = " and ".join(str(part) for part, _ in its)
-        rest = "" if parts <= 2 else f"The interrupted operations on Windows: parts {named} of {parts} are played here, in turn by the run's number. All are played each day.\n"
+        rest = "" if parts == 1 else f"The interrupted operations on Windows: part {part} of {parts} is played here, in turn by the run's number. All are played each day.\n"
         assert said == f"More than texts changed, so everything runs.\n{rest}"
     assert seen == set(range(1, parts + 1))
 

@@ -63,8 +63,8 @@ COSTS = {("Linux", "all"): 24, ("Linux", "a third"): 16, ("Windows", "ends"): 62
 measured on GitHub; the other two are reckoned from them (specs/v26/evidence/moments-cost.md)."""
 OF_A_PART, MOST_PARTS = 480, 6
 """What one job takes, whose machine has four processors, and the most jobs for one system: the account runs 20 at once."""
-MOST_AT_ONCE = {("Windows", "ends"): 2}
-"""How many of its parts one run plays, in turn by the run's number: three pull requests play all six, and each day does."""
+MOST_AT_ONCE = {("Windows", "ends"): 1}
+"""How many of its parts one run plays, in turn by the run's number: six pull requests play all six, and each day does."""
 OPERATIONS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "operations")
 MEASURED = ("Windows-3.11", "Linux-3.15")
 PLAIN_FILE = {"000000", "100644"}
@@ -308,8 +308,8 @@ def left_out(moments: str) -> list[str]:
     for one in json.loads(moments)["include"]:
         there.setdefault((one["os"], one["parts"]), []).append(str(one["part"]))
     names = {runner: system for system, runner in RUNNERS.items()}
-    return [f"The interrupted operations on {names[runner]}: parts {' and '.join(its)} of {parts} are played here, in turn by the run's number. "
-            "All are played each day." for (runner, parts), its in there.items() if len(its) < parts]
+    return [f"The interrupted operations on {names[runner]}: part{'s' * (len(its) > 1)} {' and '.join(its)} of {parts} {'are' if len(its) > 1 else 'is'} "
+            "played here, in turn by the run's number. All are played each day." for (runner, parts), its in there.items() if len(its) < parts]
 
 
 def moments_of(given: argparse.Namespace) -> list[tuple[str, str]]:

@@ -1,7 +1,7 @@
 name: Moments
 
 # Erudition's operations, interrupted at every moment in every way on Windows (tests/moments.py): each day that `main`
-# changed. There each play starts processes of its own, so a pull request plays three moments of each way, in two jobs at
+# changed. There each play starts processes of its own, so a pull request plays three moments of each way, in one job at
 # most, and only a release's all of them (tests.yml). Where a pull request plays a third on Linux, the rest is played here
 # too. A red play says how it is played again.
 on:
