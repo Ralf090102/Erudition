@@ -136,9 +136,10 @@ def test_another_folder_is_moved_away_too(player):
 
 @the_tools
 def test_a_play_that_hangs_is_found(player, monkeypatch):
+    """The time holds for the start of its process too, where that is no copy."""
     operation = moments.named("ends otherwise", BROKEN)
     player.undisturbed(operation, BROKEN)
-    monkeypatch.setattr(moments, "HANGS", 1.0)
+    monkeypatch.setattr(moments, "HANGS", 3.0 if moments.FORKS else 12.0)
     assert found_at(player, operation.name, "rename to vault/00-Inbox/Letter.md#1", "held") == {"": "hangs"}
 
 
