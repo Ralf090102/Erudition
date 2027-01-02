@@ -89,6 +89,8 @@ The machine was between a load of 7 and one of 50 on ten cores. An earlier run w
 
 GitHub's Windows left no lock at first. There the `git` on PATH only starts the real one, which went on when the tool ended the first; since the tool ends both, `index.lock` stays as on the Mac (`git add` at 50 and 75 %, `git commit` at 75 %), and the entry in `KNOWN` holds for all three systems. An entry is now called gone only by a run that played every moment of its way, and one with `cut=True` by none.
 
+After the findings all 252 plays were run twice: 249 gave the same, and the three others are again gits that were cut. All 230 plays of Windows are green there (run 53255419326).
+
 Five runs each on GitHub's Linux and Windows are still to be done (see `moments-cost.md`).
 
 ## 9. This machine stays as it is

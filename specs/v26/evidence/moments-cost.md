@@ -1,6 +1,6 @@
 # What the moments cost
 
-Ticket 03, the same day, Mac and state as [moments](moments.md). What GitHub took is measured in three runs of the same day: 53246893853 (the pull request's first), 53247937402 and 53249836955 (all moments on Windows, from a throwaway branch).
+Ticket 03, the same day, Mac and state as [moments](moments.md). What GitHub took is measured in four runs of the same day: 53246893853 (the pull request's first), 53247937402, 53249836955 and 53255419326 (all moments on Windows, from a throwaway branch).
 
 ## On the Mac
 
@@ -31,8 +31,9 @@ Six operations, four processors and four workers a machine, before the critic's 
 | Windows, three of each way | 164894971846 | 69 | 93 s | **62 s** | 50 s | 40 s |
 | Windows, all | 164898909467 and …471 | 180 | 114 and 105 s | **146 s** | 99 s | 110 s |
 | Windows, all, once more | 164904371194 and …214 | 180 | 113 and 106 s | 146 s | 100 s | |
+| **Windows, all, after the findings** | 164922274850, …854 and 164922275018 | 230 | 132, 162 and 56 s | **233 s** | 123 s | 195 s |
 
-`COSTS` has the first of the two numbers, in which workers also stand idle: with six operations the Stop alone is 34 s of Linux's 35. With more operations they fill up, so the truth lies between the two. Around the tests a job takes 14 s on Linux and 33 s on Windows. `COSTS` for the Mac is still reckoned. With 252 plays for 188, `COSTS` has a third more for all moments (32 s on Linux, 195 on Windows, 80 on the Mac), and still 62 s for the three of each way, whose number is the same. GitHub's next runs measure them.
+`COSTS` has the first of the two numbers, in which workers also stand idle: with six operations the Stop alone is 34 s of Linux's 35. With more operations they fill up, so the truth lies between the two. Around the tests a job takes 14 s on Linux and 33 s on Windows. `COSTS` for the Mac is still reckoned. With 252 plays for 188, `COSTS` has a third more for Linux (32 s) and the Mac (80 s), what was measured for all moments on Windows (233 s, in three jobs whose workers stood idle for half of it), and still 62 s for the three of each way, whose number is the same. GitHub's next run of the pull request measures Linux.
 
 ## The sum for 04 to 09 (D12)
 
@@ -48,7 +49,7 @@ Six operations, four processors and four workers a machine, before the critic's 
 
 - **Windows takes one job of a pull request at most** (plan.md, Amendments): where three of each way need more parts, one runs, in turn by the run's number, so six runs in a row play all six. The log of `look` says which.
 - **D12's minute holds up to about 95 operations,** with Linux and the one Windows job: 0.9 min more with 90, 1.05 with 100, 1.5 with 150. **From 95 on "a third" is switched on,** the way out that the user settled (on Linux every kill, and a third of the other ways in turn; the rest each day). It is one word in `scripts/what_to_test.py`: `ON_A_PULL_REQUEST_LINUX_PLAYS = "a third"`. With it the minute holds up to about 120 operations; with 150 it is 1.2 min, and nothing that is built gets below that.
-- **All moments on Windows,** each day and for a release's pull request: with 150 operations six jobs of 21 min, so a release's run gets longer than its longest job of today (12 min). Its limit is 30 min.
+- **All moments on Windows,** each day and for a release's pull request: with 150 operations six jobs of 25 min, so a release's run gets longer than its longest job of today (12 min). Its limit is 30 min.
 - **What decides more is the wait for a machine.** Measured on #265 at `aadecbc8`, all 31 jobs green: 13.1 min from the first job to the last, the moments 51 s on Linux and 101 s on Windows, all jobs together 156 min. #263, without moments, took 17.2 and 19.4 min, together 147.
 - The number of jobs comes from the `.seen` lists, so no later ticket changes a workflow.
 - **Each of 04 to 09 adds its line here:** how many operations it brought, and their plays. The coordinator looks at this sum with GitHub's measured times before each release.
