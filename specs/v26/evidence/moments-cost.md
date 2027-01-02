@@ -4,24 +4,26 @@ Ticket 03, the same day, Mac and state as [moments](moments.md). What GitHub too
 
 ## On the Mac
 
-All 188 plays of the six operations take 57 s in one process, on a Mac that was about half idle: 9.5 s an operation. With three workers it was 40 s at best, and 73 s when other projects took all of the processor.
+All 252 plays of the six operations take 119 s, one after the other, at a load of about 14 on ten cores: 20 s an operation. The 188 plays of before took 57 s on a Mac that was half idle, so the two times don't compare; the processor worked 111 s for the 252.
 
-| Operation | Plays | Together | Killed | Moved | Held | Full |
-|---|---|---|---|---|---|---|
-| discard a draft | 37 | 8.7 s | 0.20 s | 0.23 s | 0.42 s | 0.21 s |
-| approve a draft | 37 | 9.2 s | 0.25 s | 0.20 s | 0.38 s | 0.18 s |
-| a Stop with a remote | 57 | 28.6 s | 0.47 s | 0.42 s | 0.57 s | 0.44 s |
-| append a Log line | 19 | 3.3 s | 0.15 s | 0.15 s | 0.34 s | 0.15 s |
-| append a Log line with an id | 19 | 3.3 s | 0.16 s | 0.15 s | 0.36 s | 0.15 s |
-| write a note | 19 | 3.8 s | 0.15 s | 0.19 s | 0.39 s | 0.15 s |
+| Operation | Plays | Together | Killed | Moved | Held | Held while it is read | Full |
+|---|---|---|---|---|---|---|---|
+| discard a draft | 51 | 18.5 s | 0.29 s | 0.31 s | 0.56 s | 0.33 s | 0.26 s |
+| approve a draft | 51 | 19.5 s | 0.32 s | 0.30 s | 0.55 s | 0.32 s | 0.33 s |
+| a Stop with a remote | 69 | 56.2 s | 0.76 s | 0.71 s | 0.89 s | 0.82 s | 0.75 s |
+| append a Log line | 29 | 9.2 s | 0.32 s | 0.26 s | 0.47 s | 0.26 s | 0.26 s |
+| append a Log line with an id | 29 | 9.0 s | 0.26 s | 0.27 s | 0.47 s | 0.27 s | 0.27 s |
+| write a note | 23 | 6.3 s | 0.24 s | 0.22 s | 0.50 s | 0.35 s | 0.24 s |
 
-(The four last columns: the median play.) The trial took 0.7 s for a kill and 3 s for a held file. A play is cheaper now since the steps are copies of a warm process, and since a writer's wait for a held file is counted and not waited.
+**Files held while they are read:** 50 of the 252 plays and 24.9 s of the 119, two for each file, at most 10 for one operation (25 was the limit at which the coordinator wanted to be asked). The other 14 new plays are at changes of a file's rights.
+
+(The five last columns: the median play.) The trial took 0.7 s for a kill and 3 s for a held file. A play is cheaper now since the steps are copies of a warm process, and since a writer's wait for a held file is counted and not waited.
 
 Without copies, as on Windows, a play needs two processes that start by themselves. On this Mac (`MOMENTS_EACH_ALONE=1`) that was 0.85 s a play where the copies took 0.2 to 0.4 s.
 
 ## On GitHub
 
-Six operations, four processors and four workers a machine:
+Six operations, four processors and four workers a machine, before the critic's findings:
 
 | What | Jobs | Plays | The tests took | That is, for an operation | The tests' own times added up | Reckoned before |
 |---|---|---|---|---|---|---|
@@ -30,24 +32,26 @@ Six operations, four processors and four workers a machine:
 | Windows, all | 164898909467 and …471 | 180 | 114 and 105 s | **146 s** | 99 s | 110 s |
 | Windows, all, once more | 164904371194 and …214 | 180 | 113 and 106 s | 146 s | 100 s | |
 
-`COSTS` has the first of the two numbers, in which workers also stand idle: with six operations the Stop alone is 34 s of Linux's 35. With more operations they fill up, so the truth lies between the two. Around the tests a job takes 14 s on Linux and 33 s on Windows. `COSTS` for the Mac (60 s) is still reckoned: twice what it was, as on Linux.
+`COSTS` has the first of the two numbers, in which workers also stand idle: with six operations the Stop alone is 34 s of Linux's 35. With more operations they fill up, so the truth lies between the two. Around the tests a job takes 14 s on Linux and 33 s on Windows. `COSTS` for the Mac is still reckoned. With 252 plays for 188, `COSTS` has a third more for all moments (32 s on Linux, 195 on Windows, 80 on the Mac), and still 62 s for the three of each way, whose number is the same. GitHub's next runs measure them.
 
 ## The sum for 04 to 09 (D12)
 
 - **How many operations:** six today. 04 to 09 bring about 150, by their `prd.md`: 04 about 42, 05 25, 06 32, 07 10, 08 16, 09 25. That is my count, and each ticket puts its own here.
 - **The pull request's run** is reckoned from the 27 other jobs of run 53246893853, 20 at once. GitHub doesn't take the jobs in the order of the file: in that run the moments on Windows, the second in the matrix, waited eight minutes for a machine. So the first number of each pair is for the best case (the moments start first), the second the mean of 3,000 orders at random. Without moments the run takes 12.5 and 13.2 min.
 
-| Operations | Linux, all | Windows, in a pull request | With Linux alone | With both | With all of Windows' parts |
+| Operations | Linux, all | Windows, in a pull request | Linux alone | With both | With all of Windows' parts |
 |---|---|---|---|---|---|
-| 6, today | 1 job of 0.8 min | 1 of 2.1 min | 12.5, 13.3 | 12.5, 13.4 | the same |
-| 50 | 3 of 1.9 min | 2 of 6, 2.7 min | 12.5, 13.5 | 12.5, 13.8 | 12.5, 14.4 |
-| 100 | 5 of 2.2 min | 2 of 6, 4.9 min | 12.5, 13.8 | 12.5, 14.4 | 13.0, 15.5 |
-| 150 | 6 of 2.7 min | 2 of 6, 7.0 min | 12.5, **14.1** | 12.7, **15.0** | 15.0, 16.3 |
+| 6, today | 1 job of 1.0 min | 1 of 2.1 min | 12.5, 13.3 | 12.5, 13.4 | the same |
+| 50 | 4 of 1.9 min | 1 of 6, 2.7 min | 12.5, 13.6 | 12.5, 13.7 | 12.5, 14.6 |
+| 100 | 6 of 2.5 min | 1 of 6, 4.9 min | 12.5, 14.0 | 12.5, 14.3 | 13.0, 15.6 |
+| 150 | 6 of 3.6 min | 1 of 6, 7.0 min | 12.5, **14.3** | 12.7, **14.7** | 15.0, 16.5 |
 
-- **Linux alone stays within D12's minute, just:** 0.9 min more with 150 operations. So a pull request plays every moment there, and the way out that the user settled (every kill, and a third of the other ways in turn) is built and not switched on. It would give back 0.3 min. It is one word in `scripts/what_to_test.py`: `ON_A_PULL_REQUEST_LINUX_PLAYS = "a third"`.
-- **Windows takes two jobs of a pull request at most** (plan.md, Amendments): where three of each way need more parts, two run in turn by the run's number, so three runs in a row play all six. The log of `look` says which. With Linux it is 1.8 min more with 150 operations, where all six parts would be 3.1.
-- **All moments on Windows,** each day and for a release's pull request: with 150 operations six jobs of 16 min, so a release's run gets longer than its longest job of today (12 min). Its limit is 30 min.
+- **Windows takes one job of a pull request at most** (plan.md, Amendments): where three of each way need more parts, one runs, in turn by the run's number, so six runs in a row play all six. The log of `look` says which.
+- **D12's minute holds up to about 95 operations,** with Linux and the one Windows job: 0.9 min more with 90, 1.05 with 100, 1.5 with 150. **From 95 on "a third" is switched on,** the way out that the user settled (on Linux every kill, and a third of the other ways in turn; the rest each day). It is one word in `scripts/what_to_test.py`: `ON_A_PULL_REQUEST_LINUX_PLAYS = "a third"`. With it the minute holds up to about 120 operations; with 150 it is 1.2 min, and nothing that is built gets below that.
+- **All moments on Windows,** each day and for a release's pull request: with 150 operations six jobs of 21 min, so a release's run gets longer than its longest job of today (12 min). Its limit is 30 min.
+- **What decides more is the wait for a machine.** Measured on #265 at `aadecbc8`, all 31 jobs green: 13.1 min from the first job to the last, the moments 51 s on Linux and 101 s on Windows, all jobs together 156 min. #263, without moments, took 17.2 and 19.4 min, together 147.
 - The number of jobs comes from the `.seen` lists, so no later ticket changes a workflow.
+- **Each of 04 to 09 adds its line here:** how many operations it brought, and their plays. The coordinator looks at this sum with GitHub's measured times before each release.
 
 ## Still to be started, after the push
 
