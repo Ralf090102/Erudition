@@ -6,14 +6,16 @@ their own. Nothing of this machine is played with: a made-up vault, home and rem
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import random
 import re
 import select
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -96,6 +98,18 @@ def test_a_wrong_operation_is_found_by_its_rule_and_no_other(player, name):
 
 
 @the_tools
+@pytest.mark.parametrize("name", [name for name, (_, where) in WRONG.items() if any(one.startswith("full") for one in where)])
+def test_the_stand_in_for_a_full_disk_refuses_what_a_full_disk_refuses(player, name, monkeypatch):
+    """From the very file on at whose opening the disk is full. `WRONG` was found with a disk that the system itself held full."""
+    monkeypatch.setattr(moments, "FORKS", False)
+    rule, where = WRONG[name]
+    operation = moments.named(name, BROKEN)
+    full = [one for one in player.moments(operation, BROKEN)[0] if one.way == "full"]
+    found = {one.id: {fault.rule for fault in player.play(operation, BROKEN, one) or []} for one in full}
+    assert {one: rules for one, rules in found.items() if rules} == {one: {rule} for one in where if one.startswith("full")}
+
+
+@the_tools
 def test_a_right_operation_is_found_right(player):
     assert found_in(player, "is right") == {}
 
@@ -110,13 +124,31 @@ def test_half_a_file_is_found_though_nothing_dies_between_two_events(player):
 
 
 @the_tools
-@pytest.mark.skipif(SYSTEM == "Windows", reason="Windows has no largest size for a process's files")
+@pytest.mark.skipif(not moments.FORKS, reason="Windows has no largest size for a process's files")
 @pytest.mark.parametrize(("name", "way", "said"), [("starts a git", "full/2", "File too large"), ("opens a database", "full/1", "disk I/O error")])
 def test_git_and_a_database_fail_by_themselves_on_a_full_disk(player, name, way, said):
     operation = moments.named(name, BROKEN)
     moment = next(one for one in player.moments(operation, BROKEN)[0] if one.id == way)
     assert player.play(operation, BROKEN, moment) == []
     assert said in player.answered
+
+
+@the_tools
+def test_a_git_that_is_ended_leaves_its_lock(player):
+    """On each system, so a cut git is the real one and not a program in front of it, and `KNOWN` may say so of all three."""
+    operation = moments.named("holds git's lock", BROKEN)
+    moment = next(one for one in player.moments(operation, BROKEN)[0] if one.more == "50%")
+    assert moment.event == "start git update-index#1"
+    assert "open in git" in {fault.file for fault in player.play(operation, BROKEN, moment) or []}
+
+
+@pytest.mark.parametrize("argv", [
+    ["git", "add", "-A"], [r"C:\Program Files\Git\cmd\git.EXE", "-C", "D:\\t\\with a blank\\", "commit", "-m", 'He said "a loaf" \\', ""]], ids=["plain", "with blanks and quotes"])
+def test_a_start_is_read_as_windows_tells_it(argv):
+    """There the audit event has no program, and the arguments as the one line that Python made of them."""
+    assert moments.argv_of(None, subprocess.list2cmdline(argv)) == argv
+    assert moments.argv_of("git", argv) == argv
+    assert moments.name_of_program(argv) == "git"
 
 
 @the_tools
@@ -213,6 +245,65 @@ def test_what_cant_differ_is_played_once_and_counted(player):
     assert left_out == {"killed": 0, "held": 2, "full": 2}
 
 
+# --- what differs by chance between two runs -----------------------------------------------------------------------------------
+
+TIME_IN_IT = ("1712345678", "1712345678901", "1712345678901234567")
+"""Seconds, thousandths and billionths since 1970, as they can stand in the digits of anything random."""
+LETTERS = "abcdefghijklmnopqrstuvwxyz"
+
+
+def of_length(length: int, *parts: str, filled: str = "c4fe") -> str:
+    text = "".join(parts)
+    return text + (filled * length)[:length - len(text)]
+
+
+RANDOM = {
+    "a hash": (64, "fedcba98" * 8, [of_length(64, "ab", time, "d") for time in TIME_IN_IT] + [of_length(64, time, "a") for time in TIME_IN_IT] + ["1712345678" * 6 + "1712"]),
+    "a commit": (40, "fedcba98" * 5, [of_length(40, "a", TIME_IN_IT[0], "b"), "1712345678" * 4]),
+    "token_hex(16)": (32, "fedcba98" * 4, [of_length(32, TIME_IN_IT[1], "f"), "17123456789012345678901234567890"]),
+    "token_hex(8)": (16, "fedcba9876543210", ["1712345678abcdef", "a1712345678bcdef", "abcdef1712345678", "1712345678901234"]),
+    "token_urlsafe(32)": (43, "Zq_x-" * 8 + "Zqx", [of_length(43, "Zq-", TIME_IN_IT[0], "_Q", filled="Xy-_"), of_length(43, "Z", "0123456789abcdef0123", "Q", filled="Xy"),
+                                                   of_length(43, LETTERS), of_length(43, "fedcba9876543210"), of_length(43, TIME_IN_IT[0], "Zq-12345678")]),
+    "token_urlsafe(16)": (22, "Zq_x-Zq_x-Zq_x-Zq_x-Zq", [of_length(22, "Zq_", TIME_IN_IT[0]), of_length(22, "0123456789abcdef"), LETTERS[:22], of_length(22, "Z-12345678-")]),
+}
+"""By kind: its length, one that no mask for times could go wrong on, and those that are chosen against one."""
+PLACES = ('"hash": "{}",', "secret={}; Path=/", "({})")
+
+
+@pytest.mark.parametrize("kind", RANDOM)
+def test_what_is_random_is_masked_whole_whatever_digits_it_holds(kind):
+    length, easy, chosen_against = RANDOM[kind]
+    assert {len(one) for one in (easy, *chosen_against)} == {length}
+    for place in (*PLACES, *(() if "urlsafe" in kind else ("left-{}.json",))):
+        masked = moments.plain(place.format(easy))
+        assert easy not in masked and "<" in masked
+        assert {moments.plain(place.format(one)) for one in chosen_against} == {masked}
+
+
+def test_ten_thousand_random_values_of_each_kind_are_masked_alike():
+    """Made as `secrets` makes them, from a seed."""
+    made = random.Random(20270102)
+    for bytes_, encoded in ((8, bytes.hex), (16, bytes.hex), (32, bytes.hex), (16, _urlsafe), (32, _urlsafe)):
+        assert len({moments.plain(f'"{encoded(made.randbytes(bytes_))}"') for _ in range(10_000)}) == 1, (bytes_, encoded)
+    assert len({moments.plain(f".settings.json-{made.randbytes(4).hex()}.new") for _ in range(10_000)}) == 1
+
+
+def _urlsafe(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def test_an_id_that_says_which_is_never_masked_by_half():
+    """A line's `^id` and a session's id come of what they stand for, so the same one is there in both runs, and another one is another."""
+    for one, other in (("^a1712345678b", "^a1712345679b"), ("^171234567890", "^171234567891"), ("17123456-1712-4123-8123-171234567890", "17123456-1712-4123-8123-171234567891")):
+        assert moments.plain(f"- Dug the bed (auto:session) {one}") == f"- Dug the bed (auto:session) {one}"
+        assert moments.plain(one) != moments.plain(other)
+
+
+@pytest.mark.parametrize("time", [*TIME_IN_IT[:2], "1712345678.25", "2027-01-02T04:18:12Z", "2027-01-02T04:18:12.123+00:00", "2027-01-02 04:18", "04:18"])
+def test_a_time_by_itself_is_masked(time):
+    assert moments.plain(f'{{"at": {time}, "n": 12}}') == '{"at": <time>, "n": 12}'
+
+
 # --- which of Erudition's own are played ------------------------------------------------------------------------------------
 
 
@@ -241,14 +332,15 @@ def is_known(entry: Known, operation: str, moment: Moment, fault: Fault) -> bool
         and fnmatchcase(moment.event, entry.event) and fnmatchcase(fault.file, entry.file)
 
 
-def no_longer(known: list[Known], operation: str, way: str, there: list[Moment], found: dict[Moment, list[Fault]]) -> list[Known]:
-    """The entries that no moment showed, as far as all at which they could show were played."""
+def no_longer(known: list[Known], operation: str, way: str, there: list[Moment], found: Mapping[Moment, list[Fault] | None]) -> list[Known]:
+    """The entries that no moment showed, in a run that played every moment of the way. `found` has None for one that the
+    system refused, which says nothing of an entry for it."""
     gone = []
     for entry in known:
-        if (entry.operation, entry.way) != (operation, way) or SYSTEM not in entry.systems:
+        if (entry.operation, entry.way) != (operation, way) or SYSTEM not in entry.systems or not entry.always or not set(there) <= set(found):
             continue
-        its = [one for one in there if fnmatchcase(one.event, entry.event)]
-        if not its or entry.always and set(its) <= set(found) and not any(is_known(entry, operation, one, fault) for one in its for fault in found[one]):
+        its = [found[one] for one in there if fnmatchcase(one.event, entry.event)]
+        if None not in its and not any(is_known(entry, operation, one, fault) for one in there for fault in found[one] or ()):
             gone.append(entry)
     return gone
 
@@ -261,7 +353,10 @@ def test_a_known_fault_that_is_gone_is_told_once_all_its_moments_were_played():
     assert no_longer([known], "x", "killed", there, {there[0]: [], there[1]: []}) == [known]
     assert no_longer([known], "x", "killed", there, {there[0]: []}) == []
     moved_on = Known("x", "killed", "R4", "remove *", "ticket 05")
-    assert no_longer([moved_on], "x", "killed", there, {}) == [moved_on]
+    assert no_longer([moved_on], "x", "killed", there, {one: [fault] for one in there}) == [moved_on]
+    assert no_longer([moved_on], "x", "killed", there, {there[0]: []}) == [], "only a run that played every moment judges"
+    now_and_then = [Known("x", "killed", "R4", event, "ticket 06", always=False) for event in ("open *", "start git *")]
+    assert no_longer(now_and_then, "x", "killed", there, {one: [] for one in there}) == []
     other = tuple(system for system in moments.SYSTEMS if system != SYSTEM)
     assert no_longer([Known("x", "killed", "R4", "open *", "ticket 05", other)], "x", "killed", there, {one: [] for one in there}) == []
 
@@ -327,15 +422,14 @@ def test_every_moment(player, request, module, operation, way):
     to_play = [one for one in there if f"{operation.name}/{one.id}" == option("--moment")] if option("--moment") else chosen(there, option("--moments"))
     if option("--moment") and not to_play:
         pytest.fail(f"{operation.name} has no such moment; its moments: {', '.join(one.id for one in there)}")
-    found: dict[Moment, list[Fault]] = {}
+    found: dict[Moment, list[Fault] | None] = {}
     for one in to_play:
         begun = time.monotonic()
         faults = player.play(operation, module, one)
         took = time.monotonic() - begun
         new = [fault for fault in faults or [] if not any(is_known(entry, operation.name, one, fault) for entry in entries)]
         red += [told(operation, one, fault) for fault in new]
-        if faults is not None:
-            found[one] = faults
+        found[one] = faults
         written(option("--moments-log"), {"operation": operation.name, "moment": one.id, "event": one.event, "took": round(took, 3), "refused": faults is None,
                                           "found": sorted({f"{fault.rule} {fault.file}" for fault in faults or []}), "new": len(new)})
     for name in sorted({one.way for one in there}):

@@ -52,7 +52,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fnmatch import fnmatchcase
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from typing import Any, NamedTuple
 
@@ -198,7 +198,7 @@ class Known:
     systems: tuple[str, ...] = SYSTEMS
     always: bool = True
     """False for one that depends on how far a git came when it was ended, or that a ticket cures which may not change this
-    file: then it may stay when it is gone."""
+    file: no run judges that one to be gone."""
     file: str = "*"
     """What the fault is about, where one event has two faults that are cured apart."""
 
@@ -296,7 +296,13 @@ def _way_takes_it(door: Any) -> bool:
 # --- the process that runs a step ------------------------------------------------------------------------------------
 
 OPENS_TO_WRITE = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
-TOKEN = re.compile(r"[0-9a-f]{16,}")
+IN_A_NAME = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{16,}(?![0-9A-Za-z])|(?<=-)[0-9a-f]{8}(?![\w-])")
+"""What Erudition makes at random, by its form: `token_hex` and hashes of 16 digits and more, a commit's too, and the eight
+behind a file's name (`.settings.json-1a2b3c4d.new`). The 12 of a line's `^id` and a session's id come of what they stand
+for, so they stay: each says which."""
+IN_A_TEXT = re.compile(rf"(?<![\w-])(?:[A-Za-z0-9_-]{{43}}|[A-Za-z0-9_-]{{22}})(?![\w-])|{IN_A_NAME.pattern}")
+"""And `token_urlsafe` of 32 and of 16 bytes, by its length alone: no sign is sure to be in one. So a word of that length is
+masked too, in both runs."""
 MINUTE = re.compile(r"(?<=\d{4}-\d\d-\d\d )\d{4}(?= )")
 HEARD = {"open", "os.rename", "os.remove", "os.link", "os.symlink", "os.truncate", "os.mkdir", "os.rmdir", "sqlite3.connect", "subprocess.Popen"}
 
@@ -323,6 +329,22 @@ class Event(NamedTuple):
 def plain_name(name: str) -> str:
     """A capture's note has the minute in its name, and a run has more than one."""
     return MINUTE.sub("<minute>", name)
+
+
+def argv_of(program: Any, args: Any) -> list[str]:
+    """What a program was started with, as the audit event tells it.
+
+    platform: on Windows that is one line, made by `subprocess.list2cmdline`, and no program is named."""
+    if isinstance(args, (list, tuple)):
+        return [str(word) for word in args]
+    if program is not None:
+        return [str(program)]
+    words = re.findall(r'"((?:\\.|[^"\\])*)"|(\S+)', str(args))
+    return [re.sub(r'(\\+)(?="|$)', lambda found: "\\" * (len(found[1]) // 2), quoted) if not bare else bare.replace('\\"', '"') for quoted, bare in words]
+
+
+def name_of_program(argv: Sequence[Any]) -> str:
+    return PureWindowsPath(str(argv[0])).stem.lower()
 
 
 def _git_word(argv: Sequence[Any]) -> str:
@@ -401,6 +423,8 @@ class Ear:
             raise PermissionError(13, "A play writes nowhere but in its own folder", path)
 
     def begin(self) -> None:
+        if self.way == "full":
+            self.fills = _fill_the_disk if self.asked["has_a_limit"] else _write_through_a_stand_in()
         sys.addaudithook(self._hears)
         _stand_in_for_programs(self)
         self.is_on = True
@@ -418,7 +442,7 @@ class Ear:
     def _heard(self, event: str, args: tuple[Any, ...]) -> None:
         kind = event.removeprefix("os.")
         if event == "subprocess.Popen":
-            return self._starts([str(args[0]), *map(str, list(args[1])[1:])] if isinstance(args[1], (list, tuple)) else [str(args[0])])
+            return self._starts(argv_of(args[0], args[1]))
         paths = [path for path in (self._path(event, args, at) for at in ((0, 1) if event in ("os.rename", "os.link", "os.symlink") else (0,))) if path]
         if not paths or paths[0] == os.path.abspath(os.devnull):
             return None
@@ -458,10 +482,10 @@ class Ear:
     def _named(self, path: str) -> str:
         if not path.startswith(self.root):
             return path
-        return plain_name(TOKEN.sub("*", path[len(self.root):].replace(self.as_claude_writes_it, "-stage").replace(os.sep, "/")))
+        return plain_name(IN_A_NAME.sub("*", path[len(self.root):].replace(self.as_claude_writes_it, "-stage").replace(os.sep, "/")))
 
     def _starts(self, argv: list[str]) -> None:
-        name = Path(argv[0]).stem.lower()
+        name = name_of_program(argv)
         writes = name == "git" and _git_word(argv) in WRITING_GITS
         said = _git_word(argv) if name == "git" else ""
         self._moment(f"start {name} {said}".strip(), "", writes, False, [], is_git=writes)
@@ -489,6 +513,7 @@ class Ear:
             self.half_of = (about, int(self.asked["cut"]))
         elif self.way == "killed" and self.more.endswith("%"):
             self.ends_git_after = float(self.asked["cut"])
+            self.ends_all = _together()
         elif self.way == "killed":
             self.die()
         elif self.way == "moved":
@@ -501,7 +526,7 @@ class Ear:
                 self.held = about
         elif self.way == "full":
             self.tell({"reached": True})
-            _fill_the_disk()
+            self.fills()
 
     def _moves(self, folder: Path) -> None:
         try:
@@ -518,6 +543,7 @@ class Ear:
         self.die()
 
     ends_git_after = -1.0
+    ends_all: Callable[[], object] = staticmethod(lambda: os._exit(DEAD))
 
     def die(self) -> None:
         self.tell({"reached": True})
@@ -547,12 +573,10 @@ class Ear:
         self.sleep(after)
         self.is_on = False
         self.tell({"reached": True})
-        if sys.platform == "win32":
-            process.kill()
-            os._exit(DEAD)
         with contextlib.suppress(OSError):
-            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-        os.killpg(0, signal.SIGKILL)
+            if sys.platform != "win32":
+                os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+        self.ends_all()
 
     def ends(self) -> None:
         """The moment after the last event, before the answer is out."""
@@ -639,43 +663,53 @@ def aside(folder: Path) -> Path:
 
 
 def _fill_the_disk() -> None:
-    if sys.platform != "win32":
-        import resource
+    if sys.platform == "win32":
+        raise AssertionError("Windows has no largest size for a process's files")
+    import resource
 
-        # platform: Python leaves the signal ignored, so a write fails with EFBIG; what it starts is told to do so too (`_Started`).
-        resource.setrlimit(resource.RLIMIT_FSIZE, (0, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
-        return
-    _refuse_pythons_writes()
+    # platform: Python leaves the signal ignored, so a write fails with EFBIG; what it starts is told to do so too (`_Started`).
+    resource.setrlimit(resource.RLIMIT_FSIZE, (0, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
 
 
-def _refuse_pythons_writes() -> None:
-    """Windows has no largest size for a process's files. There each file that Python opens from now on takes no byte; git and
-    SQLite, which open their own, aren't played."""
+def _write_through_a_stand_in() -> Callable[[], None]:
+    """What fills the disk where the system sets no largest size for a process's files, as on Windows: every file that Python
+    opens from now on asks at each write whether that has happened. So one that is open already takes no byte more either, and
+    the one at whose opening it happens takes none. Git and SQLite, which open their own, aren't played."""
     import builtins
 
-    real_open, real_write = io.open, os.write
+    real_open, real_write, is_full = io.open, os.write, threading.Event()
 
-    class Full(io.FileIO):
-        def write(self, data: Any) -> int:
+    def refuses(number: int) -> None:
+        if is_full.is_set() and stat.S_ISREG(os.fstat(number).st_mode):
             raise OSError(28, "No space left on device (played)")
+
+    class Filling(io.FileIO):
+        def write(self, data: Any) -> int:
+            refuses(self.fileno())
+            return super().write(data)
 
     def opened(file: Any, mode: str = "r", buffering: int = -1, encoding: str | None = None, errors: str | None = None, newline: str | None = None,
                closefd: bool = True, opener: Any = None) -> Any:
-        if not set(mode) & set("wax+") or isinstance(file, int):
+        if not set(mode) & set("wax+"):
             return real_open(file, mode, buffering, encoding, errors, newline, closefd, opener)
-        raw = Full(file, mode.replace("b", "").replace("t", ""), closefd, opener)
+        raw = Filling(file, mode.replace("b", "").replace("t", ""), closefd, opener)
         if buffering == 0:
             return raw
-        buffered: Any = io.BufferedRandom(raw) if "+" in mode else io.BufferedWriter(raw)
-        return buffered if "b" in mode else io.TextIOWrapper(buffered, encoding, errors, newline)
+        size = buffering if buffering > 1 else io.DEFAULT_BUFFER_SIZE
+        buffered: Any = io.BufferedRandom(raw, size) if "+" in mode else io.BufferedWriter(raw, size)
+        if "b" in mode:
+            return buffered
+        text = io.TextIOWrapper(buffered, encoding, errors, newline, line_buffering=buffering == 1)
+        text.mode = mode  # type: ignore[misc]
+        return text
 
     def write(number: int, data: Any) -> int:
-        if stat.S_ISREG(os.fstat(number).st_mode):
-            raise OSError(28, "No space left on device (played)")
+        refuses(number)
         return real_write(number, data)
 
     builtins.open = io.open = opened  # type: ignore[assignment]
     os.write = write
+    return is_full.set
 
 
 def _hold(path: str) -> None:
@@ -692,13 +726,30 @@ def _hold(path: str) -> None:
         raise AssertionError(f"{path} can't be held ({ctypes.get_last_error()})")
 
 
+def _together() -> Callable[[], object]:
+    """What ends this process with all that it starts from now on.
+
+    platform: on Windows the `git` on PATH only starts the real one and waits, and that one goes on when the first is ended."""
+    if sys.platform != "win32":
+        return lambda: os.killpg(0, signal.SIGKILL)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.restype = kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    kernel.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    kernel.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    job = kernel.CreateJobObjectW(None, None)
+    if not job or not kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess()):
+        raise AssertionError(f"the play can't be ended together with its git ({ctypes.get_last_error()})")
+    return lambda: kernel.TerminateJobObject(job, DEAD)
+
+
 def _stand_in_for_programs(ear: Ear) -> None:
     """Git's time is taken, or it is ended; what starts behind a hook is only told, since the play runs it when its turn comes."""
     from erudition import launch
 
     class Started(subprocess.Popen):  # type: ignore[type-arg]
         def __init__(self, args: Any, *given: Any, **more: Any) -> None:
-            if ear.way == "full" and sys.platform != "win32":
+            if ear.way == "full" and ear.asked["has_a_limit"]:
                 # platform: `restore_signals` gives the program the signal's default back, which ends it in place of refusing the write.
                 more["restore_signals"] = False
             super().__init__(args, *given, **more)
@@ -1042,7 +1093,7 @@ class Runner:
         return [sys.executable, "-c", START.format(tests=str(TESTS)), str(self.stage.root), self.module, self.operation.name, *more]
 
     def step(self, operation: Operation, step: str, **asked: Any) -> Answer:
-        request = json.dumps({"operation": operation.name, "module": self.module, "step": step, "limit": HANGS, "most": MOST_HELD, "work": MOST_WORK, **asked})
+        request = json.dumps({"operation": operation.name, "module": self.module, "step": step, "limit": HANGS, "most": MOST_HELD, "work": MOST_WORK, "has_a_limit": FORKS, **asked})
         return self._in_a_copy(request) if FORKS else self._alone(step, request)
 
     def _in_a_copy(self, request: str) -> Answer:
@@ -1120,7 +1171,7 @@ class State(NamedTuple):
     git: dict[str, str]
 
 
-TIMES = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?|(?<![\d.-])1[789]\d{8}(\d{3}|\d{9})?(\.\d+)?(?![\d-])|\b\d\d:\d\d(:\d\d)?\b")
+TIMES = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?|(?<![\w.-])1[789]\d{8}(\d{3}|\d{9})?(\.\d+)?(?![\w-])|\b\d\d:\d\d(:\d\d)?\b")
 PORT = re.compile(r'"port": ?\d+')
 IS_TEMP = re.compile(r"(^|/)(\.write-|\.memory-|\.mirror-|\.ui-)[^/]*$|\.tmp$|\.unfinished(/|$)")
 IS_LOCK = re.compile(r"^(?!vault/System/).*\.lock(\.takeover)?$")
@@ -1133,8 +1184,8 @@ LOOSE = ("*.log", "*/temp/*", "*.sqlite*", "*.db", "*.db-*", "*/log.lock", "*/.e
 
 
 def plain(text: str) -> str:
-    """A text without the moments and the random names in it, which differ between two runs."""
-    return PORT.sub('"port": "<port>"', TOKEN.sub("<number>", TIMES.sub("<time>", plain_name(text.replace("\r\n", "\n")))))
+    """A text without what differs between two runs. The random comes first, and whole: its digits can read as a time."""
+    return PORT.sub('"port": "<port>"', TIMES.sub("<time>", plain_name(IN_A_TEXT.sub("<random>", text.replace("\r\n", "\n")))))
 
 
 def _as_lines(rel: str, text: str) -> str:
@@ -1332,7 +1383,7 @@ class Player:
             found += [Moment("moved" if folder == "vault" else f"moved {folder}", at, label) for at, label in enumerate(labels, 1)]
         held = [Moment("held", at, labels[at - 1]) for at, event in enumerate(events, 1) if event.is_there and not event.label.startswith(("mkdir", "rmdir"))]
         full = [Moment("full", at, labels[at - 1]) for at, event in enumerate(events, 1)
-                if event.writes and (SYSTEM != "Windows" or event.label.startswith("open"))]
+                if event.writes and (FORKS or event.label.startswith("open"))]
         if SYSTEM == "Windows" and held:
             replaces = [one for one in held if one.event.startswith("rename to vault/") and "/.erudition/" not in one.event]
             held.append((replaces or held)[0]._replace(more="real"))
