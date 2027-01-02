@@ -59,6 +59,7 @@ _WHY_HIDDEN = (_NOT_KNOWN, _NO_ORIGIN, _CLOSED, _NOT_NAMED, _NOT_FOUND)
 _SAVED_NAME = re.compile(rf"mcp-t3-code-({'|'.join(TOOLS)})-.*", re.DOTALL)
 _LEFT_BESIDE = re.compile(rf"{_SAVED_NAME.pattern}\.\d+\.tmp", re.DOTALL)
 _SETTLED_SECONDS = 600.0
+_CLOCK_SLACK = 2.0
 _TRY_SECONDS = 0.02
 _LOOK_SECONDS = 0.2
 _LOCK_SECONDS = 0.2
@@ -151,7 +152,12 @@ def look_through_saved(view: AccountView, report: Callable[[BaseException], None
     filter dealt with, and give what the session is told: a line for each that
     could be neither. Every error goes to `report`.
 
+    Raises where another program holds the list of what was dealt with: nothing
+    is looked at then.
+
     The newest come first, and after `_LOOK_SECONDS` no further one is taken.
+    One that couldn't be cleared is taken after all the others, those in turn,
+    and its line is given at each start, also when there was no time for it.
     A `tool-results` folder that has nothing left is listed again only once its
     change time differs, since listing thousands of folders takes too long."""
     home = access.account_config_dir(view.table, view.account, host_key())
@@ -160,7 +166,7 @@ def look_through_saved(view: AccountView, report: Callable[[BaseException], None
     projects = home / "projects"
     access.refuse_anothers(view.table, view.account, host_key(), projects)
     until, now = time.monotonic() + _LOOK_SECONDS, time.time()
-    dealt, clean = _read_dealt(view.vault_path, view.account)
+    dealt, clean, stuck = _read_dealt(view.vault_path, view.account)
     real = os.path.realpath(projects)
     waiting: list[tuple[float, str, Path]] = []
     still_clean: dict[str, int] = {}
@@ -169,27 +175,35 @@ def look_through_saved(view: AccountView, report: Callable[[BaseException], None
             still_clean[key] = changed
             continue
         try:
-            found, is_clean = _unsettled_in(folder, os.path.join(real, key, "tool-results"), key, dealt, now, report)
+            found, is_clean = _unsettled_in(folder, os.path.join(real, key, "tool-results"), key, dealt, report)
         except OSError as exc:
             report(exc)
             continue
         waiting += found
         if is_clean and changed / 1e9 < now - _SETTLED_SECONDS:
             still_clean[key] = changed
-    lines, done = [], []
-    for at, (_, tool, path) in enumerate(sorted(waiting, reverse=True)):
+    turn = {name: at for at, name in enumerate(stuck)}
+    waiting.sort(reverse=True)
+    waiting.sort(key=lambda one: turn.get(_name_of(one[2]), -1))
+    done: list[str] = []
+    failed: list[Path] = []
+    not_tried: list[Path] = []
+    for at, (_, tool, path) in enumerate(waiting):
         if at and time.monotonic() > until:
+            not_tried = [later for _, _, later in waiting[at:] if _name_of(later) in turn]
             break
         if _cleared(view, tool, path, report):
             done.append(_name_of(path))
         else:
-            lines.append(f"⚠️ A saved answer about other threads couldn't be cleared: {path}. Delete that file.")
-    if done or still_clean != clean:
+            failed.append(path)
+    left = [*not_tried, *failed]
+    still_stuck = [_name_of(path) for path in left][-_DEALT_KEPT:]
+    if done or still_clean != clean or still_stuck != stuck:
         try:
-            _keep_dealt(view.vault_path, view.account, done[::-1], still_clean, _LOCK_SECONDS)
+            _keep_dealt(view.vault_path, view.account, done[::-1], still_clean, still_stuck, _LOCK_SECONDS)
         except Exception as exc:  # noqa: BLE001
             report(exc)
-    return lines
+    return [f"⚠️ A saved answer about other threads couldn't be cleared: {path}. Delete that file." for path in left]
 
 
 def _result_folders(projects: Path, report: Callable[[BaseException], None]) -> Iterator[tuple[str, str, int]]:
@@ -219,13 +233,14 @@ def _result_folders(projects: Path, report: Callable[[BaseException], None]) -> 
             yield f"{project.name}/{session.name}", folder, changed
 
 
-def _unsettled_in(folder: str, real: str, key: str, dealt: set[str], now: float,
+def _unsettled_in(folder: str, real: str, key: str, dealt: set[str],
                   report: Callable[[BaseException], None]) -> tuple[list[tuple[float, str, Path]], bool]:
     """The saved answers of `folder` that are old enough to be taken, each with
-    its time and tool, and whether nothing else is left to do there. `real` is
-    where the folder lies when no link is on the way to it: a file that is a
-    link, or is reached through one, is never touched. What a killed filter of
-    an older release left beside an answer is deleted here."""
+    its time and tool, and whether nothing else is left to do there. A date in
+    the future is as old as any. `real` is where the folder lies when no link is
+    on the way to it: a file that is a link, or is reached through one, is never
+    touched. What a killed filter of an older release left beside an answer is
+    deleted here."""
     session, waiting, is_clean = key.partition("/")[2], [], True
     with os.scandir(folder) as entries:
         for entry in entries:
@@ -243,7 +258,7 @@ def _unsettled_in(folder: str, real: str, key: str, dealt: set[str], now: float,
                 continue
             if os.path.normcase(os.path.realpath(entry.path)) != os.path.normcase(os.path.join(real, entry.name)):
                 continue
-            if found.st_mtime > now - _SETTLED_SECONDS:
+            if -_CLOCK_SLACK < time.time() - found.st_mtime < _SETTLED_SECONDS:
                 is_clean = False
             elif saved:
                 waiting.append((found.st_mtime, saved[1], Path(entry.path)))
@@ -266,24 +281,30 @@ def _dealt_file(vault: Path, account: str) -> Path:
     return vault / dailynote.WORKDIR / _DEALT / f"{account}.json"
 
 
-def _read_dealt(vault: Path, account: str) -> tuple[set[str], dict[str, int]]:
-    """The names that were dealt with, and the change time of each folder that
-    had nothing left. Nothing of either where the file can't be read, so that
-    every answer is looked at."""
+def _read_dealt(vault: Path, account: str) -> tuple[set[str], dict[str, int], list[str]]:
+    """The names that were dealt with, the change time of each folder that had
+    nothing left, and the names that couldn't be cleared, the one that waits
+    longest for another try first. Nothing of any where there is no such file,
+    so that every answer is looked at. A file that is there and can't be read
+    raises: without it, answers that were dealt with would be judged again."""
+    path = _dealt_file(vault, account)
     try:
-        kept = dailynote.json_to_change(_dealt_file(vault, account), _TRY_SECONDS)
+        kept = dailynote.json_to_change(path, _TRY_SECONDS)
     except OSError:
-        return set(), {}
-    files, folders = kept.get("files"), kept.get("folders")
+        if os.path.isfile(path):
+            raise
+        return set(), {}, []
+    files, folders, stuck = kept.get("files"), kept.get("folders"), kept.get("stuck")
     return ({name for name in files if isinstance(name, str)} if isinstance(files, list) else set(),
-            {key: changed for key, changed in folders.items() if type(changed) is int} if isinstance(folders, dict) else {})
+            {key: changed for key, changed in folders.items() if type(changed) is int} if isinstance(folders, dict) else {},
+            [name for name in stuck if isinstance(name, str)] if isinstance(stuck, list) else [])
 
 
 def _keep_dealt(vault: Path, account: str, names: list[str], folders: dict[str, int] | None = None,
-                wait: float | None = None) -> None:
+                stuck: list[str] | None = None, wait: float | None = None) -> None:
     """Add `names` to the list, which keeps the newest `_DEALT_KEPT`, and
-    replace the folders' change times when given. With `wait`, no longer than
-    that for the lock and the file."""
+    replace the folders' change times and the names that couldn't be cleared
+    when given. With `wait`, no longer than that for the lock and the file."""
     path = _dealt_file(vault, account)
     dailynote.ensure_workdir(path.parent)
     with logline.file_lock(path.with_suffix(".lock"), wait):
@@ -293,6 +314,8 @@ def _keep_dealt(vault: Path, account: str, names: list[str], folders: dict[str, 
         kept = {**kept, "files": [*older, *names][-_DEALT_KEPT:]}
         if folders is not None:
             kept["folders"] = folders
+        if stuck is not None:
+            kept["stuck"] = stuck
         data = (json.dumps(kept) + "\n").encode()
         if wait is None:
             dailynote.write_bytes_atomic(vault, path, data)
@@ -314,7 +337,9 @@ def _cleared(view: AccountView, tool: str, path: Path, report: Callable[[BaseExc
     empty where it couldn't be judged or rewritten."""
     try:
         data = dailynote.bytes_in(path, _TRY_SECONDS)
-        replacement = saved_answer(view, tool, data) if data else None
+        if not data:
+            return _nothing_left(path)
+        replacement = saved_answer(view, tool, data)
         if replacement is not None:
             _replace_while_there(view.vault_path, path, replacement)
         return True
@@ -325,6 +350,18 @@ def _cleared(view: AccountView, tool: str, path: Path, report: Callable[[BaseExc
         return True
     except Exception as exc:  # noqa: BLE001
         report(exc)
+        return False
+
+
+def _nothing_left(path: Path) -> bool:
+    """Whether a file that reads as nothing holds nothing by its folder's
+    listing too: a read can say "not there" of a file that is."""
+    try:
+        with os.scandir(path.parent) as entries:
+            return not any(entry.name == path.name and entry.stat(follow_symlinks=False).st_size for entry in entries)
+    except FileNotFoundError:
+        return True
+    except OSError:
         return False
 
 

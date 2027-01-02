@@ -19,7 +19,7 @@ T3 Code's tools read any account's threads, and the hook `thread-filter` cuts wh
 5. **An answer that was filtered before keeps its content** when it is looked at again: the filter's own answers are a form that it knows and leaves alone.
 6. **What the session is told:** nothing when it all worked. When a file could be neither filtered nor emptied, one line: `⚠️ A saved answer about other threads couldn't be cleared: <path>. Delete that file.` The path lies in the account's own folder, so it may be named. It is said at each start until the file is gone.
 7. **The replacing itself** goes through `dailynote.write_bytes_atomic`, whose temp files are swept by later writes, in place of today's own `_replace`. What a killed filter of an older version left beside an answer (`<answer>.<number>.tmp`) is deleted once it is older than ten minutes.
-8. **It never holds up a start:** it stops after 200 ms and goes on at the next start with the newest that are left. An error goes to stderr as `scoped_error` has it, and the session starts.
+8. **It holds up a start only briefly:** after 200 ms of looking at answers no further one is taken (the one in hand is finished), and the next start goes on with the newest that are left; those that couldn't be cleared come after all others. Listing the folders lies outside the 200 ms and takes about what a listing takes. On the Mac at 5,000 session folders: 144 ms at the first look, 11 to 22 ms after it (about 35 ms with other builds running); the work account's 369 real folders, 14 ms. An error goes to stderr as `scoped_error` has it, and the session starts.
 
 ## Non-goals
 

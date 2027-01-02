@@ -730,6 +730,16 @@ def linked_forms(world, filtered, kind: str) -> tuple[str, Path]:
     return tool, path
 
 
+@pytest.mark.parametrize("items", ["every kind", "conversation only"])
+def test_a_raw_answer_with_a_note_of_t3_codes_own_is_not_taken_for_filtered(world, capsys, items):
+    answer = thread("claudeAgent", "p-home") | {"note": "Read the rest with itemId."}
+    if items == "conversation only":
+        answer["items"] = [item for item in answer["items"] if item["type"] in TALK]
+    path = answer_file(world, answer)
+    session_start(world, capsys, world.code / "Work-App")
+    assert json.loads(path.read_bytes())["items"] == [] and words(world.home / ".claude-acme") == []
+
+
 @pytest.mark.parametrize("kind", ["unknown", "no origin", "closed", "open", "search", "wait", "a thread t3 does not know"])
 def test_every_form_the_filter_writes_is_left_as_it_is(world, filtered, capsys, kind):
     _, path = linked_forms(world, filtered, kind)
@@ -741,9 +751,11 @@ def test_every_form_the_filter_writes_is_left_as_it_is(world, filtered, capsys, 
     assert path.read_bytes() == first
 
 
-@pytest.mark.parametrize("minutes, is_taken", [(9, False), (11, True)])
+@pytest.mark.parametrize("minutes, is_taken", [(0, False), (9, False), (11, True), (-60 * 24 * 30, True)],
+                         ids=["just written", "younger", "older", "dated in a month"])
 def test_only_a_saved_answer_older_than_ten_minutes_is_taken(world, capsys, minutes, is_taken):
-    """A younger one may still be in the hands of a running hook."""
+    """A younger one may still be in the hands of a running hook. A date in the
+    future would keep it there until that day."""
     answer = thread("claudeAgent", "p-home")
     path = answer_file(world, answer, minutes=minutes)
     left = path.with_name(f"{path.name}.4711.tmp")
@@ -752,6 +764,31 @@ def test_only_a_saved_answer_older_than_ten_minutes_is_taken(world, capsys, minu
     session_start(world, capsys, world.code / "Work-App")
     assert (path.read_text(encoding="utf-8") != json.dumps(answer)) is is_taken
     assert left.exists() is not is_taken
+
+
+def test_a_left_file_that_cant_be_deleted_is_tried_at_each_start(world, capsys, monkeypatch):
+    """Its folder changes no more, so nothing else would bring a start back to it."""
+    path = answer_file(world, thread("claudeAgent", "p-home"))
+    left = path.with_name(f"{path.name}.4711.tmp")
+    left.write_text("SAID-left", encoding="utf-8")
+    aged(left, 11)
+    unlink = Path.unlink
+
+    def refusing(self, missing_ok=False):
+        if self.name == left.name:
+            raise PermissionError(13, "held by another program", str(self))
+        unlink(self, missing_ok)
+
+    with monkeypatch.context() as holding:
+        holding.setattr(Path, "unlink", refusing)
+        holding.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 0.05)
+        session_start(world, capsys, world.code / "Work-App")
+        aged(path.parent, 11)
+        for _ in range(2):
+            session_start(world, capsys, world.code / "Work-App")
+    assert left.exists()
+    session_start(world, capsys, world.code / "Work-App")
+    assert not left.exists()
 
 
 COULD_NOT = "⚠️ A saved answer about other threads couldn't be cleared: "
@@ -810,6 +847,56 @@ def test_a_held_answer_that_can_be_emptied_says_nothing(world, capsys, monkeypat
     assert path.stat().st_size == 0
 
 
+@pytest.mark.parametrize("gone", [False, True], ids=["still listed", "gone"])
+def test_a_read_that_says_not_there_clears_nothing_while_the_file_is_listed(world, capsys, monkeypatch, gone):
+    path = answer_file(world, thread("claudeAgent", "p-home"))
+    read_bytes = Path.read_bytes
+
+    def not_there(self):
+        if self.name != path.name:
+            return read_bytes(self)
+        if gone:
+            os.remove(self)
+        raise FileNotFoundError(2, "not there", str(self))
+
+    with monkeypatch.context() as for_a_while:
+        for_a_while.setattr(Path, "read_bytes", not_there)
+        told = session_start(world, capsys, world.code / "Work-App")
+    assert (f"{COULD_NOT}{path}. Delete that file." in told.splitlines()) is not gone
+    if not gone:
+        assert "cleared" not in session_start(world, capsys, world.code / "Work-App")
+        assert words(world.home / ".claude-acme") == []
+
+
+def test_an_answer_that_cant_be_cleared_starves_none_of_the_older(world, capsys, monkeypatch):
+    """Here a start's time is over after one answer."""
+    monkeypatch.setattr(threads, "_LOOK_SECONDS", -1.0)
+    answer = thread("claudeAgent", "p-home")
+    stuck, *older = [answer_file(world, answer, minutes=11 + n, name=f"{n}-abc") for n in range(3)]
+    with monkeypatch.context() as holding:
+        held(holding, stuck)
+        for _ in range(3):
+            assert f"{COULD_NOT}{stuck}. Delete that file." in session_start(world, capsys, world.code / "Work-App")
+        assert all(b"WORK-" not in path.read_bytes() for path in older)
+    assert "cleared" not in session_start(world, capsys, world.code / "Work-App")
+    assert words(world.home / ".claude-acme") == []
+
+
+def test_those_that_cant_be_cleared_are_tried_in_turn(world, capsys, monkeypatch):
+    monkeypatch.setattr(threads, "_LOOK_SECONDS", -1.0)
+    answer = thread("claudeAgent", "p-home")
+    one, other = [answer_file(world, answer, minutes=11 + n, name=f"{n}-abc") for n in range(2)]
+    with monkeypatch.context() as holding:
+        held(holding, one)
+        with monkeypatch.context() as for_a_while:
+            held(for_a_while, other)
+            for _ in range(2):
+                session_start(world, capsys, world.code / "Work-App")
+        for _ in range(2):
+            session_start(world, capsys, world.code / "Work-App")
+        assert b"WORK-" not in other.read_bytes() and b"WORK-" in one.read_bytes()
+
+
 def listed(world) -> list[str]:
     return json.loads((world.vault / ".erudition/t3-answers/acme.json").read_text(encoding="utf-8"))["files"]
 
@@ -850,28 +937,80 @@ def test_a_damaged_list_counts_for_nothing(world, capsys, broken):
     assert words(world.home / ".claude-acme") == [] and listed(world) == [f"session/{path.name}"]
 
 
-def test_a_list_that_is_a_folder_stops_no_answer_from_being_cleared(world, capsys):
-    (world.vault / ".erudition/t3-answers/acme.json").mkdir(parents=True)
-    answer_file(world, thread("claudeAgent", "p-home"))
-    assert "Scope acme" in session_start(world, capsys, world.code / "Work-App")
-    assert words(world.home / ".claude-acme") == []
-
-
-def test_a_held_list_costs_no_start_and_loses_nothing(world, capsys, monkeypatch):
-    ui_world.write(world.vault, ".erudition/t3-answers/acme.json", json.dumps({"files": ["old/1"]}))
-    path = answer_file(world, thread("claudeAgent", "p-home"))
+def unreadable_list(monkeypatch) -> None:
+    """A stand-in for another program that holds the list of what was dealt with."""
     read_bytes = Path.read_bytes
 
-    def unreadable(self):
+    def refusing(self):
         if self.name == "acme.json" and self.parent.name == "t3-answers":
             raise PermissionError(13, "held by another program", str(self))
         return read_bytes(self)
 
+    monkeypatch.setattr(Path, "read_bytes", refusing)
+    monkeypatch.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 0.05)
+
+
+@pytest.mark.parametrize("refused_as", ["this machine does", "Windows does"])
+def test_a_list_that_is_a_folder_stops_no_answer_from_being_cleared(world, capsys, monkeypatch, refused_as):
+    (world.vault / ".erudition/t3-answers/acme.json").mkdir(parents=True)
+    answer_file(world, thread("claudeAgent", "p-home"))
+    if refused_as == "Windows does":
+        unreadable_list(monkeypatch)
+    assert "Scope acme" in session_start(world, capsys, world.code / "Work-App")
+    assert words(world.home / ".claude-acme") == []
+
+
+def started(world, capsys) -> tuple[str, str]:
+    """What the session is told, and what its start printed on stderr."""
+    capsys.readouterr()
+    stdin = json.dumps({"session_id": "s", "cwd": str(world.code / "Work-App")})
+    assert hooks.run_hook_cli(["hook", "session-start", "--scope", "acme"], stdin_text=stdin) == 0
+    said = capsys.readouterr()
+    return json.loads(said.out)["hookSpecificOutput"]["additionalContext"], said.err
+
+
+@pytest.mark.parametrize("dealt", ["a linked machine's open thread", "its own queue"])
+def test_a_held_list_empties_nothing_that_was_dealt_with(world, filtered, capsys, monkeypatch, dealt):
+    """Neither of the two could be judged again without its question."""
+    tool, answer, asked = "t3_queue", fixture("thread_calls")["queue"], {"threadId": "t-this", "action": "list"}
+    if dealt != "its own queue":
+        filtered("t3_project_read", linked_project("D:/GitHub/Work-App", "acme/app"), projectId="p-far", environmentId="env-2")
+        tool, answer, asked = "t3_thread_read", thread(project="p-far"), {"environmentId": "env-2"}
+        answer["items"] = [item for item in answer["items"] if item["type"] in TALK]
+    path = answer_file(world, answer, tool)
+    filtered(tool, told_of(path), **asked)
+    first = path.read_bytes()
+    assert first and listed(world) == [f"session/{path.name}"]
+    aged(path, 11)
     with monkeypatch.context() as holding:
-        holding.setattr(Path, "read_bytes", unreadable)
-        holding.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 0.05)
-        assert "Scope acme" in session_start(world, capsys, world.code / "Work-App")
-    assert listed(world) == ["old/1"] and words(world.home / ".claude-acme") == [] and path.exists()
+        unreadable_list(holding)
+        started(world, capsys)
+    assert path.read_bytes() == first
+
+
+def test_a_held_list_leaves_the_look_out_until_the_next_start(world, capsys, monkeypatch):
+    ui_world.write(world.vault, ".erudition/t3-answers/acme.json", json.dumps({"files": ["old/1"]}))
+    path = answer_file(world, thread("claudeAgent", "p-home"))
+    first = path.read_bytes()
+    with monkeypatch.context() as holding:
+        unreadable_list(holding)
+        told, err = started(world, capsys)
+    assert "Scope acme" in told and "cleared" not in told
+    assert path.read_bytes() == first and listed(world) == ["old/1"]
+    assert [line for line in err.splitlines() if "saved answers not cleared" in line] == [
+        "saved answers not cleared: Held (the full error is in `erudition access show`, from the personal account)"]
+    started(world, capsys)
+    assert words(world.home / ".claude-acme") == [] and listed(world) == ["old/1", f"session/{path.name}"]
+
+
+def test_the_filter_takes_a_held_list_for_no_empty_one(world, filtered, monkeypatch):
+    """It writes the list with one name more, so what it can't read it must not write."""
+    ui_world.write(world.vault, ".erudition/t3-answers/acme.json", json.dumps({"files": ["old/1"]}))
+    path = answer_file(world, thread("claudeAgent", "p-home"))
+    with monkeypatch.context() as holding:
+        unreadable_list(holding)
+        assert "Erudition filtered that file" in filtered("t3_thread_read", told_of(path))
+    assert listed(world) == ["old/1"] and words(world.home / ".claude-acme") == []
 
 
 def linked(link: Path, to: Path) -> None:
@@ -891,6 +1030,9 @@ def test_a_link_that_leads_out_of_the_folder_is_never_followed(world, capsys, tm
                 "session": (projects / "-code/sess", outside.parents[1]),
                 "project": (projects / "proj", outside.parents[2])}[level]
     linked(link, to)
+    if os.utime in os.supports_follow_symlinks:
+        then = outside.stat().st_mtime
+        os.utime(link, (then, then), follow_symlinks=False)
     before = outside.read_bytes()
     assert "cleared" not in session_start(world, capsys, world.code / "Work-App")
     assert outside.read_bytes() == before and link.is_symlink()

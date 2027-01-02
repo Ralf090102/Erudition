@@ -1,8 +1,13 @@
 # v26/02 saved-answers: the seven checks
 
-Run on 2027-01-02 on the Mac (16 GB, Darwin 27.3), `-n 3`, from the branch of this ticket. All tests are in `tests/test_threads.py` and run as `env -u CLAUDE_CONFIG_DIR uv run pytest -q -n 3 tests/test_threads.py -k <keywords>`. The saved answers there are files that a stand-in writes as Claude Code would; that Claude Code still names and places them so isn't shown by them.
+Run on 2027-01-02 on the Mac (16 GB, Darwin 27.3), from the branch of this ticket, with what the critic's first round asked for. All tests are in `tests/test_threads.py` and run as `env -u CLAUDE_CONFIG_DIR uv run pytest -q -n 2 tests/test_threads.py -k <keywords>`. The saved answers there are files that a stand-in writes as Claude Code would; that Claude Code still names and places them so isn't shown by them. Other builds were running on the Mac (load 13 to 45), so the times here are long ones.
 
-After the last change: `tests/test_threads.py`, `tests/test_thread_hook.py` and `tests/test_code_rules.py` together, `342 passed in 95.74s`. Before the last test-only changes, also `test_hooks_scope`, `test_canary_v6`, `test_canary`, `test_hooks`, `test_hook_loads`, `test_doctor_reach` and `test_hook_inputs`: `534 passed in 285.71s`. `ruff check` on the three changed files passes.
+After the last change:
+
+- `tests/test_threads.py`, `tests/test_thread_hook.py`, `tests/test_code_rules.py`: `355 passed in 164.26s`.
+- `test_canary_v6`, `test_hooks_scope`, `test_canary`: `335 passed in 512.06s`. `test_hooks`, `test_hook_loads`, `test_doctor_reach`, `test_hook_inputs`: `252 passed in 132.63s`.
+- The new and changed tests that wait, with `-p stalls` and the seeds 1, 2 and 3: `26 passed` each.
+- `ruff check` on the changed files passes.
 
 ## Red before the change
 
@@ -10,6 +15,34 @@ The tests of this file against `threads.py` and `hook_start.py` as they were (wi
 
     E   AssertionError: killed before event 0:
     E   assert ['projects/-code/session/tool-results/mcp-t3-code-t3_thread_read-1-abc.txt'] == []
+
+## After the critic's first round
+
+Each test was run against the code as it was before the cure.
+
+| Point | Test | Red |
+|---|---|---|
+| 1. A held list is taken for an empty one | `held_list_empties_nothing` (a linked machine's open thread, its own `t3_queue` answer) | `assert b'' == b'{"thread": ...ition": null}'` and `assert b'' == b'{"items": [...ursor": null}'`: both answers emptied |
+| | `held_list_leaves_the_look_out` | `assert (b'{\n "thread...is shown."\n}' == b'{"thread": ...ition": null}'`: judged at that start |
+| 2. Answers that can't be cleared starve the older ones | `starves_none` | `where False = all(...)`: the older ones stayed raw |
+| | `tried_in_turn` | `assert (b'WORK-' not in b'{"thread": ...` |
+| 3. "Not there" at the read notes a listed file as dealt with | `says_not_there[still listed]` | no line: `assert ("⚠️ A saved answer about other threads couldn't be cleared: ..." in [...])` |
+| 4. A date in the future | `ten_minutes[dated in a month]` | the file was as before |
+
+The filter's own write to the list (`_keep_dealt`) did not take a held file for empty: it reads with `json_to_change`, which raises `Held`, and writes nothing. `held_list_for_no_empty` holds that and was green before.
+
+Tests where the code was right, each run against a variant broken on purpose (`-n 0`, a process group of its own with a limit of time and memory; no process of it was left):
+
+| Variant | Red |
+|---|---|
+| A link is taken as a file | `never_followed[file]`, `[tool-results]` |
+| Links are followed at the read | the same two |
+| Any note is taken for the filter's | `note_of_t3_codes_own_is_not_taken[conversation only]` |
+| A folder with a held leftover is recorded as clean | `cant_be_deleted` |
+| Those that can't be cleared go last but take no turns | `tried_in_turn` |
+| No line for one there was no time for | `starves_none` |
+
+The critic's trials, run again: the link is kept, the older answers are cleared at the second start, the held list changes no size, the "not there" read gives the line, the future date is cleared. Unchanged, as expected: more than 500 answers in one session (`q6`, `p6`: those that fell off the list are the newest, so they come first again), and a raw answer that carries a note in the filter's own words with only messages in it (`p12`).
 
 ## 1. Killed at each file event
 
@@ -31,7 +64,7 @@ The stand-in refuses `os.replace` onto the file (and, in a second case, the read
 
 ## 4. The edge cases
 
-`-k` over the edge cases' tests: `83 passed`.
+`-k` over the edge cases' tests: `84 passed`.
 
 | Edge case | Test |
 |---|---|
@@ -42,7 +75,10 @@ The stand-in refuses `os.replace` onto the file (and, in a second case, the read
 | 5,000 sessions | check 6 |
 | A file held by another program | check 2 |
 | Two starts at once | `two_starts` (two processes, 20 answers) |
-| The list damaged, held, or a folder | `damaged_list`, `held_list`, `list_that_is_a_folder` |
+| The list damaged, held, or a folder (refused as this machine and as Windows refuse it) | `damaged_list`, `held_list`, `list_that_is_a_folder` |
+| Answers that stay unclearable; a read that says "not there" | `starves_none`, `tried_in_turn`, `says_not_there` |
+| A raw answer with a note of T3 Code's own | `note_of_t3_codes_own` |
+| A leftover that can't be deleted | `cant_be_deleted` |
 | More than 500 names | `newest_500` |
 | An account approved since | `approved_since` |
 | An answer of a linked machine's question, or without a thread's id, looked at by a session with a thread of its own | `not_taken_from_the_session` (8 forms): no word left, map of projects unchanged |
@@ -50,11 +86,11 @@ The stand-in refuses `os.replace` onto the file (and, in a second case, the read
 
 ## 5. Nine and eleven minutes
 
-`-k ten_minutes`: `2 passed`. Also what an older release's killed filter left beside an answer (`<answer>.<number>.tmp`): kept at nine minutes, deleted at eleven.
+`-k ten_minutes`: `4 passed` (just written, nine, eleven, dated a month ahead). Also what an older release's killed filter left beside an answer (`<answer>.<number>.tmp`): kept at nine minutes, deleted at eleven.
 
 ## 6. 5,000 session folders
 
-`pytest -m speed -n 0 tests/test_threads.py`: `1 passed`, `it took 0.015 s, the limit on this machine is 0.050 s`.
+`pytest -m speed -n 0 tests/test_threads.py`: `1 passed` (limit 0.050 s). Before the critic's round it took 0.015 s. The listing is unchanged; timed again with other builds running, the third to the eighth look took 32 to 47 ms.
 
 100 projects of 50 sessions, three of four with a `tool-results` folder, 100 of them with an answer that was dealt with before. This is the look itself, once the folders' change times are recorded; the test is not held on Windows.
 
@@ -69,7 +105,7 @@ The list file is 266 KB at that size.
 
 ## 7. The real saved answers of the work account
 
-A trial that only lists and reads the real folder; judging would run on copies in a temp folder. Numbers only.
+Run before the critic's round and not again: there was no saved answer for its changes to act on. A trial that only lists and reads the real folder; judging would run on copies in a temp folder. Numbers only.
 
 | | |
 |---|---|
