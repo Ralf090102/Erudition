@@ -14,7 +14,7 @@ import threading
 import time
 
 from moments import Operation, Stage, page, tool
-from operations.worlds import NOTEBOOK, OF_TUNDRA
+from operations.worlds import NOTEBOOK, OF_TUNDRA, SYNCED
 
 GARDEN, LETTER, NEW = "vault/01-Projects/Garden/Garden.md", "vault/00-Inbox/Letter.md", "vault/00-Inbox/New.md"
 LONG = "A new line about the garden.\n" * 20
@@ -117,6 +117,14 @@ def starts_a_git(stage: Stage) -> str:
     return "Written"
 
 
+def holds_gits_lock(stage: Stage) -> str:
+    """git takes the lock before it reads its first line, and gets none for a second: so it is surely held at half of its time."""
+    git = subprocess.Popen([shutil.which("git") or "git", "-C", str(stage.vault), "update-index", "--index-info"], stdin=subprocess.PIPE)
+    time.sleep(1)
+    git.communicate()
+    return "Written" if git.returncode == 0 else f"Not written: git ended with {git.returncode}"
+
+
 def opens_a_database(stage: Stage) -> str:
     database = sqlite3.connect(stage.vault / ".erudition" / "seen.db")
     try:
@@ -201,6 +209,7 @@ BROKEN = [
     Operation("makes the vault", NOTEBOOK, makes_the_vault, DONE, touches=(NEW,)),
     Operation("tells the account", NOTEBOOK, tells_the_account, DONE, touches=(NEW, "vault/01-Projects/Tundra/Work.md")),
     Operation("starts a git", NOTEBOOK, starts_a_git, DONE, systems=("Linux", "macOS")),
+    Operation("holds git's lock", SYNCED, holds_gits_lock, DONE),
     Operation("opens a database", NOTEBOOK, opens_a_database, DONE, is_there=has_seen, systems=("Linux", "macOS")),
     Operation("writes nothing", NOTEBOOK, writes_nothing, DONE),
     Operation("by threads", NOTEBOOK, by_threads, DONE, touches=(NEW,), threads=True),

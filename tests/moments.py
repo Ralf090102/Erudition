@@ -52,7 +52,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fnmatch import fnmatchcase
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from typing import Any, NamedTuple
 
@@ -198,7 +198,7 @@ class Known:
     systems: tuple[str, ...] = SYSTEMS
     always: bool = True
     """False for one that depends on how far a git came when it was ended, or that a ticket cures which may not change this
-    file: then it may stay when it is gone."""
+    file: no run judges that one to be gone."""
     file: str = "*"
     """What the fault is about, where one event has two faults that are cured apart."""
 
@@ -296,7 +296,13 @@ def _way_takes_it(door: Any) -> bool:
 # --- the process that runs a step ------------------------------------------------------------------------------------
 
 OPENS_TO_WRITE = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
-TOKEN = re.compile(r"[0-9a-f]{16,}")
+IN_A_NAME = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{16,}(?![0-9A-Za-z])|(?<=-)[0-9a-f]{8}(?![\w-])")
+"""What Erudition makes at random, by its form: `token_hex` and hashes of 16 digits and more, a commit's too, and the eight
+behind a file's name (`.settings.json-1a2b3c4d.new`). The 12 of a line's `^id` and a session's id come of what they stand
+for, so they stay: each says which."""
+IN_A_TEXT = re.compile(rf"(?<![\w-])(?:[A-Za-z0-9_-]{{43}}|[A-Za-z0-9_-]{{22}})(?![\w-])|{IN_A_NAME.pattern}")
+"""And `token_urlsafe` of 32 and of 16 bytes, by its length alone: no sign is sure to be in one. So a word of that length is
+masked too, in both runs."""
 MINUTE = re.compile(r"(?<=\d{4}-\d\d-\d\d )\d{4}(?= )")
 HEARD = {"open", "os.rename", "os.remove", "os.link", "os.symlink", "os.truncate", "os.mkdir", "os.rmdir", "sqlite3.connect", "subprocess.Popen"}
 
@@ -323,6 +329,22 @@ class Event(NamedTuple):
 def plain_name(name: str) -> str:
     """A capture's note has the minute in its name, and a run has more than one."""
     return MINUTE.sub("<minute>", name)
+
+
+def argv_of(program: Any, args: Any) -> list[str]:
+    """What a program was started with, as the audit event tells it.
+
+    platform: on Windows that is one line, made by `subprocess.list2cmdline`, and no program is named."""
+    if isinstance(args, (list, tuple)):
+        return [str(word) for word in args]
+    if program is not None:
+        return [str(program)]
+    words = re.findall(r'"((?:\\.|[^"\\])*)"|(\S+)', str(args))
+    return [re.sub(r'(\\+)(?="|$)', lambda found: "\\" * (len(found[1]) // 2), quoted) if not bare else bare.replace('\\"', '"') for quoted, bare in words]
+
+
+def name_of_program(argv: Sequence[Any]) -> str:
+    return PureWindowsPath(str(argv[0])).stem.lower()
 
 
 def _git_word(argv: Sequence[Any]) -> str:
@@ -418,7 +440,7 @@ class Ear:
     def _heard(self, event: str, args: tuple[Any, ...]) -> None:
         kind = event.removeprefix("os.")
         if event == "subprocess.Popen":
-            return self._starts([str(args[0]), *map(str, list(args[1])[1:])] if isinstance(args[1], (list, tuple)) else [str(args[0])])
+            return self._starts(argv_of(args[0], args[1]))
         paths = [path for path in (self._path(event, args, at) for at in ((0, 1) if event in ("os.rename", "os.link", "os.symlink") else (0,))) if path]
         if not paths or paths[0] == os.path.abspath(os.devnull):
             return None
@@ -458,10 +480,10 @@ class Ear:
     def _named(self, path: str) -> str:
         if not path.startswith(self.root):
             return path
-        return plain_name(TOKEN.sub("*", path[len(self.root):].replace(self.as_claude_writes_it, "-stage").replace(os.sep, "/")))
+        return plain_name(IN_A_NAME.sub("*", path[len(self.root):].replace(self.as_claude_writes_it, "-stage").replace(os.sep, "/")))
 
     def _starts(self, argv: list[str]) -> None:
-        name = Path(argv[0]).stem.lower()
+        name = name_of_program(argv)
         writes = name == "git" and _git_word(argv) in WRITING_GITS
         said = _git_word(argv) if name == "git" else ""
         self._moment(f"start {name} {said}".strip(), "", writes, False, [], is_git=writes)
@@ -489,6 +511,7 @@ class Ear:
             self.half_of = (about, int(self.asked["cut"]))
         elif self.way == "killed" and self.more.endswith("%"):
             self.ends_git_after = float(self.asked["cut"])
+            self.ends_all = _together()
         elif self.way == "killed":
             self.die()
         elif self.way == "moved":
@@ -518,6 +541,7 @@ class Ear:
         self.die()
 
     ends_git_after = -1.0
+    ends_all: Callable[[], object] = staticmethod(lambda: os._exit(DEAD))
 
     def die(self) -> None:
         self.tell({"reached": True})
@@ -547,12 +571,10 @@ class Ear:
         self.sleep(after)
         self.is_on = False
         self.tell({"reached": True})
-        if sys.platform == "win32":
-            process.kill()
-            os._exit(DEAD)
         with contextlib.suppress(OSError):
-            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-        os.killpg(0, signal.SIGKILL)
+            if sys.platform != "win32":
+                os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+        self.ends_all()
 
     def ends(self) -> None:
         """The moment after the last event, before the answer is out."""
@@ -690,6 +712,23 @@ def _hold(path: str) -> None:
     handle = kernel.CreateFileW(path, 0x80000000, 0, None, 3, 0, None)
     if handle in (None, ctypes.c_void_p(-1).value):
         raise AssertionError(f"{path} can't be held ({ctypes.get_last_error()})")
+
+
+def _together() -> Callable[[], object]:
+    """What ends this process with all that it starts from now on.
+
+    platform: on Windows the `git` on PATH only starts the real one and waits, and that one goes on when the first is ended."""
+    if sys.platform != "win32":
+        return lambda: os.killpg(0, signal.SIGKILL)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.restype = kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    kernel.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    kernel.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    job = kernel.CreateJobObjectW(None, None)
+    if not job or not kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess()):
+        raise AssertionError(f"the play can't be ended together with its git ({ctypes.get_last_error()})")
+    return lambda: kernel.TerminateJobObject(job, DEAD)
 
 
 def _stand_in_for_programs(ear: Ear) -> None:
@@ -1120,7 +1159,7 @@ class State(NamedTuple):
     git: dict[str, str]
 
 
-TIMES = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?|(?<![\d.-])1[789]\d{8}(\d{3}|\d{9})?(\.\d+)?(?![\d-])|\b\d\d:\d\d(:\d\d)?\b")
+TIMES = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?|(?<![\w.-])1[789]\d{8}(\d{3}|\d{9})?(\.\d+)?(?![\w-])|\b\d\d:\d\d(:\d\d)?\b")
 PORT = re.compile(r'"port": ?\d+')
 IS_TEMP = re.compile(r"(^|/)(\.write-|\.memory-|\.mirror-|\.ui-)[^/]*$|\.tmp$|\.unfinished(/|$)")
 IS_LOCK = re.compile(r"^(?!vault/System/).*\.lock(\.takeover)?$")
@@ -1133,8 +1172,8 @@ LOOSE = ("*.log", "*/temp/*", "*.sqlite*", "*.db", "*.db-*", "*/log.lock", "*/.e
 
 
 def plain(text: str) -> str:
-    """A text without the moments and the random names in it, which differ between two runs."""
-    return PORT.sub('"port": "<port>"', TOKEN.sub("<number>", TIMES.sub("<time>", plain_name(text.replace("\r\n", "\n")))))
+    """A text without what differs between two runs. The random comes first, and whole: its digits can read as a time."""
+    return PORT.sub('"port": "<port>"', TIMES.sub("<time>", plain_name(IN_A_TEXT.sub("<random>", text.replace("\r\n", "\n")))))
 
 
 def _as_lines(rel: str, text: str) -> str:
