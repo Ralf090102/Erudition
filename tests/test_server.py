@@ -442,6 +442,13 @@ def test_str_replace_in_note_stamps_a_newly_checked_task(server):
     assert server.read_note("todo.md") == f"- [x] Not done ✅ {_today()}\n"
 
 
+def test_the_same_words_appended_twice_stand_there_twice(server):
+    server.write_note("plan.md", "# Plan\n")
+    for _ in range(2):
+        assert server.append_to_note("plan.md", "Mow it in May.\n").startswith("Written: plan.md")
+    assert server.read_note("plan.md").count("Mow it in May.\n") == 2
+
+
 # ---------------------------------------------------------------------------
 # list_memory_types / save_memory
 # ---------------------------------------------------------------------------

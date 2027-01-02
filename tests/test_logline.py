@@ -1,8 +1,10 @@
 """Tests for erudition/logline.py and the append_log_line MCP tool."""
 
+import multiprocessing
 import os
 import sys
 import threading
+import time
 from datetime import date, datetime, timezone
 
 import pytest
@@ -139,6 +141,13 @@ def test_a_folder_in_the_templates_place_is_no_template(vault, interface):
     (vault / "Templates/Daily.md").unlink()
     (vault / "Templates/Daily.md").mkdir()
     assert _log(vault, interface).status == "written"
+
+
+def test_the_same_words_said_twice_stand_there_twice(vault, interface):
+    """Without an id nothing tells a second event from a call made again, and a line too many is better than one that is lost."""
+    for _ in range(2):
+        assert _log(vault, interface).status == "written"
+    assert _daily(vault).count("- [[Alpha]] did a thing (manual)\n") == 2
 
 
 def test_half_of_a_character_is_written_as_an_unknown_one(vault, interface):
@@ -455,6 +464,27 @@ def test_log_lock_is_reentrant(tmp_path):
             assert path.exists()
         assert path.exists()
     assert not path.exists()
+
+
+def _dies_before_it_writes_its_name(path):
+    os.write = lambda fd, data: os._exit(9)
+    with logline.file_lock(path):
+        pass
+
+
+def test_a_lock_whose_writer_was_killed_before_it_wrote_its_name_is_free_after_two_seconds(tmp_path):
+    """On every system: one that is only stopped keeps it (`test_access_at_once.py`)."""
+    path = tmp_path / "log.lock"
+    writer = multiprocessing.get_context("spawn").Process(target=_dies_before_it_writes_its_name, args=(path,))
+    writer.start()
+    writer.join(60)
+    assert writer.exitcode == 9 and path.read_bytes() == b""
+    with pytest.raises(TimeoutError), logline.file_lock(path, wait=0.1):
+        pass
+    os.utime(path, (time.time() - 3,) * 2)
+    with logline.file_lock(path, wait=5):
+        assert path.read_bytes()
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_upsert_validates(vault, interface):
