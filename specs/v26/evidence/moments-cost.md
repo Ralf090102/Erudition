@@ -43,9 +43,9 @@ None of these commands was tried. `gh workflow run` takes a workflow only when i
 | Check | What to start | What to read |
 |---|---|---|
 | 2, on Linux | nothing: the pull request's `test` jobs | `test_git_and_a_database_fail_by_themselves_on_a_full_disk` ran and is green |
-| 6, Linux and Windows, five each | five runs of `Tests` on the pull request: `gh run rerun <run>` once the one before is over | the jobs `moments (Linux, all, …)` and `moments (Windows, ends, …)`: the same result each time |
+| 6, Linux and Windows, five each | five runs of `Tests` on the pull request: `gh run rerun <run>` once the one before is over | the jobs `moments (Linux, all, …)` and `moments (Windows, ends, …)`: the same lines in the step "What each play took and found" each time, but for the times and the gits that are cut |
 | 7 | nothing: the pull request's first run | its length beside the run of the pull request before it, and the longest job |
-| 8, Windows | after the merge `gh workflow run moments.yml`. Before it, a branch whose `moments.yml` also has `push:` under `on:` | `Moments` is green, and the jobs say `… of … moments played` with the whole number |
+| 8, Windows | after the merge `gh workflow run moments.yml`. Before it, a branch whose `moments.yml` also has `push:` under `on:` | `Moments` is green, and in that step's lines `played` is as large as `moments` for every operation and way |
 | 8, Mac | `gh workflow run daily-mac.yml --ref <branch>`, on a commit that is no pull request's head | the jobs `mac / moments (macOS, all, …)` and their time |
 
 ## 10. The hooks side by side

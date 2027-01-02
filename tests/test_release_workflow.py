@@ -647,9 +647,11 @@ def test_the_moments_are_played_alike_by_every_workflow():
     a_run, a_day = _yaml(_read("tests"))["jobs"]["moments"], _yaml(_read("moments"))["jobs"]["played"]
     assert _steps(a_run) == _steps(a_day) and a_run["name"] == a_day["name"] and a_run["strategy"] == a_day["strategy"]
     assert not any("continue-on-error" in step for step in _steps(a_run))
-    plays = _steps(a_run)[-1]["run"]
+    play, told = _steps(a_run)[-2:]
+    plays = play["run"]
     assert plays.startswith("pytest tests/test_moments.py -k every_moment --moments=${{ matrix.which }} --splits=${{ matrix.parts }} --group=${{ matrix.part }} ")
-    assert "--max-worker-restart=0" in plays and "if" not in _steps(a_run)[-1]
+    assert "--moments-log=moments.jsonl" in plays and (told["run"], told["if"]) == ("cat moments.jsonl", "${{ !cancelled() }}"), "a green job has to say what each play found"
+    assert "--max-worker-restart=0" in plays and "if" not in play
 
 
 def test_linux_with_the_oldest_python_installs_what_the_lock_names():

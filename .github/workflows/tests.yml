@@ -145,11 +145,15 @@ jobs:
           # platform: PYTEST_ADDOPTS is split like a shell line, so a backslash path loses its
           # backslashes (D:\t\pt became the relative D:tpt, inside the checkout); use forward slashes.
           printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
-      # A red play names itself and how to play it again at home. What each play took and found is in the log's last lines.
+      # A red play names itself and how to play it again at home.
       - name: Every interrupted operation of this part
         run: >-
           pytest tests/test_moments.py -k every_moment --moments=${{ matrix.which }} --splits=${{ matrix.parts }} --group=${{ matrix.part }}
           --splitting-algorithm=least_duration --numprocesses=auto --dist=loadgroup --max-worker-restart=0 --timeout=900 --durations=25
+          --moments-log=moments.jsonl
+      - name: What each play took and found
+        if: ${{ !cancelled() }}
+        run: cat moments.jsonl
 
   test:
     needs: [look]
