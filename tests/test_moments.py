@@ -307,6 +307,51 @@ def _urlsafe(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
+BY_CHANCE = {
+    "door.py": (".ui-98701.tmp", ".ui-412.tmp", ".ui-*.tmp"),
+    "bootstrap.py, upgrade.py": (".settings.json.98701.tmp", ".settings.json.412.tmp", ".settings.json.*.tmp"),
+    "sessions.py": ("summary.98701-6130249728.tmp", "summary.412-8345092.tmp", "summary.*.tmp"),
+    "versions.py, installsteps.py": (".erudition.exe-1a2b3c4d.new", ".erudition.exe-17123456.new", ".erudition.exe-*.new"),
+    "versions.py, on its way out": (".erudition.exe-1a2b3c4d.old", ".erudition.exe-17123456.old", ".erudition.exe-*.old"),
+    "versions.py, a folder": (".new-0.23.0-1a2b3c4d/bin/erudition", ".new-0.23.0-17123456/bin/erudition", ".new-0.23.0-*/bin/erudition"),
+    "versions.py, a wheel": (".new-0.23.0-1a2b3c4d.wheel", ".new-0.23.0-17123456.wheel", ".new-0.23.0-*.wheel"),
+    "a backup": ("settings.json.bak-20270102-122923", "settings.json.bak-20270103-001500", "settings.json.bak-*"),
+    "a skill laid aside": ("skills/.bak/tdd-20270102-122923/SKILL.md", "skills/.bak/tdd-20270103-001500/SKILL.md", "skills/.bak/tdd-*/SKILL.md"),
+    "dailynote.py": (f".write-{'c4fe' * 8}.erudition.tmp", f".write-{'17123456' * 4}.erudition.tmp", ".write-*.erudition.tmp"),
+    "catchup.py": ("wish-c4fec4fec4fec4fe", "wish-1712345678901234", "wish-*"),
+    "a capture": ("2027-01-02 1229 Seeds.md", "2027-01-02 1230 Seeds.md", "2027-01-02 <minute> Seeds.md"),
+}
+"""What Erudition names by a process, a throw of the dice or the time, as two runs of it do, and what both become."""
+
+
+@pytest.mark.parametrize("place", BY_CHANCE)
+def test_a_name_by_chance_is_the_same_in_each_run(place):
+    one, other, neutral = BY_CHANCE[place]
+    assert moments.plain_name(f"home/{one}") == moments.plain_name(f"home/{other}") == f"home/{neutral}"
+
+
+def test_what_a_name_says_stays():
+    for name in ("vault/Daily/2027-01/2027-01-02.md", f"home/.claude/projects/garden/{'17123456-1712-4123-8123-171234567890'}.jsonl", "versions/0.23.0/bin/erudition", "vault/log.2027.tmp.md"):
+        assert moments.plain_name(name) == name
+
+
+@the_tools
+def test_files_named_by_chance_differ_in_no_play(player):
+    """A temp file by the process's number, and a copy of what was there by the time, which stays also when nobody interrupts."""
+    assert found_in(player, "names by chance") == {}
+
+
+@the_tools
+def test_a_moment_that_never_comes_is_red_though_its_events_come_in_another_order(player):
+    """By names that no mask knows, so the play would be one that nobody interrupted."""
+    assert "order" in found_at(player, "by names that nobody knows", "open vault/.erudition/?[0-9]*").values()
+
+
+@the_tools
+def test_a_new_file_that_stays_is_found_after_its_hour(player):
+    assert found_at(player, "leaves a new file", "rename to *") == {"home/.claude/.settings.json-*.new": "R5"}
+
+
 def test_an_id_that_says_which_is_never_masked_by_half():
     """A line's `^id` and a session's id come of what they stand for, so the same one is there in both runs, and another one is another."""
     for one, other in (("^a1712345678b", "^a1712345679b"), ("^171234567890", "^171234567891"), ("17123456-1712-4123-8123-171234567890", "17123456-1712-4123-8123-171234567891")):

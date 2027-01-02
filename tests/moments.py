@@ -309,6 +309,10 @@ for, so they stay: each says which."""
 IN_A_TEXT = re.compile(rf"(?<![\w-])(?:[A-Za-z0-9_-]{{43}}|[A-Za-z0-9_-]{{22}})(?![\w-])|{IN_A_NAME.pattern}")
 """And `token_urlsafe` of 32 and of 16 bytes, by its length alone: no sign is sure to be in one. So a word of that length is
 masked too, in both runs."""
+STAMP = re.compile(r"(?<!\d)\d{8}[-T]\d{6,9}Z?(?!\d)")
+"""The second in a name: `settings.json.bak-20270102-122923`."""
+PROCESS = re.compile(r"(?<=[.-])\d+(?:-\d+)?(?=\.tmp(?![\w.]))")
+"""The number of the process, and of its thread, in a temp file's name: `.settings.json.98701.tmp`."""
 MINUTE = re.compile(r"(?<=\d{4}-\d\d-\d\d )\d{4}(?= )")
 HEARD = {"open", "os.rename", "os.remove", "os.link", "os.symlink", "os.truncate", "os.mkdir", "os.rmdir", "sqlite3.connect", "subprocess.Popen"}
 
@@ -333,8 +337,8 @@ class Event(NamedTuple):
 
 
 def plain_name(name: str) -> str:
-    """A capture's note has the minute in its name, and a run has more than one."""
-    return MINUTE.sub("<minute>", name)
+    """A file's name without what another run names otherwise: what is random, the process, and the time."""
+    return MINUTE.sub("<minute>", PROCESS.sub("*", STAMP.sub("*", IN_A_NAME.sub("*", name))))
 
 
 def argv_of(program: Any, args: Any) -> list[str]:
@@ -488,7 +492,7 @@ class Ear:
     def _named(self, path: str) -> str:
         if not path.startswith(self.root):
             return path
-        return plain_name(IN_A_NAME.sub("*", path[len(self.root):].replace(self.as_claude_writes_it, "-stage").replace(os.sep, "/")))
+        return plain_name(path[len(self.root):].replace(self.as_claude_writes_it, "-stage").replace(os.sep, "/"))
 
     def _starts(self, argv: list[str]) -> None:
         name = name_of_program(argv)
@@ -1183,8 +1187,9 @@ class State(NamedTuple):
 
 
 TIMES = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?|(?<![\w.-])1[789]\d{8}(\d{3}|\d{9})?(\.\d+)?(?![\w-])|\b\d\d:\d\d(:\d\d)?\b")
-PORT = re.compile(r'"port": ?\d+')
-IS_TEMP = re.compile(r"(^|/)(\.write-|\.memory-|\.mirror-|\.ui-)[^/]*$|\.tmp$|\.unfinished(/|$)")
+NUMBER = re.compile(r'"(port|pid)": ?\d+')
+IS_TEMP = re.compile(r"(^|/)(\.write-|\.memory-|\.mirror-|\.ui-)[^/]*$|\.tmp$|\.unfinished(/|$)|\.(new|old)$|(^|/)\.(new|old)-|\.bak-[^/]*$|(^|/)\.bak/")
+"""What is there for a while. An hour later it has to be gone, unless it stays too when nobody interrupts, as a backup does."""
 IS_LOCK = re.compile(r"^(?!vault/System/).*\.lock(\.takeover)?$")
 VIEWS = ("vault/Dashboard.md", "vault/Memory/CURRENT.md", "vault/System/Installed.md")
 """What Erudition renders at any turn's end from the notes."""
@@ -1196,7 +1201,7 @@ LOOSE = ("*.log", "*/temp/*", "*.sqlite*", "*.db", "*.db-*", "*/log.lock", "*/.e
 
 def plain(text: str) -> str:
     """A text without what differs between two runs. The random comes first, and whole: its digits can read as a time."""
-    return PORT.sub('"port": "<port>"', TIMES.sub("<time>", plain_name(IN_A_TEXT.sub("<random>", text.replace("\r\n", "\n")))))
+    return NUMBER.sub(r'"\1": "<number>"', TIMES.sub("<time>", plain_name(IN_A_TEXT.sub("<random>", text.replace("\r\n", "\n")))))
 
 
 def _as_lines(rel: str, text: str) -> str:
@@ -1291,17 +1296,20 @@ class Player:
     def looks(self, operation: Operation, with_git: bool = False) -> State:
         notes: dict[str, str] = {}
         others: dict[str, str] = {}
+        found = []
         for rel, path in files_of(self.stage.root):
             try:
                 text = path.read_bytes().decode("utf-8", "replace") if not path.is_symlink() else f"link to {os.readlink(path)}"
             except OSError as exc:
                 text = f"can't be read: {type(exc).__name__}"
+            found.append((plain_name(rel), _as_lines(rel, text), rel))
+        for name, text, rel in sorted(found):
             is_note = rel.startswith("vault/") and not rel.startswith("vault/.erudition/") and not IS_TEMP.search(rel) or matches(rel, operation.whole)
-            into, name, number = notes if is_note else others, plain_name(rel), 1
+            into, number, first = notes if is_note else others, 1, name
             while name in into:
                 number += 1
-                name = f"{plain_name(rel)} ({number})"
-            into[name] = _as_lines(rel, text)
+                name = f"{first} ({number})"
+            into[name] = text
         return State(notes, others, self._git_says() if with_git else {})
 
     def _git_says(self) -> dict[str, str]:
@@ -1420,8 +1428,9 @@ class Player:
         judge.ended(answer)
         if other := answer.told_of("otherwise"):
             judge.add("order", "", f"its events come in another order each time: here {other} came, and {moment.event} when nobody interrupted. Say threads=True")
-        if not answer.told_of("reached") and not operation.threads:
-            judge.add("order", "", "the moment never came")
+        if not answer.told_of("reached"):
+            judge.add("order", "", "the moment never came, so nobody interrupted it. It names a file by chance in a way that `plain_name` doesn't know, or "
+                                   "does another thing each time")
         judge.nothing_made_anew(folder if moment.way.startswith("moved") else "")
         now = self.looks(operation)
         judge.notes_are_whole(now, is_by_git=moment.is_cut)
@@ -1450,7 +1459,7 @@ class Player:
         if locks:
             runner.step(operation, step)
             locks &= self._left(IS_LOCK)
-        temps = self._left(IS_TEMP)
+        temps = {rel for rel in self._left(IS_TEMP) if plain_name(rel) not in known.final.others}
         if temps:
             time_goes_by(self.stage, 3700)
             runner.step(operation, step)
@@ -1640,7 +1649,7 @@ class Judge:
         """R5."""
         assert self.known
         for rel in sorted(temps):
-            self.add("R5", rel, f"{rel} is still there after an hour and another turn")
+            self.add("R5", plain_name(rel), f"{rel} is still there after an hour and another turn")
         for rel in sorted(locks):
             self.add("R5", rel, f"{rel} stopped the next one after half a minute: {final.others.get(rel, '')[:200]!r}")
         for rel in sorted({*final.git.get(GITS_LOCKS, "").splitlines()} - {*self.known.final.git.get(GITS_LOCKS, "").splitlines()}):

@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import contextlib
 import os
+import random
+import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -90,6 +92,45 @@ def leaves_a_temp_file(stage: Stage) -> str:
         with open(temp, "w", encoding="utf-8") as file:
             file.write(LONG)
         os.replace(temp, stage.root / NEW)
+    return _answered(write)
+
+
+def _settings(stage: Stage, temp: str) -> str:
+    def write() -> None:
+        with open(stage.home / ".claude" / temp, "w", encoding="utf-8") as file:
+            file.write("{}")
+        os.replace(stage.home / ".claude" / temp, stage.home / ".claude" / "settings.json")
+    return _answered(write)
+
+
+def has_settings(stage: Stage) -> None:
+    (stage.home / ".claude").mkdir(exist_ok=True)
+
+
+def _said_in(stage: Stage) -> str:
+    path = stage.home / ".claude" / "settings.json"
+    return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
+def leaves_a_new_file(stage: Stage) -> str:
+    """R5: `versions.py` names its files so."""
+    return _settings(stage, f".settings.json-{secrets.token_hex(4)}.new")
+
+
+def names_by_chance(stage: Stage) -> str:
+    """Right: what was there is laid aside under a name of the time, and who comes next removes what was left."""
+    folder = stage.home / ".claude"
+    for left in folder.glob(".settings.json.*.tmp"):
+        left.unlink()
+    (folder / f"settings.json.bak-{random.randrange(20000101, 20991231)}-{random.randrange(10**6):06}").write_text("{}", encoding="utf-8")
+    return _settings(stage, f".settings.json.{random.randrange(10**5)}.tmp")
+
+
+def by_names_that_nobody_knows(stage: Stage) -> str:
+    temp = stage.vault / ".erudition" / f"{random.choice('abcdefgh')}{random.randrange(10**6)}"
+    def write() -> None:
+        temp.write_text((stage.root / GARDEN).read_text(encoding="utf-8") + "- [ ] One more\n", encoding="utf-8")
+        os.replace(temp, stage.root / GARDEN)
     return _answered(write)
 
 
@@ -220,6 +261,9 @@ BROKEN = [
     Operation("says so too early", NOTEBOOK, says_so_too_early, DONE, touches=(NEW,)),
     Operation("counts twice", NOTEBOOK, counts_twice, DONE, touches=(GARDEN,)),
     Operation("leaves a temp file", NOTEBOOK, leaves_a_temp_file, DONE, touches=(NEW,)),
+    Operation("leaves a new file", NOTEBOOK, leaves_a_new_file, DONE, ready=has_settings, is_there=lambda stage: "{}" in _said_in(stage)),
+    Operation("names by chance", NOTEBOOK, names_by_chance, DONE, ready=has_settings, is_there=lambda stage: "{}" in _said_in(stage)),
+    Operation("by names that nobody knows", NOTEBOOK, by_names_that_nobody_knows, DONE, touches=(GARDEN,), threads=True),
     Operation("makes the vault", NOTEBOOK, makes_the_vault, DONE, touches=(NEW,)),
     Operation("tells the account", NOTEBOOK, tells_the_account, DONE, touches=(NEW, "vault/01-Projects/Tundra/Work.md")),
     Operation("starts a git", NOTEBOOK, starts_a_git, DONE, systems=("Linux", "macOS")),
