@@ -10,7 +10,10 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -18,7 +21,7 @@ import pytest
 from erudition import digest, pending, state
 from erudition.digest import Context, run_digest
 from erudition.interface import load_interface
-from erudition.manifest import AutomationSpec, Manifest
+from erudition.manifest import AutomationSpec, Manifest, machine_name
 
 INTERFACE = """\
 [folders]
@@ -536,6 +539,44 @@ def test_run_lock_never_removes_another_runs_lock(tmp_path):
     assert not lock.exists()
 
 
+@pytest.mark.parametrize("links", [True, False], ids=["", "on a disk without links"])
+def test_one_of_many_runs_gets_the_lock(tmp_path, monkeypatch, links):
+    lock, got = tmp_path / ".erudition/digest.lock", []
+    if not links:
+        monkeypatch.setattr(os, "link", lambda *_: (_ for _ in ()).throw(PermissionError(1, "Operation not permitted")))
+    start, over = threading.Barrier(8), threading.Barrier(8)
+
+    def runs():
+        start.wait()
+        with digest._run_lock(tmp_path) as mine:
+            got.append(mine)
+            over.wait()
+
+    with ThreadPoolExecutor(8) as pool:
+        for done in [pool.submit(runs) for _ in range(8)]:
+            done.result(30)
+    assert [one for one in got if one] == [lock] and [one.name for one in lock.parent.iterdir()] == [".gitignore"]
+
+
+def test_the_lock_has_its_runs_name_at_every_step(tmp_path):
+    """A run that was killed between making it and writing its name kept every other one out for ten minutes."""
+    lock, seen = tmp_path / ".erudition/digest.lock", set()
+
+    def looks(_frame, _event, _given):
+        with suppress(OSError):
+            seen.add(lock.read_text(encoding="utf-8").partition(" ")[0])
+        return looks
+
+    before = sys.gettrace()
+    sys.settrace(looks)
+    try:
+        with digest._run_lock(tmp_path):
+            pass
+    finally:
+        sys.settrace(before)
+    assert seen == {str(os.getpid())}
+
+
 def test_heartbeat_touches_lock(tmp_path):
     lock = write(tmp_path / "l", "x")
     old = time.time() - 1000
@@ -815,3 +856,44 @@ def test_a_line_that_a_person_moved_or_unnamed_isnt_written_again(drafted, how):
     drafted.asked = 0
     drafted.run()
     assert (drafted.status, drafted.lines, drafted.asked) == ("discarded", [], 0)
+
+
+SETTINGS = ["machines.toml", "note-interface.toml"]
+
+
+@pytest.fixture
+def commanded(cli_env, world):
+    """The world of a person who types the commands, with one draft that waits."""
+    run_digest(world.ctx(), backfill=True)
+    cli_env('[automation]\nenabled = true\n[automation.projects]\nWidget = "WidgetApp"\n')
+    return world
+
+
+@pytest.mark.parametrize("command", [[digest, "--backfill"], [pending, "list"], [pending, "discard", DRAFT]], ids=["digest", "list", "discard"])
+@pytest.mark.parametrize("name", SETTINGS)
+def test_a_command_says_which_file_it_couldnt_read(commanded, held, capsys, command, name):
+    module, *args = command
+    held.add(name, float("inf"))
+    capsys.readouterr()
+    assert module.run(args) == 1
+    said = capsys.readouterr().out
+    assert said.startswith("⚠️ ") and f"{name}: It is being used by another process" in said and said.count("\n") == 1
+
+
+@pytest.mark.parametrize("module", [digest, pending])
+def test_a_command_of_a_full_disk_says_so_and_leaves_no_lock(commanded, monkeypatch, capsys, module):
+    def full(path, *_given, **_more):
+        raise OSError(28, "No space left on device", str(path))
+
+    monkeypatch.setattr(Path, "write_text", full)
+    monkeypatch.setattr(os, "fsync", lambda _: full("a note"))
+    monkeypatch.setattr(pending.logline, "vault_lock", lambda vault: full(vault / ".erudition/log.lock"))
+    before = drafts_of(commanded)
+    capsys.readouterr()
+    assert module.run(["--backfill"] if module is digest else ["discard", DRAFT]) == 1
+    assert "No space left on device" in capsys.readouterr().out
+    assert drafts_of(commanded) == before and not (commanded.vault / ".erudition/digest.lock").exists()
+
+
+def drafts_of(world) -> list[str]:
+    return [item.line for item in pending.list_pending(world.vault, world.interface, today=dt.date(2026, 12, 5))[0]]

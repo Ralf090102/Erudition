@@ -448,6 +448,13 @@ def resolve_pending(
     return report
 
 
+def why_failed(exc: Exception) -> str:
+    """For a person who typed a command: which file it was, without the folders above it."""
+    if isinstance(exc, OSError) and exc.filename and exc.strerror:
+        return f"{Path(str(exc.filename)).name}: {exc.strerror}"
+    return str(exc)
+
+
 _USAGE = "usage: erudition pending [list [DAYS] | approve (--all | ID...) | discard (--all | ID...)]"
 
 
@@ -472,17 +479,17 @@ def run(args: list[str]) -> int:
             print(f"Refused: {why}.")
             return 1
         interface = Vault.of(config).interface
-    except (EruditionConfigError, ManifestError, InterfaceError) as exc:
-        print(f"⚠️ {exc}")
+        if interface is None:
+            print("pending is off: the vault declares no note interface ([notes] interface in its manifest)")
+            return 1
+        if action == "list":
+            days = int(rest[0]) if rest else 14
+            print(format_list(*list_pending(config.vault_path, interface, days)))
+            return 0
+        ids = ["all"] if rest == ["--all"] else rest
+        approve, discard = (ids, []) if action == "approve" else ([], ids)
+        print(resolve_pending(config.vault_path, interface, approve, discard).message())
+    except (EruditionConfigError, ManifestError, InterfaceError, OSError) as exc:
+        print(f"⚠️ {why_failed(exc)}")
         return 1
-    if interface is None:
-        print("pending is off: the vault declares no note interface ([notes] interface in its manifest)")
-        return 1
-    if action == "list":
-        days = int(rest[0]) if rest else 14
-        print(format_list(*list_pending(config.vault_path, interface, days)))
-        return 0
-    ids = ["all"] if rest == ["--all"] else rest
-    approve, discard = (ids, []) if action == "approve" else ([], ids)
-    print(resolve_pending(config.vault_path, interface, approve, discard).message())
     return 0

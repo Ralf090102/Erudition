@@ -24,6 +24,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import secrets
 import sys
 import time
 from contextlib import contextmanager, suppress
@@ -31,7 +32,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterator
 
-from erudition import git_utils, gitsource, logline, pending, state
+from erudition import dailynote, git_utils, gitsource, logline, pending, state
 from erudition.config import from_working_folder
 from erudition.interface import Interface, InterfaceError
 from erudition.logline import Draft
@@ -622,22 +623,63 @@ def _run_lock(vault: Path) -> Iterator[Path | None]:
     lock it thought stale, deleting theirs would let a third one start."""
     path = Path(vault) / ".erudition" / LOCK_NAME
     ensure_workdir(path.parent)
-    try:
-        if path.exists():
-            logline._take_over(path, _STALE_LOCK_SECONDS)
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except (FileExistsError, PermissionError):
+    mine = f"{os.getpid()} {machine_name()} {time.time_ns()}"
+    if path.exists():
+        logline._take_over(path, _STALE_LOCK_SECONDS)
+    if not _is_made(path, mine):
         yield None
         return
-    mine = f"{os.getpid()} {machine_name()} {time.time_ns()}"
     try:
-        os.write(fd, mine.encode())
-        os.close(fd)
         yield path
     finally:
+        with suppress(OSError, UnicodeDecodeError):
+            if dailynote.read_text(path, within=1) == mine:
+                dailynote.delete(path, within=1)
+
+
+def _is_made(path: Path, text: str) -> bool:
+    """Whether `path` wasn't there and is now, with `text` in it from its
+    first moment on: a run that is killed while it makes its lock leaves none
+    without a name, which nobody could tell from one that is at work."""
+    beside = path.with_name(f".write-{secrets.token_hex(16)}.erudition.tmp")
+    try:
+        beside.write_text(text, encoding="utf-8")
+        return _has_taken_its_place(beside, path) or _is_made_in_two_steps(path, text)
+    except FileExistsError:
+        return False
+    finally:
         with suppress(OSError):
-            if path.read_text(encoding="utf-8") == mine:
-                path.unlink()
+            beside.unlink(missing_ok=True)
+
+
+def _has_taken_its_place(beside: Path, path: Path) -> bool:
+    """False on a disk that can't do that. Raises FileExistsError."""
+    try:
+        if sys.platform == "win32":
+            # platform: a rename on Windows replaces nothing.
+            dailynote._retrying(lambda: os.rename(beside, path), beside, within=1)
+        else:
+            os.link(beside, path)
+    except FileExistsError:
+        raise
+    except OSError:
+        return False
+    return True
+
+
+def _is_made_in_two_steps(path: Path, text: str) -> bool:
+    # platform: a disk of another system, as exFAT, has no links.
+    try:
+        lock = open(path, "x", encoding="utf-8")
+    except PermissionError:
+        return False
+    try:
+        with lock:
+            lock.write(text)
+    except OSError:
+        dailynote.delete(path, within=1)
+        raise
+    return True
 
 
 def load_context(
@@ -731,22 +773,22 @@ def run(args: list[str]) -> int:
 
     try:
         ctx, why = load_context(opts.dry_run, opts.scope, opts.transcript)
-    except (EruditionConfigError, ManifestError, InterfaceError, ScopeError) as exc:
-        print(f"⚠️ digest: {exc}")
-        return 1
-    if ctx is None:
-        print(f"digest: {why}")
-        return 0
-    with _run_lock(ctx.vault) as ctx.lock_path:
-        if ctx.lock_path is None:
-            print("digest: already running")
+        if ctx is None:
+            print(f"digest: {why}")
             return 0
-        report = run_digest(
-            ctx,
-            session_id=opts.session,
-            transcript=Path(opts.transcript) if opts.transcript else None,
-            backfill=opts.backfill or opts.then_backfill,
-        )
+        with _run_lock(ctx.vault) as ctx.lock_path:
+            if ctx.lock_path is None:
+                print("digest: already running")
+                return 0
+            report = run_digest(
+                ctx,
+                session_id=opts.session,
+                transcript=Path(opts.transcript) if opts.transcript else None,
+                backfill=opts.backfill or opts.then_backfill,
+            )
+    except (EruditionConfigError, ManifestError, InterfaceError, ScopeError, OSError) as exc:
+        print(f"⚠️ digest: {pending.why_failed(exc)}")
+        return 1
     dropped = report.skipped.get("outside the scope", 0)
     if dropped:
         print(f"digest: {dropped} session(s) dropped: no log grant on their project", file=sys.stderr)
