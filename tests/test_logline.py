@@ -1,11 +1,12 @@
 """Tests for erudition/logline.py and the append_log_line MCP tool."""
 
-import multiprocessing
 import os
+import stat
 import sys
 import threading
 import time
 from datetime import date, datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -381,6 +382,29 @@ def test_tool_says_that_nothing_was_written_when_a_file_it_needs_is_held(server,
     assert _daily(vault_path) == TEMPLATE if held == DAILY else not (vault_path / DAILY).exists()
 
 
+@needs_modes
+def test_tool_says_logged_when_the_project_lies_in_a_folder_that_nobody_may_enter(server, vault_path, monkeypatch):
+    """The look for the project comes after the write, so it can't say that nothing was written. `Path.is_file` raises
+    there on Python 3.11 to 3.13; the stand-in does on every other too."""
+    def is_file(path):
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except FileNotFoundError:
+            return False
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    _write(vault_path, "System/note-interface.toml", INTERFACE)
+    _manifest(vault_path)
+    closed = _write(vault_path, "Closed/Plan.md", "# Plan\n").parent
+    closed.chmod(0)
+    try:
+        said = server.append_log_line("Closed/Plan", "x", date=DAY)
+    finally:
+        closed.chmod(0o755)
+    assert said.startswith(f"Logged to {DAILY} (created): - [[Closed/Plan]] x (manual)")
+    assert _daily(vault_path).count("[[Closed/Plan]]") == 1
+
+
 def test_upsert_replaces_by_id_and_keeps_crlf(vault, interface):
     from erudition.logline import Draft, upsert_log_line
 
@@ -466,22 +490,17 @@ def test_log_lock_is_reentrant(tmp_path):
     assert not path.exists()
 
 
-def _dies_before_it_writes_its_name(path):
-    os.write = lambda fd, data: os._exit(9)
-    with logline.file_lock(path):
-        pass
-
-
-def test_a_lock_whose_writer_was_killed_before_it_wrote_its_name_is_free_after_two_seconds(tmp_path):
-    """On every system: one that is only stopped keeps it (`test_access_at_once.py`)."""
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows tells whether somebody has the lock open (`test_access_at_once.py`)")
+def test_an_empty_lock_is_taken_over_after_half_a_minute_and_not_before(tmp_path):
+    """Its writer can be one that is stopped between making it and writing its name, which nobody can tell from one that was
+    killed there. Taken over too early, both write, and a line that was answered as written is lost."""
     path = tmp_path / "log.lock"
-    writer = multiprocessing.get_context("spawn").Process(target=_dies_before_it_writes_its_name, args=(path,))
-    writer.start()
-    writer.join(60)
-    assert writer.exitcode == 9 and path.read_bytes() == b""
-    with pytest.raises(TimeoutError), logline.file_lock(path, wait=0.1):
+    path.touch()
+    os.utime(path, (time.time() - 25,) * 2)
+    with pytest.raises(TimeoutError), logline.file_lock(path, wait=0.2):
         pass
-    os.utime(path, (time.time() - 3,) * 2)
+    assert path.read_bytes() == b""
+    os.utime(path, (time.time() - 31,) * 2)
     with logline.file_lock(path, wait=5):
         assert path.read_bytes()
     assert list(tmp_path.iterdir()) == []

@@ -138,14 +138,14 @@ def ensure_workdir(folder: Path) -> Path:
             try:
                 with _opened_anew(temp, 0o666) as f:
                     f.write(_IGNORE)
-                ignore.unlink(missing_ok=True)
-                temp.rename(ignore)
+                os.replace(temp, ignore)
             finally:
                 temp.unlink(missing_ok=True)
     return folder
 
 
 _IGNORE = b"# Derived, per machine: never commit.\n*\n"
+_IGNORES_ALL = {b"*", b"/*", b"**", b"/**", b"**/*"}
 
 
 def _ignores_all(ignore: Path) -> bool:
@@ -153,7 +153,7 @@ def _ignores_all(ignore: Path) -> bool:
     One that is held isn't known, and stays. One of the whole length isn't
     read, since each write asks."""
     try:
-        return ignore.stat().st_size == len(_IGNORE) or b"*" in (line.rstrip() for line in ignore.read_bytes().splitlines())
+        return ignore.stat().st_size == len(_IGNORE) or not _IGNORES_ALL.isdisjoint(line.rstrip() for line in ignore.read_bytes().splitlines())
     except OSError as exc:
         return not isinstance(exc, FileNotFoundError)
 
@@ -296,18 +296,22 @@ _OF_THE_SESSIONS = re.compile(r"(split|window)-[0-9a-f]{24}\.\d+-\d+\.tmp")
 
 
 def _drop_leftovers(folder: Path, now: float) -> None:
-    """Remove the temp files that killed writes left in `folder` more than an
-    hour before `now`, which is by the clock of the same disk: a write renames
-    its own within seconds. In `.erudition/` also those of Erudition's files
-    that aren't written by `write_atomic`, or weren't always."""
+    """Remove the temp files that killed writes left in `folder` (`is_left`).
+    In `.erudition/` also those of Erudition's files that aren't written by
+    `write_atomic`, or weren't always."""
     places = {folder: _OF_THE_WORKDIR, folder / "sessions": _OF_THE_SESSIONS} if folder.name == WORKDIR else {folder: _OF_A_WRITE}
     for place, names in places.items():
         with contextlib.suppress(OSError), os.scandir(place) as found:
             for name in [entry.name for entry in found if names.fullmatch(entry.name)]:
-                left = place / name
                 with contextlib.suppress(OSError):
-                    if now - left.stat().st_mtime > _LEFT_SECONDS:
-                        left.unlink()
+                    if is_left(place / name, now):
+                        (place / name).unlink()
+
+
+def is_left(temp: Path, now: float) -> bool:
+    """Whether a temp file is from more than an hour before `now`, which is by
+    the clock of the same disk: a write renames its own within seconds."""
+    return now - temp.stat().st_mtime > _LEFT_SECONDS
 
 
 def read_json(path: Path) -> dict:

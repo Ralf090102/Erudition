@@ -220,7 +220,8 @@ def _garden_granted(world_: World) -> None:
 @dataclasses.dataclass(frozen=True)
 class Scenario:
     """`before` leaves what the plan is made from. `writes` is how many files
-    an unbroken apply renames into place: the manifest, the lock, for each work
+    an unbroken apply renames into place: the `.gitignore` of `.erudition/`
+    where there is none yet, the manifest, the lock, for each work
     account its settings and the record of its rules (twice when rules are
     added, and once more when that is before the lock), and the one CLAUDE.md
     the vault has a template and a folder for, each only when it changes."""
@@ -233,7 +234,7 @@ class Scenario:
 TAKES_RULES_AWAY = "rules taken away"
 SCENARIOS = {
     TAKES_RULES_AWAY: Scenario(_another_table, _several, 7),
-    "a first approval": Scenario(lambda _world: None, _approval, 10),
+    "a first approval": Scenario(lambda _world: None, _approval, 11),
     "a new personal repo": Scenario(_a_new_repo, _approval, 7),
     "a grant taken away": Scenario(_garden_granted, _garden_taken, 8),
 }

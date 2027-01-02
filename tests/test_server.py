@@ -603,6 +603,47 @@ def test_save_memory_says_that_the_line_was_not_committed(server, monkeypatch):
     assert server.save_memory(**ANEW) == "Written: Memory/feedback_diffs.md; indexed in Memory/MEMORY.md (auto-commit skipped: git add failed)"
 
 
+@pytest.mark.parametrize("left", ["Memory/feedback_diffs.md", "Memory/MEMORY.md"], ids=["the memory", "the line"])
+def test_save_memory_again_commits_what_the_first_call_left_uncommitted(reload_server, vault_path, left):
+    """As after a kill before git. A third call has nothing to commit, and no word of it."""
+    _init_repo(vault_path)
+    server = reload_server(ERUDITION_AUTO_COMMIT="true")
+    with pytest.MonkeyPatch.context() as patch:
+        was = server.commit_write
+        patch.setattr(server, "commit_write", lambda vault, rel, *args, **more: None if rel == left else was(vault, rel, *args, **more))
+        server.save_memory(**ANEW)
+    assert _uncommitted(vault_path) == f"?? {left}\n"
+    for _ in range(2):
+        assert server.save_memory(**ANEW) == "Written: Memory/feedback_diffs.md (it was there already); indexed in Memory/MEMORY.md"
+        assert _uncommitted(vault_path) == ""
+
+
+def test_save_memory_again_names_what_it_cant_commit(reload_server, vault_path):
+    _init_repo(vault_path)
+    reload_server().save_memory(**ANEW)
+    server = reload_server(ERUDITION_AUTO_COMMIT="true")
+    (vault_path / ".git/MERGE_HEAD").write_text("0" * 40 + "\n", encoding="utf-8")
+    said = server.save_memory(**ANEW)
+    memory, index = said.split("; indexed in ")
+    assert memory.startswith("Written: Memory/feedback_diffs.md (it was there already) (auto-commit skipped: ")
+    assert index.startswith("Memory/MEMORY.md (auto-commit skipped: ")
+
+
+def test_save_memory_says_that_the_vault_went_before_the_line(server, vault_path, monkeypatch):
+    """Not that the line isn't there: who knows where the vault is now?"""
+    _elsewhere = vault_path.with_name("elsewhere")
+    add = server._append_index_entry
+
+    def goes(*args):
+        vault_path.rename(_elsewhere)
+        return add(*args)
+
+    monkeypatch.setattr(server, "_append_index_entry", goes)
+    said = server.save_memory(**ANEW)
+    assert said.startswith("This call wasn't finished, and what it wrote is in the vault, wherever that is now: the vault isn't at its place.")
+    assert not vault_path.exists() and (_elsewhere / "Memory/feedback_diffs.md").is_file()
+
+
 def _memory_interface(vault_path, memory="", tier=True):
     tiers = "[tiers.memory]\nideal = 2\ncaution = 3\naction = 4\n" if tier else ""
     _with_interface(vault_path, body=f"[memory]\n{memory}\n{tiers}")
@@ -789,6 +830,10 @@ def _init_repo(path):
     subprocess.run(["git", "init", "-q"], cwd=path, check=True)
     subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=path, check=True)
     subprocess.run(["git", "config", "user.name", "Test"], cwd=path, check=True)
+
+
+def _uncommitted(vault):
+    return subprocess.run(["git", "status", "--porcelain", "-uall", "--", "Memory"], cwd=vault, capture_output=True, text=True, check=True).stdout
 
 
 @pytest.mark.parametrize(

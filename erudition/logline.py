@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -417,7 +417,8 @@ def _resolves(vault: Path, link: str) -> bool:
     if not target:
         return False
     name = target if target.endswith(".md") else f"{target}.md"
-    if "/" in target and (vault / name).is_file():
+    # platform: `Path.is_file` raises for a folder that can't be entered on Python 3.11 to 3.13, and the line is written by now.
+    if "/" in target and os.path.isfile(vault / name):
         return True
     wanted = same_path_key(Path(name).name)
     return any(same_path_key(one) == wanted for at, _, names in access.walk(vault)
@@ -476,31 +477,17 @@ def _abandoned(path: Path, stale_seconds: float | None = None) -> bool:
 def _never_written(path: Path) -> bool:
     """Whether the holder of an empty lock died before it wrote its name. It
     keeps the file open from creating it until the name is in, so a file that
-    nobody has open and that is still empty afterwards has no holder. Raises
-    OSError for one that somebody has open, or whose disk can't tell: that
-    lock waits for the stale age."""
+    nobody has open and that is still empty afterwards has no holder. Only
+    Windows tells whether a file is open: elsewhere a holder that is merely
+    stopped looks the same, and the lock waits for the stale age."""
+    if sys.platform != "win32":
+        return False
     before = path.stat()
     if time.time() - before.st_mtime <= _UNWRITTEN_SECONDS or not before.st_ino:
         return False
-    if sys.platform == "win32":
-        # platform: Windows refuses to rename a file, even to its own name, while another process has it open.
-        os.rename(path, path)
-        return not path.read_bytes() and path.stat().st_ino == before.st_ino
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        _mark_open(fd)
-        return not os.read(fd, 1) and path.stat().st_ino == before.st_ino
-    finally:
-        os.close(fd)
-
-
-def _mark_open(fd: int) -> None:
-    """Until `fd` is closed, also by a kill, nobody else can do the same.
-    Raises OSError when somebody has. Windows tells of an open file without it."""
-    if sys.platform != "win32":
-        import fcntl
-
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    # platform: Windows refuses to rename a file, even to its own name, while another process has it open.
+    os.rename(path, path)
+    return not path.read_bytes() and path.stat().st_ino == before.st_ino
 
 
 def _take_over(path: Path, stale_seconds: float | None = None) -> None:
@@ -604,8 +591,6 @@ def file_lock(path: Path, wait: float | None = None) -> Iterator[None]:
     heartbeat = threading.Thread(target=_refresh_while_held, args=(path, released), daemon=True)
     try:
         try:
-            with suppress(OSError):
-                _mark_open(fd)
             os.write(fd, mine)
         finally:
             os.close(fd)

@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from erudition import lint, roadmap
-from erudition.dailynote import read_json, write_atomic
+from erudition.dailynote import is_left, read_json, write_atomic
 from erudition.interface import Interface
 from erudition.lint import Note, VaultScan, parse_frontmatter, scan_vault
 from erudition.git_utils import hot_spots
@@ -410,17 +410,20 @@ def _write(vault: Path, rel: str, text: str) -> None:
     target = vault / rel
     write_atomic(vault, target, text, newline="")  # platform: newline="" stops Windows writing CRLF
     if begins := _BEGINS_RE.match(text):
-        _drop_old_temp(target.with_name(f"{target.name}.tmp"), begins[0].encode())
+        _drop_old_temp(target.with_name(f"{target.name}.tmp"), begins[0].encode(), target)
 
 
 _BEGINS_RE = re.compile(r'# \w+ \(rendered |\{"date": ')
 
 
-def _drop_old_temp(left: Path, begins: bytes) -> None:
+def _drop_old_temp(left: Path, begins: bytes, written: Path) -> None:
     """Releases before 0.31 wrote a view by way of `left`, beside it, and a
     kill left that there for lint and the next commit. A file of that name
-    that doesn't begin as the view does is somebody's own."""
+    that doesn't begin as the view does is somebody's own, and a new one is
+    that of such a release which renders right now."""
     with contextlib.suppress(OSError):
+        if not is_left(left, written.stat().st_mtime):
+            return
         with open(left, "rb") as file:
             is_ours = file.read(len(begins)) == begins
         if is_ours:

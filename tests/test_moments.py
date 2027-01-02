@@ -322,6 +322,11 @@ def test_what_follows_has_to_end_well(player):
     assert player.undisturbed(moments.named("what follows ends with 1, and it says so", BROKEN), BROKEN).faults == []
 
 
+@the_tools
+def test_nothing_goes_on_in_a_page_s_server_but_what_was_asked_for(player):
+    assert player.undisturbed(moments.named("asks the page", BROKEN), BROKEN).faults == []
+
+
 def test_a_page_s_answer_is_known_by_its_body():
     """It says 200 also when it did nothing."""
     world = moments.named("is right", BROKEN).world

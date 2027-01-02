@@ -29,7 +29,7 @@ from mcp.server.fastmcp import FastMCP
 
 from erudition import access, dailynote, logline, memory_sync, notewrite, pending, refusals, review, search_index
 from erudition.config import EruditionConfig, EruditionConfigError, configured_vault_path, from_machine, from_working_folder
-from erudition.git_utils import commit_write
+from erudition.git_utils import commit_write, git_output
 from erudition.interface import Interface, InterfaceError
 from erudition.lint import _PROVENANCE_RE as PROVENANCE_RE
 from erudition.manifest import ManifestError
@@ -318,7 +318,7 @@ def _write_vault_file(
 
     With `but_for`, a note that holds the same words already, but for its
     first line of that kind, is left as it is and not refused: whoever got no
-    answer asks again.
+    answer asks again. It is committed if the first call didn't come to that.
 
     A non-personal account writing outside its own professional zone adds
     itself to the note's `touched_by` frontmatter in the same write.
@@ -326,7 +326,7 @@ def _write_vault_file(
     target = _resolve(path)
     if not path.endswith(".md"):
         return "Error: path must end with .md"
-    view = _view()
+    view, is_there = _view(), False
 
     try:
         with contextlib.nullcontext() if dry_run else logline.vault_lock(VAULT_PATH):
@@ -340,9 +340,11 @@ def _write_vault_file(
                 return f"Refused: {review.LOOSENS}."
 
             if existed and not overwrite:
-                if but_for is not None and but_for.sub("", old_content, count=1) == but_for.sub("", new_content.replace("\r\n", "\n"), count=1):
-                    return f"Dry run: would leave {path} as it is" if dry_run else f"Written: {path} (it was there already)"
-                return f"Note already exists: {path}. Pass overwrite=True to replace it."
+                is_there = but_for is not None and but_for.sub("", old_content, count=1) == but_for.sub("", new_content.replace("\r\n", "\n"), count=1)
+                if not is_there:
+                    return f"Note already exists: {path}. Pass overwrite=True to replace it."
+                if dry_run:
+                    return f"Dry run: would leave {path} as it is"
 
             if dry_run:
                 if not existed:
@@ -350,39 +352,50 @@ def _write_vault_file(
                     return f"Dry run: would create {path}\n\n{preview}"
                 return f"Dry run: would overwrite {path}\n\n{_diff_preview(old_content, new_content, path)}"
 
-            _write_keeping_newline(target, new_content, newline)
+            if not is_there:
+                _write_keeping_newline(target, new_content, newline)
     except TimeoutError:
         return _locked_message(path)
     except PermissionError as exc:
         return f"Nothing written: {path}: {exc}"
 
+    if is_there:
+        return f"Written: {path} (it was there already)" + _committed(path, action, was_there=True)
     result = f"Written: {path}" + _after_write(path, action)
     if existed and old_content != new_content:
         result += f"\n\n{_diff_preview(old_content, new_content, path)}"
     return result
 
 
-def _append_index_entry(index_path: str, title: str, link_target: str, description: str) -> str | None:
+def _committed(rel: str, action: str, was_there: bool) -> str:
+    """With auto_commit, commits a file of the personal account's: one that
+    `was_there` only if the call that wrote it ended before git was through.
+    What git said against it, in brackets, or ""."""
+    if not _config.auto_commit or was_there and git_output(VAULT_PATH, "status", "--porcelain", "--", f":(literal){rel}") == "":
+        return ""
+    warning = commit_write(VAULT_PATH, rel, action)
+    return f" ({warning})" if warning else ""
+
+
+def _append_index_entry(index_path: str, title: str, link_target: str, description: str) -> bool:
     """Add a one-line pointer to a MEMORY.md-style index, unless one for this
-    file already exists. Never refuses on an existing index — it's an append
-    target, not a create-once note. Returns what git said against committing
-    it. Raises TimeoutError when another writer holds the vault's writer lock
-    past its timeout.
+    file already exists: whether it was there. Never refuses on an existing
+    index — it's an append target, not a create-once note. Raises TimeoutError
+    when another writer holds the vault's writer lock past its timeout.
     """
     target = _resolve(index_path)
     with logline.vault_lock(VAULT_PATH):
         existing, newline = dailynote.read(target) if target.exists() else ("", None)
 
         if f"({link_target})" in existing:
-            return None
+            return True
 
         hook = "".join(f": {first}" for first in description.strip().splitlines()[:1])
         if existing and not existing.endswith("\n"):
             existing += "\n"
 
         _write_keeping_newline(target, f"{existing}- [{title}]({link_target}){hook}\n", newline)
-
-    return commit_write(VAULT_PATH, index_path, "update index") if _config.auto_commit else None
+    return False
 
 
 def _write_keeping_newline(target: Path, text: str, newline: str | None) -> None:
@@ -875,14 +888,15 @@ def save_memory(
     if result.startswith("Written:"):
         index_path = f"{_config.memory_folder}/MEMORY.md"
         try:
-            uncommitted = _append_index_entry(index_path, name, filename, description)
-            result += f"; indexed in {index_path}" + (f" ({uncommitted})" if uncommitted else "")
+            was_there = _append_index_entry(index_path, name, filename, description)
         except TimeoutError:
             result += f"; not indexed: {_locked_message(index_path)}"
         except (OSError, UnicodeError) as exc:
             if _PLACE.is_left():
                 raise
             result += f"; not indexed: {index_path}: {exc}"
+        else:
+            result += f"; indexed in {index_path}" + _committed(index_path, "update index", was_there)
     tier = interface.tier_for("memory") if interface else None
     if tier is not None and result.startswith(("Written:", "Dry run")):
         kb = len(text.encode("utf-8")) / 1024
