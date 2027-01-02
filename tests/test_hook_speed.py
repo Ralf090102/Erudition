@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 
 import pytest
@@ -438,7 +439,8 @@ def test_the_real_hooks_run_side_by_side(account, small, tmp_path, monkeypatch, 
     monkeypatch.undo()
     for name, much in (("BESIDE_TIMES", 1), ("NOTES", 30), ("DAILIES", 3)):
         monkeypatch.setattr(hook_speed, name, much)
-    own = shutil.which("erudition", path=str(Path(sys.executable).parent))
+    # platform: a Python of Windows that is no venv keeps its programs in Scripts, not beside itself.
+    own = shutil.which("erudition", path=sysconfig.get_path("scripts"))
     assert own
     code, told = said(capsys, "--program", own, "--beside", own)
     assert code == 0 and differences(told).keys() == FIVE, told
