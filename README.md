@@ -170,7 +170,7 @@ uvx --from erudition-mcp==0.25.0 erudition bootstrap --yes --scope <account>
 | `recent_log(project="", days=14)` | Read recent `## Log` lines (never pending drafts), newest first, optionally for one project. |
 | `scope_info()` | Which part of the vault this session sees: `personal (full vault)`, or the account, its zones with their grants, and its projects. |
 | `sync_memory()` | Copy the vault's memories into Claude Code's memory folder for the vault, or into `local_memory_dir`. Never changes a file Erudition didn't write. |
-| `rebuild_search_index()` | Force a full rebuild of the search index from scratch. Rarely needed, since `search_notes` already self-heals from a cheap per-search staleness check; mostly a manual escape hatch for recovery or peace of mind after a large batch of external edits. |
+| `rebuild_search_index()` | Force a full rebuild of the search index from scratch. Rarely needed, since `search_notes` already self-heals from a cheap per-search staleness check; mostly a manual escape hatch for peace of mind after a large batch of external edits. It also makes a damaged index anew. |
 
 ## Access
 
@@ -384,7 +384,7 @@ save_memory(
 )
 ```
 
-The frontmatter gets `sessions` (when given) and `updated: <today>`. A vault with a note interface can make both `sessions` and the provenance tag mandatory; see [save_memory requirements](#save_memory-requirements).
+The frontmatter gets `sessions` (when given) and `updated: <today>`. A vault with a note interface can make both `sessions` and the provenance tag mandatory; see [save_memory requirements](#save_memory-requirements). The same call again, after an answer that got lost, leaves the memory as it is and adds its line to the index if that is missing. With other words it is refused, unless you pass `overwrite=True`.
 
 If your agent also keeps its own local memory folder (Claude Code does), `sync_memory()` copies the vault's memories into it, so a memory is written once. They go to `local_memory_dir` when it is set, else to Claude Code's memory folder for the vault. The [`stop` hook](#hooks) does the same after every turn.
 
