@@ -231,7 +231,7 @@ def _dailies(vault: Path, interface: Interface, days: int | None, today: dt.date
 def neutralise(text: str) -> str:
     """Text that can't break a Log line's shape: no wikilink brackets, no
     arrow, no `^id`, one line, and no half of a character."""
-    text = _one_line(text).replace("[[", "[").replace("]]", "]").replace("→", "->")
+    text = _one_line(_whole(text)).replace("[[", "[").replace("]]", "]").replace("→", "->")
     return re.sub(r"(^|\s)\^(?=\S)", r"\1", text)
 
 
@@ -269,7 +269,7 @@ def append_log_line(
     """Append one Log line to the date's Daily. `account` is the
     non-personal account writing it, from the account resolver; the caller's
     `source` may never name one."""
-    return _log(vault, interface, Draft(project, what, outcome, source, id, date, account), replace=False)
+    return _log(vault, interface, Draft(_whole(project), _whole(what), _whole(outcome), source, id, date, account), replace=False)
 
 
 def existing_line(vault: Path, interface: Interface, date: str, id: str) -> str | None:
@@ -376,8 +376,13 @@ def _check(interface: Interface, project: str, what: str, source: str, id: str) 
 
 
 def _one_line(text: str) -> str:
-    """Also without the half of a character that JSON can carry and UTF-8 can't."""
-    return " ".join(text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace").split())
+    return " ".join(text.split())
+
+
+def _whole(text: str) -> str:
+    """With the sign for an unknown character in place of half of one, which
+    JSON can carry and UTF-8 can't."""
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
 
 
 def _from_template(vault: Path, interface: Interface, day: dt.date, title: str) -> str:
