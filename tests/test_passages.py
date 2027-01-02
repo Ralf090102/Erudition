@@ -9,6 +9,7 @@ import statistics
 import subprocess
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,61 @@ SEEDS = int(os.environ.get("PASSAGES_SEEDS", "150"))
 
 def brief(found):
     return [(one.headings, one.first, one.last, one.text) for one in found]
+
+
+def filled(piece, head="", length=1_000_000):
+    """`head` and then `piece` over and over, `length` characters in all."""
+    return head + (piece * (length // len(piece) + 1))[:length - len(head)]
+
+
+def run_within(work, most):
+    """What `work` gives, unless it runs more than `most` lines of the module: a loop that never ends fails here at once,
+    before it holds more than that many steps can make."""
+    ran = 0
+
+    def trace(frame, event, arg):
+        nonlocal ran
+        if frame.f_code.co_filename != passages.__file__:
+            return None
+        ran += event == "line"
+        if ran > most:
+            raise AssertionError(f"over {most:,} lines of the module ran")
+        return trace
+
+    before = sys.gettrace()
+    sys.settrace(trace)
+    try:
+        return work()
+    finally:
+        sys.settrace(before)
+
+
+GROWING = {
+    "a word longer than a passage": "x" * 5000,
+    "long words": filled("w" * 1300 + " ", length=5000),
+    "long lines": filled("x" * 1300 + "\n", length=5000),
+    "blanks in a line": "a" + " " * 5000 + "b",
+    "headings": filled("#\t\n", length=5000),
+    "short lines": filled("a\n", length=5000),
+    "items": filled("- \n", length=5000),
+    "quotes": filled("> a\n", length=5000),
+    "fences": filled("```\n", length=5000),
+    "empty lines": "a" + "\n" * 5000 + "b",
+}
+
+
+@pytest.mark.parametrize("kind", GROWING)
+def test_the_steps_and_what_is_held_grow_with_the_text_only(kind):
+    text = GROWING[kind]
+    for work in (lambda: passages.cut(text), lambda: passages.outline(text).as_text(), lambda: passages.section(text, "a")):
+        run_within(work, 50 * len(text))
+        tracemalloc.start()
+        try:
+            answer = work()
+            held = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert held < 400 * len(text), (held, answer is None)
 
 
 def test_a_note_is_cut_at_its_headings():
@@ -521,10 +577,6 @@ def test_the_texts_of_this_repo_are_cut_outlined_and_asked_for(record_property):
     print(f"repo: {len(found)} texts, {len(shares)} over 6,000 characters, median share {statistics.median(shares):.3f}")
 
 
-def a_megabyte(piece, head=""):
-    return head + (piece * (1_000_000 // len(piece) + 1))[:1_000_000 - len(head)]
-
-
 def nested_lists():
     lines, length = [], 0
     while length < 1_000_000:
@@ -534,19 +586,19 @@ def nested_lists():
 
 
 HARD = {
-    "one line of words": lambda: a_megabyte("word "),
+    "one line of words": lambda: filled("word "),
     "one line of one word": lambda: "x" * 1_000_000,
-    "headings only": lambda: a_megabyte("# a\n"),
-    "one long heading": lambda: "# " + a_megabyte("[]( [[ *_ ` <!-- "),
-    "a table": lambda: a_megabyte("| a | b |\n"),
+    "headings only": lambda: filled("# a\n"),
+    "one long heading": lambda: "# " + filled("[]( [[ *_ ` <!-- "),
+    "a table": lambda: filled("| a | b |\n"),
     "nested lists": nested_lists,
-    "a flat list": lambda: a_megabyte("- \n"),
-    "short lines": lambda: a_megabyte("a\n"),
-    "unclosed code": lambda: a_megabyte("x\n\ny\n", "```\n"),
-    "brackets on one line": lambda: a_megabyte("[[ ]( [ ( "),
-    "brackets on many lines": lambda: a_megabyte("[\n"),
-    "unclosed comments": lambda: a_megabyte("<!--\n"),
-    "unclosed front matter": lambda: a_megabyte("a: 1\n", "---\n"),
+    "a flat list": lambda: filled("- \n"),
+    "short lines": lambda: filled("a\n"),
+    "unclosed code": lambda: filled("x\n\ny\n", "```\n"),
+    "brackets on one line": lambda: filled("[[ ]( [ ( "),
+    "brackets on many lines": lambda: filled("[\n"),
+    "unclosed comments": lambda: filled("<!--\n"),
+    "unclosed front matter": lambda: filled("a: 1\n", "---\n"),
     "blank lines": lambda: "a\n" + "\n" * 1_000_000 + "b",
 }
 
