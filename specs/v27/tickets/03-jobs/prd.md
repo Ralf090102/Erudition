@@ -13,13 +13,13 @@ Jobs that look after the machine, one look a day each. The first one finds the w
    - `erudition jobs`: each job, on or off, when it last looked, what it found.
    - `erudition jobs look [name]`: looks now and prints the list.
    - `erudition jobs do <job> <id>…` or `--all`: says what it would do, and does it with `--yes`.
-   - `erudition jobs undo <id>…`, `erudition jobs on|off <job>`.
+   - `erudition jobs undo <id>…`, and without an id the list of what can be brought back. `erudition jobs on|off <job>`.
    - `erudition jobs repos add|remove <folder>`: what the cleaner looks at beyond the owner's own repos.
    - `erudition jobs look --due`: **any account may**, since a work session may start the day's look (D13). It writes the records, prints nothing and gives 0, also when nothing was due, it was off, or it failed.
 3. **An item** has an id made from all that its judgement rests on: an item that has changed since the look has another id, and `do` refuses the old one.
-4. **Records** lie in `.erudition/jobs/<host>/`, one file for each job: on or off, when it looked, the items (200 at most, the rest counted), the last failure, what was done (the last 200).
+4. **Records** lie in `.erudition/jobs/<host>/`, one file for each job: on or off, when it looked, the items (those that can go, 1,000 at most, and 200 of the others; the rest of both counted), the last failure, what was done (the last 1,000).
 5. **Due:** when no look was finished today and none was tried within the last hour. Two at once: one looks, the other leaves.
-6. **A look ends after five minutes**, keeps what it has found, and names what it didn't get to.
+6. **A look ends after five minutes**, keeps what it has found, and names what it didn't get to. One that didn't get as far as the repos, or that failed, leaves the last list as it was and says so. Nothing is ever called clean that wasn't looked at: no repos because the manifest doesn't know this machine or the projects folder isn't there is said as that, in `look` and in `erudition jobs` alike.
 
 ## Behaviour: the cleaner
 
@@ -31,7 +31,7 @@ Jobs that look after the machine, one look a day each. The first one finds the w
    - **No other worktree or repo lies in it**, and it has no submodule.
    - **It holds no ignored file** but what builds make and files that are byte for byte those at the same place in the repo's main folder (a copied `.env`). A build's are, by a list in the code, `node_modules`, `.venv`, `__pycache__`, caches of test and lint tools, and `dist`, `build` and `target` as long as nothing in those three is more than a day newer than the last commit.
    - **Nobody was in it for three days**: by its index, its own reflog, its newest file that isn't a build's, and the newest session of any account on this machine that ran there. Where its age can't be told, it is kept.
-   - **No open thread** of T3 Code (neither settled nor archived) has it as its folder. When T3 Code can't be asked, every worktree below T3 Code's own folder is kept.
+   - **No open thread** of T3 Code (neither settled nor archived) has it as its folder. When T3 Code can't be asked, or answers in a form that isn't known, every worktree below T3 Code's own folder is kept. T3 Code doesn't list the threads of subagents: one counts through the thread that waits for it, and one that no listed thread waits for only through its last session, by the three days above.
 9. **A branch is offered** when its commits are in the default branch by the same rule, it is checked out nowhere, nobody moved it for three days (by its reflog, else by its tip's date), and it isn't the default branch itself.
 10. **Everything else is listed with its reason and can't be picked:** "2 commits that are nowhere else", "3 changed files", "holds files that git doesn't watch", "holds HANDOFF.md, which git ignores", "a thread is open in it", "used yesterday". The reason is the first one that holds, in this order.
 11. **Judged again right before it is removed**, by the same code. Anything that isn't as it was: skipped, and said.
