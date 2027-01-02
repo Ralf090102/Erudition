@@ -151,13 +151,22 @@ def test_an_answer_that_tells_what_its_account_may_not_read_is_found(player):
 
 @the_tools
 def test_each_kind_of_event_is_a_moment(player):
-    """Also after two texts of one length, where only the time differs."""
     here, operation = "vault/.erudition/each", moments.named("does each thing", BROKEN)
     heard = [event.label for event in player.undisturbed(operation, BROKEN).events if here in event.label or event.label.startswith("start ")]
     assert heard[:9] == [f"mkdir {here}", f"open {here}/a", f"open {here}/a", f"truncate {here}/a", f"link to {here}/b", f"link to {here}/c", f"rename to {here}/d", f"database {here}/e",
                          f"start {moments.name_of_program([sys.executable])}"]
     assert set(heard[9:-1]) <= {f"remove {here}/{name}" for name in "bcde"} and heard[-1] == f"rmdir {here}"
-    assert f"truncate {here}/a#1" in {one.event for one in player.moments(operation, BROKEN)[0] if one.way == "killed" and not one.more}
+
+
+@the_tools
+def test_what_comes_after_a_write_is_a_moment_though_the_clock_stood_still(player, monkeypatch):
+    """Two texts of one length that are written within one tick of Windows' clock look like one."""
+    operation = moments.named("does each thing", BROKEN)
+    known = player.undisturbed(operation, BROKEN)
+    unseen = known._replace(events=[event._replace(state="") for event in known.events])
+    monkeypatch.setattr(player, "undisturbed", lambda *_: unseen)
+    killed = {one.event for one in player.moments(operation, BROKEN)[0] if one.way == "killed" and not one.more}
+    assert {"truncate vault/.erudition/each/a#1", "open vault/.erudition/each/a#2"} <= killed
 
 
 def test_time_goes_by_also_in_what_eruditions_files_say(tmp_path):

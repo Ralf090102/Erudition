@@ -1528,7 +1528,9 @@ class Player:
         for event in events:
             counted[event.label] = counted.get(event.label, 0) + 1
             labels.append(f"{event.label}#{counted[event.label]}")
-        found = [Moment("killed", at, labels[at - 1]) for at, event in enumerate(events, 1) if at == 1 or event.state != events[at - 2].state]
+        # platform: what was written within one tick of Windows' clock, and is as long, leaves the same state
+        found = [Moment("killed", at, labels[at - 1]) for at, event in enumerate(events, 1)
+                 if at == 1 or event.state != events[at - 2].state or events[at - 2].writes]
         left_out = {"killed": len(events) - len(found)}
         found += [Moment("killed", len(events) + 1, END)]
         found += [Moment("killed", at, labels[at - 1], "half") for at, event in enumerate(events, 1) if event.half >= 0]
