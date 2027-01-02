@@ -103,6 +103,7 @@ On the Mac (M4, 16 GB), twice each, each model in a process of its own, words al
 - The whole vault is reckoned from every 30th passage by length. Going through it all took leaf-ir's 8-bit form 86 s at a load of 10 to 19.
 - "First after the start" leaves out Python's own start and the index of the words. Erudition with its packages is 28 MB.
 - Every search stays far below D16's one second.
+- A third and fourth look, at a load of 5.7 to 7.7, gave the same picture: words alone 3.0 to 5.6 ms, with meaning 3.2 to 9.7 ms, slowest 29 ms, and leaf-ir's 8-bit form 79 and 84 s for the vault.
 
 **Wheels** (PyPI on 2027-01-02, resolved by uv from wheels alone, for 3.11 to 3.15):
 
