@@ -1,6 +1,6 @@
 # What the tool finds
 
-Ticket 03. Played on 2027-01-02 on the Mac (10 cores, 16 GB, macOS 27.3, Python 3.15.2, git of Xcode), on the ticket's branch, whose `erudition/` is that of `main` at the plan's base. Each play runs in a made-up home and vault. The numbers of the checks are those of `tickets/03-moments/eval.md`.
+Ticket 03. Played on 2027-01-02 on the Mac (10 cores, 16 GB, macOS 27.3, Python 3.15.2, git of Xcode), on the ticket's branch, whose `erudition/` was 0.30.0's, and for the last run 0.30.1's. Each play runs in a made-up home and vault. The numbers of the checks are those of `tickets/03-moments/eval.md`.
 
 ## 1. Six operations at every moment
 
@@ -55,16 +55,17 @@ git and SQLite on Linux: the same tests run there, once the branch is pushed.
 | `drafts.seen` removed | the area `drafts` has no list, by name |
 | `drafts.py` removed | the list `drafts.seen` has no area, by name |
 | No area in the folder | that no area was found |
+| 0.30.1 merged, with new writing functions in `threads.py` | `_filter_saved`, `_keep_dealt` and `_replace_within` by name and line, and the entry `threads.py _replace`, which is gone. 06 plays them (its item 10) |
 
 The red answer for the missing line is the same with one worker, with three, and in the first of two parts (the second part has nothing to say). All 188 plays give the same with one worker, with three, and in two parts as CI cuts them, but for the cut gits below. Four workers weren't tried: this Mac is held to three.
 
 ## 5. One moment alone
 
-`uv run pytest tests/test_moments.py --moment "discard a draft/killed/7"` finds the same as the whole run: {ONE}.
+`uv run pytest tests/test_moments.py --moment "discard a draft/killed/7"` finds the same as the whole run (R4, the draft is back in the Daily and in the digest's state) in 1.5, 1.3 and 1.3 s. At a time when other projects took the whole processor it was 3.1 to 3.2 s. A known fault is red here too, since nothing is passed over when one moment is asked for.
 
 ## 6. Twenty runs in a row
 
-All twenty are green. Of 188 plays, 183 gave the same in every run, moment for moment. The other five are git's `add` and `commit` of the Stop, ended at a share of the time that they took:
+All twenty are green, and so was the last run on 0.30.1. Of 188 plays, 183 gave the same in every run, moment for moment. The other five are git's `add` and `commit` of the Stop, ended at a share of the time that they took:
 
 | Play | `index.lock` was left in |
 |---|---|
