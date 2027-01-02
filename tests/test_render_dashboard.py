@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from erudition import git_utils, hooks, installed, lint, render
+from erudition import dailynote, git_utils, hooks, installed, lint, render
 from erudition.dailynote import VaultGone
 from erudition.interface import load_interface
 from erudition.manifest import load_manifest
@@ -312,6 +312,10 @@ def test_hot_spot_cache_is_kept_for_the_day(vault, tmp_path):
 VIEWS = {"CURRENT.md": render.write_current, "Dashboard.md": render.write_dashboard, "System/Installed.md": installed.write_installed}
 
 
+def _an_hour_ago(path):
+    os.utime(path, (time.time() - 3700,) * 2)
+
+
 def _write_views(vault):
     manifest = load_manifest(vault)
     for write in VIEWS.values():
@@ -321,6 +325,7 @@ def _write_views(vault):
 def test_a_view_is_written_by_way_of_the_workdir(vault, monkeypatch):
     """A kill leaves nothing beside it then, where lint and the next commit would take it along."""
     beside, was = [], os.replace
+    dailynote.ensure_workdir(vault / ".erudition")
 
     def replace(temp, target):
         beside.append(Path(temp).parent == Path(target).parent)
@@ -338,7 +343,8 @@ def test_what_an_older_release_left_beside_a_view_goes_and_a_persons_note_stays(
     names = [f"{rel}.tmp" for rel in VIEWS]
     for rel in VIEWS:
         shutil.copyfile(vault / rel, vault / f"{rel}.tmp")
-    _write(vault, "Notes/Dashboard.md.tmp", (vault / "Dashboard.md").read_text(encoding="utf-8"))
+        _an_hour_ago(vault / f"{rel}.tmp")
+    _an_hour_ago(_write(vault, "Notes/Dashboard.md.tmp", (vault / "Dashboard.md").read_text(encoding="utf-8")))
     _git(vault, "init", "-q")
     if committed:
         _git(vault, "add", "-A")
@@ -346,17 +352,28 @@ def test_what_an_older_release_left_beside_a_view_goes_and_a_persons_note_stays(
     _write_views(vault)
     assert [name for name in names if (vault / name).exists()] == []
     assert (vault / "Notes/Dashboard.md.tmp").is_file()
-    mine = {name: f"My own words of {name}\n# Dashboard (rendered \n" for name in names}
-    for name, text in mine.items():
-        _write(vault, name, text)
+    for words in ("My own words of {}\n# Dashboard (rendered \n", "# My own\n{}\n", "# Dashboard of {}\n"):
+        mine = {name: words.format(name) for name in names}
+        for name, text in mine.items():
+            _an_hour_ago(_write(vault, name, text))
+        _write_views(vault)
+        assert {name: (vault / name).read_text(encoding="utf-8") for name in names} == mine
+
+
+def test_what_an_older_release_is_writing_right_now_stays(vault):
+    """One that renders beside this renames it in a moment."""
     _write_views(vault)
-    assert {name: (vault / name).read_text(encoding="utf-8") for name in names} == mine
+    for rel in VIEWS:
+        shutil.copyfile(vault / rel, vault / f"{rel}.tmp")
+    _write_views(vault)
+    assert all((vault / f"{rel}.tmp").is_file() for rel in VIEWS)
 
 
 def test_what_an_older_release_left_of_the_hot_spots_goes(vault, tmp_path):
     (tmp_path / "code" / "alpha").mkdir()
     _write(vault, "01-Projects/Alpha/Alpha.md", _project(repo="alpha"))
     left = _write(vault, ".erudition/hotspots.json.tmp", '{"date": "2026-12-04", "repos": {}}')
+    _an_hour_ago(left)
     _render(vault)
     assert (vault / render.HOTSPOTS_FILE).is_file() and not left.exists()
 

@@ -270,6 +270,13 @@ def test_a_capture_of_another_second_is_another_ones(tmp_path, monkeypatch):
     assert again(tmp_path, "Order seeds", "one")["path"] == "00-Inbox/2026-12-22 1509 Order seeds.md"
 
 
+def test_a_note_of_that_second_that_is_no_capture_is_another_ones(tmp_path, monkeypatch):
+    crashing(monkeypatch, tmp_path, "ids")
+    [rel] = written(tmp_path)
+    put(tmp_path, rel, (tmp_path / rel).read_text(encoding="utf-8").replace("type: capture", "type: letter") + "And more.\n")
+    assert again(tmp_path, "Order seeds", "one")["path"] == "00-Inbox/2026-12-22 1509 Order seeds.md"
+
+
 def test_a_capture_that_a_release_before_left_open_is_known_by_its_text(tmp_path, monkeypatch):
     crashing(monkeypatch, tmp_path, "ids")
     [rel] = written(tmp_path)
