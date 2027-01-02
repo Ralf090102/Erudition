@@ -125,6 +125,20 @@ def holds_gits_lock(stage: Stage) -> str:
     return "Written" if git.returncode == 0 else f"Not written: git ended with {git.returncode}"
 
 
+def leaves_gits_locks(stage: Stage) -> str:
+    """R5: when it is killed while it writes."""
+    locks = [stage.vault / ".git" / name for name in ("config.lock", "packed-refs.lock", "refs/remotes/origin/main.lock")]
+    for lock in locks:
+        with contextlib.suppress(OSError):
+            lock.touch()
+    try:
+        return is_right(stage)
+    finally:
+        for lock in locks:
+            with contextlib.suppress(OSError):
+                lock.unlink()
+
+
 def opens_a_database(stage: Stage) -> str:
     database = sqlite3.connect(stage.vault / ".erudition" / "seen.db")
     try:
@@ -210,6 +224,7 @@ BROKEN = [
     Operation("tells the account", NOTEBOOK, tells_the_account, DONE, touches=(NEW, "vault/01-Projects/Tundra/Work.md")),
     Operation("starts a git", NOTEBOOK, starts_a_git, DONE, systems=("Linux", "macOS")),
     Operation("holds git's lock", SYNCED, holds_gits_lock, DONE),
+    Operation("leaves git's locks", SYNCED, leaves_gits_locks, DONE, touches=(NEW,), again=False),
     Operation("opens a database", NOTEBOOK, opens_a_database, DONE, is_there=has_seen, systems=("Linux", "macOS")),
     Operation("writes nothing", NOTEBOOK, writes_nothing, DONE),
     Operation("by threads", NOTEBOOK, by_threads, DONE, touches=(NEW,), threads=True),

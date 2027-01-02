@@ -193,14 +193,20 @@ class Known:
     rule: str
     event: str
     """As a red play names it, and `*` stands for anything: `rename to vault/.erudition/digest-state.json#1`."""
+    file: str
+    """What the fault is about, as a red play names it. What no entry names is red, also at the same moment."""
     cured_by: str
-    """The ticket, or the backlog's line."""
+    """The ticket, or the backlog's line. The entry stands in that ticket's area, wherever its operation does."""
     systems: tuple[str, ...] = SYSTEMS
-    always: bool = True
-    """False for one that depends on how far a git came when it was ended, or that a ticket cures which may not change this
-    file: no run judges that one to be gone."""
-    file: str = "*"
-    """What the fault is about, where one event has two faults that are cured apart."""
+    cut: bool = False
+    """For the plays that end a git by its time, and for those alone. How far it came differs, so no run says that such an
+    entry is gone; the log says how often it was seen."""
+    beside: str = ""
+    """The file of another fault that has to be in the same play, as git's `index.lock`, of which this one comes."""
+
+    def __post_init__(self) -> None:
+        if self.file.strip("*") == "":
+            raise ValueError(f"KNOWN: the entry for {self.operation} at {self.event!r} names no file, so it would hide any other fault")
 
 
 # --- the ways in -----------------------------------------------------------------------------------------------------
@@ -1156,6 +1162,11 @@ class Moment(NamedTuple):
     more: str = ""
 
     @property
+    def is_cut(self) -> bool:
+        """Whether a git is ended by its time."""
+        return self.more.endswith("%")
+
+    @property
     def id(self) -> str:
         return f"{self.way}/{self.number}{'+' if self.more else ''}{self.more}"
 
@@ -1220,6 +1231,9 @@ def differs(old: str | None, new: str | None) -> str:
         if one != other:
             return f"line {at + 1}\n      should be: {one[:300] if old is not None else '(no file)'}\n      is:        {other[:300] if new is not None else '(no file)'}"
     return "(no line differs)"
+
+
+GITS_LOCKS = "git's locks"
 
 
 class Undisturbed(NamedTuple):
@@ -1296,8 +1310,8 @@ class Player:
         git = self.stage.git
         said = {"git status": git("status", "--porcelain", "-uall"), "committed files": git("ls-tree", "-r", "--name-only", "HEAD") if (head := commit_of(self.stage, "HEAD", "vault")) else ""}
         folder = self.stage.vault / ".git"
-        said["open in git"] = "\n".join(name for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "index.lock", "HEAD.lock")
-                                        if (folder / name).exists())
+        said["open in git"] = "\n".join(name for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply") if (folder / name).exists())
+        said[GITS_LOCKS] = "\n".join(sorted(path.relative_to(self.stage.root).as_posix() for path in folder.rglob("*.lock")))
         if self.stage.remote.exists():
             branch = git("symbolic-ref", "--short", "HEAD").strip()
             there = commit_of(self.stage, f"refs/heads/{branch}", "remote.git")
@@ -1359,7 +1373,7 @@ class Player:
         if operation.then is not None:
             answers.append(runner.step(operation, "then"))
         answers.append(runner.step(operation, "stop"))
-        if (self.stage.vault / ".git" / "index.lock").exists():
+        if any((self.stage.vault / ".git").rglob("*.lock")):
             time_goes_by(self.stage, 11 * 60)
             answers.append(runner.step(operation, "stop"))
         return answers
@@ -1395,7 +1409,7 @@ class Player:
         known = self.undisturbed(operation, module)
         event = known.events[moment.number - 1] if moment.number <= len(known.events) else None
         folder = moment.way.partition(" ")[2] or "vault"
-        cut = 0.0 if event is None else event.half if moment.more == "half" else event.took * int(moment.more[:-1]) / 100 if moment.more.endswith("%") else 0.0
+        cut = 0.0 if event is None else event.half if moment.more == "half" else event.took * int(moment.more[:-1]) / 100 if moment.is_cut else 0.0
         runner = self.lay(operation, module)
         answer = runner.step(operation, "run", way=moment.way.partition(" ")[0], at=moment.number, event=moment.event, more=moment.more, cut=cut, folder=folder,
                              threads=operation.threads)
@@ -1410,7 +1424,7 @@ class Player:
             judge.add("order", "", "the moment never came")
         judge.nothing_made_anew(folder if moment.way.startswith("moved") else "")
         now = self.looks(operation)
-        judge.notes_are_whole(now, is_by_git=moment.more.endswith("%"))
+        judge.notes_are_whole(now, is_by_git=moment.is_cut)
         judge.nothing_else_changed(known.before, now)
         judge.is_true(answer, now)
         judge.asked()
@@ -1503,7 +1517,7 @@ def time_goes_by(stage: Stage, seconds: int) -> None:
                 if text != was:
                     path.write_bytes(text)
             os.utime(path, ns=(now.st_atime_ns - seconds * 10**9, now.st_mtime_ns - seconds * 10**9))
-    for lock in (stage.vault / ".git").glob("*.lock"):
+    for lock in (stage.vault / ".git").rglob("*.lock"):
         now = lock.stat()
         os.utime(lock, ns=(now.st_atime_ns - seconds * 10**9, now.st_mtime_ns - seconds * 10**9))
 
@@ -1629,9 +1643,8 @@ class Judge:
             self.add("R5", rel, f"{rel} is still there after an hour and another turn")
         for rel in sorted(locks):
             self.add("R5", rel, f"{rel} stopped the next one after half a minute: {final.others.get(rel, '')[:200]!r}")
-        for name in final.git.get("open in git", "").splitlines():
-            if name.endswith(".lock"):
-                self.add("R5", "open in git", f"git's {name} is still there, so no later commit works")
+        for rel in sorted({*final.git.get(GITS_LOCKS, "").splitlines()} - {*self.known.final.git.get(GITS_LOCKS, "").splitlines()}):
+            self.add("R5", rel, f"{rel} is still there after eleven minutes and another Stop, so what needs it in git fails")
         committed = {*final.git.get("committed files", "").splitlines()} - {*self.known.final.git.get("committed files", "").splitlines()}
         for rel in sorted(committed):
             if IS_TEMP.search(rel):
@@ -1651,7 +1664,8 @@ class Judge:
         old, new = self.known.final.notes, self.final.notes
         for should, is_now in ((but_views(old), but_views(new)), (views(old), views(new)), (self.known.final.others, self.final.others), (self.known.final.git, self.final.git)):
             for rel in sorted({*should, *is_now}):
-                if should.get(rel) != is_now.get(rel) and not matches(rel, loose) and not IS_TEMP.search(rel) and not (self.faults and rel in DERIVED):
+                if should.get(rel) != is_now.get(rel) and not matches(rel, loose) and not IS_TEMP.search(rel) and rel != GITS_LOCKS \
+                        and not (self.faults and rel in DERIVED):
                     said = next((answer.text for answer in reversed(answers) if answer.text and answer.text != "{}"), "")
                     self.add("R4", rel, f"{rel} isn't as if nobody had interrupted: {differs(should.get(rel), is_now.get(rel))}"
                                         + (f"\n      the last answer: {said[:300]!r}" if said else ""))
@@ -1687,3 +1701,8 @@ def areas(folder: Path = OPERATIONS) -> list[str]:
 def all_operations(system: str = SYSTEM) -> list[tuple[str, Operation]]:
     """Each with the module of its area."""
     return [(f"operations.{area}", operation) for area in areas() for operation in of(f"operations.{area}").OPERATIONS if system in operation.systems]
+
+
+def all_known() -> list[Known]:
+    """Of every area, since an entry stands where its ticket works and not where its operation does."""
+    return [entry for area in areas() for entry in of(f"operations.{area}").KNOWN]

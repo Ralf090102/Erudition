@@ -14,12 +14,10 @@ OPERATIONS = [
     Operation("a Stop with a remote", SYNCED, next_stop(), done=(), unsure=(r"^\{",), again=False, is_there=_is_at_the_remote),
 ]
 LEFT_LOCK = "ticket 06: git's index.lock stays when git is ended, and each later sync fails (D22)"
-VIEWS_TEMP = "ticket 04: a view's temp file beside it, which lint takes for a note until the next Stop"
+GITS_LOCK = "vault/.git/index.lock"
 KNOWN: list[Known] = [
-    *(Known("a Stop with a remote", "killed", rule, "start git *", LEFT_LOCK, always=False) for rule in ("R4", "R5")),
-    *(Known("a Stop with a remote", way, "R4", "rename to vault/Dashboard.md#1", VIEWS_TEMP, always=False, file="vault/.erudition/lint.json")
-      for way in ("killed", "moved", "held")),
-    Known("a Stop with a remote", "full", "R4", "open vault/*", VIEWS_TEMP, always=False, file="vault/.erudition/lint.json"),
+    Known("a Stop with a remote", "killed", "R5", "start git *", GITS_LOCK, LEFT_LOCK, cut=True),
+    Known("a Stop with a remote", "killed", "R4", "start git *", "git status", LEFT_LOCK, cut=True, beside=GITS_LOCK),
 ]
 NOT_PLAYED: dict[str, str] = dict.fromkeys((
     "arrivals.py keep",
