@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -230,10 +230,8 @@ def _dailies(vault: Path, interface: Interface, days: int | None, today: dt.date
 
 def neutralise(text: str) -> str:
     """Text that can't break a Log line's shape: no wikilink brackets, no
-    arrow, no `^id`, one line, and no half of a character that JSON can
-    carry and UTF-8 can't."""
-    whole = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
-    text = _one_line(whole).replace("[[", "[").replace("]]", "]").replace("→", "->")
+    arrow, no `^id`, one line, and no half of a character."""
+    text = _one_line(_whole(text)).replace("[[", "[").replace("]]", "]").replace("→", "->")
     return re.sub(r"(^|\s)\^(?=\S)", r"\1", text)
 
 
@@ -271,7 +269,7 @@ def append_log_line(
     """Append one Log line to the date's Daily. `account` is the
     non-personal account writing it, from the account resolver; the caller's
     `source` may never name one."""
-    return _log(vault, interface, Draft(project, what, outcome, source, id, date, account), replace=False)
+    return _log(vault, interface, Draft(_whole(project), _whole(what), _whole(outcome), source, id, date, account), replace=False)
 
 
 def existing_line(vault: Path, interface: Interface, date: str, id: str) -> str | None:
@@ -381,11 +379,22 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
+def _whole(text: str) -> str:
+    """With the sign for an unknown character in place of half of one, which
+    JSON can carry and UTF-8 can't."""
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
 def _from_template(vault: Path, interface: Interface, day: dt.date, title: str) -> str:
+    """The text a Daily begins with. Raises OSError for a template that is
+    there and can't be read: a Daily begun without it never gets its
+    sections."""
     template = vault / interface.folders.daily_template
     try:
-        text = template.read_text(encoding="utf-8")
-    except OSError:
+        text = None if template.is_dir() else dailynote.read_text(template)
+    except (FileNotFoundError, NotADirectoryError):
+        text = None
+    if text is None:
         text = "---\ntype: daily\ndate: {{date:YYYY-MM-DD}}\n---\n\n# {{date:YYYY-MM-DD}}\n\n## Log\n"
 
     def fill(match: re.Match[str]) -> str:
@@ -467,17 +476,31 @@ def _abandoned(path: Path, stale_seconds: float | None = None) -> bool:
 def _never_written(path: Path) -> bool:
     """Whether the holder of an empty lock died before it wrote its name. It
     keeps the file open from creating it until the name is in, so a file that
-    nobody has open and that is still empty afterwards has no holder. Only
-    Windows tells whether a file is open: elsewhere a holder that is merely
-    stopped looks the same, and the lock waits for the stale age."""
-    if sys.platform != "win32":
-        return False
+    nobody has open and that is still empty afterwards has no holder. Raises
+    OSError for one that somebody has open, or whose disk can't tell: that
+    lock waits for the stale age."""
     before = path.stat()
     if time.time() - before.st_mtime <= _UNWRITTEN_SECONDS or not before.st_ino:
         return False
-    # platform: Windows refuses to rename a file, even to its own name, while another process has it open.
-    os.rename(path, path)
-    return not path.read_bytes() and path.stat().st_ino == before.st_ino
+    if sys.platform == "win32":
+        # platform: Windows refuses to rename a file, even to its own name, while another process has it open.
+        os.rename(path, path)
+        return not path.read_bytes() and path.stat().st_ino == before.st_ino
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        _mark_open(fd)
+        return not os.read(fd, 1) and path.stat().st_ino == before.st_ino
+    finally:
+        os.close(fd)
+
+
+def _mark_open(fd: int) -> None:
+    """Until `fd` is closed, also by a kill, nobody else can do the same.
+    Raises OSError when somebody has. Windows tells of an open file without it."""
+    if sys.platform != "win32":
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 def _take_over(path: Path, stale_seconds: float | None = None) -> None:
@@ -581,6 +604,8 @@ def file_lock(path: Path, wait: float | None = None) -> Iterator[None]:
     heartbeat = threading.Thread(target=_refresh_while_held, args=(path, released), daemon=True)
     try:
         try:
+            with suppress(OSError):
+                _mark_open(fd)
             os.write(fd, mine)
         finally:
             os.close(fd)

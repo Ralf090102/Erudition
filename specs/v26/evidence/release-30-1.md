@@ -44,4 +44,6 @@ The difference is the middle of the rounds' own differences, so it isn't that of
 ## The release
 
 - #262, merged as 1a5ceb8a. Tests on `main` green, then [the Release run](https://github.com/Ralf090102/Erudition/actions/runs/53245225983): "releasing 0.30.1", green. PyPI serves it, and the tag `v0.30.1` is on the merge commit.
-- Pinned in the vault at 12:00. `Daily Mac` on the tag: [53245338107](https://github.com/Ralf090102/Erudition/actions/runs/53245338107), read 80 minutes later.
+- Pinned in the vault at 12:00.
+- `Daily Mac` on the tag ([53245338107](https://github.com/Ralf090102/Erudition/actions/runs/53245338107)) was **red** in eleven jobs, by the tests' own guard of #261: it ends a process above 4 GB, and while a test plays Linux it took a Mac's bytes for kilobytes. No fault of Erudition's, so the pin stayed. Cured in #268.
+- The whole Mac run on that cure ([53253807357](https://github.com/Ralf090102/Erudition/actions/runs/53253807357), 03903950, with the same `erudition/` as the tag): **green**, all 13 jobs of tests and upgrade.

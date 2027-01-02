@@ -91,6 +91,14 @@ def _while_it_is_there(vault: Path) -> Iterator[None]:
         raise VaultGone(vault) from exc
 
 
+def make_sure_of(vault: Path) -> None:
+    """Raises VaultGone when the vault isn't at its place, for whoever says
+    that something is deleted or nothing is there: a file that went with its
+    vault looks the same."""
+    if not os.path.isdir(vault):
+        raise VaultGone(vault)
+
+
 def make_in(vault: Path, folder: Path) -> None:
     """`folder` and those above it, one by one up to `vault`, which is never
     made: at the old place of a vault that was moved, a note would lie in a
@@ -124,20 +132,34 @@ def ensure_workdir(folder: Path) -> Path:
         return folder
     make_in(folder.parent, folder)
     ignore = folder / ".gitignore"
-    if not _filled(ignore):
-        try:
-            ignore.write_text("# Derived, per machine: never commit.\n*\n", encoding="utf-8", newline="\n")
-        except OSError:
-            pass
+    if not _ignores_all(ignore):
+        temp = _temp_in(folder)
+        with contextlib.suppress(OSError):
+            try:
+                with _opened_anew(temp, 0o666) as f:
+                    f.write(_IGNORE)
+                ignore.unlink(missing_ok=True)
+                temp.rename(ignore)
+            finally:
+                temp.unlink(missing_ok=True)
     return folder
 
 
-def _filled(path: Path) -> bool:
-    """A process killed between creating and filling a file leaves it empty."""
+_IGNORE = b"# Derived, per machine: never commit.\n*\n"
+
+
+def _ignores_all(ignore: Path) -> bool:
+    """Releases before 0.31 wrote it in place, and a kill left a part of it.
+    One that is held isn't known, and stays. One of the whole length isn't
+    read, since each write asks."""
     try:
-        return path.stat().st_size > 0
-    except OSError:
-        return False
+        return ignore.stat().st_size == len(_IGNORE) or b"*" in (line.rstrip() for line in ignore.read_bytes().splitlines())
+    except OSError as exc:
+        return not isinstance(exc, FileNotFoundError)
+
+
+def _temp_in(folder: Path) -> Path:
+    return folder / f".write-{secrets.token_hex(16)}.erudition.tmp"
 
 
 def _retrying(action, source: Path, within: float | None = None):
@@ -165,7 +187,7 @@ class Overtaken(OSError):
     """Another program changed the file since it was read; it is as that left it."""
 
 
-def write_atomic(vault: Path, target: Path, text: str, newline: str | None = None, was: bytes | None = None) -> None:
+def write_atomic(vault: Path, target: Path, text: str, newline: str | None = None, was: bytes | None = None, private: bool = False) -> None:
     """Replace `target` (a file in `vault`) with `text` in one rename.
     `newline` is passed to open(): "" or "\\n" writes `text` as it is, None
     translates `\\n` to the platform's line ending (what Path.write_text does).
@@ -176,32 +198,36 @@ def write_atomic(vault: Path, target: Path, text: str, newline: str | None = Non
     A symlinked note has its link target replaced, so the link survives. A
     note on another volume than `.erudition/` (behind a junction or mount)
     gets its temp file beside it, since a rename can't cross volumes.
+
+    `private`: only this OS user may read what is written, from its first byte
+    on and in the temp file too, whoever could read `target` before. On
+    Windows, where files have no mode, it is as private as its folder.
     """
-    write_bytes_atomic(vault, target, text.replace("\n", os.linesep if newline is None else newline or "\n").encode(), was)
+    write_bytes_atomic(vault, target, text.replace("\n", os.linesep if newline is None else newline or "\n").encode(), was, private)
 
 
-def write_bytes_atomic(vault: Path, target: Path, data: bytes, was: bytes | None = None) -> None:
+def write_bytes_atomic(vault: Path, target: Path, data: bytes, was: bytes | None = None, private: bool = False) -> None:
     """`write_atomic` for bytes; `target` may lie outside the vault. With
     `was`, what the caller read there (`bytes_in`), it is replaced only while
     it still holds that: raises `Overtaken` when a program that takes no lock
     of ours saved it since."""
     target = Path(os.path.realpath(target))
-    if not replace_while(vault, target, data, lambda: was is None or bytes_in(target) == was):
+    if not replace_while(vault, target, data, lambda: was is None or bytes_in(target) == was, private):
         raise Overtaken(f"{target} was changed by another program meanwhile")
 
 
-def replace_while(vault: Path, target: Path, data: bytes, may_go: Callable[[], bool]) -> bool:
+def replace_while(vault: Path, target: Path, data: bytes, may_go: Callable[[], bool], private: bool = False) -> bool:
     """Replace `target` with `data` in one rename, if `may_go()` says so of
     what is there at that moment; whether it did. It is asked once the new
     bytes are on disk, and again at every try, so waiting for a file in use
     never overwrites what its writer left there. A file that is replaced
-    keeps its mode. Raises VaultGone, with nothing written, when the vault
+    keeps its mode, unless it is to be `private`. Raises VaultGone, with nothing written, when the vault
     isn't at its place, also when it goes meanwhile."""
     with _while_it_is_there(Path(vault)):
-        return _replace_while(Path(vault), target, data, may_go)
+        return _replace_while(Path(vault), target, data, may_go, private)
 
 
-def _replace_while(vault: Path, target: Path, data: bytes, may_go: Callable[[], bool]) -> bool:
+def _replace_while(vault: Path, target: Path, data: bytes, may_go: Callable[[], bool], private: bool) -> bool:
     workdir = ensure_workdir(vault / WORKDIR)
     root = next((root for root in (vault, Path(os.path.realpath(vault))) if target.is_relative_to(root)), None)
     if root is None:
@@ -209,8 +235,8 @@ def _replace_while(vault: Path, target: Path, data: bytes, may_go: Callable[[], 
     else:
         make_in(root, target.parent)
     temp_dir = workdir if os.stat(workdir).st_dev == os.stat(target.parent).st_dev else target.parent
-    temp = temp_dir / f".write-{secrets.token_hex(16)}.erudition.tmp"
-    mode = _mode_of(target)
+    temp = _temp_in(temp_dir)
+    mode = 0o600 if private else _mode_of(target)
     fresh = _opened_anew(temp, 0o666 if mode is None else mode)
 
     def replaced() -> bool:
@@ -262,13 +288,23 @@ def _opened_anew(path: Path, mode: int) -> io.BufferedWriter:
     return open(path, "xb", opener=lambda name, flags: os.open(name, flags | getattr(os, "O_NOFOLLOW", 0), mode))
 
 
+_OF_A_WRITE = re.compile(r"\.(write|memory|mirror)-.*\.erudition\.tmp")
+"""The last two are those of releases before 0.25."""
+_OF_THE_WORKDIR = re.compile(rf"{_OF_A_WRITE.pattern}|\.ui(-[a-z]+)?-\d+\.tmp|hotspots\.json\.tmp")
+_OF_THE_SESSIONS = re.compile(r"(split|window)-[0-9a-f]{24}\.\d+-\d+\.tmp")
+"""What is kept of a session, in `sessions/` of the workdir."""
+
+
 def _drop_leftovers(folder: Path, now: float) -> None:
     """Remove the temp files that killed writes left in `folder` more than an
     hour before `now`, which is by the clock of the same disk: a write renames
-    its own within seconds. Two of the names are those of releases before 0.25."""
-    for name in (".write-*", ".memory-*", ".mirror-*"):
-        with contextlib.suppress(OSError):
-            for left in folder.glob(f"{name}.erudition.tmp"):
+    its own within seconds. In `.erudition/` also those of Erudition's files
+    that aren't written by `write_atomic`, or weren't always."""
+    places = {folder: _OF_THE_WORKDIR, folder / "sessions": _OF_THE_SESSIONS} if folder.name == WORKDIR else {folder: _OF_A_WRITE}
+    for place, names in places.items():
+        with contextlib.suppress(OSError), os.scandir(place) as found:
+            for name in [entry.name for entry in found if names.fullmatch(entry.name)]:
+                left = place / name
                 with contextlib.suppress(OSError):
                     if now - left.stat().st_mtime > _LEFT_SECONDS:
                         left.unlink()

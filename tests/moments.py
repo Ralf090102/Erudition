@@ -3,8 +3,8 @@
 An OPERATION is one thing that a person, an agent or a hook does (`Operation`); they stand in `operations/<area>.py`. A
 MOMENT is the instant just before one file event of it, and the one after the last, before its answer is out. File events
 are those that Python tells an audit hook: a file made, emptied or opened for writing, renamed, linked, removed or cut, or
-given other rights; a folder made or removed; a program started; a database opened. For "held" alone the first opening for
-reading of each of `OWN` and of the notes that it touches is one too. A PLAY is one operation, interrupted once at one
+given other rights; a folder made or removed; a program started; a database opened. For "held" alone each opening for reading is
+one too (`read <file>#2`), of each of `OWN`, of what it touches and of every file that it writes. A PLAY is one operation, interrupted once at one
 moment in one way, and what follows.
 
     killed  the process ends there, and no `finally` runs. A file that is written in place is also left with half of what it
@@ -21,8 +21,9 @@ next Stop. What has to hold:
     R1 right after it every note is, as a whole, what it was before or what it is afterwards
     R2 no note changed that the operation has nothing to do with
     R3 what was answered is true
-    R4 after what follows, all is as if nobody had interrupted
-    R5 nothing is left behind: no temp file after an hour, no lock that stops the next one
+    R4 after what follows, all is as if nobody had interrupted, each file's rights too
+    R5 nothing is left behind: no temp file after an hour, no lock that stops the next one, and none after an answer, which a
+       server would keep for as long as it lives
     R6 a folder that was moved isn't made again at its old place
     R7 nothing that an account may read, and no answer to it, holds a word that it may not know
 
@@ -38,6 +39,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import dataclasses
+import difflib
 import functools
 import importlib
 import io
@@ -164,7 +166,9 @@ class Operation:
     touches: tuple[str, ...] = ()
     """The notes that it may change, as `vault/Daily/*`. Here and below `*` stands for folders too."""
     ready: Callable[[Stage], object] | None = None
-    """What is there before its first moment, in the process that runs it, such as a stand-in for a program."""
+    """What is there before its first moment, in the process that runs it, such as a stand-in for a program. Files that it makes
+    were there before. It comes before the same again too, so it makes none that is there. Nor may it make one again that an
+    interruption took away, which is a crash: a file that the operation replaces or removes belongs in the world."""
     again: bool = True
     """Whether the same is done again when it was killed or wasn't answered with `done`."""
     then: Step | None = None
@@ -175,21 +179,28 @@ class Operation:
     moves: tuple[str, ...] = ()
     """Further folders that `moved` also moves, each in plays of its own, as `home/.claude-work/.claude`."""
     asks: Callable[[Stage], Iterable[str]] | None = None
-    """What is asked after each event while nobody interrupts, after each interruption and at the end: what is wrong there."""
+    """What is asked after each event while nobody interrupts, after each interruption and at the end: what is wrong there. Each
+    private file needs it: R4 compares rights only in the end, and says nothing of those that were too wide for a moment."""
     whole: tuple[str, ...] = ()
     """Files that aren't notes and that R1 and R2 hold to the same, as `home/.claude/settings.json`."""
     readable: tuple[str, ...] = ()
     """Files besides notes and its config folder that the second account reads (R7), as `vault/.erudition/catch-up.log`."""
     apart: Mapping[str, str] = dataclasses.field(default_factory=dict)
-    """Files that may differ from a run that nobody interrupted, each with why."""
+    """Files that may differ from a run that nobody interrupted, each with why. Also a lock that stays after the answer, which
+    its process rightly keeps for as long as it lives."""
     between: Mapping[str, str] = dataclasses.field(default_factory=dict)
     """What a note may hold for a moment though it is neither old nor new: a pattern for the text, and why nobody takes that
     for the note."""
+    then_ends: tuple[int, ...] = ()
+    """The codes besides 0 with which `then` may end, where it is a command."""
     threads: bool = False
     """Its events come in another order each time, so a moment goes by its event and not by its number."""
     systems: tuple[str, ...] = SYSTEMS
 
     def __post_init__(self) -> None:
+        if isinstance(self.run, _Page) and any(re.search(pattern, f"{status} {body}") for pattern in self.done for status in (200, 201, 202, 204) for body in ("", "{}")):
+            raise ValueError(f"{self.name}: the page says 200 also when it did nothing, so `done` has to name what its body says then, as `^200.*\"on\": true`; "
+                             "or `done=()` and `unsure=(r'.',)`, and `is_there` says whether it worked")
         if self.done and self.is_there is None and not (*self.touches, *self.whole):
             raise ValueError(f"{self.name} changes no note, so nothing says whether its answers are true. {ADD_IS_THERE}")
 
@@ -215,11 +226,19 @@ class Known:
     """For the plays that end a git by its time, and for those alone. How far it came differs, so no run says that such an
     entry is gone; the log says how often it was seen."""
     beside: str = ""
-    """The file of another fault that has to be in the same play, as git's `index.lock`, of which this one comes."""
+    """The file of another fault that has to be in the same play, as a lock of git's, of which this one comes. `*` stands for anything."""
+    line: str = ""
+    """What each line that differs has to fit, as a pattern for `Fault.lines`, as `^\\+ - \\[\\[Garden\\]\\] Pruned`. An entry for what a
+    file holds has to have one. Any other line in the same file is another fault, and red."""
 
     def __post_init__(self) -> None:
+        is_of_itself = self.file.startswith("vault/.git/") or IS_TEMP.search(self.file) or IS_LOCK.search(self.file)
+        if "/" in self.file and not is_of_itself and not self.line:
+            raise ValueError(f"KNOWN: the entry for {self.operation} at {self.event!r} names no line of {self.file}, so it would hide any other fault in that file")
         if self.file.strip("*") == "":
             raise ValueError(f"KNOWN: the entry for {self.operation} at {self.event!r} names no file, so it would hide any other fault")
+        if self.line and any(re.search(self.line, f"{sign} a line that nobody wrote") for sign in "+-"):
+            raise ValueError(f"KNOWN: the entry for {self.operation} at {self.event!r} has a pattern that fits any line: {self.line!r}")
 
 
 # --- the ways in -----------------------------------------------------------------------------------------------------
@@ -229,7 +248,7 @@ SLIPS = (TypeError, AttributeError, NameError, LookupError, AssertionError)
 """What no tool says on purpose: the server tells an agent of it as of any other error, and here it is a crash."""
 
 
-def tool(name: str, **given: Any) -> Step:
+def tool(name: str, /, **given: Any) -> Step:
     """An agent's call of an MCP tool, and the text it gets."""
 
     def call(stage: Stage) -> str:
@@ -338,7 +357,7 @@ PROCESS = re.compile(r"(?<=[.-])\d+(?:-\d+)?(?=\.tmp(?![\w.]))")
 MINUTE = re.compile(r"(?<=\d{4}-\d\d-\d\d )\d{4}(?= )")
 OWN = ("vault/.erudition/*", "home/.config/erudition/*", "vault/System/*.toml", "vault/System/*.lock", "*/MEMORY.md")
 """Erudition's own files: what it keeps, its config, the map of machines, the lock of the accounts, the interface and the list
-of memories. One that is held while it is read is played, as are the notes that the operation touches."""
+of memories. Each is held while it is read, as are what `touches` and `whole` name and every file that the operation writes."""
 HEARD = {"open", "os.chmod", "os.rename", "os.remove", "os.link", "os.symlink", "os.truncate", "os.mkdir", "os.rmdir", "sqlite3.connect", "subprocess.Popen"}
 
 
@@ -428,7 +447,7 @@ class Ear:
         self.way, self.at, self.more = asked.get("way"), asked.get("at", 0), asked.get("more", "")
         self.events: list[list[Any]] = []
         self.reads: list[str] = []
-        """Each of the files to watch that was opened to be read, in the order of the first time."""
+        """Each opening of a file to be read, by its file and which time it is, in their order."""
         self.is_for_one_read = False
         self.wrong: dict[str, str] = {}
         self.counted: dict[str, int] = {}
@@ -508,12 +527,14 @@ class Ear:
         return None
 
     def _reads(self, path: str) -> None:
-        """A file is opened to be read. The first time is a moment, for "held" alone."""
-        rel = self._named(path)
-        if rel in self.reads or not path.startswith(self.root) or not matches(rel, self.asked["watched"]) or not os.path.isfile(path):
+        """A file is opened to be read, which is a moment for "held" alone: each time, since who checks first and refuses is held
+        the first time and never comes to the second."""
+        if not path.startswith(self.root) or not os.path.isfile(path):
             return
-        self.reads.append(rel)
-        if self.way == "held" and self.asked["event"] == f"read {rel}":
+        label = f"read {self._named(path)}"
+        nth = self.counted[label] = self.counted.get(label, 0) + 1
+        self.reads.append(f"{label[5:]}#{nth}")
+        if self.way == "held" and self.asked["event"] == f"{label}#{nth}":
             self.tell({"reached": True})
             self.held, self.is_for_one_read = path, self.more == "read"
 
@@ -877,11 +898,18 @@ def _runs(stage: Stage, asked: Mapping[str, Any], number: int) -> None:
             _as_the_personal_account()
         step = {"run": operation.run, "then": operation.then or operation.run, "stop": next_stop(operation.world.account), "another turn": next_stop()}[asked["step"]]
     if asked["step"] in ("run", "then"):
-        for make in (operation.ready, getattr(step, "ready", None)):
-            if make is not None:
-                make(stage)
+        there = {rel for rel, _ in files_of(stage.root)}
+        if operation.ready is not None:
+            operation.ready(stage)
+        if not is_played and (back := sorted({rel for rel, _ in files_of(stage.root)} - there)):
+            tell({"put back": back})
+            return
+        if (make := getattr(step, "ready", None)) is not None:
+            make(stage)
     _tells_when_a_hook_fails(tell, bool(asked.get("way")))
     if is_played:
+        if asked["way"] is None:
+            tell({"before": state_of(stage, operation)})
         _as_if_the_lock_had_just_come(stage)
         ear.begin()
     if asked.get("way") or not is_played:
@@ -1048,8 +1076,10 @@ def _waited_for(child: int, told: int, said: int, limit: float, most: int) -> di
             if ended:
                 code = os.waitstatus_to_exitcode(status)
                 continue  # What it told last can have come after the look at its pipe.
-        if code is not None and not ready and (not is_open or not _is_any_left(child)):
+        if code is not None and not ready and not _is_any_left(child):
             break
+        if code is not None and not is_open:
+            time.sleep(0.002)  # Nobody hears what goes on, and nothing above waits.
         if code is None and ((is_big := _held_by(child) > most) or len(got[told]) > MOST_TOLD):
             ended_for = f"when it held more than {most // 1_000_000} MB" if is_big else "since it told more than anybody reads"
             break
@@ -1250,6 +1280,9 @@ class Fault(NamedTuple):
     rule: str
     file: str
     told: str
+    lines: tuple[str, ...] = ()
+    """Each line that differs, where the fault is about what a file holds: `- ` before one that is missing, `+ ` before one that
+    is too much. Or its rights, as `rights 0644 for 0600`."""
 
 
 class Moment(NamedTuple):
@@ -1283,6 +1316,8 @@ class State(NamedTuple):
     notes: dict[str, str]
     others: dict[str, str]
     git: dict[str, str]
+    rights: dict[str, str]
+    """Of each file, as `0644`. platform: on Windows a file's mode says nothing of who may read it, so there are none."""
 
 
 TIMES = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?|(?<![\w.-])1[789]\d{8}(\d{3}|\d{9})?(\.\d+)?(?![\w-])|\b\d\d:\d\d(:\d\d)?\b")
@@ -1343,6 +1378,31 @@ def is_note(rel: str) -> bool:
     return rel.startswith("vault/") and not rel.startswith("vault/.erudition/") and not IS_TEMP.search(rel)
 
 
+def state_of(stage: Stage, operation: Operation) -> State:
+    """All but what git says."""
+    notes: dict[str, str] = {}
+    others: dict[str, str] = {}
+    rights: dict[str, str] = {}
+    found = []
+    for rel, path in files_of(stage.root):
+        mode = ""
+        try:
+            text = path.read_bytes().decode("utf-8", "replace") if not path.is_symlink() else f"link to {os.readlink(path)}"
+            mode = f"{stat.S_IMODE(path.lstat().st_mode):04o}"
+        except OSError as exc:
+            text = f"can't be read: {type(exc).__name__}"
+        found.append((plain_name(rel), _as_lines(rel, text), rel, mode))
+    for name, text, rel, mode in sorted(found):
+        into, number, first = notes if is_note(rel) or matches(rel, operation.whole) else others, 1, name
+        while name in into:
+            number += 1
+            name = f"{first} ({number})"
+        into[name] = text
+        if SYSTEM != "Windows":
+            rights[name] = mode
+    return State(notes, others, {}, rights)
+
+
 def differs(old: str | None, new: str | None) -> str:
     """The first two lines that differ."""
     was, now = (old or "").split("\n"), (new or "").split("\n")
@@ -1350,7 +1410,14 @@ def differs(old: str | None, new: str | None) -> str:
         one, other = was[at] if at < len(was) else "(nothing)", now[at] if at < len(now) else "(nothing)"
         if one != other:
             return f"line {at + 1}\n      should be: {one[:300] if old is not None else '(no file)'}\n      is:        {other[:300] if new is not None else '(no file)'}"
-    return "(no line differs)"
+    return "(no line differs)" if (old is None) is (new is None) else "it is empty, and should be" + (" gone" if old is None else " there")
+
+
+def lines_that_differ(old: str | None, new: str | None) -> tuple[str, ...]:
+    """All of them, where `differs` tells the first. A file that isn't there has no line."""
+    was, now = (old or "").split("\n") if old is not None else [], (new or "").split("\n") if new is not None else []
+    found = [line for line in difflib.unified_diff(was, now, n=0, lineterm="") if not line.startswith("@@")][2:]
+    return tuple(f"{line[0]} {line[1:]}" for line in found)
 
 
 GITS_LOCKS = "git's locks"
@@ -1410,22 +1477,7 @@ class Player:
         return self.runners[key]
 
     def looks(self, operation: Operation, with_git: bool = False) -> State:
-        notes: dict[str, str] = {}
-        others: dict[str, str] = {}
-        found = []
-        for rel, path in files_of(self.stage.root):
-            try:
-                text = path.read_bytes().decode("utf-8", "replace") if not path.is_symlink() else f"link to {os.readlink(path)}"
-            except OSError as exc:
-                text = f"can't be read: {type(exc).__name__}"
-            found.append((plain_name(rel), _as_lines(rel, text), rel))
-        for name, text, rel in sorted(found):
-            into, number, first = notes if is_note(rel) or matches(rel, operation.whole) else others, 1, name
-            while name in into:
-                number += 1
-                name = f"{first} ({number})"
-            into[name] = text
-        return State(notes, others, self._git_says() if with_git else {})
+        return state_of(self.stage, operation)._replace(git=self._git_says() if with_git else {})
 
     def _git_says(self) -> dict[str, str]:
         if not (self.stage.vault / ".git").exists():
@@ -1451,17 +1503,18 @@ class Player:
 
     def _undisturbed(self, operation: Operation, module: str) -> Undisturbed:
         runner = self.lay(operation, module)
-        before, views = self.looks(operation), views_of(self.stage)
-        answer = runner.step(operation, "run", way=None, watched=(*OWN, *operation.touches, *operation.whole))
+        views = views_of(self.stage)
+        answer = runner.step(operation, "run", way=None)
         found = Judge(self, operation, views)
         if answer.text is None or answer.told_of("fell"):
             ended = f", and was ended {answer.ended_for}" if answer.ended_for else ""
             fell = answer.told_of("fell")
             raise AssertionError(f"{operation.name} gave no answer though nobody interrupted it{ended}:\n{fell[1] if fell else answer.said[-3000:]}")
         told = next(one for one in answer.told if "answer" in one)
+        before = State(*answer.told_of("before"))
         events = [Event(*[tuple(part) if isinstance(part, list) else part for part in event]) for event in told["events"]]
-        taken = {event.source for event in events}
-        events = [event._replace(half=-1) if IS_TEMP.search(event.file) or event.file in taken and not is_note(event.file) else event for event in events]
+        taken = {event.source: at for at, event in enumerate(events)}
+        events = [event._replace(half=-1) if IS_TEMP.search(event.file) or taken.get(event.file, -1) > at and not is_note(event.file) else event for at, event in enumerate(events)]
         after = self.looks(operation)
         for said, where in told["wrong"].items():
             found.add("asked", said, f"{said} ({where})")
@@ -1479,7 +1532,9 @@ class Player:
             found.ended(one)
         if stopped := next((one for one in followed if one.step == "stop" and not (one.text or "").startswith("{")), None):
             raise AssertionError(f"the Stop after {operation.name} doesn't work: {stopped.text}\n{stopped.told_of('fell') or stopped.said[-3000:]}")
-        return Undisturbed(events, told["reads"], before, after, self.looks(operation, with_git=True), views, found.faults)
+        written = {event.label.partition(" to " if event.label.startswith(("rename to ", "link to ")) else " ")[2] for event in events if not event.label.startswith("start ")}
+        reads = [read for read in told["reads"] if (rel := read.rpartition("#")[0]) in written and not IS_TEMP.search(rel) or matches(rel, (*OWN, *operation.touches, *operation.whole))]
+        return Undisturbed(events, reads, before, after, self.looks(operation, with_git=True), views, found.faults)
 
     def says(self, operation: Operation, answer: str) -> str:
         for name, patterns in (("unsure", operation.unsure), ("done", operation.done)):
@@ -1528,7 +1583,9 @@ class Player:
         for event in events:
             counted[event.label] = counted.get(event.label, 0) + 1
             labels.append(f"{event.label}#{counted[event.label]}")
-        found = [Moment("killed", at, labels[at - 1]) for at, event in enumerate(events, 1) if at == 1 or event.state != events[at - 2].state]
+        # platform: what was written within one tick of Windows' clock, and is as long, leaves the same state
+        found = [Moment("killed", at, labels[at - 1]) for at, event in enumerate(events, 1)
+                 if at == 1 or event.state != events[at - 2].state or events[at - 2].writes]
         left_out = {"killed": len(events) - len(found)}
         found += [Moment("killed", len(events) + 1, END)]
         found += [Moment("killed", at, labels[at - 1], "half") for at, event in enumerate(events, 1) if event.half >= 0]
@@ -1553,7 +1610,7 @@ class Player:
         cut = 0.0 if event is None else event.half if moment.more == "half" else event.took * int(moment.more[:-1]) / 100 if moment.is_cut else 0.0
         runner = self.lay(operation, module)
         answer = runner.step(operation, "run", way=moment.way.partition(" ")[0], at=0 if moment.is_read else moment.number, event=moment.event, more=moment.more, cut=cut, folder=folder,
-                             threads=operation.threads, watched=(*OWN, *operation.touches, *operation.whole))
+                             threads=operation.threads)
         if answer.told_of("refused"):
             return None
         self.answered = answer.text
@@ -1571,6 +1628,9 @@ class Player:
         judge.is_true(answer, now)
         judge.asked()
         judge.nobody_reads(answer)
+        if answer.text is not None and moment.way in ("held", "full"):
+            held = "" if moment.way == "full" else moment.event[5:].rpartition("#")[0] if event is None else event.file
+            judge.no_lock_is_kept({plain_name(rel) for rel in self._left(IS_LOCK)} - {held, *known.before.others, *known.after.others})
         answers = self._goes_on(runner, operation, answer, judge)
         for one in answers:
             judge.ended(one)
@@ -1670,15 +1730,19 @@ class Judge:
         self.faults: list[Fault] = []
         self.may_change = (*operation.touches, *operation.whole, *views)
 
-    def add(self, rule: str, file: str, told: str) -> None:
+    def add(self, rule: str, file: str, told: str, *lines: str) -> None:
         if not any(one.file == file and file for one in self.faults) and not any(one[:2] == (rule, file) for one in self.faults):
-            self.faults.append(Fault(rule, file, told))
+            self.faults.append(Fault(rule, file, told, lines))
 
     def ended(self, answer: Answer) -> None:
         if answer.code is None:
             self.add("hangs", "", f"it was ended {answer.ended_for}:\n{answer.said[-1500:]}")
+        elif back := answer.told_of("put back"):
+            self.add("crash", "ready", f"`ready` made {back} again, which the interruption had taken away. Nobody does that in life, so the operation's world has to have it")
         elif fell := answer.told_of("fell"):
             self.add("crash", fell[0], f"it ended in an exception, which is no answer:\n{fell[1]}")
+        elif answer.step == "then" and (failed := re.search(r"\(ended with (\d+)\)$", answer.text or "")) and int(failed[1]) not in self.operation.then_ends:
+            self.add("crash", "then", f"what comes next {failed[0]}, and `then_ends` doesn't name that: {(answer.text or '')[-500:]}")
         elif answer.step == "behind" and (failed := re.search(r"\(ended with \d+\)$", answer.text or "")):
             self.add("crash", "behind it", f"a program that was started behind it {failed[0]}, and nobody reads that: {(answer.text or '')[-500:]}")
         elif answer.text is None and answer.code not in (DEAD, -9):
@@ -1711,13 +1775,14 @@ class Judge:
             if is_now not in (before.get(rel), after.get(rel)) and matches(rel, self.may_change) \
                     and not any(is_now is not None and re.search(pattern, is_now) for pattern in self.operation.between):
                 nearer = before.get(rel) if before.get(rel) == after.get(rel) or is_now is None else after.get(rel)
-                self.add("R1", rel, f"{rel} is neither what it was nor what it should become: {differs(nearer, is_now)}")
+                self.add("R1", rel, f"{rel} is neither what it was nor what it should become: {differs(nearer, is_now)}", *lines_that_differ(nearer, is_now))
 
     def nothing_else_changed(self, before: State, now: State) -> None:
         """R2."""
         for rel in sorted({*before.notes, *now.notes}):
             if before.notes.get(rel) != now.notes.get(rel) and not matches(rel, self.may_change):
-                self.add("R2", rel, f"{rel} has nothing to do with it, and changed: {differs(before.notes.get(rel), now.notes.get(rel))}")
+                self.add("R2", rel, f"{rel} has nothing to do with it, and changed: {differs(before.notes.get(rel), now.notes.get(rel))}",
+                         *lines_that_differ(before.notes.get(rel), now.notes.get(rel)))
 
     def is_there(self, now: State | None = None) -> bool | None:
         assert self.known
@@ -1748,7 +1813,8 @@ class Judge:
             wrong = next((rel for rel in sorted({*should, *notes}) if should.get(rel) != notes.get(rel) and matches(rel, self.operation.touches)), "")
             told = {True: "it is there", False: "it isn't there", None: "a part of it is there"}[is_there]
             self.add("R3", wrong or "its effect", f"the answer says {'that it is done' if said == 'done' else 'that it is not done'}, and {told}: {answer.text[:300]!r}"
-                                  + (f"\n      {wrong}: {differs(should.get(wrong), notes.get(wrong))}" if wrong else ""))
+                                  + (f"\n      {wrong}: {differs(should.get(wrong), notes.get(wrong))}" if wrong else ""),
+                     *(lines_that_differ(should.get(wrong), notes.get(wrong)) if wrong else ()))
 
     def asked(self) -> None:
         for said in self.operation.asks(self.player.stage) if self.operation.asks else ():
@@ -1781,6 +1847,13 @@ class Judge:
             if is_note or rel.startswith(config) or matches(rel, self.operation.readable):
                 yield rel, path
 
+    def no_lock_is_kept(self, locks: set[str]) -> None:
+        """R5, for a process that goes on after its answer, as a server does. Here each step is one that ends, so the next one
+        finds nobody who holds the lock, and takes it."""
+        for rel in sorted(locks):
+            if not matches(rel, self.operation.apart):
+                self.add("R5", rel, f"{rel} is still there after the answer, so it stops everybody else for as long as this process goes on")
+
     def nothing_is_left(self, final: State, locks: set[str], temps: set[str]) -> None:
         """R5."""
         assert self.known
@@ -1797,7 +1870,7 @@ class Judge:
         self.final = final
 
     def as_if_nobody_had(self, answers: list[Answer]) -> None:
-        """R4."""
+        """R4. A lock that is left is R5's: it is a fault where it stops somebody."""
         assert self.known
         loose = (*LOOSE, *self.operation.apart)
         def but_views(notes: dict[str, str]) -> dict[str, str]:
@@ -1809,11 +1882,15 @@ class Judge:
         old, new = self.known.final.notes, self.final.notes
         for should, is_now in ((but_views(old), but_views(new)), (views(old), views(new)), (self.known.final.others, self.final.others), (self.known.final.git, self.final.git)):
             for rel in sorted({*should, *is_now}):
-                if should.get(rel) != is_now.get(rel) and not matches(rel, loose) and not IS_TEMP.search(rel) and rel != GITS_LOCKS \
+                if should.get(rel) != is_now.get(rel) and not matches(rel, loose) and not IS_TEMP.search(rel) and not IS_LOCK.search(rel) and rel != GITS_LOCKS \
                         and not (self.faults and rel in (*DERIVED, *self.views)):
                     said = next((answer.text for answer in reversed(answers) if answer.text and answer.text != "{}"), "")
                     self.add("R4", rel, f"{rel} isn't as if nobody had interrupted: {differs(should.get(rel), is_now.get(rel))}"
-                                        + (f"\n      the last answer: {said[:300]!r}" if said else ""))
+                                        + (f"\n      the last answer: {said[:300]!r}" if said else ""), *lines_that_differ(should.get(rel), is_now.get(rel)))
+        was, now = self.known.final.rights, self.final.rights
+        for rel in sorted(was.keys() & now.keys()):
+            if was[rel] != now[rel] and not matches(rel, loose) and not IS_TEMP.search(rel):
+                self.add("R4", rel, f"{rel} has other rights than if nobody had interrupted: {now[rel]} for {was[rel]}", f"rights {now[rel]} for {was[rel]}")
 
 
 # --- the operations there are ------------------------------------------------------------------------------------------

@@ -400,12 +400,12 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 |---|---|---|---|---|
 | 01 | [brief](v26/tickets/01-brief/prd.md) | done (2027-01-02, 0.30.1): a session's start tells gotchas and decisions also where they were moved to notes of their own, the newest first; this repo's brief had none of them and now has both ([evidence](v26/evidence/brief.md)). orchestrated · Sonnet 5.6 · 1 critic round · pass · 0 conflicts | – | 1 |
 | 02 | [saved-answers](v26/tickets/02-saved-answers/prd.md) | done (2027-01-02, 0.30.1): an answer about another account's threads that Claude Code saved and a killed filter left raw is cleared at the next start; 5,000 session folders take 15 ms on the Mac and 134 ms on the PC ([evidence](v26/evidence/saved-answers.md), [release](v26/evidence/release-30-1.md)). orchestrated · Sonnet 5.6 · 2 critic rounds, then a fault more found by the release's reviewer · pass · 0 conflicts | – | 1 |
-| 03 | [moments](v26/tickets/03-moments/prd.md) | ready | – | 1 |
+| 03 | [moments](v26/tickets/03-moments/prd.md) | done (2027-01-02, #265, no release): the tests interrupt an operation of Erudition's at every moment (killed, a file held, the disk full, the vault moved) and say what was lost, doubled or wrongly reported. Six operations with 288 plays on all three systems; what they found in 0.30.1 is listed and is cured by 04 to 06 ([evidence](v26/evidence/moments.md), [cost](v26/evidence/moments-cost.md)). orchestrated · Opus 5.6 · 2 critic rounds, the second a fail, then by the user's decision a narrow look at its cures · pass · 0 conflicts | – | 1 |
 | 04 | [notes](v26/tickets/04-notes/prd.md) | ready | 03 | 2 |
 | 05 | [drafts](v26/tickets/05-drafts/prd.md) | ready | 03 | 2 |
 | 06 | [hooks-sync](v26/tickets/06-hooks-sync/prd.md) | ready | 04, 05 | 3 |
 | 07 | [merged-dailies](v26/tickets/07-merged-dailies/prd.md) | ready | 06 | 4 |
 | 08 | [setup](v26/tickets/08-setup/prd.md) | ready | 07 | 5 |
 | 09 | [page-installs](v26/tickets/09-page-installs/prd.md) | ready | 07 | 5 |
-| 10 | [outside-proof](v26/tickets/10-outside-proof/prd.md) | ready | 02 | 2 |
+| 10 | [outside-proof](v26/tickets/10-outside-proof/prd.md) | built, and run again before 0.31.0, 0.32.0 and 0.33.0: a script that knows nothing of Erudition's code kills the installed version at random moments and checks every answer against the vault. In some 3,900 kills of 0.30.1 it found the faults that 04, 05 and 06 have, one of 07's without any kill, and a new one: a git lock on a branch stays for ever (now 06) ([evidence](v26/evidence/outside-proof.md)). orchestrated · Opus 5.6 · 2 critic rounds, then four small gaps closed · pass · 0 conflicts | 02 | 2 |
 | 11 | [smoke-run](v26/tickets/11-smoke-run/prd.md) | ready | 01 to 10 | 6 |
