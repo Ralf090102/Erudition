@@ -137,7 +137,7 @@ def ensure_workdir(folder: Path) -> Path:
         with contextlib.suppress(OSError):
             try:
                 with _opened_anew(temp, 0o666) as f:
-                    f.write(b"# Derived, per machine: never commit.\n*\n")
+                    f.write(_IGNORE)
                 ignore.unlink(missing_ok=True)
                 temp.rename(ignore)
             finally:
@@ -145,11 +145,15 @@ def ensure_workdir(folder: Path) -> Path:
     return folder
 
 
+_IGNORE = b"# Derived, per machine: never commit.\n*\n"
+
+
 def _ignores_all(ignore: Path) -> bool:
     """Releases before 0.31 wrote it in place, and a kill left a part of it.
-    One that is held isn't known, and stays."""
+    One that is held isn't known, and stays. One of the whole length isn't
+    read, since each write asks."""
     try:
-        return b"*" in (line.rstrip() for line in ignore.read_bytes().splitlines())
+        return ignore.stat().st_size == len(_IGNORE) or b"*" in (line.rstrip() for line in ignore.read_bytes().splitlines())
     except OSError as exc:
         return not isinstance(exc, FileNotFoundError)
 
