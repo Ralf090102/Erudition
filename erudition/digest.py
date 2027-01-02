@@ -22,9 +22,11 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
 import secrets
+import subprocess
 import sys
 import time
 from contextlib import contextmanager, suppress
@@ -49,6 +51,7 @@ if TYPE_CHECKING:
 LOCK_NAME = "digest.lock"
 # platform: one `claude -p` summary can take a minute; a live run touches its lock before each session.
 _STALE_LOCK_SECONDS = 600
+_LOOKS_EVERY = 0.05
 
 
 def os_tag() -> str:
@@ -107,12 +110,47 @@ class Context:
     now: dt.datetime = field(default_factory=lambda: dt.datetime.now(dt.timezone.utc))
     lock_path: Path | None = None
     scope: AccountView | None = None
+    _git: tuple[bool, Path | None] | None = None
+    _has_waited: float = 0
 
     @property
     def last_run_key(self) -> str:
         """The backfill watermark: one per run kind, so a scope's backfill
         never moves the personal one."""
         return "last_run" if self.scope is None else f"last_run_{self.scope.name}"
+
+    def git_at_rest(self) -> tuple | None:
+        """What the index of the vault's git is now: another one later means
+        that git wrote meanwhile. None while a merge or anything else of
+        git's is under way in the vault, or was cut off there, and when git
+        gives no answer, which each run asks once. A vault without git is at rest."""
+        if self._git is None:
+            try:
+                self._git = True, git_utils._git_folder(self.vault)
+            except FileNotFoundError:
+                self._git = True, None
+            except (OSError, subprocess.SubprocessError):
+                self._git = False, None
+        is_known, folder = self._git
+        if not is_known or git_utils.cut_off_path(self.vault).exists():
+            return None
+        if folder is None:
+            return ()
+        if git_utils.operation_in_progress(self.vault, folder) is not None or (folder / "index.lock").exists():
+            return None
+        try:
+            index = (folder / "index").stat()
+        except OSError:
+            return ()
+        return index.st_ino, index.st_mtime_ns, index.st_size
+
+    def may_wait_for_git(self) -> bool:
+        """Waits a moment, if this run has one left."""
+        if self._git == (False, None) or self._has_waited >= PATIENCE_SECONDS:
+            return False
+        time.sleep(_LOOKS_EVERY)
+        self._has_waited += _LOOKS_EVERY
+        return True
 
     def heartbeat(self) -> None:
         if self.lock_path is not None:
@@ -131,12 +169,21 @@ class NotKept(Exception):
     """The digest's state can't be written now, so a summary that is paid for would be lost."""
 
 
-class GitAtWork(Exception):
-    """The Daily may be half written, so that a draft isn't in it says nothing."""
+class Waits(Exception):
+    """Nothing can be told from the Daily now. The text says for what the session waits."""
+
+
+class WaitsForGit(Waits):
+    """Git may have half written the Daily."""
+
+    def __init__(self) -> None:
+        super().__init__("git")
 
 
 @dataclass(frozen=True)
 class OwedDraft:
+    """`line`: the sum of it, as `sum_of` makes it."""
+
     line: str
     day: str
     ended: str
@@ -146,6 +193,28 @@ def _text(value: object) -> str:
     return value if isinstance(value, str) else ""
 
 
+PATIENCE_SECONDS = 2
+"""How long a run waits for git altogether. A commit at a session's end takes a part of a second, and its digest runs beside it."""
+
+MOST_WRITTEN = 200
+"""How many lines of one draft the state knows as the digest's own. A merge
+brings back a line that was there when the two machines last met, so this is
+how often a session can go on and be digested between two syncs. 200 of them
+are 4 KB."""
+
+
+def sum_of(line: str) -> str:
+    """Enough to know a line again that the digest wrote, without its text."""
+    return hashlib.sha256(line.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _wrote(entry: dict, *more: str) -> list[str]:
+    """The sums of the lines that the digest wrote for a draft, `more` the last of them."""
+    before = entry.get("wrote")
+    known = [one for one in before if isinstance(one, str)] if isinstance(before, list) else []
+    return list(dict.fromkeys(one for one in reversed((*known, *more)) if one))[:MOST_WRITTEN][::-1]
+
+
 class Owed:
     """What the runs until now couldn't do because a file couldn't be read or
     replaced, and which a later one tries again, however long ago it was: a
@@ -153,8 +222,8 @@ class Owed:
     a commit line by its id, and the commits of a project and day that
     couldn't be looked for (`look`). It is given up after the days that
     counted commits are kept, which is before a decided draft is forgotten.
-    With a summary go the day of the Daily it is for and the line that it
-    makes: a run that is killed between the note and the state leaves them,
+    With a summary go the day of the Daily it is for and the sum of the line
+    that it makes: a run that is killed between the note and the state leaves them,
     and the next one knows its own line by them."""
 
     def __init__(self, data: dict, now: dt.datetime) -> None:
@@ -230,6 +299,7 @@ class Book:
         self.sessions: dict[str, dict] = data["sessions"]
         self.owed = Owed(data, ctx.now)
         self._changed: dict[str, tuple[dict, dict]] = {}
+        self._was_written = False
 
     def entry(self, id: str) -> dict:
         entry = self.sessions.get(id)
@@ -250,9 +320,16 @@ class Book:
             self._changed[id] = (was, entry)
             self._save()
 
+    def before_asking(self, id: str, was: dict, entry: dict) -> None:
+        """What was found is kept, and the state was written once in this run:
+        where it can't be, as on a full disk, nobody is asked. Raises NotKept."""
+        self.keep(id, was, entry)
+        if not self._was_written:
+            self._save()
+
     def pays(self, name: str, summary: Summary, ended: str, draft: Draft) -> None:
         """Before the line is written. Raises NotKept."""
-        owed = {"summary": [ended, summary.what, summary.outcome], "day": draft.date, "line": draft.line()}
+        owed = {"summary": [ended, summary.what, summary.outcome], "day": draft.date, "line": sum_of(draft.line())}
         if not owed.items() <= self.owed.kept.get(name, {}).items():
             self.owed.add(name, **owed)
             self._save()
@@ -273,14 +350,17 @@ class Book:
             live["owed"] = self.owed.kept
             live.update(more)
         self._changed.clear()
+        self._was_written = True
 
 
 @dataclass(frozen=True)
 class Found:
-    """What the state has to say of a draft, by the note. `is_a_persons`: a
-    person changed the line that waits, so it isn't renewed."""
+    """What the state has to say of a draft, by the note. `waiting`: the sums
+    of its lines that wait. `is_a_persons`: a person changed one of them, so
+    it isn't renewed."""
 
     entry: dict
+    waiting: tuple[str, ...] = ()
     is_a_persons: bool = False
 
 
@@ -289,31 +369,45 @@ DECIDED = ("approved", "discarded")
 
 def by_the_note(ctx: Context, id: str, day: str, entry: dict, owed: OwedDraft) -> Found:
     """The note decides what became of a draft, whoever decided it and
-    whether the state was told or not. Raises GitAtWork, and what
-    `pending.standing` raises."""
+    whether the state was told or not. Nothing is concluded from a Daily that
+    git may have been writing: it is asked before the reading and after it.
+    Raises Waits, and what `pending.standing` raises."""
+    while True:
+        try:
+            return _read_off(ctx, id, day, entry, owed)
+        except WaitsForGit:
+            if not ctx.may_wait_for_git():
+                raise
+
+
+def _read_off(ctx: Context, id: str, day: str, entry: dict, owed: OwedDraft) -> Found:
+    before = ctx.git_at_rest()
     stands, status = pending.standing(ctx.vault, ctx.interface, day, id), entry.get("status")
-    if stands.waiting:
-        entry = {**entry, "status": "pending", "date": day}
-        if owed.line in stands.waiting:
-            entry |= {"line": owed.line, "last_seen": owed.ended}
-        ours = entry.get("line")
-        return Found(entry, is_a_persons=bool(ours) and set(stands.waiting) != {ours})
-    if stands.is_logged:
-        return Found(entry if status in DECIDED else {"last_seen": owed.ended or _iso(ctx.now), **entry, "status": "approved", "date": day})
-    was_written = status == "pending" or "line" in entry
-    if status in DECIDED or not stands.is_daily_there or not (was_written or owed.line):
+    if status in DECIDED and not stands.waiting:
         return Found(entry)
-    if _is_git_at_work(ctx.vault):
-        raise GitAtWork
-    return Found({**entry, "status": "discarded"} if was_written else entry)
+    if before is None or ctx.git_at_rest() != before:
+        raise WaitsForGit
+    if stands.waiting:
+        return _that_waits(tuple(map(sum_of, stands.waiting)), day, entry, owed)
+    if stands.is_logged:
+        return Found({"last_seen": owed.ended or _iso(ctx.now), **entry, "status": "approved", "date": day})
+    was_written = status == "pending" or "wrote" in entry
+    if not stands.is_daily_there or not (was_written or owed.line):
+        return Found(entry)
+    if stands.is_empty:
+        raise Waits("its Daily, which is empty")
+    return Found({**entry, "status": "discarded", "is_gone": True} if was_written else entry)
 
 
-def _is_git_at_work(vault: Path) -> bool:
-    """Whether a merge or anything else of git's is under way in the vault, or was cut off there."""
-    if git_utils.cut_off_path(vault).exists():
-        return True
-    folder = git_utils.git_folder(vault)
-    return folder is not None and (git_utils.operation_in_progress(vault, folder) is not None or (folder / "index.lock").exists())
+def _that_waits(waiting: tuple[str, ...], day: str, entry: dict, owed: OwedDraft) -> Found:
+    """A draft that a version before 0.31 wrote has no `wrote`: its line counts as the digest's own, as it did there."""
+    is_of_before = entry.get("status") == "pending" and "wrote" not in entry
+    entry = {key: value for key, value in entry.items() if key != "is_gone"} | {"status": "pending", "date": day}
+    if owed.line in waiting or owed.line and not is_of_before:
+        entry["wrote"] = _wrote(entry, owed.line)
+    if owed.line in waiting or owed.ended and "last_seen" not in entry:
+        entry["last_seen"] = owed.ended
+    return Found(entry, waiting, "wrote" in entry and not set(waiting) <= set(entry["wrote"]))
 
 
 def digest_session(ctx: Context, path: Path, report: Report, book: Book) -> None:
@@ -355,10 +449,14 @@ def digest_session(ctx: Context, path: Path, report: Report, book: Book) -> None
         report.skip(why)
         book.keep(key, was, found.entry)
         return
-    summary = book.owed.summary(name, ended) or _summary(ctx, session, project, report)
+    summary: Summary | SummaryRefused | None = book.owed.summary(name, ended)
+    if summary is None:
+        entry = {**found.entry, "wrote": _wrote(found.entry, *found.waiting)} if found.waiting else found.entry
+        book.before_asking(key, was, entry)
+        was, summary = entry, _summary(ctx, session, project, report)
     if not isinstance(summary, Summary):
         report.refused.append(f"{key} ({', '.join(summary.rules)})")
-        book.keep(key, was, {**found.entry, "status": "refused", "last_seen": ended})
+        book.keep(key, was, {**was, "status": "refused", "last_seen": ended})
         return
 
     draft = Draft(project, summary.what, summary.outcome, f"auto:session@{os_tag()}", key, day,
@@ -370,8 +468,8 @@ def digest_session(ctx: Context, path: Path, report: Report, book: Book) -> None
     with book.owed.daily(day), logline.vault_lock(ctx.vault):
         was = book.now(key)
         found = by_the_note(ctx, key, day, was, owed)
-        if found.entry.get("status") in DECIDED or found.is_a_persons:
-            report.skip("changed by hand" if found.is_a_persons else "reviewed")
+        if why := _stays(found):
+            report.skip(why)
             book.keep(key, was, found.entry)
             return
         result = pending.add_pending(ctx.vault, ctx.interface, draft)
@@ -384,7 +482,8 @@ def digest_session(ctx: Context, path: Path, report: Report, book: Book) -> None
             report.updated.append(key)
         else:
             report.skip("unchanged")
-        book.keep(key, was, {"status": "pending", "last_seen": ended, "date": day, "line": draft.line()})
+        book.keep(key, was, {"status": "pending", "last_seen": ended, "date": day,
+                             "wrote": _wrote(found.entry, *found.waiting, sum_of(draft.line()))})
 
 
 def _looked_up(ctx: Context, key: str, day: str, was: dict, owed: OwedDraft, book: Book) -> Found:
@@ -398,13 +497,18 @@ def _looked_up(ctx: Context, key: str, day: str, was: dict, owed: OwedDraft, boo
             return by_the_note(ctx, key, day, was, owed)
 
 
+def _stays(found: Found) -> str | None:
+    """Why what is in the note isn't the digest's to change any more."""
+    if found.entry.get("status") in DECIDED:
+        return "gone from its note" if found.entry.get("is_gone") else "reviewed"
+    return "changed by hand" if found.is_a_persons else None
+
+
 def _not_to_draft(found: Found, session: Session) -> str | None:
     """Why the session gets no new draft; None when it gets one."""
+    if why := _stays(found):
+        return why
     status, seen = found.entry.get("status"), state._parse(found.entry.get("last_seen"))
-    if status in DECIDED:
-        return "reviewed"
-    if found.is_a_persons:
-        return "changed by hand"
     if seen and session.ended and seen >= session.ended and status in ("pending", "refused"):
         return "unchanged"
     return None
@@ -634,8 +738,8 @@ def _digest_each(ctx: Context, paths: list[Path], report: Report, book: Book) ->
                 book.owed.add(left.stem)
             report.errors.append(f"{path.name}: {exc}; {len(paths) - at} of the sessions wait for the next run")
             return
-        except GitAtWork:
-            report.skip("waiting for git")
+        except Waits as exc:
+            report.skip(f"waiting for {exc}")
             book.owed.add(path.stem)
         except Exception as exc:  # noqa: BLE001
             report.errors.append(f"{path.name}: {exc.__class__.__name__}: {exc}")

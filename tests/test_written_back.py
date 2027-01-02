@@ -329,8 +329,9 @@ def test_a_session_that_ended_while_its_folder_couldnt_be_listed_is_owed(digests
     assert digests.run(21).pending == ["111111112222"] and not digests.owed
 
 
+@pytest.mark.parametrize("ends", [None, 128], ids=["too slow", "fails"])
 @pytest.mark.parametrize("asked", ["config", "worktree"])
-def test_commits_are_looked_for_again_after_any_question_that_git_didnt_answer(digests, monkeypatch, asked):
+def test_commits_are_looked_for_again_after_any_question_that_git_didnt_answer(digests, monkeypatch, asked, ends):
     """The first run is the last whose window holds them."""
     git(digests.world.repo, "worktree", "add", "-q", "--detach", str(digests.world.root / "beside"))
     when = {name: "2026-12-05T04:00:00+00:00" for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE")}
@@ -339,6 +340,8 @@ def test_commits_are_looked_for_again_after_any_question_that_git_didnt_answer(d
 
     def too_slow(repo, *args, **more):
         if args[0] == asked:
+            if ends:
+                return subprocess.CompletedProcess(args, ends, "", "fatal: it can't be read")
             raise subprocess.TimeoutExpired("git", 10)
         return run(repo, *args, **more)
 
@@ -522,15 +525,35 @@ def test_a_daily_isnt_begun_while_its_template_is_held(digests, monkeypatch):
     assert "## Goals" in digests.said_of(5) and "2 commits" in digests.said_of(5)
 
 
-def test_no_further_summary_is_asked_for_once_one_cant_be_kept(digests, monkeypatch):
+@pytest.mark.parametrize(("writes", "asks"), [(0, 0), (1, 1)], ids=["full from the start", "full after the first question"])
+def test_no_further_summary_is_asked_for_once_one_cant_be_kept(digests, monkeypatch, writes, asks):
     """Each of them would be paid for again by the next run."""
     for n in (2, 3):
         transcript(digests.world.tdir, f"{n}2222222-2222-3333-4444-555555555555", str(digests.world.repo), "2026-12-05T03:30:00Z", title=f"Session {n}")
-    with monkeypatch.context() as full:
-        full.setattr(state, "save", lambda *_: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+    save, left = state.save, [None] * writes
+
+    def full(*given):
+        if not left:
+            raise OSError(28, "No space left on device")
+        left.pop()
+        save(*given)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(state, "save", full)
         said = digests.run(5).errors
-    assert len(digests.asked) == 1 and "5 of the sessions wait for the next run" in said[0], "two of them are of no project"
-    assert len(digests.run(6).pending) == 3 and len(digests.asked) == 4
+        assert len(digests.asked) == asks and "5 of the sessions wait for the next run" in said[0], "two of them are of no project"
+        digests.run(5)
+        assert len(digests.asked) == asks
+    assert len(digests.run(6).pending) == 3 and len(digests.asked) == asks + 3
+
+
+def test_a_session_that_waited_for_git_is_looked_at_by_a_run_that_comes_much_later(digests):
+    mark = git_utils.cut_off_path(digests.world.vault)
+    mark.parent.mkdir(exist_ok=True)
+    mark.write_text("{}", encoding="utf-8")
+    assert digests.run(5).skipped["waiting for git"] == 1
+    mark.unlink()
+    assert digests.run(20).pending == ["111111112222"]
 
 
 @pytest.mark.parametrize("reads", [1, float("inf")])

@@ -103,11 +103,13 @@ class Standing:
     """Where a draft is in its day's Daily, as the readers have it: its lines
     that wait (a merge can leave a second one), or else the Log, where its id
     may also be in a line that a person wrote. Neither, in a Daily that is
-    there, is a draft that was discarded, if it was ever written."""
+    there, is a draft that was discarded, if it was ever written. A Daily
+    without any text was only just made, or cut off, and says nothing."""
 
     waiting: tuple[str, ...] = ()
     is_logged: bool = False
     is_daily_there: bool = True
+    is_empty: bool = False
 
 
 def standing(vault: Path, interface: Interface, date: str, id: str) -> Standing:
@@ -120,7 +122,7 @@ def standing(vault: Path, interface: Interface, date: str, id: str) -> Standing:
         return Standing(is_daily_there=False)
     lines = logline.put_right(text, interface).split("\n")
     waiting = tuple(lines[i].strip() for i in _copies(lines, id))
-    return Standing(waiting, not waiting and _has_id(text, id))
+    return Standing(waiting, not waiting and _has_id(text, id), is_empty=not text.strip())
 
 
 def _has_id(text: str, id: str) -> bool:
