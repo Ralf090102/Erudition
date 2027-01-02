@@ -1076,8 +1076,10 @@ def _waited_for(child: int, told: int, said: int, limit: float, most: int) -> di
             if ended:
                 code = os.waitstatus_to_exitcode(status)
                 continue  # What it told last can have come after the look at its pipe.
-        if code is not None and not ready and (not is_open or not _is_any_left(child)):
+        if code is not None and not ready and not _is_any_left(child):
             break
+        if code is not None and not is_open:
+            time.sleep(0.002)  # Nobody hears what goes on, and nothing above waits.
         if code is None and ((is_big := _held_by(child) > most) or len(got[told]) > MOST_TOLD):
             ended_for = f"when it held more than {most // 1_000_000} MB" if is_big else "since it told more than anybody reads"
             break
