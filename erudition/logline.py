@@ -230,10 +230,8 @@ def _dailies(vault: Path, interface: Interface, days: int | None, today: dt.date
 
 def neutralise(text: str) -> str:
     """Text that can't break a Log line's shape: no wikilink brackets, no
-    arrow, no `^id`, one line, and no half of a character that JSON can
-    carry and UTF-8 can't."""
-    whole = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
-    text = _one_line(whole).replace("[[", "[").replace("]]", "]").replace("→", "->")
+    arrow, no `^id`, one line, and no half of a character."""
+    text = _one_line(text).replace("[[", "[").replace("]]", "]").replace("→", "->")
     return re.sub(r"(^|\s)\^(?=\S)", r"\1", text)
 
 
@@ -378,14 +376,20 @@ def _check(interface: Interface, project: str, what: str, source: str, id: str) 
 
 
 def _one_line(text: str) -> str:
-    return " ".join(text.split())
+    """Also without the half of a character that JSON can carry and UTF-8 can't."""
+    return " ".join(text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace").split())
 
 
 def _from_template(vault: Path, interface: Interface, day: dt.date, title: str) -> str:
+    """The text a Daily begins with. Raises OSError for a template that is
+    there and can't be read: a Daily begun without it never gets its
+    sections."""
     template = vault / interface.folders.daily_template
     try:
-        text = template.read_text(encoding="utf-8")
-    except OSError:
+        text = None if template.is_dir() else dailynote.read_text(template)
+    except (FileNotFoundError, NotADirectoryError):
+        text = None
+    if text is None:
         text = "---\ntype: daily\ndate: {{date:YYYY-MM-DD}}\n---\n\n# {{date:YYYY-MM-DD}}\n\n## Log\n"
 
     def fill(match: re.Match[str]) -> str:

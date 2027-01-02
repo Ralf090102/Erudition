@@ -669,6 +669,9 @@ def append_log_line(
                                          account=view.account if view else "")
     except TimeoutError as exc:
         return f"Not logged: {exc}. Try again."
+    except PermissionError as exc:
+        name = Path(exc.filename2 or exc.filename or "the Daily note").name
+        return f"Not logged: {name} can't be read or written; another program may be using it. Nothing was written. Try again."
     return result.message + (_after_write(result.path, "log") if result.status == "written" else "")
 
 

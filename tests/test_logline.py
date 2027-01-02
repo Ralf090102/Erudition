@@ -1,5 +1,7 @@
 """Tests for erudition/logline.py and the append_log_line MCP tool."""
 
+import os
+import sys
 import threading
 from datetime import date, datetime, timezone
 
@@ -115,6 +117,36 @@ def test_missing_template_still_creates_a_daily(vault, interface):
     text = _daily(vault)
     assert "date: 2026-12-05" in text
     assert text.rstrip().endswith("## Log\n- [[Alpha]] did a thing (manual)")
+
+
+needs_modes = pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="chmod 000 denies reads only on POSIX non-root")
+"""The mode stands in for a program that holds the file, as only Windows knows one."""
+
+
+@needs_modes
+def test_a_daily_waits_for_its_template(vault, interface, monkeypatch):
+    monkeypatch.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 30)
+    template = vault / "Templates/Daily.md"
+    template.chmod(0)
+    later = threading.Timer(0.2, lambda: template.chmod(0o644))
+    later.start()
+    _log(vault, interface)
+    later.join()
+    assert "## Goals" in _daily(vault)
+
+
+def test_a_folder_in_the_templates_place_is_no_template(vault, interface):
+    (vault / "Templates/Daily.md").unlink()
+    (vault / "Templates/Daily.md").mkdir()
+    assert _log(vault, interface).status == "written"
+
+
+def test_half_of_a_character_is_written_as_an_unknown_one(vault, interface):
+    """JSON can carry it and UTF-8 can't."""
+    result = append_log_line(vault, interface, "Alp\ud83dha", "sowed \ude00 and \ud83c\udf31", "\ud83d", date=DAY)
+    assert result.status == "written"
+    assert "- [[Alp\ufffdha]] sowed \ufffd and \U0001f331 → \ufffd (manual)\n" in _daily(vault)
+    assert result.message.encode("utf-8")
 
 
 def test_title_placeholder_is_the_file_name(vault, interface):
@@ -318,6 +350,26 @@ def test_tool_reports_lock_timeout(server, vault_path, monkeypatch):
     monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 0.05)
 
     assert server.append_log_line("Alpha", "x", date=DAY).startswith("Not logged:")
+
+
+@needs_modes
+@pytest.mark.parametrize("held", ["Templates/Daily.md", "Templates", DAILY])
+def test_tool_says_that_nothing_was_written_when_a_file_it_needs_is_held(server, vault_path, monkeypatch, held):
+    """It names no folder: the template may lie where the account can't read."""
+    _write(vault_path, "System/note-interface.toml", INTERFACE)
+    _manifest(vault_path)
+    _write(vault_path, "Templates/Daily.md", TEMPLATE)
+    path = _write(vault_path, DAILY, TEMPLATE) if held == DAILY else vault_path / held
+    monkeypatch.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 0.05)
+    mode = path.stat().st_mode
+    path.chmod(0)
+    try:
+        said = server.append_log_line("Alpha", "x", date=DAY)
+    finally:
+        path.chmod(mode)
+    name = "2026-12-05.md" if held == DAILY else "Daily.md"
+    assert said == f"Not logged: {name} can't be read or written; another program may be using it. Nothing was written. Try again."
+    assert _daily(vault_path) == TEMPLATE if held == DAILY else not (vault_path / DAILY).exists()
 
 
 def test_upsert_replaces_by_id_and_keeps_crlf(vault, interface):
