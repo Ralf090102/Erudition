@@ -256,6 +256,45 @@ def test_a_process_that_collects_memory_ends_itself_and_names_its_test(tmp_path,
     assert workers == "0" or "1 failed, 1 passed" in done.stdout and "crashed while running" in done.stdout, done.stdout
 
 
+ELSEWHERE = '''\
+import sys, time
+import own_end
+import pytest
+
+own_end.MOST = 400 * 2**20
+
+@pytest.fixture(autouse=True)
+def elsewhere(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux" if sys.platform == "darwin" else "darwin")
+    monkeypatch.setattr(time, "sleep", lambda seconds: pytest.exit("the guard waits by a clock that a test replaced"))
+
+def waits(seconds):
+    last = time.monotonic() + seconds
+    while time.monotonic() < last:
+        pass
+
+def test_is_small():
+    waits(1.5)
+
+def test_collects():
+    kept = []
+    while len(kept) < 40:
+        kept.append(b"a" * (25 * 2**20))
+        waits(0.1)
+'''
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Python has no `resource` there")
+def test_a_test_that_plays_another_system_neither_ends_its_process_nor_saves_it(tmp_path):
+    """A Mac tells the memory in bytes, Linux in kilobytes: asked while a test played Linux, the guard ended eleven of the twelve jobs on
+    GitHub's Macs (2027-01-02)."""
+    probe = tmp_path / "test_probe.py"
+    probe.write_text(ELSEWHERE, encoding="utf-8")
+    done = runs("-n", "0", str(probe), env={"PYTEST_DEBUG_TEMPROOT": str(tmp_path)})
+    assert "::test_collects (call) held more than 400 MB, so this process of the run ended itself" in done.stderr, done.stdout + done.stderr
+    assert "::test_is_small" not in done.stderr and done.returncode == 70
+
+
 LEFT_ALONE = '''\
 import os, time
 from pathlib import Path
