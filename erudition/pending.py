@@ -49,7 +49,6 @@ class ResolveReport:
     unread: list[str] = field(default_factory=list)
     paths: list[str] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)
-    untold: list[str] = field(default_factory=list)
     unrecorded: str = ""
     changed: list[str] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)
@@ -76,16 +75,15 @@ class ResolveReport:
         return "\n".join(text for wanted, text in parts if wanted) or "Nothing to do."
 
 
-def _tell_the_digest(vault: Path, report: ResolveReport, decided: dict[str, str]) -> None:
-    """The notes are written by now, so this failing is no failure of the
-    decision. Once it failed it isn't tried for the next Daily: every other
-    writer of the vault waits meanwhile."""
-    if not report.untold:
-        try:
-            return state.mark(vault, decided)
-        except OSError:
-            pass
-    report.untold += decided
+def _was_told(vault: Path, decided: dict[str, str]) -> bool:
+    """Whether the digest's state has the decisions now. One that it misses it
+    takes from the note, so nobody hears of it. After a failure it isn't tried
+    for the next Daily: every other writer of the vault waits meanwhile."""
+    try:
+        state.mark(vault, decided)
+    except OSError:
+        return False
+    return True
 
 
 def _copies(lines: list[str], id: str) -> list[int]:
@@ -97,6 +95,35 @@ def _copies(lines: list[str], id: str) -> list[int]:
         return []
     pattern = re.compile(rf"\^{re.escape(id)}(?=\s|$)")
     return [i for i in range(bounds[0] + 1, bounds[1]) if pattern.search(lines[i])]
+
+
+@dataclass(frozen=True)
+class Standing:
+    """Where a draft is in its day's Daily, as the readers have it: its lines
+    that wait (a merge can leave a second one), or else the Log, where its id
+    may also be in a line that a person wrote. Neither, in a Daily that is
+    there, is a draft that was discarded, if it was ever written."""
+
+    waiting: tuple[str, ...] = ()
+    is_logged: bool = False
+    is_daily_there: bool = True
+
+
+def standing(vault: Path, interface: Interface, date: str, id: str) -> Standing:
+    """Raises OSError or UnicodeDecodeError for a Daily that can't be read."""
+    try:
+        text, _ = dailynote.read(Path(vault) / interface.daily_path(dt.date.fromisoformat(date)))
+    except FileNotFoundError:
+        if not Path(vault).is_dir():
+            raise dailynote.VaultGone(Path(vault)) from None
+        return Standing(is_daily_there=False)
+    lines = logline.put_right(text, interface).split("\n")
+    waiting = tuple(lines[i].strip() for i in _copies(lines, id))
+    return Standing(waiting, not waiting and _has_id(text, id))
+
+
+def _has_id(text: str, id: str) -> bool:
+    return re.search(rf"\^{re.escape(id)}(?=\s|$)", text, re.MULTILINE) is not None
 
 
 def _without(lines: list[str], drop: list[int]) -> list[str]:
@@ -132,7 +159,7 @@ def add_pending(vault: Path, interface: Interface, draft: Draft) -> LogResult:
             updated = "\n".join(_without(lines, extra))
             _write(vault, target, updated, newline)
             return LogResult("updated", f"Updated pending line in {rel}: {line}", rel, updated)
-        if draft.id and re.search(rf"\^{re.escape(draft.id)}(?=\s|$)", text, re.MULTILINE):
+        if draft.id and _has_id(text, draft.id):
             return LogResult("duplicate", f"Already logged: ^{draft.id} is in {rel}. Nothing written.", rel)
         updated = "\n".join(dailynote.insert_pending(lines, line))
         _write(vault, target, updated, newline)
@@ -370,6 +397,7 @@ def resolve_pending(
     want_approve += [i for i in edits if i not in want_approve]
     wanted = want_approve + [i for i in want_discard if i not in want_approve]
     report.unknown += [id for id in wanted if id not in by_id]
+    is_told = True
 
     with logline.vault_lock(vault):
         for rel in sorted({by_id[i].path for i in wanted if i in by_id}):
@@ -410,15 +438,13 @@ def resolve_pending(
             report.paths.append(rel)
             for id, _, final in resolved:
                 (report.discarded if final is None else report.approved).append(id)
-            _tell_the_digest(vault, report, {id: "discarded" if final is None else "approved" for id, _, final in resolved})
+            is_told = is_told and _was_told(vault, {id: "discarded" if final is None else "approved" for id, _, final in resolved})
             when = dt.datetime.now().astimezone().isoformat(timespec="seconds")
             records = [_verdict(by_id[id], draft, final, when) for id, draft, final in resolved]
             try:
                 verdicts.append(vault, records)
             except OSError as exc:
                 report.is_unrecorded(f"Verdict not recorded for {', '.join(r.id for r in records)} ({exc.__class__.__name__})")
-    if report.untold:
-        report.is_unrecorded(f"The digest can't be told of {', '.join(report.untold)} now, so they may be drafted again")
     return report
 
 

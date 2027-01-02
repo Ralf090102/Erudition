@@ -413,7 +413,14 @@ def test_a_dry_run_owes_nothing(digests, held):
 
 
 def test_a_digest_whose_state_is_held_at_its_end_still_says_what_it_did(digested, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(state, "save", lambda *_: (_ for _ in ()).throw(PermissionError(13, "It is being used by another process")))
+    save = state.save
+
+    def held_once_it_is_drafted(vault, data):
+        if any((vault / "Daily").rglob("*.md")):
+            raise PermissionError(13, "It is being used by another process")
+        save(vault, data)
+
+    monkeypatch.setattr(state, "save", held_once_it_is_drafted)
     said = digest.run_digest(digested.ctx(), backfill=True)
     assert said.pending == ["111111112222"] and "wasn't kept" in said.errors[-1]
 
@@ -448,7 +455,8 @@ def test_a_merge_that_was_cut_off_is_known_while_its_record_is_held(behind, cut_
 
 def test_drafts_are_decided_though_the_digest_cant_be_told(tmp_path, monkeypatch, held):
     """The notes are written first: a word that nothing was done would be
-    untrue, and the second draft would be left behind."""
+    untrue, and the second draft would be left behind. The digest reads the
+    decision in the note."""
     vault = page_world.build(tmp_path, monkeypatch)
     page = Page()
     page.close()
@@ -457,7 +465,7 @@ def test_drafts_are_decided_though_the_digest_cant_be_told(tmp_path, monkeypatch
     monkeypatch.setattr(state, "mark", lambda *given: asked.append(given) or mark(*given))
     said = pending.resolve_pending(vault, Vault.of(page.server.config).interface, discard=["d1", "d2"], today=TODAY)
     assert said.discarded == ["d1", "d2"] and not said.failed and len(asked) == 1, "every other writer waits as long"
-    assert said.unrecorded == "The digest can't be told of d1, d2 now, so they may be drafted again"
+    assert not said.unrecorded
     assert not any(f"^{id}" in note.read_text(encoding="utf-8") for note in (vault / "Daily").rglob("*.md") for id in ("d1", "d2"))
 
 

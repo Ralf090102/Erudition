@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -34,6 +35,7 @@ FAKE = r'''
 import sys
 record = sys.stdin.read()
 what = "Fixed the widget fully" if "and more" in record else "Fixed the widget"
+what += "".join(f" and {part}" for part in ("the paint", "the screws", "the lid") if part in record)
 print('{"what": "%s", "outcome": "tests pass"}' % what)
 '''
 
@@ -542,3 +544,274 @@ def test_heartbeat_touches_lock(tmp_path):
                          transcripts_dir=tmp_path, lock_path=lock)
     ctx.heartbeat()
     assert time.time() - lock.stat().st_mtime < 60
+
+
+# --- the note decides ---------------------------------------------------------------------------------
+
+DRAFT = WIDGET_SID.replace("-", "")[:12]
+LINE = f"- [[WidgetApp]] Fixed the widget → tests pass (auto:session@{digest.os_tag()}) ^{DRAFT}"
+LINE_FULLY = LINE.replace("the widget", "the widget fully")
+DAILY_TEXT = "---\ntype: daily\n---\n\n## Goals\n-\n\n## Log\n{log}\n\n## Log (pending)\n{waits}\n## Notes\n"
+
+
+class Killed(BaseException):
+    """The process ends there: no `except` of Erudition's takes it."""
+
+
+class Drafted:
+    """One session, whose digests count what the summariser was asked; it isn't asked more than this stand-in answers."""
+
+    def __init__(self, world, monkeypatch) -> None:
+        self.world, self.monkeypatch, self.asked, self.meanwhile = world, monkeypatch, 0, lambda: None
+        self.daily = world.vault / "Daily/2026-12/2026-12-05.md"
+        summarise = digest.summarise
+
+        def asked(*given, **more):
+            self.asked += 1
+            self.meanwhile()
+            return summarise(*given, **more)
+
+        monkeypatch.setattr(digest, "summarise", asked)
+
+    def run(self, **more) -> digest.Report:
+        return run_digest(self.world.ctx(), session_id=WIDGET_SID, **more)
+
+    def goes_on(self, hour: int = 4, *more: str) -> None:
+        transcript(self.world.tdir, WIDGET_SID, str(self.world.repo), f"2026-12-05T{hour:02}:00:00Z", prompts=("fix the widget", "and more", *more))
+
+    def killed(self, before: str) -> None:
+        """A run that ends just before the Daily is replaced, or the state after it."""
+        replace, written = os.replace, []
+
+        def replaces(source, target, **more):
+            name = Path(target).name
+            if name == before and (name == self.daily.name or self.daily.name in written):
+                raise Killed
+            replace(source, target, **more)
+            written.append(name)
+
+        with self.monkeypatch.context() as patched:
+            patched.setattr(os, "replace", replaces)
+            with pytest.raises(Killed):
+                self.run()
+
+    def decides(self, **what) -> None:
+        pending.resolve_pending(self.world.vault, self.world.interface, today=dt.date(2026, 12, 5), **what)
+
+    def note(self, log: str = "-", waits: str = "") -> None:
+        write(self.daily, DAILY_TEXT.format(log=log, waits=f"{waits}\n" if waits else ""))
+
+    def says(self, status: str | None) -> None:
+        """The state has that of the draft; None: nothing at all, as when it is deleted."""
+        with state.editing(self.world.vault) as data:
+            if status is None:
+                data["sessions"].pop(DRAFT, None)
+            else:
+                data["sessions"][DRAFT]["status"] = status
+
+    @property
+    def lines(self) -> list[str]:
+        """Each line of the note with the draft's id, and where it stands."""
+        if not self.daily.exists():
+            return []
+        found, where = [], ""
+        for line in self.daily.read_text(encoding="utf-8").splitlines():
+            where = line[3:] if line.startswith("## ") else where
+            if DRAFT in line:
+                found.append(f"{where}: {line}")
+        return found
+
+    @property
+    def status(self) -> str | None:
+        return state.load(self.world.vault)["sessions"].get(DRAFT, {}).get("status")
+
+
+@pytest.fixture
+def drafted(world, monkeypatch) -> Drafted:
+    return Drafted(world, monkeypatch)
+
+
+WAITS, IN_THE_LOG, WAITS_FULLY = f"Log (pending): {LINE}", f"Log: {LINE}", f"Log (pending): {LINE_FULLY}"
+BY_THE_NOTE = {
+    ("pending", "waits"): (("pending", [WAITS], 0), ("pending", [WAITS_FULLY], 1)),
+    ("pending", "in the Log"): (("approved", [IN_THE_LOG], 0), ("approved", [IN_THE_LOG], 0)),
+    ("pending", "nowhere"): (("discarded", [], 0), ("discarded", [], 0)),
+    ("pending", "no Daily"): (("pending", [], 0), ("pending", [WAITS_FULLY], 1)),
+    ("pending", "held"): (("pending", [WAITS], 0), ("pending", [WAITS], 0)),
+    (None, "waits"): (("pending", [WAITS], 0), ("pending", [WAITS_FULLY], 1)),
+    (None, "in the Log"): (("approved", [IN_THE_LOG], 0), ("approved", [IN_THE_LOG], 0)),
+    (None, "nowhere"): (("pending", [WAITS], 0), ("pending", [WAITS_FULLY], 1)),
+    ("approved", "waits"): (("pending", [WAITS], 0), ("pending", [WAITS_FULLY], 1)),
+    ("discarded", "waits"): (("pending", [WAITS], 0), ("pending", [WAITS_FULLY], 1)),
+    ("approved", "in the Log"): (("approved", [IN_THE_LOG], 0), ("approved", [IN_THE_LOG], 0)),
+    ("approved", "nowhere"): (("approved", [], 0), ("approved", [], 0)),
+    ("discarded", "nowhere"): (("discarded", [], 0), ("discarded", [], 0)),
+}
+"""What the state says and where the line is, and for a session that is over and one that went on: what the state says after the
+next digest, the lines that are there, and how often the summariser was asked."""
+
+
+@pytest.mark.parametrize("went_on", [False, True], ids=["over", "went on"])
+@pytest.mark.parametrize(("says", "stands"), BY_THE_NOTE, ids=[f"{says or 'nothing'}, {stands}" for says, stands in BY_THE_NOTE])
+def test_the_note_decides_what_became_of_a_draft(drafted, held, says, stands, went_on):
+    """A state that says nothing is that of a run that was killed right after it had written its draft."""
+    if says is None:
+        drafted.killed(before="digest-state.json")
+        assert drafted.status is None and drafted.lines == [WAITS]
+    else:
+        drafted.run()
+        drafted.says(says)
+    if stands == "no Daily":
+        drafted.daily.unlink()
+    elif stands == "held":
+        held.add(drafted.daily.name)
+    else:
+        drafted.note(**{"waits": {"waits": LINE}, "in the Log": {"log": LINE}, "nowhere": {}}[stands])
+    if went_on:
+        drafted.goes_on()
+    drafted.asked = 0
+    errors = drafted.run().errors
+    held.clear()
+    assert (drafted.status, drafted.lines, drafted.asked) == BY_THE_NOTE[says, stands][went_on]
+    assert [WIDGET_SID in one for one in errors] == [True] * (stands == "held")
+
+
+REWORDED = LINE.replace("Fixed the widget", "Mended the widget by hand")
+MEANWHILE = {
+    "approved": (lambda one: one.decides(approve=[DRAFT]), "approved", [IN_THE_LOG]),
+    "edited": (lambda one: one.decides(edits={DRAFT: "Mended it → it holds"}), "approved",
+               [f"Log: - [[WidgetApp]] Mended it → it holds (auto:session@{digest.os_tag()}) ^{DRAFT}"]),
+    "discarded": (lambda one: one.decides(discard=[DRAFT]), "discarded", []),
+    "moved to the Log by hand": (lambda one: one.note(log=LINE), "approved", [IN_THE_LOG]),
+    "deleted by hand": (lambda one: one.note(), "discarded", []),
+    "reworded by hand": (lambda one: one.note(waits=REWORDED), "pending", [f"Log (pending): {REWORDED}"]),
+}
+
+
+@pytest.mark.parametrize("what", MEANWHILE)
+def test_what_is_decided_while_the_summariser_thinks_stays(drafted, what):
+    """It thinks for half a minute, and the draft waits in the note meanwhile."""
+    decides, status, lines = MEANWHILE[what]
+    drafted.run()
+    drafted.goes_on()
+    drafted.asked, drafted.meanwhile = 0, lambda: decides(drafted)
+    drafted.run()
+    assert (drafted.status, drafted.lines, drafted.asked) == (status, lines, 1)
+    drafted.meanwhile = lambda: None
+    drafted.goes_on(5, "and the paint")
+    drafted.run()
+    assert (drafted.status, drafted.lines, drafted.asked) == (status, lines, 1)
+
+
+AT_WORK = {
+    "a merge of Erudition's": ".erudition/merge-running.json",
+    "a merge of somebody else's": ".git/MERGE_HEAD",
+    "a rebase": ".git/rebase-merge/done",
+    "git that writes": ".git/index.lock",
+}
+
+
+@pytest.mark.parametrize("says", ["pending", None], ids=["told", "killed before the state"])
+@pytest.mark.parametrize("what", AT_WORK)
+def test_nothing_is_concluded_from_a_daily_that_git_is_writing(drafted, what, says):
+    """The half of it that is there ends before the drafts."""
+    if says is None:
+        drafted.killed(before="digest-state.json")
+    else:
+        drafted.run()
+    git(drafted.world.vault, "init", "-q")
+    whole = drafted.daily.read_bytes()
+    drafted.daily.write_bytes(whole[:whole.index(b"## Log (pending)")])
+    mark = write(drafted.world.vault / AT_WORK[what], "{}")
+    drafted.goes_on()
+    drafted.asked = 0
+    said = drafted.run()
+    assert (said.skipped, said.errors, drafted.asked, drafted.status, drafted.lines) == ({"waiting for git": 1}, [], 0, says, [])
+    drafted.daily.write_bytes(whole)
+    shutil.rmtree(mark.parent) if mark.name == "done" else mark.unlink()
+    later = run_digest(drafted.world.ctx(), backfill=True)
+    assert (later.updated, drafted.status, drafted.lines, drafted.asked) == ([DRAFT], "pending", [WAITS_FULLY], 1)
+
+
+def test_a_session_without_a_draft_gets_one_while_a_merge_waits_for_a_person(drafted):
+    """That can take days, and nothing of its own is missing in the note."""
+    git(drafted.world.vault, "init", "-q")
+    write(drafted.world.vault / ".git/MERGE_HEAD", "")
+    drafted.note()
+    assert drafted.run().pending == [DRAFT] and drafted.lines == [WAITS]
+
+
+def test_a_line_that_a_person_changed_stays_word_for_word_until_it_is_decided(drafted):
+    drafted.run()
+    drafted.note(waits=REWORDED)
+    drafted.asked = 0
+    for hour in (4, 5):
+        drafted.goes_on(hour)
+        assert drafted.run().skipped == {"changed by hand": 1}
+    assert drafted.lines == [f"Log (pending): {REWORDED}"] and not drafted.asked
+    drafted.decides(approve=[DRAFT])
+    drafted.goes_on(6)
+    drafted.run()
+    assert (drafted.status, drafted.lines) == ("approved", [f"Log: {REWORDED}"])
+
+
+def test_a_draft_of_a_version_before_is_renewed_as_it_was_there(drafted):
+    """Its state doesn't say which line the digest wrote. The next one's does."""
+    drafted.run()
+    with state.editing(drafted.world.vault) as data:
+        del data["sessions"][DRAFT]["line"]
+    drafted.note(waits=REWORDED)
+    drafted.goes_on()
+    assert drafted.run().updated == [DRAFT] and drafted.lines == [WAITS_FULLY]
+    drafted.note(waits=REWORDED)
+    drafted.goes_on(5)
+    drafted.run()
+    assert drafted.lines == [f"Log (pending): {REWORDED}"]
+
+
+@pytest.mark.parametrize("before", ["2026-12-05.md", "digest-state.json"])
+@pytest.mark.parametrize("knows_its_line", [True, False])
+def test_a_renewal_that_was_killed_isnt_taken_for_a_persons_words(drafted, before, knows_its_line):
+    drafted.run()
+    if not knows_its_line:
+        with state.editing(drafted.world.vault) as data:
+            del data["sessions"][DRAFT]["line"]
+    drafted.goes_on()
+    drafted.killed(before)
+    for hour, more in ((5, "the paint"), (7, "the screws")):
+        drafted.goes_on(hour, more)
+        drafted.killed(before)
+        assert drafted.run().skipped.keys() <= {"unchanged"}
+        drafted.goes_on(hour + 1, more, "the lid")
+        assert drafted.run().updated == [DRAFT]
+
+
+@pytest.mark.parametrize("before", ["2026-12-05.md", "digest-state.json"], ids=["before its line", "after it"])
+def test_a_session_that_goes_on_past_midnight_stays_in_the_first_days_daily_though_its_run_was_killed(drafted, before):
+    drafted.killed(before)
+    transcript(drafted.world.tdir, WIDGET_SID, str(drafted.world.repo), "2026-12-06T19:00:00Z", prompts=("fix the widget", "and more"))
+    drafted.run()
+    assert drafted.lines == [WAITS_FULLY] and [note.name for note in (drafted.world.vault / "Daily").rglob("*.md")] == [drafted.daily.name]
+
+
+def test_two_copies_that_a_merge_left_become_one_again_and_a_persons_words_among_them_stay(drafted):
+    drafted.run()
+    drafted.note(waits=f"{LINE}\n{LINE}")
+    drafted.goes_on()
+    assert drafted.run().updated == [DRAFT] and drafted.lines == [WAITS_FULLY]
+    drafted.note(waits=f"{LINE_FULLY}\n{REWORDED}")
+    drafted.goes_on(5)
+    drafted.run()
+    assert drafted.lines == [f"Log (pending): {LINE_FULLY}", f"Log (pending): {REWORDED}"]
+
+
+@pytest.mark.parametrize("how", ["without its id", "into another day"])
+def test_a_line_that_a_person_moved_or_unnamed_isnt_written_again(drafted, how):
+    drafted.run()
+    drafted.note(**({"waits": LINE.rpartition(" ^")[0]} if how == "without its id" else {}))
+    if how == "into another day":
+        write(drafted.daily.with_name("2026-12-04.md"), DAILY_TEXT.format(log="-", waits=LINE))
+    drafted.goes_on()
+    drafted.asked = 0
+    drafted.run()
+    assert (drafted.status, drafted.lines, drafted.asked) == ("discarded", [], 0)
