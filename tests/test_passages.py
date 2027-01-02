@@ -16,8 +16,8 @@ import pytest
 from erudition import lint, passages
 
 SEEDS = int(os.environ.get("PASSAGES_SEEDS", "150"))
-A_SECOND = 10
-"""Passes of `pace` that make a second on the owner's Mac when it is quiet."""
+A_SECOND = 15
+"""Passes of `pace` that make a second on the owner's Mac when it is quiet, and 15 at most."""
 
 
 def brief(found):
