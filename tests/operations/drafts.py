@@ -174,7 +174,7 @@ ONCE, TWICE = ((THEN,),), ((THEN, AT_LAST), (THEN, AT_LAST, "and water it all"))
 # --- operations -------------------------------------------------------------------------------------------------------------------
 
 EDIT = "Dug the bed by hand → no root is left"
-ISNT_THERE = r"No pending line|^Refused: id \S+ not found"
+ISNT_THERE = r"No pending line|⚠️ Not found: |^Refused: id \S+ not found"
 IS_GONE = r'"gone": \["'
 
 

@@ -881,6 +881,15 @@ def test_a_command_says_which_file_it_couldnt_read(commanded, held, capsys, comm
     assert said.startswith("⚠️ ") and f"{name}: It is being used by another process" in said and said.count("\n") == 1
 
 
+def test_a_draft_isnt_called_unknown_while_its_daily_cant_be_read(commanded, held):
+    held.add("2026-12-05.md", float("inf"))
+    said = pending.resolve_pending(commanded.vault, commanded.interface, approve=[DRAFT], today=dt.date(2026, 12, 5)).message()
+    assert "No pending line" not in said and f"Not found: {DRAFT}" in said and "1 Daily note couldn't be read" in said and "2026-12-05" not in said
+    held.clear()
+    assert f"No pending line with id: {DRAFT[:-1]}x" in pending.resolve_pending(
+        commanded.vault, commanded.interface, approve=[DRAFT[:-1] + "x"], today=dt.date(2026, 12, 5)).message()
+
+
 @pytest.mark.parametrize("module", [digest, pending])
 def test_a_command_of_a_full_disk_says_so_and_leaves_no_lock(commanded, monkeypatch, capsys, module):
     def full(path, *_given, **_more):

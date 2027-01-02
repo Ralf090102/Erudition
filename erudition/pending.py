@@ -69,7 +69,8 @@ class ResolveReport:
             (self.approved, f"Approved {len(self.approved)}: {', '.join(self.approved)}"),
             (self.discarded, f"Discarded {len(self.discarded)}: {', '.join(self.discarded)}"),
             (self.changed, f"⚠️ Changed since it was read, left alone: {', '.join(self.changed)}"),
-            (self.unknown, f"⚠️ No pending line with id: {', '.join(self.unknown)}"),
+            (self.unknown and not self.unread, f"⚠️ No pending line with id: {', '.join(self.unknown)}"),
+            (self.unknown and self.unread, f"⚠️ Not found: {', '.join(self.unknown)}. {_notes(len(self.unread))} couldn't be read, where it may be: try again"),
             (self.unrecorded, f"⚠️ {self.unrecorded}"),
         ]
         return "\n".join(text for wanted, text in parts if wanted) or "Nothing to do."
@@ -316,10 +317,11 @@ def unread_projects(view: AccountView, projects_root: str) -> Iterator[str]:
 def unread_count(errors: list[str]) -> list[str]:
     """The scope-mode form of list_pending's warnings: a count, since each
     warning names a Daily (its date) and the error text."""
-    if not errors:
-        return []
-    noun = "Daily note" if len(errors) == 1 else "Daily notes"
-    return [f"⚠️ {len(errors)} {noun} couldn't be read; their pending lines aren't listed."]
+    return [f"⚠️ {_notes(len(errors))} couldn't be read; their pending lines aren't listed."] if errors else []
+
+
+def _notes(count: int) -> str:
+    return f"{count} Daily note{'' if count == 1 else 's'}"
 
 
 def format_list(items: list[Pending], errors: list[str], limit: int = 50) -> str:

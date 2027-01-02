@@ -504,6 +504,24 @@ def test_a_digest_whose_state_is_held_at_its_end_still_says_what_it_did(digested
     assert said.pending == ["111111112222"] and "wasn't kept" in said.errors[-1]
 
 
+def test_a_daily_isnt_begun_while_its_template_is_held(digests, monkeypatch):
+    """What was paid for waits, and the next run drafts it."""
+    digests.daily.unlink()
+    transcript(digests.world.tdir, "22222222-2222-3333-4444-555555555555", str(digests.world.repo), "2026-12-05T03:30:00Z", title="Session 2")
+
+    def held(vault, *_):
+        raise PermissionError(13, "It is being used by another process", str(vault / "Templates/Daily.md"))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(pending.logline, "_from_template", held)
+        said = digests.run(5)
+    assert len(said.errors) == 3 and not said.pending and not digests.daily.exists() and len(digests.asked) == 1
+    assert set(digests.owed) == {WIDGET_SID, "22222222-2222-3333-4444-555555555555", "git-20261205-widgetapp"}
+    assert digests.owed[WIDGET_SID]["summary"][1:] == ["Fixed the widget", "tests pass"]
+    assert digests.run(20).pending == ["111111112222", "222222222222"] and not digests.owed and len(digests.asked) == 2
+    assert "## Goals" in digests.said_of(5) and "2 commits" in digests.said_of(5)
+
+
 def test_no_further_summary_is_asked_for_once_one_cant_be_kept(digests, monkeypatch):
     """Each of them would be paid for again by the next run."""
     for n in (2, 3):
