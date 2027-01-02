@@ -165,8 +165,17 @@ In [moments-cost.md](moments-cost.md).
 - **New: when the folder of Dailies is changed in the interface,** a session that goes on gets its draft once more in the new folder, and the old one stays where it was.
 - **New: a draft that git takes back before it was committed** (a hard reset, a stash that is dropped) counts as discarded and doesn't come back.
 - **New: a Daily that is cut off while git shows no sign of work** counts the same way, until the line is back.
-- **New: commit lines and `append_log_line` don't ask about git** when a Daily is missing, so they still begin one in the middle of a merge.
+- **New: `append_log_line` doesn't ask about git** when a Daily is missing, so it still begins one in the middle of a merge. 06 cures it in the undo (`plan.md`, Amendments). The digest's commit lines wait, see below.
 - **New: a template that stays held costs 5 seconds for each day of which a Daily is to be begun**, at every digest, under the writers' lock (with 04).
+
+## The critic's second round, on `cb4b172c`: pass
+
+All three points of the first round held: 82 kills with a person's words, 159 made-up histories of two clones, 2,067 checkouts beside the reading. What it named before 0.31.0 was done after the merge:
+
+- **A commit line began a Daily that a cut-off merge had taken away,** and the undo then left that file. Now it waits while git is at work and the Daily isn't there, is owed, and the run says `git repos skipped: <project> (waiting for git)`. `test_a_commit_line_begins_no_daily_while_git_is_at_work` was red before. Into a Daily that is there it is written as before.
+- **Five breaks that stayed green** have a test, each red with its break put in: `test_what_one_failed_write_left_is_looked_at_by_a_run_that_comes_much_later`, `test_what_it_wrote_is_kept_for_as_many_renewals_as_it_says` (the last ones, not the first), `test_a_draft_whose_run_was_killed_is_known_though_its_session_logged_itself_since`, `test_a_decided_draft_whose_daily_is_held_is_no_error`, `test_a_draft_that_a_merge_left_waiting_beside_its_line_in_the_log_is_an_approved_one`.
+
+GitHub played `cb4b172c` at every moment on Linux and Windows, all green (run 53308082165).
 
 ## What may differ on Windows and Linux
 

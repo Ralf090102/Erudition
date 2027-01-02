@@ -217,6 +217,8 @@ The hooks weren't timed again.
 
 ## 12. After the critic's second round: pass
 
+GitHub played `a84c52f3` at every moment on Linux and Windows, all green (run 53305925534).
+
 What it found beside the ticket, all of it in 0.30.1 too, was cured after the merge, each with a test that was red before:
 
 - **A damaged `search.db` made every write raise after the note was written,** so a repeated `append_to_note` put the words there twice, and `rebuild_search_index` failed as well, so that somebody had to delete the file by hand. Now a write says "search index update skipped: file is not a database", and a rebuild removes the damaged file first.
