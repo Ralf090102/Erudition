@@ -328,6 +328,23 @@ def test_the_workdirs_ignore_file_is_never_away_while_it_is_made_anew(tmp_path, 
     assert ignore.read_bytes() == b"lint.json\n" and [path.name for path in ignore.parent.iterdir()] == [".gitignore"]
 
 
+def test_an_ignore_file_that_is_held_is_left_as_it_is(tmp_path, monkeypatch):
+    """What it says isn't known, and it may be somebody's own."""
+    ignore = dailynote.ensure_workdir(tmp_path / ".erudition") / ".gitignore"
+    ignore.write_bytes(b"lint.json\n")
+    was = Path.read_bytes
+
+    def held(path):
+        if path == ignore:
+            raise PermissionError(13, "held", str(path))
+        return was(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", held)
+        dailynote.ensure_workdir(ignore.parent)
+    assert ignore.read_bytes() == b"lint.json\n"
+
+
 def test_state_save_creates_ignored_workdir(tmp_path):
     state.save(tmp_path, {"last_run": None, "sessions": {}})
     assert (tmp_path / ".erudition" / ".gitignore").exists()

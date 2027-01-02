@@ -629,6 +629,38 @@ def test_save_memory_again_names_what_it_cant_commit(reload_server, vault_path):
     assert index.startswith("Memory/MEMORY.md (auto-commit skipped: ")
 
 
+def test_save_memory_again_says_that_git_ignores_it(reload_server, vault_path):
+    """As the first call did, which an agent that got no answer never heard."""
+    _init_repo(vault_path)
+    (vault_path / ".gitignore").write_text("Memory/\n", encoding="utf-8")
+    server = reload_server(ERUDITION_AUTO_COMMIT="true")
+    for _ in range(2):
+        said = server.save_memory(**ANEW)
+        assert said.startswith("Written: Memory/feedback_diffs.md") and said.count("(auto-commit skipped: ") == 2, said
+
+
+def test_save_memory_names_the_memory_when_the_index_leads_out_of_the_vault(server, vault_path, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside") / "MEMORY.md"
+    outside.write_bytes(b"- mine\n")
+    (vault_path / "Memory").mkdir()
+    try:
+        (vault_path / "Memory/MEMORY.md").symlink_to(outside)
+    except OSError:  # platform: Windows without developer mode
+        pytest.skip("this account may not create symlinks")
+    said = server.save_memory(**ANEW)
+    assert said.startswith("Written: Memory/feedback_diffs.md; not indexed: Memory/MEMORY.md: Path escapes vault")
+    assert outside.read_bytes() == b"- mine\n"
+
+
+def test_a_damaged_search_index_makes_no_tool_say_that_it_failed_after_the_write(server, vault_path):
+    """Or the agent appends the same words once more."""
+    server.write_note("Oven.md", "Hot.\n")
+    (vault_path / ".erudition/search.db").write_bytes(b"not a database, " * 200)
+    said = server.append_to_note("Oven.md", "Cold.")
+    assert "search index update skipped: " in said and not said.startswith("Error")
+    assert (vault_path / "Oven.md").read_text(encoding="utf-8").count("Cold.") == 1
+
+
 def test_save_memory_says_that_the_vault_went_before_the_line(server, vault_path, monkeypatch):
     """Not that the line isn't there: who knows where the vault is now?"""
     _elsewhere = vault_path.with_name("elsewhere")

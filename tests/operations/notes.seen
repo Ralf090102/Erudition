@@ -307,6 +307,7 @@ search_index.py open_index	append to a note
 search_index.py open_index	append to a note by the second account
 search_index.py open_index	begin a Daily
 search_index.py open_index	bring a memory back
+search_index.py open_index	build a damaged search index anew
 search_index.py open_index	build the search index anew
 search_index.py open_index	change a memory
 search_index.py open_index	delete a memory
@@ -324,6 +325,8 @@ search_index.py open_index	write a note by the second account
 search_index.py open_index	write a note that is committed
 search_index.py open_index	write over a note
 search_index.py open_index	write the first note
+search_index.py rebuild_index	build a damaged search index anew
+search_index.py rebuild_index	build the search index anew
 server.py _write_keeping_newline	append to a note
 server.py _write_keeping_newline	append to a note by the second account
 server.py _write_keeping_newline	replace words in a note

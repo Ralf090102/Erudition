@@ -60,6 +60,12 @@ def _with_a_deleted_memory(stage: Stage) -> None:
     _orchard_deleted(stage, days_ago=1)
 
 
+def _with_a_broken_index(stage: Stage) -> None:
+    lay_vault(stage)
+    stage.write("vault/.erudition/search.db", "not a database, " * 200)
+    stage.write("vault/.erudition/search.db-journal", "of the damaged one")
+
+
 def _with_old_trash(stage: Stage) -> None:
     """Doctor ran today. Else the page that is refreshed starts it beside the answer, where it writes nothing: whether its runs
     or the answer come first, and how often the answer is made, hangs on how long this machine takes to start a program."""
@@ -195,6 +201,7 @@ NEW_HERE = World("a vault without .erudition", _as_it_came, hidden=HIDDEN)
 LEFT = World("what a killed writer left", _with_what_was_left, hidden=HIDDEN)
 COMMITS = World("a vault that commits each write", _with_git, env={"ERUDITION_AUTO_COMMIT": "1"}, hidden=HIDDEN)
 REPO = World("a project with its repo", _with_a_repo, hidden=HIDDEN)
+BROKEN_INDEX = World("a damaged search index", _with_a_broken_index, hidden=HIDDEN)
 RULES = World("a vault with a skill", _with_rules, hidden=HIDDEN)
 TWINS = World("two memories that say the same", _with_twins, hidden=HIDDEN, loads=ON_THE_PAGE)
 TUNDRAS_DELETED = World("a memory of the second account's in the trash", _with_tundras_deleted, account="tundra", hidden=HIDDEN, loads=ON_THE_PAGE)
@@ -366,6 +373,8 @@ OPERATIONS = [
     Operation("accept the rules", RULES, a_command("lint", "--accept-rules"), (r"^accepted", r"the same"), touches=("vault/System/*.json",)),
 
     Operation("build the search index anew", NOTEBOOK, tool("rebuild_search_index"), (r"^Rebuilt",), is_there=_is_indexed, then=_finds("quince", GARDEN, ORCHARD)),
+    Operation("build a damaged search index anew", BROKEN_INDEX, tool("rebuild_search_index"), (r"^Rebuilt",), is_there=_is_indexed,
+              then=_finds("quince", GARDEN, ORCHARD)),
     Operation("render the views", REPO, hook("session-start", session_id="0000-now", source="startup"), (), (r".",), is_there=_views_are_there),
 
     Operation("see what is new", TUNDRAS_BOOK, page("/api/refresh", {}, account="tundra"), (), (r".",), is_there=_has("vault/.erudition/ui-seen-tundra.json", '"shown"')),

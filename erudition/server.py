@@ -371,7 +371,7 @@ def _committed(rel: str, action: str, was_there: bool) -> str:
     """With auto_commit, commits a file of the personal account's: one that
     `was_there` only if the call that wrote it ended before git was through.
     What git said against it, in brackets, or ""."""
-    if not _config.auto_commit or was_there and git_output(VAULT_PATH, "status", "--porcelain", "--", f":(literal){rel}") == "":
+    if not _config.auto_commit or was_there and git_output(VAULT_PATH, "status", "--porcelain", "--untracked-files=all", "--ignored", "--", f":(literal){rel}") == "":
         return ""
     warning = commit_write(VAULT_PATH, rel, action)
     return f" ({warning})" if warning else ""
@@ -891,7 +891,7 @@ def save_memory(
             was_there = _append_index_entry(index_path, name, filename, description)
         except TimeoutError:
             result += f"; not indexed: {_locked_message(index_path)}"
-        except (OSError, UnicodeError) as exc:
+        except (OSError, ValueError) as exc:
             if _PLACE.is_left():
                 raise
             result += f"; not indexed: {index_path}: {exc}"

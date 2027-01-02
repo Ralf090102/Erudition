@@ -167,6 +167,45 @@ def test_update_file_returns_a_warning_and_does_not_raise_when_locked(tmp_path, 
     assert "search index update skipped" in warning
 
 
+def _damaged(vault, how):
+    """An index that was there, and its file now."""
+    for number in range(40):
+        (vault / f"{number}.md").write_text(f"hello {number} " * 200, encoding="utf-8")
+    search_index.rebuild_index(vault)
+    db = vault / ".erudition/search.db"
+    whole = db.read_bytes()
+    db.write_bytes({"no index at all": b"not a database, " * 200,
+                    "its middle overwritten": whole[:8192] + b"\xa5" * (len(whole) - 8192)}[how])
+    return db
+
+
+@pytest.mark.parametrize("how", ["no index at all", "its middle overwritten"])
+def test_a_damaged_index_is_a_warning_for_a_write_and_is_made_anew_by_a_rebuild(tmp_path, how):
+    """A write that raises here is made again by the agent, though the note has it."""
+    db = _damaged(tmp_path, how)
+    note = tmp_path / "0.md"
+    said = search_index.update_file(tmp_path, "0.md", "hello", note.stat().st_mtime)
+    assert said and said.startswith("search index update skipped: ")
+    db.with_name("search.db-journal").write_bytes(b"of the damaged one")
+    assert search_index.rebuild_index(tmp_path) == 40
+    assert search_index.search(tmp_path, "hello")[1] == 40
+    assert search_index.update_file(tmp_path, "0.md", "hello", note.stat().st_mtime) is None
+
+
+def test_a_rebuild_keeps_an_index_that_is_only_held(tmp_path, monkeypatch):
+    (tmp_path / "a.md").write_text("hello", encoding="utf-8")
+    search_index.rebuild_index(tmp_path)
+    was = (tmp_path / ".erudition/search.db").stat().st_ino
+
+    def held(*_):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(search_index, "_reindex_stale", held)
+    with pytest.raises(sqlite3.OperationalError):
+        search_index.rebuild_index(tmp_path)
+    assert (tmp_path / ".erudition/search.db").stat().st_ino == was
+
+
 def test_search_degrades_gracefully_when_sync_index_is_locked(tmp_path, monkeypatch):
     (tmp_path / "a.md").write_text("something about widgets\n", encoding="utf-8")
 

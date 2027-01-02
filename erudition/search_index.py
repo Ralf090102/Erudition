@@ -189,24 +189,24 @@ def update_file(vault_path: Path, rel_path: str, content: str, mtime: float) -> 
     _write_vault_file in server.py) — so this has to be best-effort past the
     FTS5-availability check too: a locked database (e.g. a concurrent writer,
     the same class of contention git_utils.py's commit_write already guards
-    against for git's own lock file) must degrade to a warning, never
-    propagate and turn an already-successful write into an unhandled
-    exception. Returns None on success (or when the index is unavailable at
-    all — search_notes falls back to a linear scan regardless), or a short
-    warning string on lock-contention failure, the same shape as
-    commit_write()'s return value in git_utils.py.
+    against for git's own lock file) or a damaged one must degrade to a
+    warning, never propagate and turn an already-successful write into an
+    unhandled exception. Returns None on success (or when the index is
+    unavailable at all — search_notes falls back to a linear scan
+    regardless), or a short warning string, the same shape as commit_write()'s
+    return value in git_utils.py.
     """
     try:
         conn = open_index(vault_path)
     except SearchIndexUnavailable:
         return None
-    except sqlite3.OperationalError as exc:
+    except sqlite3.DatabaseError as exc:
         return f"search index update skipped: {exc}"
     with closing(conn):
         try:
             with _writing(conn):
                 _upsert_file(conn, rel_path, content, mtime)
-        except sqlite3.OperationalError as exc:
+        except sqlite3.DatabaseError as exc:
             return f"search index update skipped: {exc}"
     return None
 
@@ -315,8 +315,20 @@ def _note_mtimes(vault_path: Path) -> dict[str, float]:
 
 def rebuild_index(vault_path: Path) -> int:
     """Full rebuild: drop everything and reindex from scratch. The manual
-    escape hatch behind the rebuild_search_index tool.
+    escape hatch behind the rebuild_search_index tool. An index that is
+    damaged is removed first, and its journal, which would damage the next.
     """
+    try:
+        return _all_indexed(vault_path)
+    except sqlite3.OperationalError:
+        raise
+    except sqlite3.DatabaseError:
+        for name in ("search.db-journal", "search.db"):
+            (vault_path / ".erudition" / name).unlink(missing_ok=True)
+        return _all_indexed(vault_path)
+
+
+def _all_indexed(vault_path: Path) -> int:
     with closing(open_index(vault_path)) as conn, _writing(conn):
         conn.execute("DELETE FROM notes_fts")
         conn.execute("DELETE FROM file_meta")

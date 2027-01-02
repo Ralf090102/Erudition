@@ -169,7 +169,10 @@ The first four are in `KNOWN`.
 - **A memory with a ticked box** that is saved again on a later day is refused ("already exists"), since the box gets that day's `✅` date. The memory is there; its line in the index isn't added if it was missing.
 - **An index line in another form** (`[[name]]`, `./name.md`) isn't known as the memory's, so the next save adds a second line beside it.
 - **The page's server as the holder, on Windows:** when `memory-trash.lock`, `mirror-*.lock` or `log.lock` is held by another program as the server removes it, the lock stays though its process lives. The next writer waits until it is 30 s old, and one that gives up after 10 s says that it's busy.
-- **A memory brought back while its index is held:** the page says that the file is in use (to the second account also "Nothing was changed"), though the memory is there again and only its line isn't. Trying again adds the line. So in 0.30.1 too.
+- **A memory brought back while its index is held:** the page says that the file is in use, though the memory is there again and only its line isn't. Trying again adds the line. So in 0.30.1 too.
+- **A memory whose file is held while it is deleted:** the page says truly that the file is in use, but its line in the index is gone already while the memory stays. Deleting it again finishes the job, and the trash keeps the line.
+- **With `auto_commit`, a memory folder that is a link:** the first call names what git said against the commit, a repeated one doesn't.
+- **A damaged `search.db`:** `search_notes` raises until `rebuild_search_index` was called, which makes the index anew since 0.31.0. It could read the notes one by one meanwhile, as it does without FTS5.
 
 In `KNOWN` without being faults: a lock that is left by who was through with its work. The same call again doesn't need it, so the tool finds it still there, and whoever needs it next takes it, since its holder is gone. The lock of git's is 06's.
 
@@ -211,3 +214,12 @@ this branch: median 6.74 ms, 90 % within 9.03 ms    0.30.0: median 6.78 ms, 90 %
 ```
 
 The hooks weren't timed again.
+
+## 12. After the critic's second round: pass
+
+What it found beside the ticket, all of it in 0.30.1 too, was cured after the merge, each with a test that was red before:
+
+- **A damaged `search.db` made every write raise after the note was written,** so a repeated `append_to_note` put the words there twice, and `rebuild_search_index` failed as well, so that somebody had to delete the file by hand. Now a write says "search index update skipped: file is not a database", and a rebuild removes the damaged file first.
+- **`save_memory` again, in a folder that git ignores,** said nothing of the missing commit, as the first call had.
+- **A `MEMORY.md` that leads out of the vault:** the memory was written and the answer was only "Path escapes vault". Now it names the memory and that it isn't indexed.
+- A `.gitignore` of `.erudition/` that is held stays as it is: now a test holds it. The `:(literal)` before a path, which no test notices either, stays without one: git takes a path that fits by its letters before it reads it as a pattern.
