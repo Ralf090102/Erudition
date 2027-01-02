@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 
 from moments import Operation, Stage, command, hook, page, tool
 from operations.worlds import DAILY_OF_SESSION, NOTEBOOK, OF_TUNDRA, SESSION, SYNCED, WITH_A_DRAFT, goes_on_after, on_a_tailnet
@@ -581,6 +582,14 @@ def outlives(stage: Stage) -> str:
     return is_right(stage)
 
 
+def starts_one_in_silence(seconds: float) -> Callable[[Stage], str]:
+    """One that nobody hears, as the page's doctor: both pipes of the play are closed while it goes on."""
+    def run(stage: Stage) -> str:
+        subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({seconds})"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return is_right(stage)
+    return run
+
+
 def hangs(stage: Stage) -> str:
     time.sleep(600)
     return "Written"
@@ -663,6 +672,8 @@ BROKEN = [
     Operation("says it changes a note", NOTEBOOK, writes_nothing, DONE, touches=(GARDEN,)),
     Operation("by threads", NOTEBOOK, by_threads, DONE, touches=(NEW,), threads=True),
     Operation("outlives", NOTEBOOK, outlives, DONE, touches=(NEW,)),
+    Operation("outlives in silence", NOTEBOOK, starts_one_in_silence(600), DONE, touches=(NEW,)),
+    Operation("ends a little later", NOTEBOOK, starts_one_in_silence(0.3), DONE, touches=(NEW,)),
     Operation("hangs", NOTEBOOK, hangs, DONE, is_there=always),
     Operation("grows", NOTEBOOK, grows, DONE, is_there=always),
     Operation("spins", NOTEBOOK, spins, DONE, is_there=always),
