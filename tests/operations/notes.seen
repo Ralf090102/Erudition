@@ -258,6 +258,7 @@ objectives.py change	tick an objective
 objectives.py change	tick an objective by the second account
 pins.py _run	raise the pin
 pins.py _run	raise the pin by the second account
+render.py _drop_old_temp	render the views
 render.py _write	render the views
 search_index.py open_index	add an objective
 search_index.py open_index	add to the inbox

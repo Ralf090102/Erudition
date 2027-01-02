@@ -20,6 +20,7 @@ Daily note per day with a `## Log`, all as the vault's interface places them.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
 import re
@@ -29,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from erudition import lint, roadmap
-from erudition.dailynote import make_in, read_json
+from erudition.dailynote import read_json, write_atomic
 from erudition.interface import Interface
 from erudition.lint import Note, VaultScan, parse_frontmatter, scan_vault
 from erudition.git_utils import hot_spots
@@ -407,10 +408,23 @@ def _biggest_section(note: Note) -> str | None:
 
 def _write(vault: Path, rel: str, text: str) -> None:
     target = vault / rel
-    make_in(vault, target.parent)
-    tmp = target.with_name(target.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8", newline="")  # platform: newline="" stops Windows writing CRLF
-    tmp.replace(target)
+    write_atomic(vault, target, text, newline="")  # platform: newline="" stops Windows writing CRLF
+    if begins := _BEGINS_RE.match(text):
+        _drop_old_temp(target.with_name(f"{target.name}.tmp"), begins[0].encode())
+
+
+_BEGINS_RE = re.compile(r'# \w+ \(rendered |\{"date": ')
+
+
+def _drop_old_temp(left: Path, begins: bytes) -> None:
+    """Releases before 0.31 wrote a view by way of `left`, beside it, and a
+    kill left that there for lint and the next commit. A file of that name
+    that doesn't begin as the view does is somebody's own."""
+    with contextlib.suppress(OSError):
+        with open(left, "rb") as file:
+            is_ours = file.read(len(begins)) == begins
+        if is_ours:
+            left.unlink()
 
 
 def _write_view(render, rel: str, vault: Path, interface: Interface, manifest: Manifest, host: str, model) -> None:

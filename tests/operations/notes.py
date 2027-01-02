@@ -115,8 +115,11 @@ def _with_git(stage: Stage) -> None:
 
 
 def _with_a_repo(stage: Stage) -> None:
-    """A project whose repo is on this machine, so that the Dashboard names its hot spots."""
+    """A project whose repo is on this machine, so that the Dashboard names its hot spots; and what 0.30 left of a
+    view, with a person's own file of such a name."""
     lay_vault(stage)
+    stage.write("vault/CURRENT.md.tmp", "# Current (rendered 2026-12-05 09:14, this-mac)\n")
+    stage.write("vault/System/Installed.md.tmp", "My own words.\n")
     stage.write(f"vault/{GARDEN}", "---\ntype: project\nrepo: Garden\n---\n\n# Garden\n\n## Objectives\n- [ ] Cook marmalade\n")
     stage.write("code/Garden/bed.txt", "Deep enough.\n")
     for words in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "first")):
@@ -340,13 +343,10 @@ OPERATIONS = [
 
 # --- what is wrong ---------------------------------------------------------------------------------------------------------
 
-VIEWS_TEMP = "ticket 04: a view's temp file beside it, which lint takes for a note until the next Stop"
 KNOWN: list[Known] = [
     *(Known("append a Log line", "killed", "R4", event, f"vault/{DAILY}", "ticket 04: an agent that got no answer logs it again, and it stands there twice",
             line=r"^\+ - \[\[Garden\]\] Pruned the apple tree ")
       for event in ("remove vault/.erudition/.write-*.erudition.tmp#1", "database vault/.erudition/search.db#1", "the end")),
-    *(Known("a Stop with a remote", way, "R4", event, "vault/.erudition/lint.json", VIEWS_TEMP, line=r'^\+ +"Dashboard\.md\.tmp": ')
-      for way, event in (("killed", "rename to vault/Dashboard.md#1"), ("moved", "rename to vault/Dashboard.md#1"), ("held", "rename to vault/Dashboard.md#1"), ("held", "read vault/Dashboard.md#1"), ("full", "open vault/*"))),
 ]
 NOT_PLAYED: dict[str, str] = {
     "pins.py fetch": "puts a downloaded wheel into the folder of an install, which ticket 09 plays; nothing of a note calls it",
