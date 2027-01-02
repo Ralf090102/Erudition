@@ -3,8 +3,8 @@
 An OPERATION is one thing that a person, an agent or a hook does (`Operation`); they stand in `operations/<area>.py`. A
 MOMENT is the instant just before one file event of it, and the one after the last, before its answer is out. File events
 are those that Python tells an audit hook: a file made, emptied or opened for writing, renamed, linked, removed or cut, or
-given other rights; a folder made or removed; a program started; a database opened. For "held" alone the first opening for
-reading of each of `OWN` and of the notes that it touches is one too. A PLAY is one operation, interrupted once at one
+given other rights; a folder made or removed; a program started; a database opened. For "held" alone each opening for reading is
+one too (`read <file>#2`), of each of `OWN`, of what it touches and of every file that it writes. A PLAY is one operation, interrupted once at one
 moment in one way, and what follows.
 
     killed  the process ends there, and no `finally` runs. A file that is written in place is also left with half of what it
@@ -21,8 +21,9 @@ next Stop. What has to hold:
     R1 right after it every note is, as a whole, what it was before or what it is afterwards
     R2 no note changed that the operation has nothing to do with
     R3 what was answered is true
-    R4 after what follows, all is as if nobody had interrupted
-    R5 nothing is left behind: no temp file after an hour, no lock that stops the next one
+    R4 after what follows, all is as if nobody had interrupted, each file's rights too
+    R5 nothing is left behind: no temp file after an hour, no lock that stops the next one, and none after an answer, which a
+       server would keep for as long as it lives
     R6 a folder that was moved isn't made again at its old place
     R7 nothing that an account may read, and no answer to it, holds a word that it may not know
 
@@ -165,7 +166,8 @@ class Operation:
     touches: tuple[str, ...] = ()
     """The notes that it may change, as `vault/Daily/*`. Here and below `*` stands for folders too."""
     ready: Callable[[Stage], object] | None = None
-    """What is there before its first moment, in the process that runs it, such as a stand-in for a program."""
+    """What is there before its first moment, in the process that runs it, such as a stand-in for a program. Files that it makes
+    were there before. It comes before the same again too, so it makes none that is there."""
     again: bool = True
     """Whether the same is done again when it was killed or wasn't answered with `done`."""
     then: Step | None = None
@@ -176,13 +178,15 @@ class Operation:
     moves: tuple[str, ...] = ()
     """Further folders that `moved` also moves, each in plays of its own, as `home/.claude-work/.claude`."""
     asks: Callable[[Stage], Iterable[str]] | None = None
-    """What is asked after each event while nobody interrupts, after each interruption and at the end: what is wrong there."""
+    """What is asked after each event while nobody interrupts, after each interruption and at the end: what is wrong there. Each
+    private file needs it: R4 compares rights only in the end, and says nothing of those that were too wide for a moment."""
     whole: tuple[str, ...] = ()
     """Files that aren't notes and that R1 and R2 hold to the same, as `home/.claude/settings.json`."""
     readable: tuple[str, ...] = ()
     """Files besides notes and its config folder that the second account reads (R7), as `vault/.erudition/catch-up.log`."""
     apart: Mapping[str, str] = dataclasses.field(default_factory=dict)
-    """Files that may differ from a run that nobody interrupted, each with why."""
+    """Files that may differ from a run that nobody interrupted, each with why. Also a lock that stays after the answer, which
+    its process rightly keeps for as long as it lives."""
     between: Mapping[str, str] = dataclasses.field(default_factory=dict)
     """What a note may hold for a moment though it is neither old nor new: a pattern for the text, and why nobody takes that
     for the note."""
@@ -1396,7 +1400,7 @@ def differs(old: str | None, new: str | None) -> str:
         one, other = was[at] if at < len(was) else "(nothing)", now[at] if at < len(now) else "(nothing)"
         if one != other:
             return f"line {at + 1}\n      should be: {one[:300] if old is not None else '(no file)'}\n      is:        {other[:300] if new is not None else '(no file)'}"
-    return "(no line differs)"
+    return "(no line differs)" if (old is None) is (new is None) else "it is empty, and should be" + (" gone" if old is None else " there")
 
 
 def lines_that_differ(old: str | None, new: str | None) -> tuple[str, ...]:

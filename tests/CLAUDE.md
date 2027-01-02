@@ -22,8 +22,8 @@ How they are run, what may be rerun, and the stand-ins for servers and Tailscale
 
 ## Operations that write
 
-- `moments.py` interrupts each at every moment, in CI's jobs `moments`; at home one operation at a time: `pytest tests/test_moments.py --moments all -k "<name>"`. A new one joins its area's file in `operations/`.
-- A fault goes into `KNOWN` only with the ticket that cures it.
+- `moments.py` interrupts each at every moment, in CI's jobs `moments`; at home one at a time: `pytest tests/test_moments.py --moments all -k "<name>"`. A new one joins its area in `operations/` (rules: `__init__.py`).
+- A fault goes into `KNOWN` only with its ticket and the lines that differ.
 
 ## Tests under load
 
