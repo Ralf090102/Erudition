@@ -124,9 +124,38 @@ Each has a test that was red before its cure. In brackets: failed before, and gr
 
 One more came up on the way: whether the accounts' lock was read, which is a moment, hung on which operation of a world was played first. It is read in every run now.
 
-**The fifty weakened tools.** `tests/moments.py` is changed in one place, and `tests/test_moments.py` has to be red. Ended at the first red test, so the last column is the first that saw it.
+**The fifty weakened tools.** `tests/moments.py` is changed in one place, and `tests/test_moments.py` has to be red. A run ends at its first red test, which is the one named here.
 
-@@LIST@@
+All 50 are red, and unchanged the tool is green (commit `d8d21324`; later ones changed only how long a play may hang before it counts, and no code of the tool).
+
+| The first red test | Weakened ways that it finds |
+|---|---|
+| `test_each_kind_of_event_is_a_moment` | deaf to os.link; deaf to os.symlink; deaf to os.truncate; deaf to sqlite3.connect; deaf to subprocess.Popen; killed by size only |
+| `test_a_wrong_operation_is_found_by_its_rule_and_no_other[changes a second note]` | deaf to os.remove; deaf to os.rename; full only first; held only first; killed first of each label |
+| `test_what_only_one_moment_shows_is_found_there[what is there only in between]` | R1 gone is fine; R2 only notes there before; config off; readable off |
+| `test_a_wrong_operation_is_found_by_its_rule_and_no_other[writes in place]` | R1 empty is old; R1 half is old; no stop |
+| `test_a_git_that_is_ended_leaves_its_lock` | R5 no .git; git not ended; no parts of git |
+| `test_what_only_one_moment_shows_is_found_there[a part of it is there]` | R3 a part is fine; R3 not is unsure |
+| `test_what_only_one_moment_shows_is_found_there[what the next one says and tells]` | R3 not after again; R7 not at the end |
+| `test_what_only_one_moment_shows_is_found_there[git is left in the middle of something]` | R4 no git; deaf to os.rmdir |
+| `test_a_wrong_operation_is_found_by_its_rule_and_no_other[counts twice]` | R4 no others; R4 only notes |
+| `test_a_wrong_operation_is_found_by_its_rule_and_no_other[makes the vault]` | R6 only with files; deaf to os.mkdir |
+| `test_a_wrong_operation_is_found_by_its_rule_and_no_other[tells the account]` | R7 names only; R7 not in between |
+| `test_rights_that_are_wrong_for_a_moment_are_found_at_that_moment[readable for a moment]` | asked is off; asks not after each |
+| `test_time_goes_by_also_in_what_eruditions_files_say` | no clock in files; no time goes by |
+| `test_the_page_and_the_second_account_are_played_too[by the page]` | R3 unknown is done |
+| `test_the_page_and_the_second_account_are_played_too[by the second account]` | R3 unknown is not |
+| `test_what_only_one_moment_shows_is_found_there[a temp file is committed]` | R5 no committed |
+| `test_what_only_one_moment_shows_is_found_there[a lock of its own]` | R5 no locks |
+| `test_a_wrong_operation_is_found_by_its_rule_and_no_other[leaves a temp file]` | R5 temps at once |
+| `test_an_answer_that_tells_what_its_account_may_not_read_is_found` | R7 no answers |
+| `test_what_only_one_moment_shows_is_found_there[a process that ends without a word]` | crash is fine |
+| `test_a_play_that_hangs_is_found` | hang is fine |
+| `test_another_folder_is_moved_away_too` | moves not played |
+| `test_a_moment_that_never_comes_is_red_though_its_events_come_in_another_order` | never comes |
+| `test_programs_that_it_starts_behind_it_are_played_whoever_starts_them` | no behind |
+| `test_what_falls_over_afterwards_is_red_and_no_answer` | no then |
+| `test_what_only_one_moment_shows_is_found_there[events in another order]` | other event |
 
 ## For the backlog
 
