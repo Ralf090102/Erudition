@@ -322,6 +322,11 @@ def test_what_follows_has_to_end_well(player):
     assert player.undisturbed(moments.named("what follows ends with 1, and it says so", BROKEN), BROKEN).faults == []
 
 
+@the_tools
+def test_nothing_goes_on_in_a_page_s_server_but_what_was_asked_for(player):
+    assert player.undisturbed(moments.named("asks the page", BROKEN), BROKEN).faults == []
+
+
 def test_a_page_s_answer_is_known_by_its_body():
     """It says 200 also when it did nothing."""
     world = moments.named("is right", BROKEN).world
@@ -516,11 +521,20 @@ def test_what_nobody_watches_any_more_ends_by_itself(player, monkeypatch):
 
 @the_tools
 @pytest.mark.skipif(not moments.FORKS, reason="platform: a process of its own doesn't show on Windows what it left behind")
-def test_what_goes_on_for_ever_is_ended_and_told(player, monkeypatch):
+@pytest.mark.parametrize("name", ["outlives", "outlives in silence"])
+def test_what_goes_on_for_ever_is_ended_and_told(player, monkeypatch, name):
     monkeypatch.setattr(moments, "HANGS", 1.0)
-    found = player.undisturbed(moments.named("outlives", BROKEN), BROKEN).faults
+    began = time.monotonic()
+    found = player.undisturbed(moments.named(name, BROKEN), BROKEN).faults
+    assert time.monotonic() - began >= 1, "it has its time to end"
     assert [fault.rule for fault in found] == ["hangs"]
     assert "went on for 1 seconds" in found[0].told
+
+
+@the_tools
+@pytest.mark.skipif(not moments.FORKS, reason="platform: a process of its own doesn't show on Windows what it left behind")
+def test_what_ends_a_little_after_the_answer_doesnt_hang(player):
+    assert player.undisturbed(moments.named("ends a little later", BROKEN), BROKEN).faults == []
 
 
 @the_tools

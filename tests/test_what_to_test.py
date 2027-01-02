@@ -127,7 +127,10 @@ def github() -> GitHub:
 
 @pytest.fixture
 def look(script, repo, github, tmp_path, monkeypatch, capsys):
-    """What the job `look` hands on, and what it says."""
+    """What the job `look` hands on, and what it says. The operations are so few that each job plays all of them: how many
+    there really are grows, and with it what is said of their parts."""
+    monkeypatch.setattr(script, "operations_there", lambda folder: 6)
+
     def _look(*options: str) -> tuple[dict[str, str], str]:
         for name in ("GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"):
             (tmp_path / name).unlink(missing_ok=True)
