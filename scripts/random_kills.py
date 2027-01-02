@@ -711,8 +711,6 @@ NOTES, DAILIES, PROJECTS, MEMORIES = 1500, 90, 12, 60
 WORKED_ON, ROWS = 40, 40
 """The notes that calls write to, and the rows of each that wait to be replaced. Every fifth is the account's."""
 
-ITS_OWN: set[str] = set()
-"""What the program may change of these files when it is set up."""
 RENDERED = {"CURRENT.md", "Dashboard.md", "System/Installed.md", "System/health/*.json"}
 REPOS = {"bakery": "Bakery", "garden": "Garden", "library": "Library"}
 OTHERS = ("Boat", "Choir", "House", "Kitchen", "Music", "Orchard", "Travel", "Workshop")
@@ -1220,7 +1218,7 @@ class Run:
             draft = self.drafts[call.target or 0] = Draft(call.number, REPOS[self.code(call).name], {}, session=transcript.stem)
             self.listed.drafts.append(draft)
         draft.texts[word] = f"Fixed the oven {word} → {word} works"
-        now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         transcript.parent.mkdir(parents=True, exist_ok=True)
         with transcript.open("a", encoding="utf-8", newline="\n") as file:
             for kind, text in (("user", f"Please fix the oven {word}"), ("assistant", f"Fixed the oven, {word}")):
@@ -1337,7 +1335,7 @@ class Run:
         self.stop("here", self.vault)
         self.listed.base = {path.relative_to(self.vault).as_posix(): path.read_bytes() for path in _ours(self.vault)}
         changed = [path for path, text in world.content().items() if self.listed.base.get(path) != text.encode()]
-        self.told([Fault(0, "untouched", f"{path} isn't what it was before the first call", "vault", (path,)) for path in changed if path not in ITS_OWN], 0)
+        self.told([Fault(0, "untouched", f"{path} isn't what it was before the first call", "vault", (path,)) for path in changed], 0)
         for path, raw in sorted(self.listed.base.items()):
             for line in raw.decode("utf-8").split("\n") if "/work-" in path else ():
                 if found := WORD.search(line):
@@ -1437,7 +1435,7 @@ class Run:
 
     # - the look
 
-    def look(self, number: int) -> None:
+    def look(self, number: int, is_last: bool = False) -> None:
         self.other.finish()
         if not self.family.wait(None, LIMIT):
             self.told([Fault(number, "hung", f"something that was started went on for {LIMIT:.0f} seconds")], number)
@@ -1448,7 +1446,7 @@ class Run:
             self.after(once_more, self.make(once_more), None, None)
             self.looked_at["memories saved again"] += 1
         self.again = []
-        is_fresh = (number // self.every) % 2 == 0
+        is_fresh = is_last or (number // self.every) % 2 == 0
         if is_fresh:
             word = self.look_words.one()
             play = self.play_of(Call(number, "log line", (word, word), None, 0, 1, False, ""))
@@ -1511,7 +1509,7 @@ class Run:
         nobody = Call(number, "session's start", (), None, 0, 1, False, "")
         self.make(self.hook(nobody, "session-start", "SessionStart", self.vault))
         self.command("digest", "--backfill")
-        self.look(number)
+        self.look(number, is_last=True)
         self.told(own_locks(self.vault), number)
 
     look_words = Words(random.Random("looks"), "l")

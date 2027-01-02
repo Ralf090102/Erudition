@@ -215,13 +215,14 @@ def test_a_file_that_came_in_with_a_merge_or_under_another_name_is_named(clone):
     for name, stays in ((".erudition/x.json", True), ("Notes/.new.md.tmp", False)):
         start = clone.git("rev-parse", "HEAD").strip()
         clone.git("switch", "-q", "-c", "elsewhere")
-        clone.save()
+        clone.git("commit", "-q", "--allow-empty", "-m", "on one side")
         clone.git("switch", "-q", "main")
-        clone.save()
+        clone.git("commit", "-q", "--allow-empty", "-m", "on the other")
         clone.git("merge", "-q", "--no-commit", "--no-ff", "elsewhere")
         clone.write(name, "{}")
         clone.git("add", "-f", name)
         clone.git("commit", "-q", "-m", "merged")
+        assert clone.git("rev-parse", "HEAD^2"), "a merge"
         if not stays:
             clone.git("rm", "-q", "-f", name)
             clone.git("commit", "-q", "-m", "dropped")
@@ -749,8 +750,10 @@ def test_what_was_answered_about_a_draft_is_held_against_the_note_before_anythin
     played(run, "digest", "zqkfirstaa", 1, number=2)
     line = next(line for line in (run.vault / run.listed.daily).read_text(encoding="utf-8").split("\n") if "zqkfirstaa" in line)
     in_the_day(run, line + "\n", "" if is_gone else line.replace("zqkfirstaa", "zqkbeforea") + "\n")
-    run.play_of(call(then, "zqksecondb", 1, number=3))
+    play = run.play_of(call(then, "zqksecondb", 1, number=3))
     assert told(run) == [("vault", point)]
+    if is_gone and then in random_kills.DECISIONS:
+        assert play is None, "what is gone isn't drafted again for it"
 
 
 @pytest.mark.parametrize("broken, points", [("", []), ("answers without a draft", [("vault", "lost")])])
@@ -788,6 +791,17 @@ def test_a_renewal_that_was_cut_off_leaves_the_old_text_or_the_new_one_and_what_
     assert told(run) == [("vault", "in part")], "back to the old one, and told once"
 
 
+def test_a_session_that_goes_on_at_once_is_later_by_its_transcript(run_of):
+    """Or a digest takes it for one that it knows already. Claude Code writes milliseconds."""
+    run = run_of(ready=False)
+    for number, word in enumerate(("zqkfirstaa", "zqksecondb", "zqkthirdcc"), 1):
+        run._goes_on(call("digest", word, 1, number=number))
+        time.sleep(0.002)
+    (transcript,) = (run.home / ".claude" / "projects").rglob("*.jsonl")
+    times = [json.loads(line)["timestamp"] for line in transcript.read_text(encoding="utf-8").splitlines()]
+    assert len(set(times)) == 3 and times == sorted(times)
+
+
 def test_a_pin_that_was_answered_is_held_against_the_file_before_the_next_one(run_of):
     run = run_of()
     played(run, "pin", "zqkfirstaa", 3)
@@ -819,6 +833,24 @@ def test_what_a_look_has_seen_has_to_stay_and_what_it_hasnt_cant_come(run_of):
     in_the_day(run, lines["zqkthereaa"], lines["zqkabsenta"])
     run.look(75)
     assert sorted(told(run)) == [("vault", "came back"), ("vault", "lost")]
+
+
+def test_what_came_from_the_other_machine_has_to_come_by_the_end_and_then_to_stay(run_of):
+    for broken, number in (("", 50), ("never pulls", 25)):
+        run = run_of(broken)
+        run.other.writes(call("Stop", "zqkfirstaa", number=7), "zqkelsewhe")
+        run.other.push()
+        if broken:
+            run.look(number)
+            assert told(run) == [], "this look pulls nothing by itself"
+            run.last_words(number)
+        else:
+            run.look(number)
+            assert told(run) == []
+            path, text = next(thing for thing in run.listed.things if thing.word == "zqkelsewhe").parts[0]
+            random_kills.write(run.vault / path, (run.vault / path).read_text(encoding="utf-8").replace(text + "\n", ""))
+            run.look(75)
+        assert (7, "lost", "vault") in [(fault.play, fault.point, fault.clone) for fault in run.faults]
 
 
 @pytest.mark.parametrize("broken, kind, point", [("loses a line elsewhere", "log line", "lost"), ("drafts elsewhere", "digest", "apart")])
