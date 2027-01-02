@@ -68,8 +68,10 @@ Six operations, four processors and four workers a machine, before the critic's 
 | Linux, all | 5 | 868 s | 147 and 215 s |
 | Windows, all (a release, and each day) | 6 | 4,470 s | 445 and 1,087 s |
 
+Again at c45c75dc, run 53316925126, the one that was merged: Linux 892 s (118 to 238 s), Windows 4,015 s (390 to 1,200 s), the whole run 32 min.
+
 - **Linux costs 13 s an operation,** half of what was reckoned from the first six. An ordinary pull request has these five jobs and one of Windows with three of each way. "A third" is due from about 85 operations on, as above.
-- **Windows gets to a job's limit of 30 min sooner than reckoned above:** its parts are uneven, and the longest takes 18 min with 63 operations, so 29 min with 100. 06 and 07 bring about 40. Before they are merged the parts have to be split by how many moments an operation has, or `MOST_PARTS` has to rise.
+- **Windows gets to a job's limit of 30 min sooner than reckoned above:** its parts are uneven, and the longest takes 18 min with 63 operations, so 29 min with 100 (on a slow machine 20 min, so 30 with 95). 06 and 07 bring about 40. Before they are merged the parts have to be split by how many moments an operation has, or `MOST_PARTS` has to rise.
 - The whole run took 24.5 min, with the release's full suite on Windows beside the moments.
 
 ## Still to be started, after the push
