@@ -320,7 +320,7 @@ def moments_of(given: argparse.Namespace) -> list[tuple[str, str]]:
 
 
 def moments_of_a_day() -> list[tuple[str, str]]:
-    return [*([("Linux", "all")] if ON_A_PULL_REQUEST_LINUX_PLAYS != "all" else []), ("Windows", "all")]
+    return [("Linux", "all"), ("Windows", "all")]
 
 
 def matrix(entries: list[dict[str, Any]]) -> str:
