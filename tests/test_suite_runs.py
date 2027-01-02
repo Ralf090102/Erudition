@@ -287,12 +287,12 @@ def test_collects():
 @pytest.mark.skipif(sys.platform == "win32", reason="Python has no `resource` there")
 def test_a_test_that_plays_another_system_neither_ends_its_process_nor_saves_it(tmp_path):
     """A Mac tells the memory in bytes, Linux in kilobytes: asked while a test played Linux, the guard ended eleven of the twelve jobs on
-    GitHub's Macs (2027-01-02)."""
-    probe = tmp_path / "test_probe.py"
+    GitHub's Macs (2027-01-02). What starts it here holds much itself, which Linux counts for a new program too."""
+    probe, much = tmp_path / "test_probe.py", b"a" * (450 * 2**20 if sys.platform == "linux" else 1)
     probe.write_text(ELSEWHERE, encoding="utf-8")
     done = runs("-n", "0", str(probe), env={"PYTEST_DEBUG_TEMPROOT": str(tmp_path)})
     assert "::test_collects (call) held more than 400 MB, so this process of the run ended itself" in done.stderr, done.stdout + done.stderr
-    assert "::test_is_small" not in done.stderr and done.returncode == 70
+    assert "::test_is_small" not in done.stderr and done.returncode == 70 and much
 
 
 LEFT_ALONE = '''\

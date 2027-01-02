@@ -20,14 +20,14 @@ def watch() -> None:
     """From now on, in a thread of its own. Call it before the first test, where the process still has its real stderr: pytest keeps what
     a test writes there."""
     if sys.platform == "win32":
-        return  # platform: no `resource`, and a process there keeps the number of a parent that is gone
+        return  # platform: Python has no `resource` there, and a process there keeps the number of a parent that is gone
     is_left_on_purpose = "UV" not in os.environ and "PYTEST_XDIST_WORKER" not in os.environ
     threading.Thread(target=_watch, args=(None if is_left_on_purpose else getppid(), os.dup(2), _meter()), daemon=True).start()
 
 
-def _watch(parent: int | None, stderr: int, most_held: Callable[[], int]) -> None:
+def _watch(parent: int | None, stderr: int, held: Callable[[], int]) -> None:
     while True:
-        if most_held() > MOST:
+        if held() > MOST:
             _end(stderr, f"held more than {MOST >> 20} MB")
         if parent is not None and getppid() != parent:
             _end(stderr, "was left behind by what started it")
@@ -35,11 +35,16 @@ def _watch(parent: int | None, stderr: int, most_held: Callable[[], int]) -> Non
 
 
 def _meter() -> Callable[[], int]:
-    """What says how many bytes this process held at most. The system is asked for its name here, once: many tests play another one."""
-    from resource import RUSAGE_SELF, getrusage
+    """What says how many bytes this process holds. The system is asked for its name here, once: many tests play another one."""
+    if sys.platform == "darwin":
+        from resource import RUSAGE_SELF, getrusage
 
-    unit = 1 if sys.platform == "darwin" else 1024  # platform: kilobytes everywhere else
-    return lambda: getrusage(RUSAGE_SELF).ru_maxrss * unit
+        return lambda: getrusage(RUSAGE_SELF).ru_maxrss
+    # platform: Linux tells of a new program's `ru_maxrss` no less than what the one that started it held, so its own pages are counted
+    from os import pread
+
+    pages, size = os.open("/proc/self/statm", os.O_RDONLY), os.sysconf("SC_PAGE_SIZE")
+    return lambda: int(pread(pages, 200, 0).split()[1]) * size
 
 
 def _end(stderr: int, why: str) -> None:
