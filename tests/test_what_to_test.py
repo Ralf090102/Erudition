@@ -240,6 +240,38 @@ def test_a_pull_request_that_plays_a_third_takes_them_in_turn_and_the_daily_run_
     monkeypatch.undo()
 
 
+def on_windows(given: dict[str, str]) -> list[tuple[int, int]]:
+    return [(one["part"], one["parts"]) for one in json.loads(given["moments"])["include"] if one["os"] == "windows-latest"]
+
+
+@pytest.mark.parametrize(("operations", "parts"), [(6, 1), (15, 2), (20, 3), (150, 6)])
+def test_a_pull_request_never_takes_more_than_two_jobs_of_windows_and_a_few_of_them_play_every_part(script, look, repo, monkeypatch, operations, parts):
+    """The account has 20 machines, and each job of Windows takes one from the tests that the pull request waits for."""
+    repo.change({"erudition/a.py": "a = 2\n"})
+    monkeypatch.setattr(script, "operations_there", lambda folder: operations)
+    seen: set[int] = set()
+    for number in (71, 72, 73):
+        monkeypatch.setenv("GITHUB_RUN_NUMBER", str(number))
+        given, said = look(*ORDINARY)
+        its = on_windows(given)
+        assert len(set(its)) == len(its) == min(parts, 2) and {of for _, of in its} == {parts}
+        seen |= {part for part, _ in its}
+        assert look(*ORDINARY)[0] == given, "a run that is started again plays the same"
+        named = " and ".join(str(part) for part, _ in its)
+        rest = "" if parts <= 2 else f"The interrupted operations on Windows: parts {named} of {parts} are played here, in turn by the run's number. All are played each day.\n"
+        assert said == f"More than texts changed, so everything runs.\n{rest}"
+    assert seen == set(range(1, parts + 1))
+
+
+def test_a_release_and_the_day_play_every_part_on_windows(script, look, repo, monkeypatch):
+    repo.change({"erudition/a.py": "a = 2\n"})
+    monkeypatch.setattr(script, "operations_there", lambda folder: 150)
+    for asked in (("tests", "--event", "pull_request", "--head-ref", "release/1.0.0"), ("moments", "--event", "schedule")):
+        given, said = look(*asked)
+        assert on_windows(given) == [(part, script.MOST_PARTS) for part in range(1, script.MOST_PARTS + 1)]
+        assert "in turn" not in said
+
+
 def test_the_daily_run_plays_all_moments_on_windows(look, repo):
     given, said = look("moments", "--event", "schedule")
     assert set(given) == {"moments"} and played(given) == {("windows-latest", "all")}
