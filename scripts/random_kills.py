@@ -1,8 +1,36 @@
 """Kills an installed Erudition at random instants while it writes, and looks with a list of its own whether all that was
 answered with "done" is there, once:
 
-    python -I scripts/random_kills.py --program ~/.local/bin/erudition --kills 100
-    python -I scripts/random_kills.py --wheel dist/erudition_mcp-0.31.0-py3-none-any.whl
+    python -I scripts/random_kills.py --wheel dist/erudition_mcp-<version>-py3-none-any.whl
+    python -I scripts/random_kills.py --program <an installed erudition> --kills 100 --seed 7
+    python -I scripts/random_kills.py --program <an installed erudition> --seed 7 --calls
+
+It knows nothing of Erudition's code: it takes only Python's standard library, calls the program as a client, a hook or a
+person in a terminal does, and reads the notes with its own few lines. It needs git and Python 3.11, and for a wheel and
+for the calls of `erudition pin` the network (PyPI).
+
+**Its world** is a new folder in the home folder (`--folder` names another one) with two clones of a made-up vault, a home
+for each, and the remote between them. What it starts is told of nothing else, and the folder stays for whoever judges a
+fault: delete it afterwards.
+
+**What it ends:** programs that hold this run's own long random word in their environment, and no other. On Windows, where
+nobody can look into another program's environment, the job that it started them in.
+
+**A kill** comes at a random instant between the call and a little after its usual end, which the first 20 runs of each kind
+tell. In one of five it ends the program alone. A call counts as done only when its answer was here before the kill. Three
+things are as a person or an agent sees them: a draft whose decision was cut off is decided when the note shows it so; a
+memory whose saving was cut off is saved again before the next look; what a look has found once has to stay.
+
+**A look,** after every 25 kills, lets one Stop run to its end in each clone and then reads all files. A fault is told once,
+and what is wrong is put right by hand or left out from then on, so that it doesn't hide the next one. Every other look
+writes nothing before its Stop, so that a commit which a kill kept from being pushed has to be pushed all the same.
+
+`--same-day` lets the other machine write into today's Daily too, so that git has to merge two machines' Logs and drafts.
+Without it a fault that shows is none of a merged Daily.
+
+The same seed gives the same calls in the same order, and the same share of each call's usual time until the kill. Times
+differ from run to run, so a fault shows again when its seed is played again, or a few times. It ends with 0 without a
+fault, with 1 with one, and with 2 when it was stopped.
 """
 
 from __future__ import annotations
@@ -12,6 +40,7 @@ import contextlib
 import ctypes
 import datetime as dt
 import fnmatch
+import functools
 import itertools
 import json
 import os
@@ -323,7 +352,7 @@ DRAFTING = {"digest", "session's end"}
 STARTS = {"session's start", "start elsewhere"}
 STOPS = {"Stop", "Stop elsewhere", "Stop of the account"}
 
-LATER = 1.15
+LATER = 1.3
 """How far past its usual end a call can be killed."""
 
 
@@ -368,7 +397,7 @@ def calls(seed: int) -> Iterator[Call]:
             target = undecided.pop(chance.randrange(len(undecided)))
             decided.append(target)
         elif kind in DRAFTING:
-            goes_on = decided[-12:] + undecided[-6:] if chance.random() < 0.5 else []
+            goes_on = decided[-12:] + undecided[-6:] if chance.random() < 0.6 else []
             target = chance.choice(goes_on) if goes_on else next(sessions)
             if target not in undecided and target not in decided:
                 undecided.append(target)
@@ -962,6 +991,7 @@ class Run:
         self.last_look = 0
         self.began = time.monotonic()
         self.ready = self.began
+        self.patience = 45.0
         self.log = (world.root / "plays.jsonl").open("a", encoding="utf-8")
 
     # - starting things
@@ -1008,7 +1038,7 @@ class Run:
                 line = line if line is not None else program.said()
             time.sleep(min(0.001, max(0.0, began + kill_after - time.perf_counter())))
         after = time.perf_counter() - began
-        self.family.end(program, alone=alone and program.poll() is None)
+        self.family.end(program, alone=alone and server is None and program.poll() is None)
         return replace(judged(play, line, program.poll()), after=after, called_at=called_at, said=line or program.said()[-300:])
 
     def _to_its_end(self, play: Play, program: Program, began: float) -> Outcome:
@@ -1027,7 +1057,7 @@ class Run:
         """None when there is nothing to call it on."""
         kind, word = call.kind, call.words[0]
         if kind in DECISIONS:
-            return self._decision(call, self.drafts.get(call.target or 0) or self._drafted(call))
+            return self._decision(call, self.drafts[call.target or 0])
         if kind in DRAFTING:
             return self._digest(call, self._goes_on(call))
         if kind in STOPS:
@@ -1100,10 +1130,7 @@ class Run:
             write(self.vault / PINS, f'[erudition]\nversion = "{VERSIONS[0]}"\n')
         now, wanted = _pin((self.vault / PINS).read_bytes()) or "", VERSIONS[max(1, turn)]
         self.listed.pins = {now, wanted}
-
-        def settled() -> None:
-            self.listed.pins = {_pin((self.vault / PINS).read_bytes()) or ""} & {now, wanted} or {now, wanted}
-        return Play(call, ("pin", wanted), good="is pinned|already", done=lambda: setattr(self.listed, "pins", {wanted}), killed=settled)
+        return Play(call, ("pin", wanted), good="is pinned|already", done=lambda: setattr(self.listed, "pins", {wanted}))
 
     # - drafts
 
@@ -1141,9 +1168,6 @@ class Run:
         return Play(call, ("digest", "--session", draft.session, "--transcript", str(transcript)), done=done,
                     good=r"[1-9]\d* (pending|updated)" if draft.state in ("maybe", "waiting") else "")
 
-    def _drafted(self, call: Call) -> Draft:
-        raise AssertionError(f"a decision on a session that never was: {call}")
-
     def _lines_of(self, draft: Draft) -> Iterator[tuple[str, str, str]]:
         """Section, text and id of each line that the draft has in the day's note."""
         section = ""
@@ -1161,13 +1185,11 @@ class Run:
         if waits is None:
             return None
         _, text, number = waits
-        arguments: dict[str, Any]
+        kept = text
+        arguments: dict[str, Any] = {"approve" if call.kind == "draft approved" else "discard": [number]}
         if call.kind == "draft edited":
-            kept, arguments = f"Rebuilt the oven {call.words[0]} → {call.words[0]} holds", {}
+            kept = draft.texts[call.words[0]] = f"Rebuilt the oven {call.words[0]} → {call.words[0]} holds"
             arguments = {"edits": {number: kept}}
-            draft.texts[call.words[0]] = kept
-        else:
-            kept, arguments = text, {call.kind.removeprefix("draft ").removesuffix("d").removesuffix("e") + ("e" if call.kind == "draft approved" else ""): [number]}
         outcome = "discarded" if call.kind == "draft discarded" else "approved"
 
         def done() -> None:
@@ -1298,7 +1320,27 @@ class Run:
         call = play.call
         self.write_down(call, {"kill_after": kill_after, "after": round(outcome.after, 4), "done": outcome.is_done, "met": met, "said": outcome.said[-300:]})
         if outcome.is_refused:
-            self.told([Fault(call.number, "refused", f"{call.kind}: {outcome.said[-300:]!r}")], call.number)
+            self.insist(play)
+
+    def insist(self, play: Play) -> None:
+        """A call that was refused is made again, as the answer says ("Try again"), once all is quiet: a real holder has
+        ended by then, and the lock of one that was killed is taken over within half a minute. Only what still refuses
+        is a fault."""
+        number, until = play.call.number, time.monotonic() + self.patience
+        while True:
+            if not self.family.wait(None, LIMIT):
+                raise Hung(f"what the call before {number} left went on for {LIMIT:.0f} seconds")
+            outcome = self.make(play)
+            if outcome.is_done:
+                self.looked_at["refused calls that went through when made again"] += 1
+                play.done()
+                return
+            if "try again" not in outcome.said.lower() or time.monotonic() > until:
+                break
+            time.sleep(0.5)
+        self.told([Fault(number, "refused", f"{play.call.kind}, and nothing that could hold it runs: {outcome.said[-300:]!r}")], number)
+        for lock in (self.vault / ".erudition").glob("*.lock"):
+            lock.unlink()  # by hand, or the same would be told of each call that follows
 
     def write_down(self, call: Call, more: dict[str, Any]) -> None:
         self.log.write(json.dumps({"number": call.number, "kind": call.kind, "words": call.words, "target": call.target, "alone": call.alone, "other": call.other, **more}, ensure_ascii=False) + "\n")
@@ -1312,11 +1354,10 @@ class Run:
             self.told([Fault(number, "hung", f"something that was started went on for {LIMIT:.0f} seconds")], number)
         self.other.push()
         for thing, arguments in self.again:
-            said = self.make(Play(Call(0, "memory", (), None, 0, 1, False, ""), tool="save_memory", arguments=arguments)).said
-            thing.need = "once"
+            once_more = Play(Call(thing.play, "memory", (thing.word,), None, 0, 1, False, ""), tool="save_memory", arguments=arguments,
+                        good="^Written: |^Note already exists", done=functools.partial(setattr, thing, "need", "once"))
+            self.after(once_more, self.make(once_more), None, None)
             self.looked_at["memories saved again"] += 1
-            if not re.match("Written: |Note already exists", said):
-                self.told([Fault(thing.play, "refused", f"saving the memory {thing.word} again: {said[:300]!r}")], number)
         self.again = []
         is_fresh = (number // self.every) % 2 == 0
         if is_fresh:
@@ -1325,14 +1366,12 @@ class Run:
             play = self.play_of(call)
             assert play
             self.after(play, self.make(play), None, None)
-        index_lock = self.vault / ".git" / "index.lock"
-        if index_lock.exists():
-            then = time.time() - 11 * 60
-            os.utime(index_lock, (then, then))
-        self.stop("here", self.vault)
+        for lock in locks(self.vault):  # eleven minutes pass for it: no git runs here that could own it
+            os.utime(lock, (time.time() - 11 * 60,) * 2)
+        self.log.write(json.dumps({"look_after": number, "stop_said": self.stop("here", self.vault)[-500:]}, ensure_ascii=False) + "\n")
         faults = self.eyes("here", is_fresh)
-        if any(fault.point in ("git", "lock") for fault in faults):
-            self.told(faults, number, keep=True)
+        if blocked := [fault for fault in faults if fault.point in ("git", "lock")]:
+            self.told(blocked, number)  # the others may only follow from it, and are told after it is mended
             self.mend()
             faults = self.eyes("here", True)
         self.told(faults, number)
@@ -1396,7 +1435,7 @@ class Run:
         except GitFailed as exc:
             raise Hung(f"the vault can't be mended: {exc}") from exc
 
-    def told(self, faults: Sequence[Fault], number: int, keep: bool = False) -> None:
+    def told(self, faults: Sequence[Fault], number: int) -> None:
         for fault in faults:
             self.faults.append(fault)
             print(f"FAULT {fault.point} [{fault.clone or 'here'}] play {fault.play}, seen after {number} (looked before after {self.last_look}): {fault.says}", flush=True)
@@ -1412,11 +1451,11 @@ class Run:
             if place.exists():
                 continue
             place.mkdir(parents=True)
-            for path in (self.listed.daily, "Memory/MEMORY.md", PINS, ".erudition/digest-state.json", ".erudition/sync.json", ".erudition/verdicts.jsonl"):
+            for path in (self.listed.daily, "Memory/MEMORY.md", PINS, ".erudition/digest-state.json", ".erudition/sync.json", ".erudition/verdicts.jsonl", ".erudition/digest.log"):
                 if (vault / path).is_file():
                     shutil.copy2(vault / path, place / Path(path).name)
             env = self.world.env(machine)
-            write(place / "git.txt", "\n".join([*map(str, locks(vault)), git(vault, "status", "--short", env=env, check=False), git(vault, "log", "--stat", "--format=%h %ad %p %s", "--date=iso", "-60", env=env, check=False)]))
+            write(place / "git.txt", "\n".join([*(f"{lock.relative_to(vault)}: {lock.stat().st_size} bytes" for lock in (*locks(vault), *(vault / ".erudition").glob("*.lock*"))), git(vault, "status", "--short", env=env, check=False), git(vault, "log", "--stat", "--format=%h %ad %p %s", "--date=iso", "-60", env=env, check=False)]))
 
     def settle(self) -> None:
         """What was seen once has to stay, and what wasn't there can't come any more: nothing that could write it runs."""
