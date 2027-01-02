@@ -91,6 +91,14 @@ def _while_it_is_there(vault: Path) -> Iterator[None]:
         raise VaultGone(vault) from exc
 
 
+def make_sure_of(vault: Path) -> None:
+    """Raises VaultGone when the vault isn't at its place, for whoever says
+    that something is deleted or nothing is there: a file that went with its
+    vault looks the same."""
+    if not os.path.isdir(vault):
+        raise VaultGone(vault)
+
+
 def make_in(vault: Path, folder: Path) -> None:
     """`folder` and those above it, one by one up to `vault`, which is never
     made: at the old place of a vault that was moved, a note would lie in a
