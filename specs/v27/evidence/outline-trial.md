@@ -1,5 +1,21 @@
 # Does an outline in place of a long file pay for its extra turn? (v27/09, check 6)
 
+## Answer
+
+**Struck:** the sessions with the hook named as many facts (174 of 180 in each arm), but read 11% fewer characters over all
+turns, not the 15% that the mark asks for (mean of the five ratios 0.887).
+
+**It is a near miss, and it hangs on little:**
+
+- The two ways of taking the whole disagree. By the ratio of the sums (23.7 against 28.7 million) it is 17% fewer, 0.829.
+- It hangs on one question: without `guard`, where the hook cost 19% more, the mean is 0.813. Without any of the other four
+  it stays above 0.85.
+- It hangs on one session: without one of four (`guard` 1 or 3 without the hook, `guard` 3 or `release` 2 with it) the mean
+  is between 0.834 and 0.849.
+- Three sessions a cell are few. Drawn anew from the same sessions 20,000 times, the mean of ratios lies between 0.70 and
+  1.03 in nine of ten draws, and at 0.85 or below in 46 of 100. Below 1 it lies in 91 of 100: that the hook saves something is
+  likely, that it saves 15% is open.
+
 ## Settled before the first run that counts
 
 Written on 2027-01-02 at 22:00 (UTC+8) and committed before a session that counts was played. Nothing of this section was
@@ -126,3 +142,125 @@ Places are below `specs/`. Every question needs several files over 6,000 charact
 
 A sixth question (what v25 changed on the views of a full window) was played once in each arm beforehand, to see that the
 hook works. It doesn't count.
+
+## What came out
+
+30 sessions on 2027-01-02, 22:00 to 22:36 (UTC+8), none broken, none played twice. Medians with the range of three
+sessions; characters and tokens in thousands.
+
+| Question | Hook | Read over all turns | Plain sum | Turns | Calls | Seconds | Facts of 12 |
+|---|---|---|---|---|---|---|---|
+| release | no | 3,170 (3,155 to 3,556) | 728 (710 to 802) | 8 (7 to 9) | 83 (81 to 88) | 110 (103 to 122) | 11, 11, 10 |
+| release | yes | 3,002 (1,723 to 3,150) | 558 (475 to 616) | 10 (8 to 10) | 87 (80 to 109) | 155 (106 to 171) | 11, 11, 11 |
+| speed | no | 1,670 (939 to 1,712) | 376 (376 to 401) | 7 (5 to 7) | 43 (39 to 52) | 67 (64 to 78) | 12, 12, 12 |
+| speed | yes | 1,290 (1,262 to 1,414) | 305 (303 to 357) | 7 (7 to 8) | 51 (51 to 62) | 73 (69 to 100) | 12, 12, 11 |
+| machines | no | 863 (638 to 1,183) | 306 (282 to 377) | 5 (5 to 7) | 30 (29 to 35) | 56 (50 to 59) | 12, 12, 12 |
+| machines | yes | 571 (330 to 621) | 199 (165 to 215) | 6 (5 to 6) | 33 (32 to 33) | 57 (54 to 67) | 12, 12, 12 |
+| guard | no | 1,104 (975 to 1,745) | 430 (426 to 485) | 5 (5 to 7) | 45 (42 to 51) | 67 (66 to 70) | 11, 12, 12 |
+| guard | yes | 1,310 (887 to 1,446) | 382 (334 to 425) | 7 (6 to 7) | 58 (51 to 60) | 81 (74 to 86) | 12, 12, 12 |
+| faults | no | 2,790 (2,208 to 2,947) | 725 (595 to 767) | 7 (7 to 7) | 65 (65 to 69) | 95 (93 to 100) | 12, 12, 11 |
+| faults | yes | 2,423 (1,810 to 2,502) | 570 (561 to 589) | 8 (7 to 8) | 69 (63 to 73) | 102 (96 to 113) | 11, 11, 12 |
+
+| Question | Hook | Input | Cache read | Cache write | Output |
+|---|---|---|---|---|---|
+| release | no | 18 (14 to 20) | 1,027 (1,026 to 1,220) | 297 (292 to 327) | 14.2 (12.9 to 15.3) |
+| release | yes | 20 (16 to 20) | 1,081 (598 to 1,148) | 236 (198 to 260) | 18.0 (13.5 to 20.6) |
+| speed | no | 14 (10 to 14) | 571 (266 to 578) | 152 (150 to 160) | 8.5 (8.0 to 9.4) |
+| speed | yes | 14 (14 to 16) | 482 (461 to 497) | 131 (129 to 148) | 9.4 (9.0 to 10.9) |
+| machines | no | 12 (12 to 14) | 228 (173 to 391) | 117 (111 to 148) | 6.0 (5.7 to 7.1) |
+| machines | yes | 12 (10 to 12) | 195 (108 to 214) | 83 (66 to 87) | 6.9 (6.6 to 7.3) |
+| guard | no | 10 (10 to 14) | 290 (255 to 588) | 170 (168 to 191) | 8.6 (8.0 to 9.1) |
+| guard | yes | 14 (12 to 14) | 456 (283 to 484) | 159 (140 to 171) | 10.1 (9.4 to 10.9) |
+| faults | no | 14 (14 to 14) | 873 (685 to 957) | 294 (233 to 310) | 11.8 (11.6 to 12.5) |
+| faults | yes | 16 (14 to 16) | 822 (573 to 842) | 232 (227 to 244) | 13.0 (12.5 to 13.5) |
+
+With the hook over without it, by medians:
+
+| Question | Read over all turns | Plain sum | Turns | Cache read | Cache write | Output | Seconds |
+|---|---|---|---|---|---|---|---|
+| release | 0.95 | 0.77 | 1.25 | 1.05 | 0.79 | 1.27 | 1.41 |
+| speed | 0.77 | 0.81 | 1.00 | 0.84 | 0.86 | 1.11 | 1.09 |
+| machines | 0.66 | 0.65 | 1.20 | 0.85 | 0.71 | 1.15 | 1.01 |
+| guard | 1.19 | 0.89 | 1.40 | 1.57 | 0.93 | 1.17 | 1.20 |
+| faults | 0.87 | 0.79 | 1.14 | 0.94 | 0.79 | 1.10 | 1.08 |
+| **mean of the five** | **0.887** | 0.78 | 1.20 | 1.05 | 0.82 | 1.16 | 1.16 |
+| ratio of the sums | 0.829 | 0.78 | 1.12 | 0.90 | 0.80 | 1.16 | 1.17 |
+
+In all: 23.7 against 28.7 million characters over all turns, 6.1 against 7.8 million as a plain sum, 110 against 98 turns.
+The outlines themselves were 0.3 million characters, 1.5 million over all turns. By the API's own count of what went in at
+all turns (input, cache read and cache write) the sessions with the hook took 5% less by the mean of ratios and 12% by the
+sums. The seconds were taken with other work on the Mac.
+
+**Why the plain sum falls by 22% and the mark's number by 11%:** an outline costs a turn, and every turn carries all that was
+read before. These sessions read side by side, so they have only 5 to 10 turns, and one more weighs a lot. In `guard` the
+median went from 5 turns to 7, and that ate all that was saved.
+
+### What the sessions did after an outline
+
+The hook stepped in 110 times in 15 sessions. For the same file there followed:
+
+| | |
+|---|---|
+| parts that together hold 90% of its lines or more | 69 |
+| parts, less than that | 22 |
+| nothing more | 13 |
+| the same call again, all of it (one session, six files in two turns) | 6 |
+| only a search in it | 0 |
+
+14 of the 15 sessions also opened long specs with `offset` or `limit` from the start, past the hook and without an outline:
+126 of the 236 that all 15 opened, and 56 of these were read nearly whole that way. The sessions without the hook did so for
+46 of 264, none of them nearly whole.
+
+Looked at after the fact, so no part of the mark: characters read of a file, its outline included, over the file's own.
+
+| A long spec of | Opened through an outline | With a part at once (hook) | Whole at once (no hook) |
+|---|---|---|---|
+| 6,000 to 10,000 characters | 1.06 (44 files) | 0.84 (28) | 0.99 (68) |
+| 10,000 to 20,000 | 1.00 (46) | 0.75 (49) | 1.00 (108) |
+| over 20,000 | 0.71 (20) | 0.40 (49) | 0.99 (42) |
+
+So up to 20,000 characters an outline saved nothing: the file was read nearly whole after it. What was saved came from
+files over 20,000 and from asking for parts at once.
+
+### The facts
+
+| | release | speed | machines | guard | faults | All |
+|---|---|---|---|---|---|---|
+| without | 32 | 36 | 36 | 35 | 35 | **174 of 180** |
+| with | 33 | 35 | 36 | 36 | 34 | **174 of 180** |
+
+None was wrong. Six of the twelve missing ones are one fact, the 25 minutes of `release`, which no answer named. All the
+words that the judge quoted stand in the answers. Five of its 30 verdicts were read against the answers (1, 9, 16, 28, 29:
+60 facts, 5 of them missing): all held. With 97% named in both arms the facts tell only that nothing was lost by reading
+less; a small difference wouldn't show.
+
+## The two questions beside it
+
+Watched in four real sessions (Claude Code 2.1.356, macOS). Each form was a hook of its own that writes down that it was
+started, beside one without `if` that saw every Read.
+
+| `if` | In the session's folder | Below it | Outside, under home | Outside home | `*.py`, `*.txt` |
+|---|---|---|---|---|---|
+| `Read(*.md)`, `Read(**/*.md)` | started | started | **started** | **started** | not started |
+| `Read(//**/*.md)` | started | started | started | started, `UPPER.MD` too | not started |
+| `Read(~/**/*.md)` | started | started | started | not started | not started |
+| `Read(/**/*.md)` | started | not tried | not started | not started | not started |
+| `Read(./*.md)` | started | not tried | not started | not started | not started |
+| `Read(//<folder>/*.md)` | not started | not started | started for that folder | not started | not started |
+
+- **Yes, it matches a file outside the session's folder:** `Read(*.md)` does, for absolute, relative and `~` paths, a hidden
+  folder and a folder with a blank in its name. The documentation doesn't say so: for permission rules it ties a bare pattern
+  to the folder the session is in. `Read(//**/*.md)` is the form whose documented meaning is "anywhere", so it is the one to
+  build on.
+- **Yes, a Read of a `*.py` starts no program** under any of these forms, inside the folder or outside.
+- A link inside the folder to a note outside started `Read(//<folder>/*.md)` of the note's real place too.
+
+## Limits of the trial
+
+- The sessions had no shell. Real ones read much with `sed` and `cat`, which no such hook sees, so the saving there is smaller.
+- Every question was asked in a fresh session that ends with its answer. In a long session a file is carried over many more
+  turns, and the extra turn weighs less: this trial says nothing about those.
+- Files outside `specs/` (README above all) were left alone, as the ticket has it.
+- The first 14 sessions were played two at a time, the last 16 one after the other, always the one with the hook first. So
+  the seconds of the two halves don't compare; what was read doesn't depend on it.
+- A session had 470 seconds and not 600, since a command on this Mac ends after 500. The longest took 171.
