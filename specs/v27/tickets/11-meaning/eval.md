@@ -1,4 +1,4 @@
-# 11 meaning: eval (a draft until 06 has its numbers)
+# 11 meaning: eval (struck on 2027-01-02)
 
 Written out with the ticket. What already holds:
 

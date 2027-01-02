@@ -33,6 +33,7 @@ What is open and worth keeping, by theme, each thing once. Sorted anew on 2026-1
 - **A second provider in use:** its sessions as a source for the page and the digest.
 - **A real near-miss:** the guard stops `rm -r`, a dropped database table or a cloud deletion.
 - **A vault of 10,000 notes:** the page's server holds a vault in about 8 times its size (264 MB there). A plan of access takes about 3 s at 1,500 notes and 10 zones, 9 s at twice that; the cure is to keep a zone's path in its comparable form (`erudition/access.py:137`).
+- **Search by meaning** (v27/06, [meaning-trial](v27/evidence/meaning-trial.md)): one more of 40 questions than words alone, so it wasn't built. Look again when a small model clearly beats words on those questions and onnxruntime has wheels for every Python that Erudition supports (on 2027-01-02 none for 3.15). Its telemetry is on by default and has to be off (`ORT_DISABLE_TELEMETRY=1`). The trial's folder is beside the questions, outside the repo.
 
 ## The digest
 

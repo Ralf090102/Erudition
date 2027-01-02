@@ -1,4 +1,6 @@
-# 11 meaning (a draft until 06 has its numbers)
+# 11 meaning (struck on 2027-01-02)
+
+**Not built.** 06 found one more of 40 questions with meaning than with words alone, and D16 asks for four (`specs/v27/evidence/meaning-trial.md`). What follows is the draft from before.
 
 Search also finds what is meant and not only what is written.
 

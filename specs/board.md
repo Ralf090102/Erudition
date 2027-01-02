@@ -419,12 +419,12 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 | 03 | [jobs](v27/tickets/03-jobs/prd.md) | ready | – | 1 |
 | 04 | [passages](v27/tickets/04-passages/prd.md) | done (2027-01-02): a note's text in passages of at most 1,200 characters, each with its headings and lines; an outline of at most a third of it; one section by its name or its lines. In 48,000 made-up notes no callout or list item that fits is cut, by what a markdown reader takes for one (216 of 41,296 before the last cure); this repo's 751 texts; a megabyte in under a second ([evidence](v27/evidence/passages.md)). orchestrated · Sonnet 5.6, then the coordinator · 4 critic rounds · fail, cured and merged on the owner's word with markdown itself as the judge · 0 conflicts | – | 1 |
 | 05 | [questions](v27/tickets/05-questions/prd.md) | done (2027-01-02): 60 questions with known answers, kept outside the repo, and a script that says how many a search finds within the first 6,000 characters of its five first results. Today's search finds 3 of the 20 that tune and 7 of the 40 that judge, 4 and 14 at any length, with 70,000 characters an answer at the median ([evidence](v27/evidence/questions.md)). 1 of the 60 answers is cut in two by 04's passages. orchestrated · Opus 5.6 · 2 critic rounds · pass · 0 conflicts | – | 1 |
-| 06 | [meaning-trial](v27/tickets/06-meaning-trial/prd.md) | ready | 04, 05 | 2 |
+| 06 | [meaning-trial](v27/tickets/06-meaning-trial/prd.md) | done (2027-01-02), not passed: of the 40 questions words alone find 18 and words with meaning 19, where four more were asked for; today's search finds 7. The ranking by words goes into 07. Played again by the coordinator, the same question by question. The times were taken at a load of 6, not on a quiet Mac ([evidence](v27/evidence/meaning-trial.md)). orchestrated · Opus 5.6 · no critic, the last run played again instead · pass · 0 conflicts | 04, 05 | 2 |
 | 07 | [search](v27/tickets/07-search/prd.md) | ready | 06; v26's 06 | 3 |
 | 08 | [stop-check](v27/tickets/08-stop-check/prd.md) | ready | 02; v26's 07 | 3 |
 | 09 | [outline-hook](v27/tickets/09-outline-hook/prd.md) | ready | 04, 08; v26's 08 | 4 |
 | 10 | [jobs-page](v27/tickets/10-jobs-page/prd.md) | ready | 03; v26's 09 | 4 |
-| 11 | [meaning](v27/tickets/11-meaning/prd.md) | ready | 06 passes | 5 |
+| 11 | [meaning](v27/tickets/11-meaning/prd.md) | struck (2027-01-02): 06 wasn't passed | 06 passes | 5 |
 | 12 | [inputs-and-agents](v27/tickets/12-inputs-and-agents/prd.md) | ready | 09, time | 5 |
 | 13 | [outside-proof](v27/tickets/13-outside-proof/prd.md) | ready | all that is built | 6 |
 | 14 | [smoke-run](v27/tickets/14-smoke-run/prd.md) | ready | 13, installed | 7 |

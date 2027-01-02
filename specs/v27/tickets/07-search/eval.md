@@ -2,7 +2,7 @@
 
 ## Checks
 
-1. **Claude-runs.** The bench (05) on the 20 and, once, on the 40: more questions found than today, the right note for at least as many, with fewer characters. The numbers stand beside the baseline's.
+1. **Claude-runs.** The bench (05) on the 20 and, once, on the 40: more questions found than today (3 and 7, at any length 4 and 14), the right note for at least as many, with fewer characters. The same ranking found 10 and 18 in 06: whatever is fewer than that is explained, query by query on the 20. The numbers stand beside the baseline's and 06's.
 2. **Claude-runs.** 3,000 queries (seeded, built from words of the vault, operators, brackets and odd characters) against the vault of the bench: none raises an error; each note that today's search finds for a query that FTS5 can read is in the answer, by a passage, by name, or in the count; each query that was mended says how.
 3. **Claude-runs.** Every edge case of `prd.md`, with its expected answer.
 4. **Claude-runs.** No answer is over 6,000 characters, in check 2 and with names of 200 letters.

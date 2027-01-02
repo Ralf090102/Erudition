@@ -40,7 +40,7 @@ Counted on 2027-01-01 and 02, in the work account's sessions on the Mac ([measur
 | 08 stop-check | A session that changed code isn't over until its check passed |
 | 09 outline-hook | The same outline when Claude Code's own Read opens a long note or spec |
 | 10 jobs-page | The jobs on Home and in Settings, and what starts them each day |
-| 11 meaning | Search by meaning, if 06 says so and the owner says yes |
+| 11 meaning | Struck on 2027-01-02: 06 found one more of 40, and D16 asks for four |
 | 12 inputs-and-agents | If there is time: inputs in area notes, and `bootstrap` links the skills' agent folders |
 | 13 outside-proof | The three tests by agents that haven't seen the code |
 | 14 smoke-run | The installed version on both machines |
@@ -55,7 +55,7 @@ v26 is built at the same time and owns its files until its wave is on `main`. So
 | 2 | 06, and beside it the trial that 09 begins with | 04, 05 | – |
 | 3 | 07 and 08 side by side | v26's 06 and 07 (0.32.0) on `main` | the next free number with 07 |
 | 4 | 09, if its trial passed, and 10 side by side | v26's 08 and 09 (0.33.0) on `main` | the next free number with 08, 09 and 10 |
-| 5 | 11, if 06 passes; then 12, if there is time | 06 | the next free number |
+| 5 | 12, if there is time | 09, or 08 when 09 is struck | the next free number |
 | 6 | 13 | all that is built | – |
 | 7 | 14 | the last release | none, or one with what it finds |
 
@@ -152,3 +152,4 @@ By the owner on 2027-01-02: the plan, an orchestrated build, and search by meani
 - 2027-01-02, after 01's first critic: what the audit's runner keeps a stranger's code from is a list now, each with a command that tries it (01, point 7 and check 6). The critic had started a program outside the cage, taken over the runner's next call, and left a daemon running. The repo's texts no longer say what kind of project was audited.
 - 2027-01-02, after 02's first critic: a waiting check reads its command and its files when its turn comes, and the file that names the check always counts. Of a changed test file that is too slow for this repo's own check, the changed tests run alone. The four minutes of check 11 are those of four workers.
 - 2027-01-02, after 03's first critic (commands and records): the record holds 1,000 items that can go instead of 200, since this repo alone has 522; `undo` without an id lists what can be brought back; a look that didn't get through leaves the last list; a subagent's thread that nobody waits for counts by its last session.
+- 2027-01-02, after 06: words with meaning find 19 of the 40 and words alone 18, so the mark of D16 isn't passed and 11 is struck. 07 puts all passages in one order by 06's score and no longer lets those with more of the words come first, nor those with some of them under a line of their own: that order found fewer.
