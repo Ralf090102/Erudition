@@ -53,5 +53,7 @@ NOT_PLAYED: dict[str, str] = dict.fromkeys((
     "syncing.py _tell_hung",
     "syncing.py nothing_to_send",
     "threads.py _change_map",
-    "threads.py _replace",
+    "threads.py _filter_saved",
+    "threads.py _keep_dealt",
+    "threads.py _replace_within",
 ), "ticket 06 plays it")
