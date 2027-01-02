@@ -76,6 +76,7 @@ PARTS = (25, 50, 75)
 """How far a git that writes gets before it is ended with the process, in percent of the time it took undisturbed."""
 WRITING_GITS = {"add", "am", "apply", "checkout", "checkout-index", "cherry-pick", "clone", "commit", "commit-tree", "fetch", "gc", "init", "merge", "mv",
                 "pull", "push", "read-tree", "rebase", "reset", "restore", "revert", "rm", "switch", "update-index", "update-ref", "write-tree"}
+MOST_STEPS = 50
 DEAD = 77
 """What a step ends with that was killed on purpose."""
 
@@ -179,9 +180,19 @@ class Operation:
     """Files besides notes and its config folder that the second account reads (R7), as `vault/.erudition/catch-up.log`."""
     apart: Mapping[str, str] = dataclasses.field(default_factory=dict)
     """Files that may differ from a run that nobody interrupted, each with why."""
+    between: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    """What a note may hold for a moment though it is neither old nor new: a pattern for the text, and why nobody takes that
+    for the note."""
     threads: bool = False
     """Its events come in another order each time, so a moment goes by its event and not by its number."""
     systems: tuple[str, ...] = SYSTEMS
+
+    def __post_init__(self) -> None:
+        if self.done and self.is_there is None and not (*self.touches, *self.whole):
+            raise ValueError(f"{self.name} changes no note, so nothing says whether its answers are true. {ADD_IS_THERE}")
+
+
+ADD_IS_THERE = "Give it `is_there=`, which looks whether its effect is there; or `done=()` and `unsure=(r'.',)` if its answers claim nothing, as a hook's do"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -212,17 +223,25 @@ class Known:
 # --- the ways in -----------------------------------------------------------------------------------------------------
 
 
+SLIPS = (TypeError, AttributeError, NameError, LookupError, AssertionError)
+"""What no tool says on purpose: the server tells an agent of it as of any other error, and here it is a crash."""
+
+
 def tool(name: str, **given: Any) -> Step:
     """An agent's call of an MCP tool, and the text it gets."""
 
     def call(stage: Stage) -> str:
         import asyncio
 
+        from mcp.server.fastmcp.exceptions import ToolError
+
         from erudition import server
 
         try:
             answer: Any = asyncio.run(server.mcp.call_tool(name, given))
-        except Exception as exc:  # noqa: BLE001
+        except ToolError as exc:
+            if isinstance(exc.__cause__, SLIPS):
+                raise
             return f"{type(exc).__name__}: {exc}"
         blocks = answer[0] if isinstance(answer, tuple) else answer
         return "\n".join(getattr(block, "text", "") for block in blocks)
@@ -329,11 +348,13 @@ class Event(NamedTuple):
     places: tuple[str, ...]
     """The functions of `erudition/` on the way to it, the innermost first."""
     state: str
-    """All files of the stage at that moment, as one sum."""
+    """All files of the stage at that moment, as one sum, and how many programs were started behind it."""
     half: int
     """Where a file that was opened in place is cut to leave half of what it got; -1 for none."""
     took: float
     """How long a git took that writes; 0 for any other event."""
+    source: str
+    """The file that a rename takes away."""
 
 
 def plain_name(name: str) -> str:
@@ -401,9 +422,9 @@ class Ear:
         self.way, self.at, self.more = asked.get("way"), asked.get("at", 0), asked.get("more", "")
         self.events: list[list[Any]] = []
         self.wrong: dict[str, str] = {}
-        self.wholes: dict[str, list[str]] = {}
         self.counted: dict[str, int] = {}
         self.held = ""
+        self.begun = 0
         self.is_on = False
         self.half_of: tuple[str, int] | None = None
         self.of_thread = threading.local()
@@ -508,7 +529,7 @@ class Ear:
         for path in paths:
             self._is_on_the_stage(label.partition(" ")[0], path)
         if self.way is None:
-            return self._writes_down(label, about, paths[-1] if paths else "", writes, is_open)
+            return self._writes_down(label, about, paths[-1] if paths else "", writes, is_open, paths[0] if label.startswith("rename to ") else "")
         if self.half_of and self.way == "killed":
             self._cut_in_half()
         is_it = f"{label}#{of_label}" == self.asked["event"] if self.asked.get("threads") else number == self.at
@@ -601,11 +622,11 @@ class Ear:
 
     # --- while nobody interrupts ---
 
-    def _writes_down(self, label: str, about: str, target: str, writes: bool, is_open: bool) -> None:
+    def _writes_down(self, label: str, about: str, target: str, writes: bool, is_open: bool, source: str) -> None:
         self._looks_back()
         size = os.path.getsize(about) if is_open and os.path.isfile(about) else 0
         self.before_it = (target, size, is_open, label)
-        self.events.append([label, self._named(about) if about else "", bool(about) and os.path.lexists(about), writes, _places(), sum_of(self.stage.root), -1, 0.0])
+        self.events.append([label, self._named(about) if about else "", bool(about) and os.path.lexists(about), writes, _places(), f"{sum_of(self.stage.root)} {self.begun}", -1, 0.0, self._named(source) if source else ""])
         return None
 
     before_it: tuple[str, int, bool, str] | None = None
@@ -620,9 +641,6 @@ class Ear:
             now = os.path.getsize(target)
             is_added = now > size and size > 0
             self.events[-1][6] = (size + (now - size) // 2 if is_added else now // 2) if now and now != size or now and not is_added else -1
-        if label.startswith("rename to vault/"):
-            with contextlib.suppress(OSError):
-                self.wholes.setdefault(label.removeprefix("rename to "), []).append(Path(target).read_bytes().decode("utf-8", "replace"))
         for said in self.asks(self.stage) if self.asks else ():
             self.wrong.setdefault(said, f"after {label}")
 
@@ -776,6 +794,7 @@ def _stand_in_for_programs(ear: Ear) -> None:
         words = argv[argv.index("erudition") + 1:] if "erudition" in argv else argv[1:]
         given = {name: value for name, value in (env or os.environ).items() if os.environ.get(name) != value}
         gone = [name for name in os.environ if env is not None and name not in env]
+        ear.begun += 1
         ear.tell({"behind": words, "env": given, "without": gone})
         return SimpleNamespace(pid=0, poll=lambda: None, wait=lambda timeout=None: 0, returncode=None)
 
@@ -823,6 +842,7 @@ def _runs(stage: Stage, asked: Mapping[str, Any], number: int) -> None:
         for make in (operation.ready, getattr(step, "ready", None)):
             if make is not None:
                 make(stage)
+    _tells_when_a_hook_fails(tell, bool(asked.get("way")))
     if is_played:
         ear.begin()
     if asked.get("way") or not is_played:
@@ -830,10 +850,35 @@ def _runs(stage: Stage, asked: Mapping[str, Any], number: int) -> None:
     try:
         answer = step(stage)
     except Exception as exc:  # noqa: BLE001
-        answer = f"{type(exc).__name__}: {exc}"
+        import traceback
+
+        tell({"fell": [type(exc).__name__, traceback.format_exc()[-3000:]]})
+        return
     if is_played:
         ear.ends()
-    tell({"answer": answer[:MOST_SAID], "events": ear.events, "wrong": ear.wrong, "wholes": ear.wholes})
+    tell({"answer": answer[:MOST_SAID], "events": ear.events, "wrong": ear.wrong})
+
+
+def _tells_when_a_hook_fails(tell: Callable[[dict[str, Any]], None], is_interrupted: bool) -> None:
+    """A hook that fails answers `{}` and says so on stderr alone. An interrupted one may fail for what was done to it, and
+    what comes afterwards may not."""
+    import sqlite3
+    import traceback
+
+    from erudition import access, hooks
+
+    asks = getattr(hooks._run_session_hook, "asks", hooks._run_session_hook)
+    fine = (access.ScopeError, *((OSError, sqlite3.Error, subprocess.SubprocessError) if is_interrupted else ()))
+
+    def told(*given: Any) -> Any:
+        try:
+            return asks(*given)
+        except (Exception, SystemExit) as exc:
+            if not isinstance(exc, fine):
+                tell({"fell": [type(exc).__name__, traceback.format_exc()[-3000:]]})
+            raise
+    told.asks = asks  # type: ignore[attr-defined]
+    hooks._run_session_hook = told
 
 
 def _works_at_most(seconds: int) -> None:
@@ -1016,6 +1061,7 @@ class Answer(NamedTuple):
     code: int | None
     outlives: bool = False
     ended_for: str = ""
+    step: str = ""
 
     def told_of(self, name: str) -> Any:
         return next((one[name] for one in self.told if name in one), None)
@@ -1104,7 +1150,7 @@ class Runner:
 
     def step(self, operation: Operation, step: str, **asked: Any) -> Answer:
         request = json.dumps({"operation": operation.name, "module": self.module, "step": step, "limit": HANGS, "most": MOST_HELD, "work": MOST_WORK, "has_a_limit": FORKS, **asked})
-        return self._in_a_copy(request) if FORKS else self._alone(step, request)
+        return (self._in_a_copy(request) if FORKS else self._alone(step, request))._replace(step=step)
 
     def _in_a_copy(self, request: str) -> Answer:
         if self.warm is None:
@@ -1191,12 +1237,23 @@ NUMBER = re.compile(r'"(port|pid)": ?\d+')
 IS_TEMP = re.compile(r"(^|/)(\.write-|\.memory-|\.mirror-|\.ui-)[^/]*$|\.tmp$|\.unfinished(/|$)|\.(new|old)$|(^|/)\.(new|old)-|\.bak-[^/]*$|(^|/)\.bak/")
 """What is there for a while. An hour later it has to be gone, unless it stays too when nobody interrupts, as a backup does."""
 IS_LOCK = re.compile(r"^(?!vault/System/).*\.lock(\.takeover)?$")
-VIEWS = ("vault/Dashboard.md", "vault/Memory/CURRENT.md", "vault/System/Installed.md")
-"""What Erudition renders at any turn's end from the notes."""
-DERIVED = (*VIEWS, "vault/.erudition/lint.json", "vault/.erudition/hotspots.json")
-"""What is made from the notes: it says nothing more where a note is wrong already."""
+DERIVED = ("vault/.erudition/lint.json", "vault/.erudition/hotspots.json")
+"""What is made from the notes, as the views are: it says nothing more where a note is wrong already."""
 LOOSE = ("*.log", "*/temp/*", "*.sqlite*", "*.db", "*.db-*", "*/log.lock", "*/.erudition/.gitignore")
 """No files that R4 compares: logs say what happened, which differs, and a database is asked by whoever plays one."""
+
+
+def views_of(stage: Stage) -> tuple[str, ...]:
+    """What Erudition renders from the notes at a session's start and at any turn's end, where this vault has it."""
+    from erudition.interface import RenderSpec, load_interface
+    from erudition.manifest import load_manifest
+
+    try:
+        interface = load_interface(stage.vault, load_manifest(stage.vault))
+    except (OSError, ValueError):
+        interface = None
+    where = interface.render if interface else RenderSpec()
+    return tuple(f"vault/{rel}" for rel in (where.current, where.dashboard, where.installed))
 
 
 def plain(text: str) -> str:
@@ -1228,6 +1285,10 @@ def files_of(root: Path) -> Iterator[tuple[str, Path]]:
                     yield Path(entry.path).relative_to(root).as_posix(), Path(entry.path)
 
 
+def is_note(rel: str) -> bool:
+    return rel.startswith("vault/") and not rel.startswith("vault/.erudition/") and not IS_TEMP.search(rel)
+
+
 def differs(old: str | None, new: str | None) -> str:
     """The first two lines that differ."""
     was, now = (old or "").split("\n"), (new or "").split("\n")
@@ -1248,7 +1309,7 @@ class Undisturbed(NamedTuple):
     before: State
     after: State
     final: State
-    wholes: dict[str, set[str]]
+    views: tuple[str, ...]
     faults: list[Fault]
 
 
@@ -1304,8 +1365,7 @@ class Player:
                 text = f"can't be read: {type(exc).__name__}"
             found.append((plain_name(rel), _as_lines(rel, text), rel))
         for name, text, rel in sorted(found):
-            is_note = rel.startswith("vault/") and not rel.startswith("vault/.erudition/") and not IS_TEMP.search(rel) or matches(rel, operation.whole)
-            into, number, first = notes if is_note else others, 1, name
+            into, number, first = notes if is_note(rel) or matches(rel, operation.whole) else others, 1, name
             while name in into:
                 number += 1
                 name = f"{first} ({number})"
@@ -1336,18 +1396,18 @@ class Player:
 
     def _undisturbed(self, operation: Operation, module: str) -> Undisturbed:
         runner = self.lay(operation, module)
-        before = self.looks(operation)
+        before, views = self.looks(operation), views_of(self.stage)
         answer = runner.step(operation, "run", way=None)
-        found = Judge(self, operation)
-        if answer.text is None:
+        found = Judge(self, operation, views)
+        if answer.text is None or answer.told_of("fell"):
             ended = f", and was ended {answer.ended_for}" if answer.ended_for else ""
-            raise AssertionError(f"{operation.name} gave no answer though nobody interrupted it{ended}:\n{answer.said[-3000:]}")
+            fell = answer.told_of("fell")
+            raise AssertionError(f"{operation.name} gave no answer though nobody interrupted it{ended}:\n{fell[1] if fell else answer.said[-3000:]}")
         told = next(one for one in answer.told if "answer" in one)
         events = [Event(*[tuple(part) if isinstance(part, list) else part for part in event]) for event in told["events"]]
-        renamed = {event.file for event in events if event.label.startswith("rename to")} | _sources(events)
-        events = [event._replace(half=-1) if event.file in renamed or IS_TEMP.search(event.file) else event for event in events]
+        taken = {event.source for event in events}
+        events = [event._replace(half=-1) if IS_TEMP.search(event.file) or event.file in taken and not is_note(event.file) else event for event in events]
         after = self.looks(operation)
-        wholes = {rel: {_as_lines(rel, text) for text in texts} for rel, texts in told["wholes"].items()}
         for said, where in told["wrong"].items():
             found.add("asked", said, f"{said} ({where})")
         found.ended(answer)
@@ -1357,10 +1417,14 @@ class Player:
         if operation.done and self.says(operation, answer.text) != "done":
             found.add("R3", "", f"nobody interrupted it, and the answer doesn't say that it is done: {answer.text[:500]!r}")
         found.nobody_reads(answer)
-        stopped = self._goes_on(runner, operation, answer, None)[-1]
-        if not (stopped.text or "").startswith("{"):
-            raise AssertionError(f"the Stop after {operation.name} doesn't work: {stopped.text}\n{stopped.said[-3000:]}")
-        return Undisturbed(events, before, after, self.looks(operation, with_git=True), wholes, found.faults)
+        if operation.done and operation.is_there is None and before.notes == after.notes:
+            raise AssertionError(f"{operation.name} changed no note, so nothing says whether its answers are true. {ADD_IS_THERE}")
+        followed = self._goes_on(runner, operation, answer, None)
+        for one in followed:
+            found.ended(one)
+        if stopped := next((one for one in followed if one.step == "stop" and not (one.text or "").startswith("{")), None):
+            raise AssertionError(f"the Stop after {operation.name} doesn't work: {stopped.text}\n{stopped.told_of('fell') or stopped.said[-3000:]}")
+        return Undisturbed(events, before, after, self.looks(operation, with_git=True), views, found.faults)
 
     def says(self, operation: Operation, answer: str) -> str:
         for name, patterns in (("unsure", operation.unsure), ("done", operation.done)):
@@ -1371,20 +1435,33 @@ class Player:
     def _goes_on(self, runner: Runner, operation: Operation, answer: Answer, judge: Judge | None) -> list[Answer]:
         """What follows: the programs that were started behind it, the same again if nobody heard that it is done, what comes by
         itself, and the next Stop."""
-        answers = []
-        for one in [told for told in answer.told if "behind" in told]:
-            answers.append(runner.step(operation, "behind", args=one["behind"], env=one["env"], without=one["without"]))
+        answers: list[Answer] = []
+        self._behind(runner, operation, answer, answers)
         time_goes_by(self.stage, 30)
         if judge is not None and operation.again and (answer.text is None or self.says(operation, answer.text) != "done"):
-            answers.append(runner.step(operation, "run"))
-            judge.is_true(answers[-1], is_again=True)
+            again = runner.step(operation, "run")
+            judge.is_true(again, is_again=True)
+            self._behind(runner, operation, again, answers)
+            answers.append(again)
         if operation.then is not None:
-            answers.append(runner.step(operation, "then"))
-        answers.append(runner.step(operation, "stop"))
+            self._does(runner, operation, "then", answers)
+        self._does(runner, operation, "stop", answers)
         if any((self.stage.vault / ".git").rglob("*.lock")):
             time_goes_by(self.stage, 11 * 60)
-            answers.append(runner.step(operation, "stop"))
+            self._does(runner, operation, "stop", answers)
         return answers
+
+    def _does(self, runner: Runner, operation: Operation, step: str, answers: list[Answer], **asked: Any) -> None:
+        """One step, and the programs that it starts behind it, as they come."""
+        answer = runner.step(operation, step, **asked)
+        answers.append(answer)
+        self._behind(runner, operation, answer, answers)
+
+    def _behind(self, runner: Runner, operation: Operation, answer: Answer, answers: list[Answer]) -> None:
+        for one in [told for told in answer.told if "behind" in told]:
+            if len(answers) > MOST_STEPS:
+                raise AssertionError(f"{operation.name}: one program starts the next for ever: {one['behind']}")
+            self._does(runner, operation, "behind", answers, args=one["behind"], env=one["env"], without=one["without"])
 
     # --- the plays ---
 
@@ -1424,7 +1501,7 @@ class Player:
         if answer.told_of("refused"):
             return None
         self.answered = answer.text
-        judge = Judge(self, operation, known)
+        judge = Judge(self, operation, known.views, known)
         judge.ended(answer)
         if other := answer.told_of("otherwise"):
             judge.add("order", "", f"its events come in another order each time: here {other} came, and {moment.event} when nobody interrupted. Say threads=True")
@@ -1443,35 +1520,33 @@ class Player:
             judge.ended(one)
         judge.asked()
         judge.nobody_reads(*answers)
-        judge.nothing_is_left(*self._afterwards(runner, operation, known))
+        later: list[Answer] = []
+        judge.nothing_is_left(*self._afterwards(runner, operation, known, later))
+        for one in later:
+            judge.ended(one)
         judge.as_if_nobody_had(answers)
         return judge.faults
 
     def _left(self, is_it: re.Pattern[str]) -> set[str]:
         return {rel for rel, _ in files_of(self.stage.root) if is_it.search(rel) and not rel.startswith("temp/")}
 
-    def _afterwards(self, runner: Runner, operation: Operation, known: Undisturbed) -> tuple[State, set[str], set[str]]:
+    def _afterwards(self, runner: Runner, operation: Operation, known: Undisturbed, answers: list[Answer]) -> tuple[State, set[str], set[str]]:
         """How it ended; the locks that are still there though one who needs them came by; the temp files that an hour and a
         turn more left."""
         final = self.looks(operation, with_git=True)
         step = "run" if operation.again or operation.then is None else "then"
         locks = self._left(IS_LOCK) - known.final.others.keys()
         if locks:
-            runner.step(operation, step)
+            self._does(runner, operation, step, answers)
             locks &= self._left(IS_LOCK)
         temps = {rel for rel in self._left(IS_TEMP) if plain_name(rel) not in known.final.others}
         if temps:
             time_goes_by(self.stage, 3700)
-            runner.step(operation, step)
+            self._does(runner, operation, step, answers)
             self.stage.write("vault/An hour later.md", "Something was written.\n")
-            runner.step(operation, "another turn")
+            self._does(runner, operation, "another turn", answers)
             temps &= self._left(IS_TEMP)
         return final, locks, temps
-
-
-def _sources(events: Iterable[Event]) -> set[str]:
-    """The temp files among them, by what `Ear` named them for."""
-    return {event.file for event in events if IS_TEMP.search(event.file)}
 
 
 def commit_of(stage: Stage, name: str, at: str) -> str:
@@ -1534,10 +1609,10 @@ def time_goes_by(stage: Stage, seconds: int) -> None:
 class Judge:
     """Holds what a play left to the rules. Each file is told once, by the first rule that saw it."""
 
-    def __init__(self, player: Player, operation: Operation, known: Undisturbed | None = None) -> None:
-        self.player, self.operation, self.known = player, operation, known
+    def __init__(self, player: Player, operation: Operation, views: tuple[str, ...], known: Undisturbed | None = None) -> None:
+        self.player, self.operation, self.views, self.known = player, operation, views, known
         self.faults: list[Fault] = []
-        self.may_change = (*operation.touches, *operation.whole, *VIEWS)
+        self.may_change = (*operation.touches, *operation.whole, *views)
 
     def add(self, rule: str, file: str, told: str) -> None:
         if not any(one.file == file and file for one in self.faults) and not any(one[:2] == (rule, file) for one in self.faults):
@@ -1546,6 +1621,10 @@ class Judge:
     def ended(self, answer: Answer) -> None:
         if answer.code is None:
             self.add("hangs", "", f"it was ended {answer.ended_for}:\n{answer.said[-1500:]}")
+        elif fell := answer.told_of("fell"):
+            self.add("crash", fell[0], f"it ended in an exception, which is no answer:\n{fell[1]}")
+        elif answer.step == "behind" and (failed := re.search(r"\(ended with \d+\)$", answer.text or "")):
+            self.add("crash", "behind it", f"a program that was started behind it {failed[0]}, and nobody reads that: {(answer.text or '')[-500:]}")
         elif answer.text is None and answer.code not in (DEAD, -9):
             self.add("crash", "", f"its process ended with {answer.code}:\n{answer.said[-1500:]}")
         if outside := answer.told_of("outside"):
@@ -1573,7 +1652,8 @@ class Judge:
         before, after = self.known.before.notes, self.known.after.notes
         for rel in sorted({*before, *after, *now.notes}):
             is_now = now.notes.get(rel)
-            if is_now not in (before.get(rel), after.get(rel)) and is_now not in self.known.wholes.get(rel, ()) and matches(rel, self.may_change):
+            if is_now not in (before.get(rel), after.get(rel)) and matches(rel, self.may_change) \
+                    and not any(is_now is not None and re.search(pattern, is_now) for pattern in self.operation.between):
                 nearer = before.get(rel) if before.get(rel) == after.get(rel) or is_now is None else after.get(rel)
                 self.add("R1", rel, f"{rel} is neither what it was nor what it should become: {differs(nearer, is_now)}")
 
@@ -1596,7 +1676,7 @@ class Judge:
         """The notes that the operation changed when nobody interrupted it."""
         assert self.known
         before, after = self.known.before.notes, self.known.after.notes
-        return [rel for rel in {*before, *after} if before.get(rel) != after.get(rel) and matches(rel, self.operation.touches)]
+        return [rel for rel in {*before, *after} if before.get(rel) != after.get(rel) and matches(rel, (*self.operation.touches, *self.operation.whole))]
 
     def is_true(self, answer: Answer, now: State | None = None, is_again: bool = False) -> None:
         """R3. That something done again is there twice is no lie: R4 sees it."""
@@ -1665,16 +1745,16 @@ class Judge:
         assert self.known
         loose = (*LOOSE, *self.operation.apart)
         def but_views(notes: dict[str, str]) -> dict[str, str]:
-            return {rel: text for rel, text in notes.items() if rel not in VIEWS}
+            return {rel: text for rel, text in notes.items() if rel not in self.views}
 
         def views(notes: dict[str, str]) -> dict[str, str]:
-            return {rel: text for rel, text in notes.items() if rel in VIEWS}
+            return {rel: text for rel, text in notes.items() if rel in self.views}
 
         old, new = self.known.final.notes, self.final.notes
         for should, is_now in ((but_views(old), but_views(new)), (views(old), views(new)), (self.known.final.others, self.final.others), (self.known.final.git, self.final.git)):
             for rel in sorted({*should, *is_now}):
                 if should.get(rel) != is_now.get(rel) and not matches(rel, loose) and not IS_TEMP.search(rel) and rel != GITS_LOCKS \
-                        and not (self.faults and rel in DERIVED):
+                        and not (self.faults and rel in (*DERIVED, *self.views)):
                     said = next((answer.text for answer in reversed(answers) if answer.text and answer.text != "{}"), "")
                     self.add("R4", rel, f"{rel} isn't as if nobody had interrupted: {differs(should.get(rel), is_now.get(rel))}"
                                         + (f"\n      the last answer: {said[:300]!r}" if said else ""))

@@ -112,9 +112,14 @@ Garden = "Garden"
 """
 
 
-def goes_on(stage: Stage) -> str:
-    """The session went on after its draft was answered, ended again, and the next digest reads it."""
+def goes_on_after(stage: Stage) -> None:
+    """The session went on after its draft was answered, and ended again."""
     transcript(stage, "dig the bed", "and now the pond", ended=SESSION_ENDED + dt.timedelta(minutes=20))
+
+
+def goes_on(stage: Stage) -> str:
+    """And the next digest reads it."""
+    goes_on_after(stage)
     return command("digest", "--session", SESSION)(stage)
 
 
@@ -131,7 +136,7 @@ def _with_a_draft(stage: Stage) -> None:
 def _synced(stage: Stage) -> None:
     """A repo with a remote that has all of it but one changed note, after earlier Stops here."""
     vault(stage, "\n[git_sync]\nenabled = true\n")
-    stage.write("vault/.gitignore", ".erudition/\nDashboard.md\nMemory/CURRENT.md\n")
+    stage.write("vault/.gitignore", ".erudition/\nDashboard.md\nCURRENT.md\n")
     stage.write("vault/.gitattributes", "Daily/** merge=union\n")
     stage.git("init", "-q", "--bare", "-b", "main", str(stage.remote), at=".")
     stage.git("init", "-q", "-b", "main")

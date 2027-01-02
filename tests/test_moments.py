@@ -131,6 +131,65 @@ def test_half_a_file_is_found_though_nothing_dies_between_two_events(player):
 
 
 @the_tools
+def test_half_a_line_is_found_in_a_note_that_was_replaced_before(player):
+    assert found_in(player, "adds in place") == {"killed/4+half": {"R1"}}
+
+
+@the_tools
+def test_a_text_in_between_is_neither_old_nor_new_unless_the_operation_names_it(player):
+    found = found_in(player, "writes in two steps")
+    assert set().union(*found.values()) == {"R1"} and "killed/3" in found
+    assert found_in(player, "writes in two steps, and says so") == {}
+
+
+@the_tools
+def test_programs_that_it_starts_behind_it_are_played_whoever_starts_them(player):
+    """By the operation, and by the same again after a kill. Between two starts no file changes, and it is a moment."""
+    operation = moments.named("starts programs", BROKEN)
+    daily = next(text for rel, text in player.undisturbed(operation, BROKEN).final.notes.items() if "## Log" in text and "Dug" in text)
+    assert "Dug the bed and the pond" in daily
+    killed = [one.event for one in player.moments(operation, BROKEN)[0] if one.way == "killed" and not one.more]
+    assert killed[-2:] == ["open vault/.erudition/digest.log#2", "the end"] and killed.count("the end") == 1
+    found = {event: found_at(player, operation.name, event) for event in killed}
+    assert found == {event: {} for event in killed}
+
+
+@the_tools
+def test_what_falls_over_afterwards_is_red_and_no_answer(player):
+    found = found_in(player, "the next one falls over")
+    assert set().union(*found.values()) == {"crash"}
+    assert found_at(player, "the next one falls over", "the end", way="killed") == {}
+    assert {"killed/3", "killed/5"} <= set(found) and "killed/1" not in found
+
+
+@the_tools
+@pytest.mark.parametrize("name", ["a hook falls over", "a tool falls over"])
+def test_an_exception_that_falls_out_is_no_answer(player, name):
+    """The server tells an agent of a slip as of any other error, so `tool` takes it for a crash by what caused it."""
+    with pytest.raises(AssertionError, match="gave no answer(?s:.*)KeyError: 'sessions'"):
+        player.undisturbed(moments.named(name, BROKEN), BROKEN)
+
+
+def test_an_operation_that_nobody_can_hold_to_its_answer_is_refused():
+    with pytest.raises(ValueError, match="is_there"):
+        Operation("sets a setting", moments.named("is right", BROKEN).world, lambda stage: "Written", (r"^Written",))
+
+
+@the_tools
+def test_an_operation_whose_notes_stay_as_they_were_is_refused_too(player):
+    with pytest.raises(AssertionError, match="is_there"):
+        player.undisturbed(moments.named("says it changes a note", BROKEN), BROKEN)
+
+
+def test_the_views_are_where_the_vault_has_them(tmp_path):
+    stage = moments.Stage(tmp_path)
+    assert moments.views_of(stage) == ("vault/CURRENT.md", "vault/Dashboard.md", "vault/System/Installed.md")
+    stage.write("vault/System/machines.toml", '[notes]\ninterface = "System/note-interface.toml"\n')
+    stage.write("vault/System/note-interface.toml", '[render]\ncurrent = "Memory/Now.md"\n')
+    assert moments.views_of(stage) == ("vault/Memory/Now.md", "vault/Dashboard.md", "vault/System/Installed.md")
+
+
+@the_tools
 @pytest.mark.skipif(not moments.FORKS, reason="Windows has no largest size for a process's files")
 @pytest.mark.parametrize(("name", "way", "said"), [("starts a git", "full/2", "File too large"), ("opens a database", "full/1", "disk I/O error")])
 def test_git_and_a_database_fail_by_themselves_on_a_full_disk(player, name, way, said):

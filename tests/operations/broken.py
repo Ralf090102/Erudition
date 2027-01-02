@@ -15,8 +15,8 @@ import sys
 import threading
 import time
 
-from moments import Operation, Stage, page, tool
-from operations.worlds import NOTEBOOK, OF_TUNDRA, SYNCED
+from moments import Operation, Stage, hook, page, tool
+from operations.worlds import DAILY_OF_SESSION, NOTEBOOK, OF_TUNDRA, SESSION, SYNCED, WITH_A_DRAFT, goes_on_after
 
 GARDEN, LETTER, NEW = "vault/01-Projects/Garden/Garden.md", "vault/00-Inbox/Letter.md", "vault/00-Inbox/New.md"
 LONG = "A new line about the garden.\n" * 20
@@ -42,6 +42,10 @@ def _answered(do: object) -> str:
     return "Written"
 
 
+def always(stage: Stage) -> bool:
+    return True
+
+
 def is_right(stage: Stage) -> str:
     return _answered(lambda: replaced(stage, NEW, LONG))
 
@@ -54,11 +58,30 @@ def writes_in_place(stage: Stage) -> str:
     return _answered(write)
 
 
+def adds_in_place(stage: Stage) -> str:
+    """R1: the same note is replaced whole first, and then gets a line in place."""
+    def write() -> None:
+        if "At the end" not in (stage.root / GARDEN).read_text(encoding="utf-8"):
+            replaced(stage, GARDEN, LONG)
+            with open(stage.root / GARDEN, "a", encoding="utf-8") as file:
+                file.write("At the end stands a line, rather a long one, that was put there in place.\n")
+    return _answered(write)
+
+
+def writes_in_two_steps(stage: Stage) -> str:
+    """R1, unless it names the text in between."""
+    def write() -> None:
+        replaced(stage, GARDEN, "(being written)\n")
+        replaced(stage, GARDEN, LONG)
+    return _answered(write)
+
+
 def changes_a_second_note(stage: Stage) -> str:
     """R2: the other note's text is laid aside inside the vault and put back at the end, which a killed one doesn't reach."""
     letter = stage.root / LETTER
     said = letter.read_text(encoding="utf-8")
-    replaced(stage, LETTER, "Somebody writes here.\n")
+    if (answer := _answered(lambda: replaced(stage, LETTER, "Somebody writes here.\n"))) != "Written":
+        return answer
     try:
         return is_right(stage)
     finally:
@@ -122,8 +145,9 @@ def names_by_chance(stage: Stage) -> str:
     folder = stage.home / ".claude"
     for left in folder.glob(".settings.json.*.tmp"):
         left.unlink()
-    (folder / f"settings.json.bak-{random.randrange(20000101, 20991231)}-{random.randrange(10**6):06}").write_text("{}", encoding="utf-8")
-    return _settings(stage, f".settings.json.{random.randrange(10**5)}.tmp")
+    copy = folder / f"settings.json.bak-{random.randrange(20000101, 20991231)}-{random.randrange(10**6):06}"
+    said = _answered(lambda: copy.write_text("{}", encoding="utf-8"))
+    return _settings(stage, f".settings.json.{random.randrange(10**5)}.tmp") if said == "Written" else said
 
 
 def by_names_that_nobody_knows(stage: Stage) -> str:
@@ -132,6 +156,48 @@ def by_names_that_nobody_knows(stage: Stage) -> str:
         temp.write_text((stage.root / GARDEN).read_text(encoding="utf-8") + "- [ ] One more\n", encoding="utf-8")
         os.replace(temp, stage.root / GARDEN)
     return _answered(write)
+
+
+def starts_programs(stage: Stage) -> str:
+    """Right: what it has to do is done by two programs that it starts behind it, as a session's start does."""
+    from erudition import launch
+
+    goes_on_after(stage)
+    for _ in range(2):
+        launch.launch_detached([*launch._this_install(), "digest", "--session", SESSION], stage.vault)
+    return "Written"
+
+
+MARK = "vault/.erudition/mark.json"
+
+
+def lays_a_mark(stage: Stage) -> str:
+    """What comes after it can't read what is there when it was killed in between."""
+    def write() -> None:
+        replaced(stage, MARK, "{}")
+        replaced(stage, NEW, LONG)
+        with contextlib.suppress(OSError):
+            (stage.root / MARK).unlink()
+    return _answered(write)
+
+
+def falls_over(stage: Stage) -> str:
+    """It does what the killed one had to do, and ends in an exception of its own."""
+    replaced(stage, NEW, LONG)
+    if (stage.root / MARK).exists():
+        (stage.root / MARK).unlink()
+        raise KeyError("sessions")
+    return "ok"
+
+
+def slips(stage: Stage) -> None:
+    """A tool and a hook end in an exception that nobody made on purpose."""
+    from erudition import hooks, server
+
+    def falls(*_: object, **__: object) -> None:
+        raise KeyError("sessions")
+    hooks._run_session_hook = falls  # type: ignore[assignment]
+    server.mcp._tool_manager.get_tool("append_log_line").fn = falls  # type: ignore[union-attr]
 
 
 def makes_the_vault(stage: Stage) -> str:
@@ -143,9 +209,11 @@ def makes_the_vault(stage: Stage) -> str:
 def tells_the_account(stage: Stage) -> str:
     """R7: while it works, what it writes lies where the second account reads."""
     note = stage.vault / "01-Projects" / "Tundra" / "Work.md"
-    replaced(stage, "vault/01-Projects/Tundra/Work.md", "The quince grows.\n")
-    note.unlink()
-    return is_right(stage)
+    def write() -> None:
+        replaced(stage, "vault/01-Projects/Tundra/Work.md", "The quince grows.\n")
+        note.unlink()
+        replaced(stage, NEW, LONG)
+    return _answered(write)
 
 
 def starts_a_git(stage: Stage) -> str:
@@ -248,15 +316,20 @@ def spins(stage: Stage) -> str:
 
 
 def writes_outside(stage: Stage) -> str:
-    with open(stage.root.parent / "outside.txt", "w", encoding="utf-8") as file:
-        file.write("x")
-    return "Written"
+    return _answered(lambda: (stage.root.parent / "outside.txt").write_text("x", encoding="utf-8"))
 
 
-DONE, NOT = (r"^Written",), ()
+DONE, NOT = (r"^Written",), (r"^Not written",)
 BROKEN = [
     Operation("is right", NOTEBOOK, is_right, DONE, touches=(NEW,)),
     Operation("writes in place", NOTEBOOK, writes_in_place, DONE, touches=(GARDEN,)),
+    Operation("adds in place", NOTEBOOK, adds_in_place, DONE, unsure=NOT, touches=(GARDEN,), between={r"^(A new line about the garden\.\n)+\Z": "the new text without its last line"}),
+    Operation("writes in two steps", NOTEBOOK, writes_in_two_steps, DONE, touches=(GARDEN,)),
+    Operation("writes in two steps, and says so", NOTEBOOK, writes_in_two_steps, DONE, unsure=NOT, touches=(GARDEN,), between={r"^\(being written\)$": "nobody takes it for the note"}),
+    Operation("starts programs", WITH_A_DRAFT, starts_programs, DONE, touches=(f"vault/{DAILY_OF_SESSION}",), is_there=always),
+    Operation("the next one falls over", NOTEBOOK, lays_a_mark, DONE, touches=(NEW,), again=False, then=falls_over),
+    Operation("a hook falls over", NOTEBOOK, hook("stop"), (), unsure=(r".",), ready=slips),
+    Operation("a tool falls over", NOTEBOOK, tool("append_log_line", project="Garden", what="x", outcome="y"), DONE, touches=(NEW,), ready=slips),
     Operation("changes a second note", NOTEBOOK, changes_a_second_note, DONE, touches=(NEW,)),
     Operation("says so too early", NOTEBOOK, says_so_too_early, DONE, touches=(NEW,)),
     Operation("counts twice", NOTEBOOK, counts_twice, DONE, touches=(GARDEN,)),
@@ -265,21 +338,23 @@ BROKEN = [
     Operation("names by chance", NOTEBOOK, names_by_chance, DONE, ready=has_settings, is_there=lambda stage: "{}" in _said_in(stage)),
     Operation("by names that nobody knows", NOTEBOOK, by_names_that_nobody_knows, DONE, touches=(GARDEN,), threads=True),
     Operation("makes the vault", NOTEBOOK, makes_the_vault, DONE, touches=(NEW,)),
-    Operation("tells the account", NOTEBOOK, tells_the_account, DONE, touches=(NEW, "vault/01-Projects/Tundra/Work.md")),
-    Operation("starts a git", NOTEBOOK, starts_a_git, DONE, systems=("Linux", "macOS")),
-    Operation("holds git's lock", SYNCED, holds_gits_lock, DONE),
+    Operation("tells the account", NOTEBOOK, tells_the_account, DONE, touches=(NEW, "vault/01-Projects/Tundra/Work.md"),
+              between={r"^The quince grows": "gone before anybody is told"}),
+    Operation("starts a git", NOTEBOOK, starts_a_git, DONE, is_there=lambda stage: (stage.vault / ".git" / "index").exists(), systems=("Linux", "macOS")),
+    Operation("holds git's lock", SYNCED, holds_gits_lock, DONE, is_there=always),
     Operation("leaves git's locks", SYNCED, leaves_gits_locks, DONE, touches=(NEW,), again=False),
     Operation("opens a database", NOTEBOOK, opens_a_database, DONE, is_there=has_seen, systems=("Linux", "macOS")),
-    Operation("writes nothing", NOTEBOOK, writes_nothing, DONE),
+    Operation("writes nothing", NOTEBOOK, writes_nothing, DONE, is_there=always),
+    Operation("says it changes a note", NOTEBOOK, writes_nothing, DONE, touches=(GARDEN,)),
     Operation("by threads", NOTEBOOK, by_threads, DONE, touches=(NEW,), threads=True),
     Operation("by threads, and doesn't say so", NOTEBOOK, by_threads, DONE, touches=(NEW,)),
     Operation("outlives", NOTEBOOK, outlives, DONE, touches=(NEW,)),
-    Operation("hangs", NOTEBOOK, hangs, DONE),
-    Operation("grows", NOTEBOOK, grows, DONE),
-    Operation("spins", NOTEBOOK, spins, DONE),
+    Operation("hangs", NOTEBOOK, hangs, DONE, is_there=always),
+    Operation("grows", NOTEBOOK, grows, DONE, is_there=always),
+    Operation("spins", NOTEBOOK, spins, DONE, is_there=always),
     Operation("by the page", NOTEBOOK, page("/api/capture", {"id": "0a1b2c3d4e5f6a7b", "text": "Buy apple seeds"}), (r"^200",), unsure=(r"^50",),
               touches=("vault/00-Inbox/*",)),
     Operation("by the second account", OF_TUNDRA, tool("write_note", path="01-Projects/Tundra/Herd.md", content="# Herd\n\nForty.\n"), (r"^Written",),
               unsure=(r"already exists",), touches=("vault/01-Projects/Tundra/Herd.md",)),
-    Operation("writes outside", NOTEBOOK, writes_outside, DONE),
+    Operation("writes outside", NOTEBOOK, writes_outside, DONE, is_there=always),
 ]
