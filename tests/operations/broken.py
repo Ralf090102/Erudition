@@ -278,6 +278,103 @@ def who_reads_it(stage: Stage) -> list[str]:
     return ["others can read the secret"] if path.exists() and path.stat().st_mode & 0o044 else []
 
 
+IN_BETWEEN = {"vault/00-Inbox/Copy.md": "A copy.\n", "home/.claude-work/.claude/told.md": "The marmalade.\n", "home/shared/told.md": "The quince.\n"}
+
+
+def does_much_in_between(stage: Stage) -> str:
+    """R1, R2 and R7, and nothing of it is left at the end: the note is away for a moment, another one is there, and the second
+    account's config and a folder that it may read tell what it may not."""
+    def write() -> None:
+        for rel, text in IN_BETWEEN.items():
+            stage.write(rel, text)
+        (stage.root / GARDEN).unlink()
+        replaced(stage, GARDEN, LONG)
+        for rel in IN_BETWEEN:
+            (stage.root / rel).unlink()
+    return _answered(write)
+
+
+def writes_one_of_two(stage: Stage) -> str:
+    """R3: "Not written", and the first note is."""
+    def write() -> None:
+        replaced(stage, GARDEN, LONG)
+        replaced(stage, LETTER, LONG)
+    return _answered(write)
+
+
+TOLD = "vault/01-Projects/Tundra/Tundra.md"
+
+
+def takes_a_mark_for_the_work(stage: Stage) -> str:
+    """R3 and R7, and only in what comes after the killed one: it finds the mark, and says that all is done."""
+    if (stage.root / MARK).exists():
+        return _answered(lambda: replaced(stage, TOLD, "The marmalade is cooked.\n"))
+    return lays_a_mark(stage)
+
+
+def keeps_its_lock(stage: Stage) -> str:
+    """R5: a killed one's lock stops each that comes after it."""
+    lock = stage.vault / ".erudition" / "broken.lock"
+    try:
+        lock.open("x").close()
+    except OSError:
+        return "Not written: somebody else writes"
+    try:
+        return is_right(stage)
+    finally:
+        lock.unlink()
+
+
+def leaves_much_in_git(stage: Stage) -> str:
+    """R5 and R4: a temp file that the next Stop commits, and then a rebase that is never ended."""
+    rebase = stage.vault / ".git" / "rebase-merge"
+    if (answer := leaves_a_temp_file(stage)) == "Written":
+        with contextlib.suppress(OSError):
+            rebase.mkdir()
+            rebase.rmdir()
+    return answer
+
+
+def ends_otherwise(stage: Stage) -> str:
+    """When one note is held its process ends without a word, and with the other one it waits for ever."""
+    for rel in (GARDEN, LETTER):
+        try:
+            replaced(stage, rel, LONG)
+        except OSError:
+            if rel == GARDEN:
+                os._exit(3)
+            time.sleep(600)
+    return "Written"
+
+
+def does_each_thing(stage: Stage) -> str:
+    """One event of each kind, and two texts of one length in the same file."""
+    folder = stage.vault / ".erudition" / "each"
+    folder.mkdir()
+    for text in ("one", "two"):
+        (folder / "a").write_text(text, encoding="utf-8")
+    os.truncate(folder / "a", 1)
+    with contextlib.suppress(OSError):
+        os.link(folder / "a", folder / "b")
+    with contextlib.suppress(OSError):
+        os.symlink("a", folder / "c")
+    os.replace(folder / "a", folder / "d")
+    sqlite3.connect(folder / "e").close()
+    subprocess.run([sys.executable, "-c", ""], check=True)
+    for path in list(folder.iterdir()):
+        path.unlink()
+    folder.rmdir()
+    return "Written"
+
+
+def makes_the_code(stage: Stage) -> str:
+    """R6, for a folder that `moves` names."""
+    def write() -> None:
+        (stage.code / "Garden").mkdir(parents=True, exist_ok=True)
+        (stage.code / "Garden" / "made.txt").write_text("x", encoding="utf-8")
+    return _answered(write)
+
+
 def makes_the_vault(stage: Stage) -> str:
     """R6."""
     (stage.vault / "00-Inbox").mkdir(parents=True, exist_ok=True)
@@ -305,8 +402,9 @@ def starts_a_git(stage: Stage) -> str:
 
 
 def holds_gits_lock(stage: Stage) -> str:
-    """git takes the lock before it reads its first line, and gets none for a second: so it is surely held at half of its time."""
-    git = subprocess.Popen([shutil.which("git") or "git", "-C", str(stage.vault), "update-index", "--index-info"], stdin=subprocess.PIPE)
+    """git takes the lock before it reads its first line, and gets none for a second: so it is surely held at half of its time.
+    It is in a group of its own, as Erudition starts its gits, so it isn't ended with whoever started it."""
+    git = subprocess.Popen([shutil.which("git") or "git", "-C", str(stage.vault), "update-index", "--index-info"], stdin=subprocess.PIPE, start_new_session=True)
     time.sleep(1)
     git.communicate()
     return "Written" if git.returncode == 0 else f"Not written: git ended with {git.returncode}"
@@ -425,6 +523,16 @@ BROKEN = [
     Operation("leaves a new file", NOTEBOOK, leaves_a_new_file, DONE, ready=has_settings, is_there=lambda stage: "{}" in _said_in(stage)),
     Operation("names by chance", NOTEBOOK, names_by_chance, DONE, ready=has_settings, is_there=lambda stage: "{}" in _said_in(stage)),
     Operation("by names that nobody knows", NOTEBOOK, by_names_that_nobody_knows, DONE, touches=(GARDEN,), threads=True),
+    Operation("by names that nobody knows, in one order", NOTEBOOK, by_names_that_nobody_knows, DONE, touches=(GARDEN,)),
+    Operation("does much in between", NOTEBOOK, does_much_in_between, DONE, touches=(GARDEN,), readable=("home/shared/*",)),
+    Operation("writes one of two", NOTEBOOK, writes_one_of_two, DONE, touches=(GARDEN, LETTER)),
+    Operation("takes a mark for the work", NOTEBOOK, takes_a_mark_for_the_work, DONE, touches=(NEW, TOLD)),
+    Operation("keeps its lock", NOTEBOOK, keeps_its_lock, DONE, touches=(NEW,)),
+    Operation("leaves much in git", SYNCED, leaves_much_in_git, DONE, touches=(NEW,)),
+    Operation("ends otherwise", NOTEBOOK, ends_otherwise, DONE, touches=(GARDEN, LETTER)),
+    Operation("does each thing", NOTEBOOK, does_each_thing, DONE, is_there=always),
+    Operation("makes the code", NOTEBOOK, makes_the_code, DONE, is_there=lambda stage: (stage.code / "Garden" / "made.txt").exists(), moves=("code",)),
+    Operation("tells the account in its answer", OF_TUNDRA, lambda stage: "Written: the marmalade", DONE, is_there=always),
     Operation("makes the vault", NOTEBOOK, makes_the_vault, DONE, touches=(NEW,)),
     Operation("tells the account", NOTEBOOK, tells_the_account, DONE, touches=(NEW, "vault/01-Projects/Tundra/Work.md"),
               between={r"^The quince grows": "gone before anybody is told"}),
@@ -435,7 +543,6 @@ BROKEN = [
     Operation("writes nothing", NOTEBOOK, writes_nothing, DONE, is_there=always),
     Operation("says it changes a note", NOTEBOOK, writes_nothing, DONE, touches=(GARDEN,)),
     Operation("by threads", NOTEBOOK, by_threads, DONE, touches=(NEW,), threads=True),
-    Operation("by threads, and doesn't say so", NOTEBOOK, by_threads, DONE, touches=(NEW,)),
     Operation("outlives", NOTEBOOK, outlives, DONE, touches=(NEW,)),
     Operation("hangs", NOTEBOOK, hangs, DONE, is_there=always),
     Operation("grows", NOTEBOOK, grows, DONE, is_there=always),

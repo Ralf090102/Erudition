@@ -882,6 +882,7 @@ def _runs(stage: Stage, asked: Mapping[str, Any], number: int) -> None:
                 make(stage)
     _tells_when_a_hook_fails(tell, bool(asked.get("way")))
     if is_played:
+        _as_if_the_lock_had_just_come(stage)
         ear.begin()
     if asked.get("way") or not is_played:
         _Clock().begin()
@@ -895,6 +896,15 @@ def _runs(stage: Stage, asked: Mapping[str, Any], number: int) -> None:
     if is_played:
         ear.ends()
     tell({"answer": answer[:MOST_SAID], "events": ear.events, "reads": ear.reads, "wrong": ear.wrong})
+
+
+def _as_if_the_lock_had_just_come(stage: Stage) -> None:
+    """From another machine. Else whether the accounts' lock is read, which is a moment, hangs on when this process loaded the
+    server, which keeps it for as long as its file is the same one."""
+    lock = stage.vault / "System" / "access.lock"
+    with contextlib.suppress(OSError):
+        was = lock.stat()
+        os.utime(lock, ns=(was.st_atime_ns, was.st_mtime_ns + 1_000_000))
 
 
 def _tells_when_a_hook_fails(tell: Callable[[dict[str, Any]], None], is_interrupted: bool) -> None:
@@ -1282,7 +1292,7 @@ IS_TEMP = re.compile(r"(^|/)(\.write-|\.memory-|\.mirror-|\.ui-)[^/]*$|\.tmp$|\.
 IS_LOCK = re.compile(r"^(?!vault/System/).*\.lock(\.takeover)?$")
 DERIVED = ("vault/.erudition/lint.json", "vault/.erudition/hotspots.json")
 """What is made from the notes, as the views are: it says nothing more where a note is wrong already."""
-LOOSE = ("*.log", "*/temp/*", "*.sqlite*", "*.db", "*.db-*", "*/log.lock", "*/.erudition/.gitignore", "certificates/*", "tailnet/*.calls")
+LOOSE = ("*.log", "*/temp/*", "*.sqlite*", "*.db", "*.db-*", "*/log.lock", "*/.erudition/.gitignore", "*/access-refusals.jsonl", "certificates/*", "tailnet/*.calls")
 """No files that R4 compares: logs say what happened, which differs, and a database is asked by whoever plays one. The last
 two are `ui_world.Tailnet`'s own."""
 

@@ -104,6 +104,72 @@ def test_a_wrong_operation_is_found_by_its_rule_and_no_other(player, name):
         assert set(found) == where
 
 
+TEMP = "open vault/.erudition/.write-broken.erudition.tmp#"
+AT_ONE_MOMENT = {
+    "what is there only in between": ("does much in between", f"{TEMP}1", "killed", "",
+                                      {"vault/01-Projects/Garden/Garden.md": "R1", "vault/00-Inbox/Copy.md": "R2", "home/.claude-work/.claude/told.md": "R7", "home/shared/told.md": "R7"}),
+    "a part of it is there": ("writes one of two", "rename to vault/00-Inbox/Letter.md#1", "held", "", {"vault/01-Projects/Garden/Garden.md": "R3"}),
+    "what the next one says and tells": ("takes a mark for the work", "rename to vault/00-Inbox/New.md#1", "killed", "",
+                                         {"vault/00-Inbox/New.md": "R3", "vault/01-Projects/Tundra/Tundra.md": "R7", "vault/.erudition/mark.json": "R4"}),
+    "a lock of its own": ("keeps its lock", f"{TEMP}1", "killed", "", {"vault/.erudition/broken.lock": "R5", "vault/00-Inbox/New.md": "R4"}),
+    "a temp file is committed": ("leaves much in git", "rename to vault/00-Inbox/New.md#1", "killed", "",
+                                 {"committed files": "R5", "vault/00-Inbox/New.md.*.tmp": "R5"}),
+    "git is left in the middle of something": ("leaves much in git", "rmdir vault/.git/rebase-merge#1", "killed", "",
+                                               {"open in git": "R4", "git status": "R4", "committed files": "R4"}),
+    "a process that ends without a word": ("ends otherwise", "rename to vault/01-Projects/Garden/Garden.md#1", "held", "", {"": "crash"}),
+    "events in another order": ("by names that nobody knows, in one order", "open vault/.erudition/*", "killed", "", {"": "order"}),
+}
+
+
+@the_tools
+@pytest.mark.parametrize("what", AT_ONE_MOMENT)
+def test_what_only_one_moment_shows_is_found_there(player, what):
+    name, event, way, more, faults = AT_ONE_MOMENT[what]
+    assert player.undisturbed(moments.named(name, BROKEN), BROKEN).faults == []
+    assert found_at(player, name, event, way, more) == faults
+
+
+@the_tools
+def test_another_folder_is_moved_away_too(player):
+    assert found_at(player, "makes the code", "mkdir code/Garden#1", "moved code")["code"] == "R6"
+
+
+@the_tools
+def test_a_play_that_hangs_is_found(player, monkeypatch):
+    operation = moments.named("ends otherwise", BROKEN)
+    player.undisturbed(operation, BROKEN)
+    monkeypatch.setattr(moments, "HANGS", 1.0)
+    assert found_at(player, operation.name, "rename to vault/00-Inbox/Letter.md#1", "held") == {"": "hangs"}
+
+
+@the_tools
+def test_an_answer_that_tells_what_its_account_may_not_read_is_found(player):
+    found = player.undisturbed(moments.named("tells the account in its answer", BROKEN), BROKEN).faults
+    assert [(fault.rule, fault.file) for fault in found] == [("R7", "answer to tundra")]
+
+
+@the_tools
+def test_each_kind_of_event_is_a_moment(player):
+    """Also after two texts of one length, where only the time differs."""
+    here, operation = "vault/.erudition/each", moments.named("does each thing", BROKEN)
+    heard = [event.label for event in player.undisturbed(operation, BROKEN).events if here in event.label or event.label.startswith("start ")]
+    assert heard[:9] == [f"mkdir {here}", f"open {here}/a", f"open {here}/a", f"truncate {here}/a", f"link to {here}/b", f"link to {here}/c", f"rename to {here}/d", f"database {here}/e",
+                         f"start {moments.name_of_program([sys.executable])}"]
+    assert set(heard[9:-1]) <= {f"remove {here}/{name}" for name in "bcde"} and heard[-1] == f"rmdir {here}"
+    assert f"truncate {here}/a#1" in {one.event for one in player.moments(operation, BROKEN)[0] if one.way == "killed" and not one.more}
+
+
+def test_time_goes_by_also_in_what_eruditions_files_say(tmp_path):
+    """A clock that reads the moment in a file finds it as much older as one that asks when the file was written."""
+    stage = moments.Stage(tmp_path)
+    own, note = stage.write("vault/.erudition/looked.json", '{"at": 1800003600.5, "on": "2027-01-15T09:00:00Z", "n": 12}'), stage.write("vault/Note.md", "1800003600\n")
+    was = [path.stat().st_mtime for path in (own, note)]
+    moments.time_goes_by(stage, 3600)
+    assert own.read_text(encoding="utf-8") == '{"at": 1800000000.5, "on": "2027-01-15T08:00:00Z", "n": 12}'
+    assert note.read_text(encoding="utf-8") == "1800003600\n"
+    assert [path.stat().st_mtime for path in (own, note)] == [pytest.approx(time - 3600, abs=60) for time in was]
+
+
 @the_tools
 @pytest.mark.parametrize("name", [name for name, (_, where) in WRONG.items() if any(one.startswith("full") for one in where)])
 def test_the_stand_in_for_a_full_disk_refuses_what_a_full_disk_refuses(player, name, monkeypatch):
@@ -172,6 +238,19 @@ def test_what_is_held_while_it_is_read_are_eruditions_own_files_and_the_notes_it
     for more in ("", "read"):
         assert sorted(one.event for one in read if one.more == more) == [f"read {file}" for file in files]
     assert len({one.id for one in read}) == 2 * len(files)
+
+
+@the_tools
+def test_the_first_operation_of_a_world_reads_what_the_second_one_reads(tmp_path):
+    """The server keeps the accounts' lock for as long as its file is the same one, and each world is laid once more for the second."""
+    first, second = Player(tmp_path / "first"), Player(tmp_path / "second")
+    by_it = moments.named("by the second account", BROKEN)
+    try:
+        second.undisturbed(moments.named("tells the account in its answer", BROKEN), BROKEN)
+        assert first.undisturbed(by_it, BROKEN).reads == second.undisturbed(by_it, BROKEN).reads == ["vault/System/access.lock", "vault/01-Projects/Tundra/Herd.md"]
+    finally:
+        first.end()
+        second.end()
 
 
 @the_tools
