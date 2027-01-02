@@ -26,6 +26,7 @@ from pathlib import Path
 import pytest
 from hypothesis import settings
 
+import own_end
 import own_temp
 import pace
 from erudition import dailynote, hooks, launch, lint, tailscale
@@ -84,6 +85,10 @@ def in_zone() -> Iterator[Callable[[str], None]]:
 @pytest.fixture
 def within(record_property) -> Within:
     return Within(record_property)
+
+
+def pytest_configure():
+    own_end.watch()
 
 
 @pytest.hookimpl(hookwrapper=True)

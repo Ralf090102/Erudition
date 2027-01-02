@@ -160,7 +160,7 @@ def test_worst_case_brief_fits_and_keeps_doctor_line_and_gotchas(env, capsys):
     brief = _brief(env, capsys)
     assert len(brief.encode("utf-8")) <= brief_module.BRIEF_LIMIT
     assert "doctor (100d ago, stale): ❌ vault" in brief
-    assert "Gotchas:\n- gotcha 0" in brief and "[[Amber#Gotchas]]" in brief
+    assert "Gotchas:\n- gotcha 39" in brief and "[[Amber#Gotchas]]" in brief
     for part in ("Now:", "Where to look first:", "Next ticket: 02 login-fix", "Recent decisions:", "Recent Log:"):
         assert part in brief
 

@@ -394,7 +394,7 @@ Building starts once 0.25.0 is merged, before v22 is closed (the user, 2026-12-2
 | 12 | [shorter-claude-md](v25/tickets/12-shorter-claude-md/prd.md) | done (2027-01-01): a session starts with 1,069 words of rules, where it had 6,609, and gets a folder's own when it opens a file there. Each of the 109 old paragraphs is in a ledger with the place where it stands now, a fresh reader answered ten questions from the new files alone, and a test holds the length ([evidence](v25/evidence/claude-md.md)) | 06 to 09 | 10 |
 | 13 | [smoke-run](v25/tickets/13-smoke-run/prd.md) | done (2027-01-01): both machines went from 0.26.2 to 0.30.0, so their install had no window yet; ten views on the real vault are as their tickets say, the hooks cost what they did, and the tabs stay quiet. No fault of v25; two older things went to the backlog ([evidence](v25/evidence/smoke.md)) | 01 to 12 | 11 |
 
-## v26: whatever interrupts it, nothing is lost (Erudition 0.30.1 to 0.33.0; planned 2027-01-01, not signed off; orchestrated)
+## v26: whatever interrupts it, nothing is lost (Erudition 0.30.1 to 0.33.0; signed off and begun 2027-01-02; orchestrated)
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
